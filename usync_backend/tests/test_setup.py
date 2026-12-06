@@ -178,9 +178,25 @@ async def test_moderation_goes_to_the_fake():
     assert response.results[0].flagged is False
 
 
-def test_an_outside_call_fails_the_test_even_if_the_app_catches_the_error():
+@pytest.mark.parametrize(
+    ("example", "unexpected_calls"),
+    [
+        (
+            "swallowed_outside_call.py",
+            ["POST supabase.invalid/realtime/v1/api/broadcast"],
+        ),
+        (
+            "swallowed_connections.py",
+            ["connection to supabase.invalid", "connection to ('192.0.2.1', 443)"],
+        ),
+    ],
+    ids=["httpx", "anything else"],
+)
+def test_an_outside_call_fails_the_test_even_if_the_app_catches_the_error(
+    example: str, unexpected_calls: list[str]
+):
     run = subprocess.run(
-        [sys.executable, "-m", "pytest", "tests/failing_examples/swallowed_outside_call.py"],
+        [sys.executable, "-m", "pytest", f"tests/failing_examples/{example}"],
         cwd=BACKEND_DIR,
         capture_output=True,
         text=True,
@@ -188,4 +204,7 @@ def test_an_outside_call_fails_the_test_even_if_the_app_catches_the_error():
     )
 
     assert run.returncode == 1, run.stdout
-    assert "Unexpected outside calls: POST supabase.invalid/realtime/v1/api/broadcast" in run.stdout
+    # The examples' own checks pass: only the outside calls fail them.
+    assert f"{len(unexpected_calls)} passed" in run.stdout
+    for call in unexpected_calls:
+        assert f"Unexpected outside calls: {call}" in run.stdout
