@@ -1,11 +1,20 @@
-from cachetools import TTLCache
+from collections.abc import Sequence
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import get_db, get_verified_cache, verify_sitemap_token
+from app.core.dependencies import (
+    VerifiedEventsCache,
+    get_db,
+    get_verified_cache,
+    verify_sitemap_token,
+)
 from app.core.limiter import limiter
+from app.models.host_data import LanEvents, LeagueEvents, WagerEvents, XpEvents
 from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
 from app.services.events import (
+    EventUnion,
+    ListedEvent,
     get_all_lans,
     get_event_by_path,
     get_lan_information,
@@ -29,7 +38,9 @@ EventModel = LeaguesOut | LansOut | WagersOut | XpsOut
 
 
 @router.get("/leagues/{game}/{parent}/children", response_model=list[LeaguesOut])
-async def league_children(game: str, parent: str, db: AsyncSession = Depends(get_db)):
+async def league_children(
+    game: str, parent: str, db: AsyncSession = Depends(get_db)
+) -> Sequence[LeagueEvents]:
     """
     Calls functionality to return the league children within a parent.
 
@@ -44,7 +55,9 @@ async def league_children(game: str, parent: str, db: AsyncSession = Depends(get
 
 
 @router.get("/leagues/{game}/{path:path}/information", response_model=LeagueParentsOut | LeaguesOut)
-async def league_information(path: str, game: str, db: AsyncSession = Depends(get_db)):
+async def league_information(
+    path: str, game: str, db: AsyncSession = Depends(get_db)
+) -> LeagueEvents | LeagueParentsOut:
     """
     GET route to fetch leagues or their parents.
 
@@ -65,7 +78,9 @@ async def league_information(path: str, game: str, db: AsyncSession = Depends(ge
 
 
 @router.get("/leagues/{game}", response_model=list[LeaguesOut | LeagueParentsOut])
-async def leagues(game: str, db: AsyncSession = Depends(get_db)):
+async def leagues(
+    game: str, db: AsyncSession = Depends(get_db)
+) -> Sequence[LeagueEvents | LeagueParentsOut]:
     """
     Calls functionality to return all leagues related to the provided game.
 
@@ -82,7 +97,7 @@ async def leagues(game: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/lans/{game}", response_model=list[LansOut])
-async def lans(game: str, db: AsyncSession = Depends(get_db)):
+async def lans(game: str, db: AsyncSession = Depends(get_db)) -> Sequence[LanEvents]:
     """
     Calls functionality to return all lans related to the provided game.
 
@@ -96,7 +111,7 @@ async def lans(game: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/all_lans", response_model=list[LansOut])
-async def all_lans(db: AsyncSession = Depends(get_db)):
+async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LanEvents]:
     """
     Calls functionality to return all non-archived lans.
 
@@ -109,7 +124,7 @@ async def all_lans(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/lans/{path}/information", response_model=EventModel)
-async def lan_information(path: str, db: AsyncSession = Depends(get_db)):
+async def lan_information(path: str, db: AsyncSession = Depends(get_db)) -> LanEvents:
     """
     GET route to get a lan event's information.
 
@@ -123,7 +138,7 @@ async def lan_information(path: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/wagers/{game}", response_model=list[WagersOut])
-async def wagers(game: str, db: AsyncSession = Depends(get_db)):
+async def wagers(game: str, db: AsyncSession = Depends(get_db)) -> Sequence[WagerEvents]:
     """
     Calls functionality to return all wagers related to the provided game.
 
@@ -137,7 +152,7 @@ async def wagers(game: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/head-to-head/{game}", response_model=list[XpsOut])
-async def xps(game: str, db: AsyncSession = Depends(get_db)):
+async def xps(game: str, db: AsyncSession = Depends(get_db)) -> Sequence[XpEvents]:
     """
     Calls functionality to return all xps related to the provided game.
 
@@ -153,7 +168,7 @@ async def xps(game: str, db: AsyncSession = Depends(get_db)):
 @router.get("/{event_type}/{game}/{path}", response_model=EventModel)
 async def event_information_by_path(
     event_type: str, game: str, path: str, db: AsyncSession = Depends(get_db)
-):
+) -> EventUnion:
     """
     GET request to get an event's information by its path.
 
@@ -173,8 +188,10 @@ async def event_information_by_path(
     response_model=dict[str, list[LeaguesOut | LeagueParentsOut | WagersOut | XpsOut | LansOut]],
 )
 async def verified_events(
-    game: str, db: AsyncSession = Depends(get_db), cache: TTLCache = Depends(get_verified_cache)
-):
+    game: str,
+    db: AsyncSession = Depends(get_db),
+    cache: VerifiedEventsCache = Depends(get_verified_cache),
+) -> dict[str, Sequence[ListedEvent]]:
     """
     GET route to fetch all verified events for a specific game.
 
@@ -195,8 +212,8 @@ async def verified_events(
 async def verified_events_type(
     event_type: str,
     db: AsyncSession = Depends(get_db),
-    cache: TTLCache = Depends(get_verified_cache),
-):
+    cache: VerifiedEventsCache = Depends(get_verified_cache),
+) -> dict[str, Sequence[ListedEvent]]:
     """
     GET route to fetch all verified events for a specific event type.
 
@@ -211,13 +228,13 @@ async def verified_events_type(
 
 
 ### NOTE: Need to modify verify sitemap token to be a general verify token function - will do when we setup the full invalidation for events.
-@router.post("/{game}/verified/invalidate")
-@limiter.exempt
+@router.post("/{game}/verified/invalidate", response_model=None)
+@limiter.exempt  # type: ignore[untyped-decorator]  # slowapi ships it without types
 async def invalidate_verified_events(
     game: str,
-    cache: TTLCache = Depends(get_verified_cache),
+    cache: VerifiedEventsCache = Depends(get_verified_cache),
     _: None = Depends(verify_sitemap_token),
-):
+) -> dict[str, str]:
     """
     POST route to invalidate the verified events when new verified events are posted.
 
@@ -232,13 +249,13 @@ async def invalidate_verified_events(
 
 
 ### NOTE: Need to modify verify sitemap token to be a general verify token function - will do when we setup the full invalidation for events.
-@router.post("/{event_type}/verified/invalidate/event-type")
-@limiter.exempt
+@router.post("/{event_type}/verified/invalidate/event-type", response_model=None)
+@limiter.exempt  # type: ignore[untyped-decorator]  # slowapi ships it without types
 async def invalidate_verified_events_type(
     event_type: str,
-    cache: TTLCache = Depends(get_verified_cache),
+    cache: VerifiedEventsCache = Depends(get_verified_cache),
     _: None = Depends(verify_sitemap_token),
-):
+) -> dict[str, str]:
     """
     POST route to invalidate the verified events by event type when new verified events are posted.
 

@@ -1,5 +1,6 @@
 import logging
 import uuid
+from typing import TypedDict, Unpack
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile
 from sqlalchemy import literal, select, union_all
@@ -39,6 +40,23 @@ _CLAIMABLE = (
     (WagerEvents, WagerEvents.event_id, "wager"),
     (XpEvents, XpEvents.event_id, "head-to-head"),
 )
+
+
+class ClaimNotification(TypedDict):
+    """
+    What the team's email about a new claim says.
+    """
+
+    claim_id: uuid.UUID
+    event_name: str
+    event_type: str
+    event_id: uuid.UUID
+    claimant_email: str | None
+    role: str
+    contact_method: str
+    contact: str
+    description: str
+    proof_path: str
 
 
 async def _find_event(event_id: uuid.UUID, db: AsyncSession) -> tuple[str, str, uuid.UUID | None]:
@@ -211,7 +229,7 @@ async def submit_event_claim(
     return row
 
 
-async def _notify_team(supabase: AsyncClient, **claim) -> None:
+async def _notify_team(supabase: AsyncClient, **claim: Unpack[ClaimNotification]) -> None:
     """
     Emails contact@usync.gg about a new claim. Best effort: the claim is already saved, so a
     failure here is only logged.
