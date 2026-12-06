@@ -2,7 +2,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,12 +20,11 @@ from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.wallet import (
     EntryPayments,
     LedgerAccounts,
-    LedgerLines,
     LedgerTransactions,
     Wallets,
 )
 from tests.support.accounts import Account, create_account
-from tests.support.money import fund_wallet
+from tests.support.money import fund_wallet, write_to_ledger
 
 EventAccount = Literal["event_pool", "event_guarantee"]
 PayMode = Literal["team", "each"]
@@ -147,14 +146,16 @@ async def create_event(
             earnings_cents=guarantee_from_earnings_cents,
         )
         async with AsyncSessionLocal.begin() as db:
-            await _pay_in(
+            await _open_ledger_accounts(db, event)
+            await write_to_ledger(
                 db,
-                event,
+                LedgerTransactions(kind="guarantee_fund", event_id=event.id),
                 event.host,
-                "event_guarantee",
-                guarantee_cents,
-                from_earnings_cents=guarantee_from_earnings_cents,
-                transaction=LedgerTransactions(kind="guarantee_fund"),
+                {
+                    "wallet_deposited": guarantee_from_earnings_cents - guarantee_cents,
+                    "wallet_earnings": -guarantee_from_earnings_cents,
+                    "event_guarantee": guarantee_cents,
+                },
             )
     return event
 
@@ -269,53 +270,25 @@ async def _pay_entry_fee(
         )
         db.add(payment)
         await db.flush()
-        await _pay_in(
+        await _open_ledger_accounts(db, event)
+        await write_to_ledger(
             db,
-            event,
+            LedgerTransactions(kind="entry_fee", event_id=event.id, entry_payment_id=payment.id),
             payer,
-            "event_pool",
-            cents,
-            from_earnings_cents=from_earnings_cents,
-            transaction=LedgerTransactions(kind="entry_fee", entry_payment_id=payment.id),
+            {
+                "wallet_deposited": from_earnings_cents - cents,
+                "wallet_earnings": -from_earnings_cents,
+                "event_pool": cents,
+            },
         )
 
 
-async def _pay_in(
-    db: AsyncSession,
-    event: HostedEvent,
-    payer: Account,
-    into: EventAccount,
-    cents: int,
-    *,
-    from_earnings_cents: int,
-    transaction: LedgerTransactions,
-) -> None:
+async def _open_ledger_accounts(db: AsyncSession, event: HostedEvent) -> None:
+    """Opens the event's pool and guarantee, unless they already are."""
+
     opened = await db.execute(select(LedgerAccounts.id).where(LedgerAccounts.event_id == event.id))
     if opened.first() is None:
         db.add_all(
-            LedgerAccounts(type=type_, event_id=event.id)
-            for type_ in ("event_pool", "event_guarantee")
+            LedgerAccounts(type=type_, event_id=event.id) for type_ in get_args(EventAccount)
         )
         await db.flush()
-    ledger_accounts = await db.execute(
-        select(LedgerAccounts.type, LedgerAccounts.id)
-        .outerjoin(Wallets, Wallets.id == LedgerAccounts.wallet_id)
-        .where((Wallets.account_id == payer.id) | (LedgerAccounts.event_id == event.id))
-    )
-    ids = {type_: id_ for type_, id_ in ledger_accounts}
-    transaction.id = uuid.uuid4()
-    transaction.event_id = event.id
-    db.add(transaction)
-    await db.flush()
-    amounts = {
-        "wallet_deposited": from_earnings_cents - cents,
-        "wallet_earnings": -from_earnings_cents,
-        into: cents,
-    }
-    db.add_all(
-        LedgerLines(
-            transaction_id=transaction.id, ledger_account_id=ids[type_], amount_cents=amount
-        )
-        for type_, amount in amounts.items()
-        if amount
-    )

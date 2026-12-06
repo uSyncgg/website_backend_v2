@@ -6,14 +6,9 @@ import httpx
 from sqlalchemy import select, update
 
 from app.core.db import AsyncSessionLocal
-from app.models.wallet import (
-    LedgerAccounts,
-    LedgerLines,
-    LedgerTransactions,
-    Wallets,
-    Withdrawals,
-)
+from app.models.wallet import LedgerTransactions, Wallets, Withdrawals
 from tests.support.accounts import Account
+from tests.support.money import write_to_ledger
 
 
 class WalletBalances(NamedTuple):
@@ -54,12 +49,6 @@ async def hold_pending_withdrawal(account: Account, cents: int) -> None:
         wallet = (
             await db.execute(select(Wallets).where(Wallets.account_id == account.id))
         ).scalar_one()
-        ledger_accounts = await db.execute(
-            select(LedgerAccounts.type, LedgerAccounts.id).where(
-                LedgerAccounts.wallet_id == wallet.id
-            )
-        )
-        ids = {type_: id_ for type_, id_ in ledger_accounts}
         withdrawal = Withdrawals(
             id=uuid.uuid4(),
             wallet_id=wallet.id,
@@ -69,16 +58,11 @@ async def hold_pending_withdrawal(account: Account, cents: int) -> None:
         )
         db.add(withdrawal)
         await db.flush()
-        transaction = LedgerTransactions(
-            id=uuid.uuid4(), kind="withdrawal_request", withdrawal_id=withdrawal.id
-        )
-        db.add(transaction)
-        await db.flush()
-        db.add_all(
-            LedgerLines(
-                transaction_id=transaction.id, ledger_account_id=ids[type_], amount_cents=amount
-            )
-            for type_, amount in [("wallet_earnings", -cents), ("wallet_pending_withdrawal", cents)]
+        await write_to_ledger(
+            db,
+            LedgerTransactions(kind="withdrawal_request", withdrawal_id=withdrawal.id),
+            account,
+            {"wallet_earnings": -cents, "wallet_pending_withdrawal": cents},
         )
 
 
