@@ -4,7 +4,6 @@ import os
 from contextlib import asynccontextmanager
 
 from cachetools import TTLCache
-from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from jwt import PyJWKClient
@@ -32,18 +31,36 @@ from app.routers import (
     wallet,
     webhooks,
 )
-from app.services import EVENT_TYPES, GAMES, STRIPE_SECRET_KEY
+from app.services import (
+    EVENT_TYPES,
+    GAMES,
+    STRIPE_LIVE_MODE,
+    STRIPE_SECRET_KEY,
+    STRIPE_SECRET_KEY_VARIABLE,
+    STRIPE_WEBHOOK_SECRET,
+    STRIPE_WEBHOOK_SECRET_VARIABLE,
+)
 from app.services.events import populate_verified_events_cache, populate_verified_events_type_cache
 from app.services.registration_holds import run_hold_sweeper
 from app.services.sitemap import get_sitemap_xml
 from app.services.sweeper import run_bracket_sweeper
 
-load_dotenv()
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+
+
+def require_stripe_settings() -> None:
+    stripe_settings = {
+        STRIPE_SECRET_KEY_VARIABLE: STRIPE_SECRET_KEY,
+        STRIPE_WEBHOOK_SECRET_VARIABLE: STRIPE_WEBHOOK_SECRET,
+    }
+    missing = [name for name, value in stripe_settings.items() if not value or not value.strip()]
+    if missing:
+        raise RuntimeError(
+            f"Missing Stripe settings: {', '.join(missing)} (STRIPE_LIVE_MODE={STRIPE_LIVE_MODE})"
+        )
 
 
 @asynccontextmanager
@@ -54,6 +71,8 @@ async def lifespan(app: FastAPI):
 
     ::param app the FastAPI application.
     """
+
+    require_stripe_settings()
 
     app.state.stripe = StripeClient(STRIPE_SECRET_KEY)
     app.state.sitemap_cache = TTLCache(maxsize=1, ttl=3600)

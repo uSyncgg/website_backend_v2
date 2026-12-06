@@ -1,10 +1,7 @@
 import os
 from uuid import uuid4
 
-from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
-load_dotenv()
 
 # Runs through Supabase's transaction-mode pooler (port 6543), so prepared statements can't be
 # cached or reused by name across transactions: disable both caches (asyncpg's own and the one
