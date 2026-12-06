@@ -34,14 +34,15 @@ dev = [
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["alembic"]
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI reads these calls from argument defaults, so B008 doesn't apply to them.
 extend-immutable-calls = ["fastapi.Depends", "fastapi.File"]
 
 [tool.ruff.lint.isort]
-# Our folders share these libraries' names; without this they sort as our own code.
-known-third-party = ["alembic", "supabase"]
+# Our folder shares this library's name; without this it sorts as our own code.
+known-third-party = ["supabase"]
 
 [tool.ruff.lint.per-file-ignores]
 # Imported so every model registers on Base.metadata.
