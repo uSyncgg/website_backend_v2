@@ -1,0 +1,38 @@
+name: Database tests
+
+# No path filter: a required check that never runs blocks the PR.
+on:
+  pull_request:
+    branches: [staging, main]
+
+permissions:
+  contents: read
+
+jobs:
+  pgtap:
+    name: pgTAP
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: usync_backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.5.0 # same as scripts/check_schema_parity.py
+
+      # Realtime stays: it creates realtime.messages, which the baseline migration needs.
+      - name: Start local Supabase
+        run: supabase start -x gotrue,storage-api,kong,postgrest,postgres-meta,studio,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor
+
+      - name: Run migrations
+        env:
+          SUPABASE_CONNECTION_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: uv run --locked alembic upgrade head
+
+      - name: Run pgTAP tests
+        run: supabase test db
