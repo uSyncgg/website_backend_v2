@@ -21,8 +21,10 @@ from tests.support.wallets import (
     WalletBalances,
     freeze_wallet,
     hold_pending_withdrawal,
+    requests_waiting,
     turn_on_auto_pay,
     wallet_balances,
+    wallet_held,
 )
 
 
@@ -278,7 +280,10 @@ async def test_two_payments_spending_the_same_money_at_once_only_succeed_once(
     team = await create_team(2)
     await fund_wallet(team.captain, deposited_cents=2500)
 
-    responses = await asyncio.gather(*(register(client, event, team, "team") for event in events))
+    async with wallet_held(team.captain):
+        payments = [asyncio.create_task(register(client, event, team, "team")) for event in events]
+        await requests_waiting(2)
+    responses = await asyncio.gather(*payments)
 
     assert sorted(response.status_code for response in responses) == [200, 409]
     assert await wallet_balances(client, team.captain) == WalletBalances()
