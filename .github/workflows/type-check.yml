@@ -3,7 +3,6 @@ name: Type check
 # No path filter: a required check that never runs blocks the PR.
 on:
   pull_request:
-    branches: [staging, main]
 
 permissions:
   contents: read
