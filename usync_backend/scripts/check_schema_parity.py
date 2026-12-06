@@ -28,7 +28,7 @@ REFERENCE_ROWS_FILES = sorted((BACKEND_DIR / "alembic" / "baseline").glob("*_ref
 REFERENCE_URL_VARIABLE = "SCHEMA_PARITY_REFERENCE_URL"
 
 # Dump formatting differs between CLI versions; both dumps must come from the same one.
-REQUIRED_SUPABASE_CLI_VERSION = "3.5.0"
+REQUIRED_SUPABASE_CLI_VERSION = (BACKEND_DIR / ".supabase-cli-version").read_text().strip()
 UNUSED_LOCAL_SERVICES = "studio,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor"
 
 REALTIME_QUERIES = {
