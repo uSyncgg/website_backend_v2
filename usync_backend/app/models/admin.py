@@ -1,12 +1,15 @@
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
+
+# What alert emails and the audit log say about a money action. Each action has its own labels.
+type MoneyRecord = Mapping[str, str | int | None]
 
 
 class Admins(Base):
@@ -42,7 +45,7 @@ class AdminAuditLog(Base):
     )
     admin_email: Mapped[str] = mapped_column()
     action: Mapped[str] = mapped_column()
-    details: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    details: Mapped[MoneyRecord | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
