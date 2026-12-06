@@ -2,18 +2,24 @@ import logging
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from stripe import StripeClient
+from stripe import PaymentIntent, StripeClient
 
-from app.models.event_registration import EventPassTiers, EventRegistrations, PassPools
+from app.core.results import affected_rows
+from app.models.event_registration import (
+    EventPassTiers,
+    EventRegistrations,
+    PassField,
+    PassPools,
+)
 from app.models.host_data import LanEvents
 from app.schemas.event_registration import (
-    EventPassesOut,
     EventSubmissionIn,
     EventSubmissionOut,
     PaymentIntentOut,
@@ -26,14 +32,14 @@ from app.services.registration_holds import hold_expired
 logger = logging.getLogger(__name__)
 
 
-async def get_event_passes(path: str, db: AsyncSession) -> Sequence[EventPassesOut]:
+async def get_event_passes(path: str, db: AsyncSession) -> Sequence[EventPassTiers]:
     """
     Asynchronous function to get the event passes based on the input path.
 
     ::param path the string containing the path to lookup
     ::param db the Asynchronous database Session
 
-    ::return a sequence containing event passes validated by the EventPassesOut schema
+    ::return the event's active passes
     """
 
     path = f"/{path}"
@@ -158,7 +164,7 @@ async def check_and_claim(registration: EventRegistrations, db: AsyncSession) ->
     return
 
 
-def validate_form_fields(form_fields: list[dict], custom_fields: dict) -> None:
+def validate_form_fields(form_fields: list[PassField], custom_fields: dict[str, Any]) -> None:
     """
     Form field validation function ensuring all form fields are provided.
 
@@ -217,6 +223,18 @@ async def deposit_form_data(payload: EventSubmissionIn, db: AsyncSession) -> Eve
     )
 
 
+def _payment_intent_out(
+    intent: PaymentIntent, registration: EventRegistrations
+) -> PaymentIntentOut:
+    # Stripe types it as optional, but sends it on every request made with our secret key.
+    if intent.client_secret is None:
+        raise RuntimeError(f"Stripe sent no client secret for PaymentIntent {intent.id}")
+
+    return PaymentIntentOut(
+        client_secret=intent.client_secret, total_snapshot_cents=registration.total_snapshot_cents
+    )
+
+
 async def get_or_create_payment_intent(
     registration_id: uuid.UUID, db: AsyncSession, stripeClient: StripeClient
 ) -> PaymentIntentOut:
@@ -250,10 +268,7 @@ async def get_or_create_payment_intent(
             registration.stripe_payment_intent_id
         )
         if existing.status not in ("canceled", "succeeded"):
-            return PaymentIntentOut(
-                client_secret=existing.client_secret,
-                total_snapshot_cents=registration.total_snapshot_cents,
-            )
+            return _payment_intent_out(existing, registration)
 
     intent = await stripeClient.v1.payment_intents.create_async(
         {
@@ -271,13 +286,11 @@ async def get_or_create_payment_intent(
     registration.stripe_payment_intent_id = intent.id
     await db.commit()
 
-    return PaymentIntentOut(
-        client_secret=intent.client_secret, total_snapshot_cents=registration.total_snapshot_cents
-    )
+    return _payment_intent_out(intent, registration)
 
 
 async def check_and_send(
-    registration: EventRegistrations, db: AsyncSession, event_name: str
+    registration: EventRegistrations, db: AsyncSession, event_name: str | None
 ) -> None:
     """
     Asynchronous function to check if a payment was paid and that no email has been sent and then send the receipt email.
@@ -307,7 +320,7 @@ async def check_and_send(
         logger.exception("Error claiming receipt email send")
         return
 
-    if result.rowcount == 0:
+    if affected_rows(result) == 0:
         return
 
     registration.receipt_email_sent_at = datetime.now(UTC)
@@ -324,7 +337,10 @@ async def check_and_send(
 
 
 async def host_confirmation(
-    event_pass: EventPassTiers, event_name: str, registration: EventRegistrations, db: AsyncSession
+    event_pass: EventPassTiers,
+    event_name: str | None,
+    registration: EventRegistrations,
+    db: AsyncSession,
 ) -> None:
     """
     Asynchronous function to check if a buyer paid and if a confirmation hasn't been sent and send a confirmation email to the host.
@@ -355,7 +371,7 @@ async def host_confirmation(
         logger.exception("Error claiming host confirmation email send")
         return
 
-    if result.rowcount == 0:
+    if affected_rows(result) == 0:
         return
 
     registration.host_confirmation_sent_at = datetime.now(UTC)
@@ -393,8 +409,7 @@ async def get_pass_event_helper(
         raise HTTPException(status_code=404, detail="Event Pass not found")
 
     event_stmt = select(LanEvents.name).where(LanEvents.event_id == registration.event_id)
-    result = await db.execute(event_stmt)
-    event_name = result.scalars().first()
+    event_name = (await db.execute(event_stmt)).scalars().first()
 
     return event_pass, event_name
 

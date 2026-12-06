@@ -3,7 +3,7 @@ import logging
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from typing import Any, TypedDict
+from typing import TypedDict
 
 import resend
 import stripe
@@ -34,6 +34,7 @@ from app.services import (
 )
 from app.services.email import FROM_EMAIL
 from app.services.notifications import notify
+from app.services.stripe_events import StripeEventObject
 
 logger = logging.getLogger(__name__)
 
@@ -358,7 +359,7 @@ async def _has(deposit: Deposits, kind: str, db: AsyncSession) -> bool:
 
 
 async def handle_deposit_event(
-    event_type: str, deposit: Deposits, db: AsyncSession, stripe_object: dict[str, Any]
+    event_type: str, deposit: Deposits, db: AsyncSession, stripe_object: StripeEventObject
 ) -> None:
     """
     Stripe webhook events for a wallet deposit. Each is safe to receive twice (or at the same
@@ -445,7 +446,7 @@ async def handle_deposit_event(
             _refund_done(deposit, wallet, db)
         elif deposit.status != "refunded":
             # Refunded in the Stripe dashboard, which skips our check that the money is unspent.
-            refunded_cents: int = stripe_object["amount_refunded"]
+            refunded_cents = stripe_object["amount_refunded"]
             await _alert(
                 f"uSync deposit refunded in the Stripe dashboard: {_money(refunded_cents)}",
                 {
