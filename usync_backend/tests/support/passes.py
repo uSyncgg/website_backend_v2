@@ -1,7 +1,7 @@
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 import httpx
 from sqlalchemy import func, update
@@ -11,6 +11,7 @@ from app.models.event_registration import (
     EventPassTiers,
     EventRegistrations,
     PassField,
+    PassPlayer,
     PassPools,
 )
 from app.models.host_data import EventFormParent, LanEvents
@@ -28,6 +29,15 @@ class Pass:
 class SlotsTaken:
     tier: int
     shared: int | None  # None if the tier has no shared pass capacity
+
+
+class OrderDetails(TypedDict, total=False):
+    """What the buyer types. Anything left out gets a default."""
+
+    email: str
+    name: str | None
+    players: list[PassPlayer]
+    answers: dict[str, Any]
 
 
 async def create_pass(
@@ -82,9 +92,7 @@ async def create_pass(
 async def order_pass(
     client: httpx.AsyncClient,
     lan_pass: Pass,
-    *,
-    email: str | None = None,
-    answers: dict[str, Any] | None = None,
+    **details: Unpack[OrderDetails],
 ) -> httpx.Response:
     """Orders as a new buyer, unless given an email."""
 
@@ -93,10 +101,10 @@ async def order_pass(
         json={
             "pass_tier_id": str(lan_pass.tier_id),
             "team_name": None,
-            "contact_username": "Buyer",
-            "contact_email": email or f"{uuid.uuid4().hex}@example.com",
-            "player_info": [{"gamertag": "Buyer", "socials": {}}],
-            "custom_fields": answers or {},
+            "contact_username": details.get("name", "Buyer"),
+            "contact_email": details.get("email", f"{uuid.uuid4().hex}@example.com"),
+            "player_info": details.get("players", [{"gamertag": "Buyer", "socials": {}}]),
+            "custom_fields": details.get("answers", {}),
             "org_twitter": None,
         },
     )

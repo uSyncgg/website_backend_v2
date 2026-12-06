@@ -1,6 +1,6 @@
 import asyncio
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Unpack
 
 import httpx
 import pytest
@@ -13,6 +13,7 @@ from tests.support.fake_resend import FakeResend
 from tests.support.fake_stripe import FakeStripe, send_chargeback, send_webhook
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.passes import (
+    OrderDetails,
     Pass,
     SlotsTaken,
     age_order,
@@ -32,16 +33,21 @@ async def start_payment(client: httpx.AsyncClient, order_id: str) -> httpx.Respo
     return await client.post(f"/event-registration/{order_id}/payment-intent")
 
 
-async def place_order(client: httpx.AsyncClient, lan_pass: Pass) -> str:
-    ordered = await order_pass(client, lan_pass)
+async def place_order(
+    client: httpx.AsyncClient, lan_pass: Pass, **details: Unpack[OrderDetails]
+) -> str:
+    ordered = await order_pass(client, lan_pass, **details)
     assert ordered.status_code == 200
     return ordered.json()["registration_id"]
 
 
 async def order_up_to_payment(
-    client: httpx.AsyncClient, fake_stripe: FakeStripe, lan_pass: Pass
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    lan_pass: Pass,
+    **details: Unpack[OrderDetails],
 ) -> Order:
-    order_id = await place_order(client, lan_pass)
+    order_id = await place_order(client, lan_pass, **details)
     started = await start_payment(client, order_id)
     assert started.status_code == 200
     [payment_intent] = [
@@ -58,8 +64,13 @@ async def stripe_confirms_payment(client: httpx.AsyncClient, order: Order) -> No
     assert webhook.status_code == 200
 
 
-async def buy_pass(client: httpx.AsyncClient, fake_stripe: FakeStripe, lan_pass: Pass) -> Order:
-    order = await order_up_to_payment(client, fake_stripe, lan_pass)
+async def buy_pass(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    lan_pass: Pass,
+    **details: Unpack[OrderDetails],
+) -> Order:
+    order = await order_up_to_payment(client, fake_stripe, lan_pass, **details)
     await stripe_confirms_payment(client, order)
     return order
 
@@ -131,23 +142,68 @@ async def test_stripe_confirming_payment_marks_the_order_paid_and_emails_the_rec
     client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
 ):
     lan_pass = await create_pass(price_cents=2500, shared_capacity=20)
-    ordered = await order_pass(client, lan_pass, email="buyer@example.com")
-    order_id = ordered.json()["registration_id"]
-    await start_payment(client, order_id)
-    assert await order_status(client, order_id) == "pending"
+    order = await order_up_to_payment(client, fake_stripe, lan_pass, email="buyer@example.com")
+    assert await order_status(client, order.id) == "pending"
     assert fake_resend.emails == []
-    [payment_intent] = fake_stripe.payment_intents.values()
 
     for _ in range(2):  # Stripe can send the same webhook again
-        await stripe_confirms_payment(client, Order(order_id, payment_intent))
+        await stripe_confirms_payment(client, order)
 
         # Emails first: reading the order's status would send any that are missing.
         [receipt] = sent_to(fake_resend, "buyer@example.com")
         assert "$26.25" in receipt["html"]
-        assert order_id in receipt["html"]
+        assert order.id in receipt["html"]
         assert len(sent_to(fake_resend, "host@example.com")) == 1
-        assert await order_status(client, order_id) == "paid"
+        assert await order_status(client, order.id) == "paid"
         assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+async def test_html_the_buyer_types_is_escaped_for_the_host_and_left_out_of_the_receipt(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    def link(text: str) -> str:
+        return f'<a href="https://evil.example">{text}</a>'
+
+    lan_pass = await create_pass()
+
+    await buy_pass(
+        client,
+        fake_stripe,
+        lan_pass,
+        email="buyer@example.com",
+        name=link("name"),
+        players=[
+            {"gamertag": link("gamertag"), "socials": {link("social name"): link("social value")}}
+        ],
+        answers={link("answer key"): link("answer value")},
+    )
+
+    [host_email] = sent_to(fake_resend, "host@example.com")
+    assert "<a" not in host_email["html"]
+    for typed in [
+        "name",
+        "gamertag",
+        "social name",
+        "social value",
+        "answer key",
+        "answer value",
+    ]:
+        escaped = f"&lt;a href=&quot;https://evil.example&quot;&gt;{typed}&lt;/a&gt;"
+        assert escaped in host_email["html"]
+    [receipt] = sent_to(fake_resend, "buyer@example.com")
+    assert "Hi there," in receipt["html"]
+    assert "evil.example" not in receipt["html"]
+
+
+async def test_pass_bought_without_a_name_still_emails_the_host_and_buyer(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    lan_pass = await create_pass()
+
+    await buy_pass(client, fake_stripe, lan_pass, email="buyer@example.com", name=None)
+
+    assert len(sent_to(fake_resend, "host@example.com")) == 1
+    assert len(sent_to(fake_resend, "buyer@example.com")) == 1
 
 
 async def test_receipt_email_that_fails_to_send_does_not_undo_the_order(
