@@ -1,8 +1,15 @@
 # uSync Backend
 
-## Type checking
+CI runs these checks on every PR. Run them locally from `usync_backend/`.
 
-Run the same check CI does, from `usync_backend/`:
+## Linting and formatting
+
+```sh
+uv run --locked ruff check
+uv run --locked ruff format --check
+```
+
+## Type checking
 
 ```sh
 uv run --locked mypy
