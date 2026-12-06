@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.core.db import AsyncSessionLocal
 from app.models.wallet import Deposits
@@ -13,6 +13,7 @@ from app.services.wallet import expire_stale_deposits
 from main import app
 from tests.support.accounts import Account, create_account
 from tests.support.fake_stripe import FakeStripe, send_webhook
+from tests.support.locks import requests_waiting, rows_held
 from tests.support.money import fund_wallet, usync_balance
 
 
@@ -269,10 +270,14 @@ async def test_same_webhook_arriving_twice_at_once_credits_the_wallet_once(
     client: httpx.AsyncClient, fake_stripe: FakeStripe
 ):
     player = await create_account()
-    await start_deposit(client, player, 1000)
+    started = await start_deposit(client, player, 1000)
     [payment_intent] = fake_stripe.payment_intents.values()
 
-    webhooks = await asyncio.gather(pay(client, payment_intent), pay(client, payment_intent))
+    deposit_id = uuid.UUID(started.json()["depositId"])
+    async with rows_held(select(Deposits).where(Deposits.id == deposit_id)):
+        payments = [asyncio.create_task(pay(client, payment_intent)) for _ in range(2)]
+        await requests_waiting(2)
+    webhooks = await asyncio.gather(*payments)
 
     assert [webhook.status_code for webhook in webhooks] == [200, 200]
     await check_money(client, player, deposited=1000, revenue=60, external=-1060)

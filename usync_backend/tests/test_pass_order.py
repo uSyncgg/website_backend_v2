@@ -4,14 +4,14 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import select
 
-from app.core.db import AsyncSessionLocal
 from app.models.event_registration import EventPassTiers
 from app.services.registration_holds import expire_stale_holds
 from main import app
 from tests.support.fake_resend import FakeResend
 from tests.support.fake_stripe import FakeStripe, send_webhook
+from tests.support.locks import requests_waiting, rows_held
 from tests.support.passes import (
     Pass,
     SlotsTaken,
@@ -194,34 +194,16 @@ async def test_sold_out_pass_refuses_the_order_and_takes_no_slot(
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
 
 
-async def orders_waiting_on_a_lock() -> int:
-    async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            text(
-                "SELECT count(*) FROM pg_stat_activity"
-                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
-            )
-        )
-        return result.scalar_one()
-
-
 async def test_two_buyers_ordering_the_last_pass_at_once_result_in_one_order(
     client: httpx.AsyncClient,
 ):
     lan_pass = await create_pass(capacity=1)
 
-    # Locking the tier stops both orders partway, so one can't finish before the other starts.
-    async with AsyncSessionLocal() as db:
-        await db.execute(
-            select(EventPassTiers.id).where(EventPassTiers.id == lan_pass.tier_id).with_for_update()
-        )
-        orders = asyncio.gather(order_pass(client, lan_pass), order_pass(client, lan_pass))
-        async with asyncio.timeout(5):
-            while await orders_waiting_on_a_lock() < 2:
-                await asyncio.sleep(0.01)
-        await db.rollback()
+    async with rows_held(select(EventPassTiers).where(EventPassTiers.id == lan_pass.tier_id)):
+        orders = [asyncio.create_task(order_pass(client, lan_pass)) for _ in range(2)]
+        await requests_waiting(2)
+    responses = await asyncio.gather(*orders)
 
-    responses = await orders
     assert sorted(response.status_code for response in responses) == [200, 409]
     [refused] = [response for response in responses if response.status_code == 409]
     assert refused.json()["detail"] == "This pass is sold out"

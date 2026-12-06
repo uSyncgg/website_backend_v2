@@ -4,7 +4,9 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import select
 
+from app.models.wallet import Wallets
 from tests.support.accounts import Account
 from tests.support.hosted_events import (
     HostedEvent,
@@ -16,15 +18,14 @@ from tests.support.hosted_events import (
     event_balance,
     go_live,
 )
+from tests.support.locks import requests_waiting, rows_held
 from tests.support.money import fund_wallet
 from tests.support.wallets import (
     WalletBalances,
     freeze_wallet,
     hold_pending_withdrawal,
-    requests_waiting,
     turn_on_auto_pay,
     wallet_balances,
-    wallet_held,
 )
 
 
@@ -280,7 +281,7 @@ async def test_two_payments_spending_the_same_money_at_once_only_succeed_once(
     team = await create_team(2)
     await fund_wallet(team.captain, deposited_cents=2500)
 
-    async with wallet_held(team.captain):
+    async with rows_held(select(Wallets).where(Wallets.account_id == team.captain.id)):
         payments = [asyncio.create_task(register(client, event, team, "team")) for event in events]
         await requests_waiting(2)
     responses = await asyncio.gather(*payments)
