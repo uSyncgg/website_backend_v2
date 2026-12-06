@@ -4,6 +4,7 @@ import uuid
 
 from fastapi import HTTPException, UploadFile
 from openai import AsyncOpenAI
+from openai.types import ModerationImageURLInputParam
 from storage3.utils import StorageException
 from supabase import AsyncClient
 
@@ -45,13 +46,12 @@ async def moderate_pfp(file: bytes, openai: AsyncOpenAI) -> None:
     """
 
     b64 = base64.b64encode(file).decode("ascii")
+    image: ModerationImageURLInputParam = {
+        "type": "image_url",
+        "image_url": {"url": f"data:image/webp;base64,{b64}"},
+    }
 
-    response = await openai.moderations.create(
-        model="omni-moderation-latest",
-        input=[
-            {"type": "image_url", "image_url": {"url": f"data:image/webp;base64,{b64}"}},
-        ],
-    )
+    response = await openai.moderations.create(model="omni-moderation-latest", input=[image])
 
     if response.results[0].flagged:
         raise ValueError("This profile picture is not allowed. Please upload another.")
