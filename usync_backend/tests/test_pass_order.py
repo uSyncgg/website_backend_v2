@@ -1,0 +1,313 @@
+import asyncio
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from app.models.event_registration import EventPassTiers
+from app.services.registration_holds import expire_stale_holds
+from main import app
+from tests.support.fake_resend import FakeResend
+from tests.support.fake_stripe import FakeStripe, send_chargeback, send_webhook
+from tests.support.locks import requests_waiting, rows_held
+from tests.support.passes import (
+    Pass,
+    SlotsTaken,
+    age_order,
+    create_pass,
+    order_pass,
+    slots_taken,
+)
+
+
+@dataclass(frozen=True)
+class Order:
+    id: str
+    payment_intent: dict[str, Any]
+
+
+async def start_payment(client: httpx.AsyncClient, order_id: str) -> httpx.Response:
+    return await client.post(f"/event-registration/{order_id}/payment-intent")
+
+
+async def place_order(client: httpx.AsyncClient, lan_pass: Pass) -> str:
+    ordered = await order_pass(client, lan_pass)
+    assert ordered.status_code == 200
+    return ordered.json()["registration_id"]
+
+
+async def order_up_to_payment(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, lan_pass: Pass
+) -> Order:
+    order_id = await place_order(client, lan_pass)
+    started = await start_payment(client, order_id)
+    assert started.status_code == 200
+    [payment_intent] = [
+        intent
+        for intent in fake_stripe.payment_intents.values()
+        if intent["client_secret"] == started.json()["client_secret"]
+    ]
+    return Order(order_id, payment_intent)
+
+
+async def stripe_confirms_payment(client: httpx.AsyncClient, order: Order) -> None:
+    order.payment_intent["status"] = "succeeded"
+    webhook = await send_webhook(client, "payment_intent.succeeded", order.payment_intent)
+    assert webhook.status_code == 200
+
+
+async def buy_pass(client: httpx.AsyncClient, fake_stripe: FakeStripe, lan_pass: Pass) -> Order:
+    order = await order_up_to_payment(client, fake_stripe, lan_pass)
+    await stripe_confirms_payment(client, order)
+    return order
+
+
+async def refund(
+    client: httpx.AsyncClient, order: Order, *, amount_refunded: int, refunded: bool
+) -> None:
+    charge = {
+        "id": "ch_test1",
+        "object": "charge",
+        "payment_intent": order.payment_intent["id"],
+        "amount": order.payment_intent["amount"],
+        "amount_refunded": amount_refunded,
+        "refunded": refunded,
+        "status": "succeeded",
+        "metadata": {},
+    }
+    webhook = await send_webhook(client, "charge.refunded", charge)
+    assert webhook.status_code == 200
+
+
+async def order_status(client: httpx.AsyncClient, order_id: str) -> str:
+    receipt = await client.get(f"/event-registration/{order_id}/receipt")
+    return receipt.json()["payment_status"]
+
+
+def sent_to(fake_resend: FakeResend, address: str) -> list[dict[str, Any]]:
+    return [email for email in fake_resend.emails if email["to"] == [address]]
+
+
+async def test_ordering_a_pass_holds_a_slot(client: httpx.AsyncClient):
+    lan_pass = await create_pass(capacity=10, shared_capacity=20)
+
+    order_id = await place_order(client, lan_pass)
+
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+    assert await order_status(client, order_id) == "pending"
+
+
+@pytest.mark.parametrize(
+    ("price_cents", "fee_cents", "total_cents"),
+    [(2500, 125, 2625), (1010, 51, 1061), (1009, 50, 1059)],
+)
+async def test_buyer_pays_the_price_plus_the_platform_fee(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    price_cents: int,
+    fee_cents: int,
+    total_cents: int,
+):
+    lan_pass = await create_pass(price_cents=price_cents)
+
+    ordered = await order_pass(client, lan_pass)
+    order_id = ordered.json()["registration_id"]
+    started = await start_payment(client, order_id)
+
+    assert ordered.json()["total_snapshot_cents"] == total_cents
+    assert started.json()["total_snapshot_cents"] == total_cents
+    [payment_intent] = fake_stripe.payment_intents.values()
+    assert started.json()["client_secret"] == payment_intent["client_secret"]
+    assert (payment_intent["amount"], payment_intent["currency"]) == (total_cents, "usd")
+    receipt = (await client.get(f"/event-registration/{order_id}/receipt")).json()
+    assert receipt["price_snapshot_cents"] == price_cents
+    assert receipt["fee_snapshot_cents"] == fee_cents
+    assert receipt["total_snapshot_cents"] == total_cents
+
+
+async def test_stripe_confirming_payment_marks_the_order_paid_and_emails_the_receipt(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    lan_pass = await create_pass(price_cents=2500, shared_capacity=20)
+    ordered = await order_pass(client, lan_pass, email="buyer@example.com")
+    order_id = ordered.json()["registration_id"]
+    await start_payment(client, order_id)
+    assert await order_status(client, order_id) == "pending"
+    assert fake_resend.emails == []
+    [payment_intent] = fake_stripe.payment_intents.values()
+
+    for _ in range(2):  # Stripe can send the same webhook again
+        await stripe_confirms_payment(client, Order(order_id, payment_intent))
+
+        # Emails first: reading the order's status would send any that are missing.
+        [receipt] = sent_to(fake_resend, "buyer@example.com")
+        assert "$26.25" in receipt["html"]
+        assert order_id in receipt["html"]
+        assert len(sent_to(fake_resend, "host@example.com")) == 1
+        assert await order_status(client, order_id) == "paid"
+        assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+async def test_receipt_email_that_fails_to_send_does_not_undo_the_order(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    fake_resend.down = True
+
+    order = await buy_pass(client, fake_stripe, lan_pass)
+
+    assert "Your registration is confirmed" in [
+        email["subject"] for email in fake_resend.refused_emails
+    ]
+    assert await order_status(client, order.id) == "paid"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+@pytest.mark.parametrize(("capacity", "shared_capacity"), [(1, 20), (10, 1)])
+async def test_sold_out_pass_refuses_the_order_and_takes_no_slot(
+    client: httpx.AsyncClient, capacity: int, shared_capacity: int
+):
+    lan_pass = await create_pass(capacity=capacity, shared_capacity=shared_capacity)
+    await place_order(client, lan_pass)
+
+    refused = await order_pass(client, lan_pass)
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "This pass is sold out"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+async def test_two_buyers_ordering_the_last_pass_at_once_result_in_one_order(
+    client: httpx.AsyncClient,
+):
+    lan_pass = await create_pass(capacity=1)
+
+    async with rows_held(select(EventPassTiers).where(EventPassTiers.id == lan_pass.tier_id)):
+        orders = [asyncio.create_task(order_pass(client, lan_pass)) for _ in range(2)]
+        await requests_waiting(2)
+    responses = await asyncio.gather(*orders)
+
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    [refused] = [response for response in responses if response.status_code == 409]
+    assert refused.json()["detail"] == "This pass is sold out"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=None)
+
+
+@pytest.mark.parametrize("started_paying", [True, False])
+async def test_sweeper_releases_an_unpaid_hold_after_30_minutes(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, started_paying: bool
+):
+    lan_pass = await create_pass(capacity=1, shared_capacity=1)
+    if started_paying:
+        order_id = (await order_up_to_payment(client, fake_stripe, lan_pass)).id
+    else:
+        order_id = await place_order(client, lan_pass)
+
+    await age_order(order_id, minutes=29)
+    await expire_stale_holds(app.state.stripe)
+
+    assert await order_status(client, order_id) == "pending"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+    await age_order(order_id, minutes=31)
+    await expire_stale_holds(app.state.stripe)
+
+    assert await order_status(client, order_id) == "expired"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
+    # So the buyer can't still pay on it.
+    assert all(intent["status"] == "canceled" for intent in fake_stripe.payment_intents.values())
+    assert (await order_pass(client, lan_pass)).status_code == 200
+
+
+async def test_sweeper_keeps_the_slot_while_stripe_is_processing_the_payment(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    lan_pass = await create_pass(capacity=1, shared_capacity=1)
+    order = await order_up_to_payment(client, fake_stripe, lan_pass)
+    order.payment_intent["status"] = "processing"
+    await age_order(order.id, minutes=31)
+
+    await expire_stale_holds(app.state.stripe)
+
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+    await stripe_confirms_payment(client, order)
+
+    assert await order_status(client, order.id) == "paid"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+@pytest.mark.parametrize("swept", [True, False])
+async def test_paying_on_an_expired_hold_is_refused(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, swept: bool
+):
+    lan_pass = await create_pass()
+    order_id = await place_order(client, lan_pass)
+    await age_order(order_id, minutes=31)
+    if swept:
+        await expire_stale_holds(app.state.stripe)
+
+    refused = await start_payment(client, order_id)
+
+    assert refused.status_code == 410
+    assert fake_stripe.payment_intents == {}
+
+
+async def test_full_refund_gives_the_slot_back_once(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    lan_pass = await create_pass(price_cents=2500, shared_capacity=20)
+    # The slot of a second buyer, which a refund counted twice would give away.
+    await buy_pass(client, fake_stripe, lan_pass)
+    order = await buy_pass(client, fake_stripe, lan_pass)
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=2, shared=2)
+
+    for _ in range(2):
+        await refund(client, order, amount_refunded=2625, refunded=True)
+
+        assert await order_status(client, order.id) == "refunded"
+        assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+async def test_partial_refund_keeps_the_slot(client: httpx.AsyncClient, fake_stripe: FakeStripe):
+    lan_pass = await create_pass(price_cents=2500, shared_capacity=20)
+    order = await buy_pass(client, fake_stripe, lan_pass)
+
+    await refund(client, order, amount_refunded=2624, refunded=False)
+
+    assert await order_status(client, order.id) == "paid"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+async def test_chargeback_gives_the_slot_back_once(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    await buy_pass(client, fake_stripe, lan_pass)
+    order = await buy_pass(client, fake_stripe, lan_pass)
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=2, shared=2)
+
+    for _ in range(2):
+        await send_chargeback(client, order.payment_intent)
+
+        assert await order_status(client, order.id) == "refunded"
+        assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+async def test_winning_a_pass_chargeback_alerts_usync_and_does_not_restore_the_slot(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    order = await buy_pass(client, fake_stripe, lan_pass)
+    await send_chargeback(client, order.payment_intent)
+    assert sent_to(fake_resend, "money-alerts@example.com") == []
+
+    await send_chargeback(client, order.payment_intent, won=True)
+
+    [alert] = sent_to(fake_resend, "money-alerts@example.com")
+    assert alert["subject"] == "uSync won a pass chargeback"
+    assert order.id in alert["html"]
+    assert await order_status(client, order.id) == "refunded"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)

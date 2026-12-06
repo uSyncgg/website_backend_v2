@@ -17,7 +17,6 @@ class PassField(TypedDict):
     key: str
     label: NotRequired[str]
     type: NotRequired[str]
-    field_type: NotRequired[str]
     required: NotRequired[bool]
     options: NotRequired[list[str]]
     placeholder: NotRequired[str]
