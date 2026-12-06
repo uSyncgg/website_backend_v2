@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete, select, text
 
 from app.core.db import AsyncSessionLocal
+from app.core.results import affected_rows
 from app.models.teams import TeamInvites
 from app.services import event_issues, event_money, match_chats, matches, payouts
 from app.services.notifications import delete_old_read
@@ -50,13 +51,13 @@ async def sweep_once() -> None:
         chats_closed = await match_chats.sweep(db)
         removed = await delete_old_read(db)
         cutoff = datetime.now(UTC) - timedelta(days=INVITE_RETENTION_DAYS)
-        invites = (
+        invites = affected_rows(
             await db.execute(
                 delete(TeamInvites)
                 .where(TeamInvites.status != "pending")
                 .where(TeamInvites.responded_at < cutoff)
             )
-        ).rowcount or 0
+        )
         await db.commit()
         await payouts.alert_held(held)
         if chats_closed:

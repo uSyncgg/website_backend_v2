@@ -1,10 +1,12 @@
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
 
 from app.core.dependencies import (
+    LoginClaims,
     get_db,
     get_readonly_db,
     get_stripe_client,
@@ -27,6 +29,7 @@ from app.schemas.wallet import (
 from app.services import wallet as wallet_svc
 from app.services import withdrawals as withdrawals_svc
 from app.services.admin import (
+    WalletSummary,
     get_admin_accounts,
     get_admin_analytics,
     get_admin_events,
@@ -42,7 +45,7 @@ router = APIRouter(prefix="/admin", tags=["Admin"])
 @router.get("/access", status_code=status.HTTP_204_NO_CONTENT)
 @limiter.limit(MODERATE)
 async def adminAccess(
-    request: Request, response: Response, claims: dict = Depends(require_admin)
+    request: Request, response: Response, claims: LoginClaims = Depends(require_admin)
 ) -> None:
     """
     204 for admins, 403 for everyone else. The frontend calls this before showing the dashboard.
@@ -54,9 +57,9 @@ async def adminAccess(
 async def adminAnalytics(
     request: Request,
     response: Response,
-    claims: dict = Depends(require_admin),
+    claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_readonly_db),
-):
+) -> AdminAnalyticsOut:
     """
     Account totals, daily sign-ups, and the games listed on profiles.
     """
@@ -69,9 +72,9 @@ async def adminAnalytics(
 async def adminEvents(
     request: Request,
     response: Response,
-    claims: dict = Depends(require_admin),
+    claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_readonly_db),
-):
+) -> AdminEventsOut:
     """
     Every event listing, most recently updated first.
     """
@@ -84,9 +87,9 @@ async def adminEvents(
 async def adminAccounts(
     request: Request,
     response: Response,
-    claims: dict = Depends(require_admin),
+    claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_readonly_db),
-):
+) -> AdminAccountsOut:
     """
     Every account, including unfinished sign-ups, with roles, games and linked platforms.
     """
@@ -100,7 +103,7 @@ async def adminResetBracket(
     request: Request,
     response: Response,
     event_id: str,
-    claims: dict = Depends(require_admin),
+    claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """
@@ -114,16 +117,16 @@ async def adminResetBracket(
 # ---- wallet tools (admins with can_manage_money) ----------------------------------------
 
 
-@router.post("/events/{event_id}/cancel")
+@router.post("/events/{event_id}/cancel", response_model=dict[str, Any])
 @limiter.limit(MODERATE)
 async def adminCancelEvent(
     request: Request,
     response: Response,
     event_id: str,
     body: EventCancelIn,
-    claims: dict = Depends(require_money_admin),
+    claims: LoginClaims = Depends(require_money_admin),
     db: AsyncSession = Depends(get_db),
-) -> dict:
+) -> wallet_svc.CancelledEvent:
     """
     Cancels an event and refunds every entry fee and the guaranteed prize. Audit logged.
     """
@@ -136,9 +139,9 @@ async def adminCancelEvent(
 async def adminWalletSummary(
     request: Request,
     response: Response,
-    claims: dict = Depends(require_money_admin),
+    claims: LoginClaims = Depends(require_money_admin),
     db: AsyncSession = Depends(get_readonly_db),
-):
+) -> WalletSummary:
     """
     Every account's Deposited Funds, Earnings and Pending Withdrawal, with totals over every wallet.
     """
@@ -152,9 +155,9 @@ async def adminWallet(
     request: Request,
     response: Response,
     email: str,
-    claims: dict = Depends(require_money_admin),
+    claims: LoginClaims = Depends(require_money_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> wallet_svc.AdminWallet:
     """
     One account's wallet (by email) and its last 20 deposits.
     """
@@ -168,9 +171,9 @@ async def adminAdjustWallet(
     request: Request,
     response: Response,
     body: ManualMoveIn,
-    claims: dict = Depends(require_money_admin),
+    claims: LoginClaims = Depends(require_money_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> wallet_svc.AdminWallet:
     """
     A manual credit or debit of a wallet's Deposited Funds (e.g. a wired guaranteed prize), with
     a reason and a reference. Audit logged and emailed to MONEY_ALERT_EMAIL.
@@ -195,10 +198,10 @@ async def adminRefundDeposit(
     response: Response,
     deposit_id: uuid.UUID,
     body: DepositRefundIn,
-    claims: dict = Depends(require_money_admin),
+    claims: LoginClaims = Depends(require_money_admin),
     db: AsyncSession = Depends(get_db),
     stripeClient: StripeClient = Depends(get_stripe_client),
-):
+) -> wallet_svc.AdminWallet | wallet_svc.NoWallet:
     """
     Refunds a deposit (amount + fee) to its card, if that much is still in Deposited Funds.
     """
@@ -214,9 +217,9 @@ async def adminWithdrawals(
     status_: str = Query(
         default="pending", alias="status", pattern="^(pending|completed|returned)$"
     ),
-    claims: dict = Depends(require_money_admin),
+    claims: LoginClaims = Depends(require_money_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> withdrawals_svc.WithdrawalList:
     """
     Withdrawals with this status, oldest first, with each wallet's current Earnings and frozen state.
     """
@@ -231,9 +234,9 @@ async def adminCompleteWithdrawal(
     response: Response,
     withdrawal_id: uuid.UUID,
     body: WithdrawalCompleteIn,
-    claims: dict = Depends(require_money_admin),
+    claims: LoginClaims = Depends(require_money_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> withdrawals_svc.WithdrawalView:
     """
     The money was sent by hand: it leaves the wallet for good. Refused while the wallet is frozen. Audit logged.
     """
@@ -250,9 +253,9 @@ async def adminReturnWithdrawal(
     response: Response,
     withdrawal_id: uuid.UUID,
     body: WithdrawalReturnIn,
-    claims: dict = Depends(require_money_admin),
+    claims: LoginClaims = Depends(require_money_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> withdrawals_svc.WithdrawalView:
     """
     Not sent: the money goes back to the user's Earnings, with a reason they see. Audit logged.
     """

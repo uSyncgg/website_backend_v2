@@ -64,7 +64,6 @@ init_typed = true
 # Modules with type errors left to fix. This list may only shrink.
 [[tool.mypy.overrides]]
 module = [
-    "app.routers.admin",
     "app.routers.brackets",
     "app.routers.chats",
     "app.routers.event_claims",
@@ -75,23 +74,16 @@ module = [
     "app.routers.sitemap",
     "app.routers.tournaments",
     "app.routers.verification",
-    "app.routers.wallet",
     "app.routers.webhooks",
-    "app.services.admin",
     "app.services.brackets",
     "app.services.chats",
     "app.services.event_claims",
     "app.services.event_issues",
-    "app.services.event_money",
     "app.services.event_registration",
     "app.services.events",
     "app.services.match_chats",
     "app.services.matches",
-    "app.services.payouts",
     "app.services.sitemap",
-    "app.services.sweeper",
-    "app.services.wallet",
     "app.services.webhooks",
-    "app.services.withdrawals",
 ]
 ignore_errors = true

@@ -1,10 +1,12 @@
 import uuid
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
+from typing import Any, Literal, TypedDict, Unpack
 
 from fastapi import HTTPException
-from sqlalchemy import and_, delete, exists, func, or_, select, text
+from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,6 +57,38 @@ POOL = "event_pool"
 GUARANTEE = "event_guarantee"
 
 
+class MoneySettings(TypedDict):
+    entry_fee_cents: int | None
+    prize_funding: str | None
+    guarantee_cents: int | None
+    host_cut_bps: int | None
+    payout_structure: list[int] | None
+
+
+class EventMoney(TypedDict):
+    entryFeeCents: int | None
+    prizeFunding: str | None
+    guaranteeCents: int | None
+    guaranteeFunded: bool
+    hostCutBps: int | None
+    payoutStructure: list[int] | None
+    platformFeeBps: int
+    poolCents: int
+    cancelledAt: str | None
+    cancelReason: str | None
+    payoutDueAt: str | None
+    paidOutAt: str | None
+
+
+# What an entry has paid: the whole team, or the profiles who've each paid (None once deleted).
+EntryPaid = Literal["team"] | list[uuid.UUID | None]
+
+
+class LedgerLink(TypedDict, total=False):
+    entry_payment_id: uuid.UUID
+    event_id: uuid.UUID
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -71,7 +105,7 @@ def _names(names: list[str]) -> str:
 # ---- settings ----------------------------------------------------------------------------
 
 
-def _check_payout_structure(shares) -> list[int]:
+def _check_payout_structure(shares: object) -> list[int]:
     if not isinstance(shares, list) or not 1 <= len(shares) <= MAX_PAID_PLACES:
         raise HTTPException(status_code=422, detail=f"Pay between 1 and {MAX_PAID_PLACES} places.")
     if any(not isinstance(s, int) or isinstance(s, bool) or s < 100 for s in shares):
@@ -91,8 +125,10 @@ def _check_payout_structure(shares) -> list[int]:
 
 
 def money_settings(
-    values: dict, current: BracketEvents | None = None, payments: dict | None = None
-) -> dict:
+    values: Mapping[str, object],
+    current: BracketEvents | None = None,
+    payments: dict[str, Any] | None = None,
+) -> MoneySettings:
     """
     The five money settings after applying `values` (snake_case, any subset) to the event's
     current ones, checked and tidied, as column values. The same rules as Postgres's
@@ -101,8 +137,8 @@ def money_settings(
 
     merged = {f: getattr(current, f) if current is not None else None for f in MONEY_FIELDS}
     merged.update({k: v for k, v in values.items() if k in MONEY_FIELDS})
-    fee = merged["entry_fee_cents"] or None
-    funding = merged["prize_funding"] or None
+    fee: int | None = merged["entry_fee_cents"] or None
+    funding: str | None = merged["prize_funding"] or None
 
     if fee is not None and not ENTRY_FEE_MIN_CENTS <= fee <= ENTRY_FEE_MAX_CENTS:
         raise HTTPException(
@@ -120,13 +156,19 @@ def money_settings(
                 status_code=422,
                 detail="Choose how the prize is paid: guaranteed by you, or from the entry fees.",
             )
-        return {f: None for f in MONEY_FIELDS}
+        return {
+            "entry_fee_cents": None,
+            "prize_funding": None,
+            "guarantee_cents": None,
+            "host_cut_bps": None,
+            "payout_structure": None,
+        }
     if funding == "entry_funded":
         if fee is None:
             raise HTTPException(
                 status_code=422, detail="A prize paid from entry fees needs an entry fee."
             )
-        cut = merged["host_cut_bps"] or 0
+        cut: int = merged["host_cut_bps"] or 0
         if not 0 <= cut <= HOST_CUT_MAX_BPS:
             raise HTTPException(
                 status_code=422, detail="Your cut can be 0% to 50% of the entry fees."
@@ -139,7 +181,7 @@ def money_settings(
             "payout_structure": _check_payout_structure(merged["payout_structure"]),
         }
     if funding == "guaranteed":
-        guarantee = merged["guarantee_cents"]
+        guarantee: int | None = merged["guarantee_cents"]
         if not guarantee or guarantee <= 0 or guarantee % 100:
             raise HTTPException(
                 status_code=422, detail="A guaranteed prize is a whole number of dollars."
@@ -158,7 +200,7 @@ def platform_fee_bps() -> int:
     return PLATFORM_FEE_PERCENT * 100
 
 
-async def has_money(event_id, db: AsyncSession) -> bool:
+async def has_money(event_id: uuid.UUID, db: AsyncSession) -> bool:
     """
     Whether money has ever moved for the event: its ledger accounts open on the first movement.
     """
@@ -194,7 +236,7 @@ async def check_settings_editable(event: BracketEvents, db: AsyncSession) -> Non
 # ---- accounts and wallets ----------------------------------------------------------------
 
 
-async def event_accounts(event_id, db: AsyncSession) -> dict[str, LedgerAccounts]:
+async def event_accounts(event_id: uuid.UUID, db: AsyncSession) -> dict[str, LedgerAccounts]:
     """
     { 'event_pool': account, 'event_guarantee': account }, opened if this is the first movement.
     """
@@ -220,18 +262,24 @@ async def event_accounts(event_id, db: AsyncSession) -> dict[str, LedgerAccounts
     return {a.type: a for a in rows}
 
 
-async def _event_balances(event_id, db: AsyncSession) -> dict[str, int]:
+async def _event_balances(event_id: uuid.UUID, db: AsyncSession) -> dict[str, int]:
     rows = (
-        await db.execute(
-            select(LedgerAccounts.type, LedgerAccounts.balance_cents).where(
-                LedgerAccounts.event_id == event_id
+        (
+            await db.execute(
+                select(LedgerAccounts.type, LedgerAccounts.balance_cents).where(
+                    LedgerAccounts.event_id == event_id
+                )
             )
         )
-    ).all()
+        .tuples()
+        .all()
+    )
     return dict(rows)
 
 
-async def _lock_wallets(account_ids, db: AsyncSession) -> dict[str, Wallets]:
+async def _lock_wallets(
+    account_ids: Iterable[uuid.UUID | str | None], db: AsyncSession
+) -> dict[str, Wallets]:
     """
     The accounts' wallets, row-locked in id order (a fixed order, so two transactions locking
     overlapping wallets can't deadlock). Keyed by account id as a string.
@@ -273,7 +321,12 @@ def auto_pay_on(wallet: Wallets) -> bool:
 
 
 async def _take(
-    wallet: Wallets, cents: int, into: LedgerAccounts, kind: str, db: AsyncSession, **link
+    wallet: Wallets,
+    cents: int,
+    into: LedgerAccounts,
+    kind: str,
+    db: AsyncSession,
+    **link: Unpack[LedgerLink],
 ) -> None:
     """
     Moves `cents` from a wallet (Deposited Funds first, then Earnings) into an event account.
@@ -285,7 +338,9 @@ async def _take(
     )
 
 
-async def _reverse(original: LedgerTransactions, kind: str, db: AsyncSession, **link) -> None:
+async def _reverse(
+    original: LedgerTransactions, kind: str, db: AsyncSession, **link: Unpack[LedgerLink]
+) -> None:
     """
     Posts the exact opposite of a transaction: every bucket gets back what came out of it.
     """
@@ -410,7 +465,7 @@ async def apply_charges(
             c.wallet, c.cents, pool, "entry_fee", db, entry_payment_id=payment.id, event_id=event.id
         )
     # A receipt for each payer, with what they paid.
-    paid: dict = {}
+    paid: dict[uuid.UUID | None, int] = {}
     for c in charges:
         paid[c.wallet.account_id] = paid.get(c.wallet.account_id, 0) + c.cents
     for account_id, cents in paid.items():
@@ -427,7 +482,7 @@ async def apply_charges(
         )
 
 
-async def refund_payment(payment_id, event: BracketEvents, db: AsyncSession) -> int:
+async def refund_payment(payment_id: uuid.UUID, event: BracketEvents, db: AsyncSession) -> int:
     """
     Refunds one payment if it's still paid; returns the cents refunded (0 if it already was).
     """
@@ -476,7 +531,7 @@ async def refund_payment(payment_id, event: BracketEvents, db: AsyncSession) -> 
     return payment.amount_cents
 
 
-async def _paid_ids(db: AsyncSession, *conditions) -> list:
+async def _paid_ids(db: AsyncSession, *conditions: ColumnElement[bool]) -> list[uuid.UUID]:
     return list(
         (
             await db.execute(
@@ -568,7 +623,7 @@ async def _guarantee_txn(
     )
 
 
-async def host_account(event: BracketEvents, db: AsyncSession):
+async def host_account(event: BracketEvents, db: AsyncSession) -> uuid.UUID | None:
     if event.host_profile_id is None:
         return None
     return (
@@ -587,6 +642,9 @@ async def fund_guarantee(event: BracketEvents, db: AsyncSession) -> None:
     account_id = await host_account(event, db)
     wallet = (await _lock_wallets([account_id], db)).get(str(account_id))
     cents = event.guarantee_cents
+    if cents is None:
+        # ck_bracket_events_money doesn't let a guaranteed event have no guarantee.
+        raise RuntimeError(f"Guaranteed event {event.id} has no guarantee.")
     if wallet is None or wallet.frozen_at is not None or await _spendable(wallet, db) < cents:
         raise HTTPException(
             status_code=409,
@@ -686,7 +744,7 @@ async def auto_cancel_due(db: AsyncSession) -> int:
                 .where(BracketEntries.status == "signed_up")
             )
         ).scalar() or 0
-        if signed_up < event.min_entrants:
+        if event.min_entrants is not None and signed_up < event.min_entrants:
             await cancel(event, "min_entrants", db)
             cancelled += 1
     return cancelled
@@ -695,7 +753,7 @@ async def auto_cancel_due(db: AsyncSession) -> int:
 # ---- reading -------------------------------------------------------------------------------
 
 
-async def event_money_out(event: BracketEvents, db: AsyncSession) -> dict:
+async def event_money_out(event: BracketEvents, db: AsyncSession) -> EventMoney:
     balances = await _event_balances(event.id, db) if event.prize_funding else {}
     funded = bool(
         event.prize_funding == "guaranteed" and await _guarantee_txn(event, "guarantee_fund", db)
@@ -716,12 +774,14 @@ async def event_money_out(event: BracketEvents, db: AsyncSession) -> dict:
     }
 
 
-async def entry_payments_out(entry_ids, db: AsyncSession) -> dict:
+async def entry_payments_out(
+    entry_ids: Collection[uuid.UUID], db: AsyncSession
+) -> dict[uuid.UUID, EntryPaid]:
     """
     { entry id: [profile ids who've paid (Each Pays Own)] or 'team' }, for showing who's paid.
     """
 
-    out: dict = {}
+    out: dict[uuid.UUID, EntryPaid] = {}
     if not entry_ids:
         return out
     for entry_id, covers, profile_id in (
@@ -733,15 +793,17 @@ async def entry_payments_out(entry_ids, db: AsyncSession) -> dict:
     ).all():
         if covers == "team":
             out[entry_id] = "team"
-        elif out.get(entry_id) != "team":
-            out.setdefault(entry_id, []).append(profile_id)
+        else:
+            paid = out.setdefault(entry_id, [])
+            if paid != "team":
+                paid.append(profile_id)
     return out
 
 
 # ---- deleting profiles and accounts ---------------------------------------------------------
 
 
-def _unfinished():
+def _unfinished() -> ColumnElement[bool]:
     """
     Events still running: not cancelled, and not done. A free event is done when its bracket is
     complete; an event with money only once it has paid out (its prizes are owed until then).
@@ -758,7 +820,7 @@ def _unfinished():
     )
 
 
-async def check_hosts_can_go(profile_ids, db: AsyncSession) -> None:
+async def check_hosts_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
     """
     A host profile can't be deleted while any event it hosts hasn't finished or been cancelled.
     """
@@ -784,7 +846,7 @@ async def check_hosts_can_go(profile_ids, db: AsyncSession) -> None:
         )
 
 
-async def delete_free_hosted_events(profile_ids, db: AsyncSession) -> None:
+async def delete_free_hosted_events(profile_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
     """
     Events the profiles host that never held money go with them (as they always have); events
     that held money stay, hostless, so their ledger history stays whole.
@@ -799,7 +861,7 @@ async def delete_free_hosted_events(profile_ids, db: AsyncSession) -> None:
     await db.flush()
 
 
-async def check_players_can_go(profile_ids, db: AsyncSession) -> None:
+async def check_players_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
     """
     A profile playing in an event with money whose bracket is live (rosters locked) can't be
     deleted until the event finishes: its share of a prize would have nowhere to go.
