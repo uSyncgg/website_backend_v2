@@ -697,7 +697,9 @@ async def _stripe_refund(deposit: Deposits, stripeClient: StripeClient):
         {"payment_intent": deposit.stripe_payment_intent_id, "limit": 100}
     )
     for refund in existing.data:
-        if (refund.metadata or {}).get("deposit_id") == str(deposit.id) and refund.status not in (
+        # Stripe's objects aren't dicts (no .get()).
+        metadata = refund.to_dict().get("metadata") or {}
+        if metadata.get("deposit_id") == str(deposit.id) and refund.status not in (
             "failed",
             "canceled",
         ):

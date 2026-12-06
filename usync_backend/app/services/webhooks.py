@@ -30,7 +30,8 @@ async def handle_stripe_webhook(payload: bytes, signature: str, db: AsyncSession
     except stripe.error.SignatureVerificationError:
         raise HTTPException(status_code=400, detail="Invalid signature")
 
-    stripe_object = event["data"]["object"]
+    # Stripe's objects aren't dicts (no .get()).
+    stripe_object = event["data"]["object"].to_dict()
     # payment_intent.* events carry the PaymentIntent itself; charge.* events (including
     # charge.dispute.*) and refund.* carry a Charge, Dispute or Refund that points at its PaymentIntent.
     payment_intent_id = (
@@ -39,12 +40,12 @@ async def handle_stripe_webhook(payload: bytes, signature: str, db: AsyncSession
         else stripe_object["id"]
     )
 
+    # Not one of ours. Looking it up anyway would match registrations that have no PaymentIntent.
+    if not payment_intent_id:
+        return {"status": "ignored"}
+
     # Wallet deposits are their own PaymentIntents; everything else here is a LAN pass.
-    deposit = (
-        await wallet.deposit_for_payment_intent(payment_intent_id, db, lock=True)
-        if payment_intent_id
-        else None
-    )
+    deposit = await wallet.deposit_for_payment_intent(payment_intent_id, db, lock=True)
     if deposit is not None:
         await wallet.handle_deposit_event(event["type"], deposit, db, stripe_object)
         return {"status": "ok"}
