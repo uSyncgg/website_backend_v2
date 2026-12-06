@@ -115,6 +115,9 @@ async def test_cancelled_event_that_held_money_cant_be_deleted(client: httpx.Asy
     response = await client.delete(f"/brackets/{event.public_id}", headers=event.host.headers)
 
     assert response.status_code == 409
+    assert await wallet_balances(client, team.captain) == WalletBalances(deposited=2500)
+    assert await wallet_balances(client, event.host) == WalletBalances()
+    await assert_holds_no_money(event)
     await assert_kept_as_cancelled(client, event, "host")
 
 

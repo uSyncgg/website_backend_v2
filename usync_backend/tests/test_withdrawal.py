@@ -232,9 +232,11 @@ async def test_second_request_is_refused_while_one_is_pending(client: httpx.Asyn
     await assert_wallet(client, player, earnings=1500, pending=500, external=-2000)
 
 
-@pytest.mark.parametrize("decision", DECISIONS)
+@pytest.mark.parametrize(
+    ("decision", "earnings_left", "external"), [("complete", 1000, -1500), ("return", 1500, -2000)]
+)
 async def test_player_can_withdraw_again_once_staff_have_decided(
-    client: httpx.AsyncClient, decision: Decision
+    client: httpx.AsyncClient, decision: Decision, earnings_left: int, external: int
 ):
     staff = await create_staff()
     player = await create_player(earnings_cents=2000)
@@ -245,6 +247,7 @@ async def test_player_can_withdraw_again_once_staff_have_decided(
 
     assert again.status_code == 200
     assert again.json()["pendingWithdrawalCents"] == 500
+    await assert_wallet(client, player, earnings=earnings_left, pending=500, external=external)
 
 
 @pytest.mark.parametrize("amount_cents", [500, "all"])

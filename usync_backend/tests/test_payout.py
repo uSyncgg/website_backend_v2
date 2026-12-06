@@ -56,6 +56,7 @@ async def check_unpaid(
     for account in (event.host, winner.captain, runner_up.captain):
         assert await wallet_balances(client, account) == NOTHING
     assert await event_balance(event) == 2000
+    assert await usync_balance("platform_revenue") == 0
 
 
 async def check_paid(
@@ -65,6 +66,7 @@ async def check_paid(
     assert await wallet_balances(client, winner.captain) == WalletBalances(earnings=1197)
     assert await wallet_balances(client, runner_up.captain) == WalletBalances(earnings=513)
     assert await event_balance(event) == 0
+    assert await usync_balance("platform_revenue") == 100
 
 
 async def check_emptied(event: HostedEvent) -> None:
@@ -296,7 +298,6 @@ async def test_running_the_sweeper_again_pays_nothing_more(client: httpx.AsyncCl
         await sweep_once()
 
         await check_paid(client, event, winner, runner_up)
-        assert await usync_balance("platform_revenue") == 100
         assert await notification_types(client, winner.captain) == ["prize_paid"]
         assert await notification_types(client, event.host) == ["host_payout"]
 
@@ -321,7 +322,6 @@ async def test_if_one_winner_cannot_be_paid_nobody_is_and_usync_is_alerted(
         assert await wallet_balances(client, account) == NOTHING
     assert await event_balance(event) == 4000
     await check_paid(client, other_event, other_winner, other_runner_up)
-    assert await usync_balance("platform_revenue") == 100
     [alert] = fake_resend.emails
     assert alert["to"] == ["money-alerts@example.com"]
     assert "Payout held" in alert["subject"]
@@ -351,6 +351,5 @@ async def test_paid_out_event_cannot_be_cancelled(
 
     assert response.status_code == 409
     await check_paid(client, event, winner, runner_up)
-    assert await usync_balance("platform_revenue") == 100
     shown = await client.get(f"/brackets/{event.public_id}")
     assert shown.json()["money"]["cancelledAt"] is None
