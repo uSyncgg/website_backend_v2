@@ -1,5 +1,10 @@
 import os
 
+from dotenv import load_dotenv
+
+# The settings below are read on import, so .env has to be loaded before them.
+load_dotenv()
+
 STRIPE_PAYMENT_METHOD_TYPES = ["card", "link", "cashapp"]
 STRIPE_CURRENCY = "usd"
 
