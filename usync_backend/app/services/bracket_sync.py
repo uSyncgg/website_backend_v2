@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import TypedDict
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,15 +34,29 @@ from app.services import bracket_engine as engine
 PAYOUT_DELAY = timedelta(hours=24)
 
 
+class BracketProgress(TypedDict):
+    done: int
+    total: int
+
+
+class BracketView(engine.BuiltBracket):
+    """
+    A built bracket as the API sends it, with every match's stored details filled in.
+    """
+
+    placements: list[str | None] | None
+    progress: BracketProgress
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _uuid(value) -> uuid.UUID | None:
+def _uuid(value: str | None) -> uuid.UUID | None:
     return uuid.UUID(value) if engine.is_entrant(value) else None
 
 
-def _sid(value) -> str | None:
+def _sid(value: uuid.UUID | None) -> str | None:
     return str(value) if value else None
 
 
@@ -73,7 +88,7 @@ async def match_rows(
     return list((await db.execute(query)).scalars().all())
 
 
-def _results(rows: list[BracketMatches]) -> dict:
+def _results(rows: list[BracketMatches]) -> engine.Results:
     return {
         r.code: {
             "a": str(r.entry_a_id),
@@ -83,12 +98,16 @@ def _results(rows: list[BracketMatches]) -> dict:
             "forfeit": r.forfeit,
         }
         for r in rows
-        if r.status == "complete" and r.entry_a_id and r.entry_b_id and r.score_a is not None
+        if r.status == "complete"
+        and r.entry_a_id
+        and r.entry_b_id
+        and r.score_a is not None
+        and r.score_b is not None
     }
 
 
-def _fixed_swiss(rows: list[BracketMatches]) -> dict:
-    fixed: dict = {}
+def _fixed_swiss(rows: list[BracketMatches]) -> engine.FixedRounds:
+    fixed: engine.FixedRounds = {}
     for r in sorted(rows, key=lambda r: (r.round, r.slot)):
         a = str(r.entry_a_id) if r.entry_a_id else None
         b = engine.BYE if r.code.endswith("bye") else (str(r.entry_b_id) if r.entry_b_id else None)
@@ -96,20 +115,22 @@ def _fixed_swiss(rows: list[BracketMatches]) -> dict:
     return fixed
 
 
-def build(fmt: str, seeds: list[str], rows: list[BracketMatches] | None = None) -> dict:
+def build(
+    fmt: str, seeds: list[str], rows: list[BracketMatches] | None = None
+) -> engine.BuiltBracket:
     rows = rows or []
     return engine.build_bracket(
         fmt, seeds, _results(rows), _fixed_swiss(rows) if fmt == "swiss" else None
     )
 
 
-def _best_of(event: BracketEvents, fmt: str, built: dict, m: dict) -> int:
+def _best_of(event: BracketEvents, fmt: str, built: engine.BuiltBracket, m: engine.Match) -> int:
     if event.final_best_of and engine.is_final_match(fmt, built, m):
         return event.final_best_of
     return event.best_of
 
 
-def _is_placeholder(fmt: str, m: dict) -> bool:
+def _is_placeholder(fmt: str, m: engine.Match) -> bool:
     # Swiss rounds not paired yet: no rows until they are.
     return fmt == "swiss" and m["a"] is None and m["b"] is None and m["status"] == "pending"
 
@@ -125,7 +146,7 @@ async def create_matches(
     seeds = await seeds_of(bracket, db)
     built = build(bracket.format, seeds)
     links = engine.match_links(bracket.format, len(seeds))
-    rows: dict = {}
+    rows: dict[str, BracketMatches] = {}
     for m in engine.all_matches(built):
         if _is_placeholder(bracket.format, m) or m["id"] == "gf2":
             continue
@@ -145,10 +166,12 @@ async def create_matches(
     db.add_all(rows.values())
     await db.flush()
     for code, row in rows.items():
-        link = links.get(code) or {}
-        if link.get("next") and link["next"][0] in rows:
+        link = links.get(code)
+        if not link:
+            continue
+        if link["next"] and link["next"][0] in rows:
             row.next_match_id, row.next_slot = rows[link["next"][0]].id, link["next"][1]
-        if link.get("loser_next") and link["loser_next"][0] in rows:
+        if link["loser_next"] and link["loser_next"][0] in rows:
             row.loser_next_match_id, row.loser_next_slot = (
                 rows[link["loser_next"][0]].id,
                 link["loser_next"][1],
@@ -251,15 +274,16 @@ async def record_standings(
     """
 
     wanted = {uuid.UUID(eid): placement for eid, placement in (final or [])}
-    stored = dict(
-        (
+    stored = {
+        entry_id: placement
+        for entry_id, placement in (
             await db.execute(
                 select(EventStandings.entry_id, EventStandings.placement).where(
                     EventStandings.event_id == event.id
                 )
             )
         ).all()
-    )
+    }
     if wanted == stored:
         return False
     await db.execute(delete(EventStandings).where(EventStandings.event_id == event.id))
@@ -315,7 +339,7 @@ def dependents(row: BracketMatches, rows: list[BracketMatches]) -> list[BracketM
     return out
 
 
-def built_with_rows(fmt: str, seeds: list[str], rows: list[BracketMatches]) -> dict:
+def built_with_rows(fmt: str, seeds: list[str], rows: list[BracketMatches]) -> BracketView:
     """
     The engine's bracket for the API, with each match's stored details laid over it (its row id,
     best of, start, lock and ruling) and the final placings.

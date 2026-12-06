@@ -1,3 +1,6 @@
+import uuid
+from collections.abc import Iterable
+
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,7 +51,7 @@ async def event_by_public_id(
     return event
 
 
-async def admin_event_ids(user_id: str | None, db: AsyncSession) -> set:
+async def admin_event_ids(user_id: str | None, db: AsyncSession) -> set[uuid.UUID]:
     """
     Events one of the signed in account's profiles has accepted an admin invite for.
     """
@@ -104,7 +107,7 @@ async def owned_event(
     return event
 
 
-async def my_team_roles(user_id: str | None, db: AsyncSession) -> dict:
+async def my_team_roles(user_id: str | None, db: AsyncSession) -> dict[uuid.UUID, str]:
     """
     { team_id: 'owner' | 'captain' | 'player' } for every team the account owns or plays on.
     """
@@ -129,7 +132,9 @@ async def my_team_roles(user_id: str | None, db: AsyncSession) -> dict:
     return roles
 
 
-async def entries_of(event_id, db: AsyncSession, lock: bool = False) -> list[BracketEntries]:
+async def entries_of(
+    event_id: uuid.UUID, db: AsyncSession, lock: bool = False
+) -> list[BracketEntries]:
     query = (
         select(BracketEntries)
         .where(BracketEntries.event_id == event_id)
@@ -140,13 +145,17 @@ async def entries_of(event_id, db: AsyncSession, lock: bool = False) -> list[Bra
     return list((await db.execute(query)).scalars().all())
 
 
-async def entry_players(entry_ids, db: AsyncSession) -> dict:
+async def entry_players(
+    entry_ids: Iterable[uuid.UUID], db: AsyncSession
+) -> dict[uuid.UUID, list[tuple[BracketEntryPlayers, Profiles | None]]]:
     """
-    { entry_id: [(BracketEntryPlayers, Profiles | None)] } in the order they were picked.
+    Each entry's picked players, in the order they were picked.
     """
 
     entry_ids = list(entry_ids)
-    out: dict = {e: [] for e in entry_ids}
+    out: dict[uuid.UUID, list[tuple[BracketEntryPlayers, Profiles | None]]] = {
+        e: [] for e in entry_ids
+    }
     if not entry_ids:
         return out
     rows = (
@@ -162,13 +171,15 @@ async def entry_players(entry_ids, db: AsyncSession) -> dict:
     return out
 
 
-async def entry_accounts(entries: list[BracketEntries], db: AsyncSession) -> dict:
+async def entry_accounts(
+    entries: list[BracketEntries], db: AsyncSession
+) -> dict[uuid.UUID, set[str]]:
     """
     { entry_id: {account ids} } - who hears about an entrant: its players, plus for a team its
     owner and captains (who run its sign-up even when not playing).
     """
 
-    out = {e.id: set() for e in entries}
+    out: dict[uuid.UUID, set[str]] = {e.id: set() for e in entries}
     if not entries:
         return out
     for entry_id, account_id in (
@@ -179,7 +190,7 @@ async def entry_accounts(entries: list[BracketEntries], db: AsyncSession) -> dic
         )
     ).all():
         out[entry_id].add(str(account_id))
-    by_team: dict = {}
+    by_team: dict[uuid.UUID, list[uuid.UUID]] = {}
     for e in entries:
         if e.team_id:
             by_team.setdefault(e.team_id, []).append(e.id)
@@ -207,12 +218,14 @@ async def entry_accounts(entries: list[BracketEntries], db: AsyncSession) -> dic
     return out
 
 
-async def player_accounts(entries: list[BracketEntries], db: AsyncSession) -> dict:
+async def player_accounts(
+    entries: list[BracketEntries], db: AsyncSession
+) -> dict[uuid.UUID, set[str]]:
     """
     { entry_id: {account ids} } of only the people playing for each entry.
     """
 
-    out = {e.id: set() for e in entries}
+    out: dict[uuid.UUID, set[str]] = {e.id: set() for e in entries}
     if not entries:
         return out
     for entry_id, account_id in (
@@ -226,7 +239,7 @@ async def player_accounts(entries: list[BracketEntries], db: AsyncSession) -> di
     return out
 
 
-async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list:
+async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
     """
     The host's account and every accepted admin's: who hears about the event's queue.
     """
@@ -249,7 +262,7 @@ async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list:
     return [str(a) for a in (host, *admins) if a]
 
 
-async def staff_accounts(event: BracketEvents, db: AsyncSession) -> set:
+async def staff_accounts(event: BracketEvents, db: AsyncSession) -> set[str]:
     """
     The host's account and every invited admin's (accepted or not). None of them can play.
     """
@@ -275,10 +288,10 @@ async def viewer_entry(
     user_id: str | None,
     entries: list[BracketEntries],
     db: AsyncSession,
-    team_roles: dict | None = None,
+    team_roles: dict[uuid.UUID, str] | None = None,
     solo: bool = False,
     players_act: bool = False,
-):
+) -> tuple[BracketEntries, bool] | None:
     """
     The signed in account's entrant in an event and whether it can act for it, as (entry, can_act),
     or None. It's theirs if they play for it, or own / captain / play on its team. In a solo event
@@ -306,9 +319,9 @@ async def viewer_entry(
         if mine
         else set()
     )
-    found = None
+    found: tuple[BracketEntries, bool] | None = None
 
-    def rank(entry, can_act):
+    def rank(entry: BracketEntries, can_act: bool) -> tuple[bool, bool]:
         return (entry.id in playing, can_act)
 
     for x in entries:
@@ -324,7 +337,10 @@ async def viewer_entry(
 
 
 async def acting_entry(
-    user_id: str, event: BracketEvents, db: AsyncSession, among=None
+    user_id: str,
+    event: BracketEvents,
+    db: AsyncSession,
+    among: Iterable[uuid.UUID | str | None] | None = None,
 ) -> BracketEntries:
     """
     The entrant the signed in account may act for in a match, or a 403: any picked player of the
