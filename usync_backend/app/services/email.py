@@ -10,8 +10,8 @@ resend_api_key = os.getenv("RESEND_API_KEY")
 FROM_EMAIL = "contact@usync.gg"
 
 
-def _escape(value: object) -> str:
-    # html.escape crashes on anything but text, and buyers' answers can be null, numbers or bools.
+def escape_html(value: object) -> str:
+    # html.escape crashes on anything but text, and values can be null, numbers or bools.
     return html.escape(str(value))
 
 
@@ -37,8 +37,8 @@ async def send_receipt_email(
     <body style="font-family: sans-serif; color: #111111;">
         <h2>You're registered!</h2>
         <p>Hi there,</p>
-        <p>Your payment of <strong>${total_dollars:.2f}</strong> was received and your registration is confirmed for {_escape(event_name)}.</p>
-        <p>Your Receipt ID should you have any issue is ${_escape(id)}</p>
+        <p>Your payment of <strong>${total_dollars:.2f}</strong> was received and your registration is confirmed for {escape_html(event_name)}.</p>
+        <p>Your Receipt ID should you have any issue is ${escape_html(id)}</p>
         <p>Thanks for signing up on usync.gg.</p>
     </body>
     </html>
@@ -83,13 +83,13 @@ async def send_host_confirmation(
         for info, value in player_info[index].items():
             if info == "gamertag":
                 rows.append(
-                    f'<p style="margin:2px 0;"><strong>Gamertag:</strong> {_escape(value)}</p>'
+                    f'<p style="margin:2px 0;"><strong>Gamertag:</strong> {escape_html(value)}</p>'
                 )
             elif not isinstance(value, str):
                 for socials in value:
                     label = f"{socials[0].upper()}{socials[1:]}"
                     rows.append(
-                        f'<p style="margin:2px 0;"><strong>{_escape(label)}:</strong> {_escape(value[socials])}</p>'
+                        f'<p style="margin:2px 0;"><strong>{escape_html(label)}:</strong> {escape_html(value[socials])}</p>'
                     )
             elif value:
                 raise TypeError(f"Player field {info} isn't a set of answers")
@@ -105,7 +105,7 @@ async def send_host_confirmation(
 
     if custom_fields:
         custom_lines = "".join(
-            f'<p style="margin:2px 0; color:#555555;">{_escape(field)}: {_escape(custom_fields[field])}</p>'
+            f'<p style="margin:2px 0; color:#555555;">{escape_html(field)}: {escape_html(custom_fields[field])}</p>'
             for field in custom_fields
         )
         custom_section = f"""
@@ -116,8 +116,8 @@ async def send_host_confirmation(
     body = f"""
     <html>
     <body style="font-family: sans-serif; color: #111111;">
-        <h2>New Sign-up for {_escape(event_name)}</h2>
-        <p>{_escape(display_name)} signed up for the {_escape(pass_name)} and paid ${(pass_snapshot_cents / 100):.2f}</p>
+        <h2>New Sign-up for {escape_html(event_name)}</h2>
+        <p>{escape_html(display_name)} signed up for the {escape_html(pass_name)} and paid ${(pass_snapshot_cents / 100):.2f}</p>
         <h3>Players</h3>
         {"".join(player_cards)}
         {custom_section}
@@ -161,10 +161,8 @@ async def send_event_claim_notification(
     couldn't be made (the proof_path still finds it in Supabase Storage)
     """
 
-    e = html.escape
-
     proof = (
-        f'<p><a href="{e(proof_url)}">View proof picture</a> (link expires in 7 days)</p>'
+        f'<p><a href="{escape_html(proof_url)}">View proof picture</a> (link expires in 7 days)</p>'
         if proof_url
         else ""
     )
@@ -172,15 +170,15 @@ async def send_event_claim_notification(
     body = f"""
     <html>
     <body style="font-family: sans-serif; color: #111111;">
-        <h2>New event claim: {e(event_name)}</h2>
-        <p><strong>Event:</strong> {e(event_name)} ({e(event_type)}) &middot; {e(str(event_id))}</p>
-        <p><strong>Account email:</strong> {e(claimant_email or "unknown")}</p>
-        <p><strong>Role:</strong> {e(role)}</p>
-        <p><strong>Contact ({e(contact_method)}):</strong> {e(contact)}</p>
+        <h2>New event claim: {escape_html(event_name)}</h2>
+        <p><strong>Event:</strong> {escape_html(event_name)} ({escape_html(event_type)}) &middot; {escape_html(event_id)}</p>
+        <p><strong>Account email:</strong> {escape_html(claimant_email or "unknown")}</p>
+        <p><strong>Role:</strong> {escape_html(role)}</p>
+        <p><strong>Contact ({escape_html(contact_method)}):</strong> {escape_html(contact)}</p>
         <h3>How the proof shows they run it</h3>
-        <p style="white-space: pre-wrap;">{e(description)}</p>
+        <p style="white-space: pre-wrap;">{escape_html(description)}</p>
         {proof}
-        <p style="color:#555555;">Claim {e(str(claim_id))} &middot; proof at event_proof_images/{e(proof_path)}</p>
+        <p style="color:#555555;">Claim {escape_html(claim_id)} &middot; proof at event_proof_images/{escape_html(proof_path)}</p>
     </body>
     </html>
     """

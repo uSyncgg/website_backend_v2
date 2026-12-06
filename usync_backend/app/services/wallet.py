@@ -1,4 +1,3 @@
-import html
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -31,7 +30,7 @@ from app.services import (
     STRIPE_PAYMENT_METHOD_TYPES,
     ledger,
 )
-from app.services.email import FROM_EMAIL
+from app.services.email import FROM_EMAIL, escape_html
 from app.services.notifications import notify
 from app.services.stripe_events import StripeEventObject
 
@@ -596,7 +595,7 @@ async def admin_wallet(email: str, db: AsyncSession) -> AdminWallet:
 async def _alert(subject: str, rows: MoneyRecord) -> None:
     """Emails uSync about a money action. A failed email never undoes the action."""
     body = "".join(
-        f"<p><strong>{html.escape(k)}:</strong> {html.escape(str(v))}</p>" for k, v in rows.items()
+        f"<p><strong>{escape_html(k)}:</strong> {escape_html(v)}</p>" for k, v in rows.items()
     )
     try:
         await resend.Emails.send_async(
