@@ -7,6 +7,7 @@ from app.models.brackets import BracketFormats
 # The lookup tables (games, titles, modes, rulesets, formats) as the event form and team form need them,
 # plus resolving the keys a request sends into rows. These tables only change with a migration.
 
+
 async def bracket_meta(db: AsyncSession) -> dict:
     """
     Everything the event form offers: games with their titles, modes and rulesets (each title
@@ -14,11 +15,35 @@ async def bracket_meta(db: AsyncSession) -> dict:
     """
 
     games = (await db.execute(select(Games).order_by(Games.sort_order, Games.name))).scalars().all()
-    titles = (await db.execute(select(GameTitles).order_by(GameTitles.release_year.desc().nulls_last(), GameTitles.name))).scalars().all()
+    titles = (
+        (
+            await db.execute(
+                select(GameTitles).order_by(
+                    GameTitles.release_year.desc().nulls_last(), GameTitles.name
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     modes = (await db.execute(select(GameModes).order_by(GameModes.name))).scalars().all()
     title_modes = (await db.execute(select(GameTitleModes))).scalars().all()
-    rulesets = (await db.execute(select(Rulesets).order_by(Rulesets.sort_order, Rulesets.name))).scalars().all()
-    formats = (await db.execute(select(BracketFormats).where(BracketFormats.enabled.is_(True)).order_by(BracketFormats.sort_order))).scalars().all()
+    rulesets = (
+        (await db.execute(select(Rulesets).order_by(Rulesets.sort_order, Rulesets.name)))
+        .scalars()
+        .all()
+    )
+    formats = (
+        (
+            await db.execute(
+                select(BracketFormats)
+                .where(BracketFormats.enabled.is_(True))
+                .order_by(BracketFormats.sort_order)
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     mode_keys = {m.id: m.key for m in modes}
     title_keys = {t.id: t.key for t in titles}
@@ -32,22 +57,41 @@ async def bracket_meta(db: AsyncSession) -> dict:
                 "key": g.key,
                 "name": g.name,
                 "titles": [
-                    {"key": t.key, "name": t.name, "year": t.release_year, "modes": sorted(by_title.get(t.id, []))}
-                    for t in titles if t.game_id == g.id
+                    {
+                        "key": t.key,
+                        "name": t.name,
+                        "year": t.release_year,
+                        "modes": sorted(by_title.get(t.id, [])),
+                    }
+                    for t in titles
+                    if t.game_id == g.id
                 ],
                 "modes": [{"key": m.key, "name": m.name} for m in modes if m.game_id == g.id],
                 "rulesets": [
-                    {"key": r.key, "name": r.name, "url": r.url, "title": title_keys.get(r.game_title_id)}
-                    for r in rulesets if r.game_id == g.id
+                    {
+                        "key": r.key,
+                        "name": r.name,
+                        "url": r.url,
+                        "title": title_keys.get(r.game_title_id),
+                    }
+                    for r in rulesets
+                    if r.game_id == g.id
                 ],
             }
             for g in games
         ],
         "formats": [
-            {"key": f.key, "label": f.label, "description": f.description, "hasFinal": f.has_final, "minEntrants": f.min_entrants}
+            {
+                "key": f.key,
+                "label": f.label,
+                "description": f.description,
+                "hasFinal": f.has_final,
+                "minEntrants": f.min_entrants,
+            }
             for f in formats
         ],
     }
+
 
 async def game_by_key(key: str, db: AsyncSession) -> Games:
     game = (await db.execute(select(Games).where(Games.key == key))).scalars().first()
@@ -55,13 +99,17 @@ async def game_by_key(key: str, db: AsyncSession) -> Games:
         raise HTTPException(status_code=422, detail="Pick one of the supported games.")
     return game
 
+
 async def games_by_keys(keys: list[str], db: AsyncSession) -> list[Games]:
     games = (await db.execute(select(Games).where(Games.key.in_(keys)))).scalars().all()
     if len(games) != len(set(keys)):
         raise HTTPException(status_code=422, detail="Pick from the supported games.")
     return list(games)
 
-async def resolve_game(game_key: str, title_key: str | None, mode_key: str | None, db: AsyncSession) -> tuple:
+
+async def resolve_game(
+    game_key: str, title_key: str | None, mode_key: str | None, db: AsyncSession
+) -> tuple:
     """
     (game, title | None, mode | None) for an event, checked against each other:
     - the title has to belong to the game, and a game with titles needs one picked;
@@ -70,28 +118,45 @@ async def resolve_game(game_key: str, title_key: str | None, mode_key: str | Non
     """
 
     game = await game_by_key(game_key, db)
-    titles = (await db.execute(select(GameTitles).where(GameTitles.game_id == game.id))).scalars().all()
+    titles = (
+        (await db.execute(select(GameTitles).where(GameTitles.game_id == game.id))).scalars().all()
+    )
     title = None
     if titles:
         title = next((t for t in titles if t.key == title_key), None)
         if not title:
             raise HTTPException(status_code=422, detail=f"Pick which {game.name} game.")
     elif title_key:
-        raise HTTPException(status_code=422, detail=f"{game.name} doesn't have titles to pick from.")
+        raise HTTPException(
+            status_code=422, detail=f"{game.name} doesn't have titles to pick from."
+        )
 
-    modes = (await db.execute(select(GameModes).where(GameModes.game_id == game.id))).scalars().all()
+    modes = (
+        (await db.execute(select(GameModes).where(GameModes.game_id == game.id))).scalars().all()
+    )
     mode = None
     if modes:
         allowed = modes
         if title:
-            title_mode_ids = set((await db.execute(select(GameTitleModes.mode_id).where(GameTitleModes.title_id == title.id))).scalars().all())
+            title_mode_ids = set(
+                (
+                    await db.execute(
+                        select(GameTitleModes.mode_id).where(GameTitleModes.title_id == title.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
             allowed = [m for m in modes if m.id in title_mode_ids]
         mode = next((m for m in allowed if m.key == mode_key), None)
         if not mode:
             raise HTTPException(status_code=422, detail="Pick a game mode this game offers.")
     elif mode_key:
-        raise HTTPException(status_code=422, detail=f"{game.name} doesn't have modes to pick from yet.")
+        raise HTTPException(
+            status_code=422, detail=f"{game.name} doesn't have modes to pick from yet."
+        )
     return game, title, mode
+
 
 async def bracket_format(key: str, db: AsyncSession) -> BracketFormats:
     fmt = await db.get(BracketFormats, key)
@@ -99,7 +164,10 @@ async def bracket_format(key: str, db: AsyncSession) -> BracketFormats:
         raise HTTPException(status_code=422, detail="Pick one of the bracket formats offered.")
     return fmt
 
-async def resolve_ruleset(game: Games, title: GameTitles | None, ruleset_key: str | None, db: AsyncSession) -> Rulesets | None:
+
+async def resolve_ruleset(
+    game: Games, title: GameTitles | None, ruleset_key: str | None, db: AsyncSession
+) -> Rulesets | None:
     """
     The ruleset an event picked, checked against its game and title. The rulesets on offer are
     the game's general ones plus the title's own; once there are any, picking one is required.
@@ -108,12 +176,20 @@ async def resolve_ruleset(game: Games, title: GameTitles | None, ruleset_key: st
     applies = Rulesets.game_title_id.is_(None)
     if title:
         applies = applies | (Rulesets.game_title_id == title.id)
-    offered = (await db.execute(select(Rulesets).where(Rulesets.game_id == game.id).where(applies))).scalars().all()
+    offered = (
+        (await db.execute(select(Rulesets).where(Rulesets.game_id == game.id).where(applies)))
+        .scalars()
+        .all()
+    )
     if offered:
         ruleset = next((r for r in offered if r.key == ruleset_key), None)
         if not ruleset:
-            raise HTTPException(status_code=422, detail="Pick one of the rulesets offered for this game.")
+            raise HTTPException(
+                status_code=422, detail="Pick one of the rulesets offered for this game."
+            )
         return ruleset
     if ruleset_key:
-        raise HTTPException(status_code=422, detail=f"{game.name} doesn't have rulesets to pick from yet.")
+        raise HTTPException(
+            status_code=422, detail=f"{game.name} doesn't have rulesets to pick from yet."
+        )
     return None

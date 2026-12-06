@@ -15,6 +15,7 @@ from sqlalchemy import ForeignKey, SmallInteger, UniqueConstraint
 #   rulesets          official rulesets (GLOSSARY.md) a host picks from: general to a game, or
 #                     for one of its titles. Once a game has any, every event picks one
 
+
 class Games(Base):
     """
     SQL Alchemy model describing the games table: one row per game uSync supports.
@@ -23,10 +24,11 @@ class Games(Base):
 
     __tablename__ = "games"
 
-    id: Mapped[int] = mapped_column(SmallInteger, primary_key = True)
-    key: Mapped[str] = mapped_column(unique = True)
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    key: Mapped[str] = mapped_column(unique=True)
     name: Mapped[str] = mapped_column()
-    sort_order: Mapped[int] = mapped_column(SmallInteger, default = 0, server_default = "0")
+    sort_order: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
+
 
 class GameTitles(Base):
     """
@@ -35,15 +37,16 @@ class GameTitles(Base):
 
     __tablename__ = "game_titles"
 
-    id: Mapped[int] = mapped_column(primary_key = True)
-    game_id: Mapped[int] = mapped_column(SmallInteger, ForeignKey("games.id", ondelete = "RESTRICT"), index = True)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    game_id: Mapped[int] = mapped_column(
+        SmallInteger, ForeignKey("games.id", ondelete="RESTRICT"), index=True
+    )
     key: Mapped[str] = mapped_column()
     name: Mapped[str] = mapped_column()
-    release_year: Mapped[int | None] = mapped_column(SmallInteger, nullable = True)
+    release_year: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
-    __table_args__ = (
-        UniqueConstraint("game_id", "key", name = "uq_game_titles_game_key"),
-    )
+    __table_args__ = (UniqueConstraint("game_id", "key", name="uq_game_titles_game_key"),)
+
 
 class GameModes(Base):
     """
@@ -52,14 +55,15 @@ class GameModes(Base):
 
     __tablename__ = "game_modes"
 
-    id: Mapped[int] = mapped_column(primary_key = True)
-    game_id: Mapped[int] = mapped_column(SmallInteger, ForeignKey("games.id", ondelete = "RESTRICT"), index = True)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    game_id: Mapped[int] = mapped_column(
+        SmallInteger, ForeignKey("games.id", ondelete="RESTRICT"), index=True
+    )
     key: Mapped[str] = mapped_column()
     name: Mapped[str] = mapped_column()
 
-    __table_args__ = (
-        UniqueConstraint("game_id", "key", name = "uq_game_modes_game_key"),
-    )
+    __table_args__ = (UniqueConstraint("game_id", "key", name="uq_game_modes_game_key"),)
+
 
 class GameTitleModes(Base):
     """
@@ -68,8 +72,13 @@ class GameTitleModes(Base):
 
     __tablename__ = "game_title_modes"
 
-    title_id: Mapped[int] = mapped_column(ForeignKey("game_titles.id", ondelete = "CASCADE"), primary_key = True)
-    mode_id: Mapped[int] = mapped_column(ForeignKey("game_modes.id", ondelete = "CASCADE"), primary_key = True, index = True)
+    title_id: Mapped[int] = mapped_column(
+        ForeignKey("game_titles.id", ondelete="CASCADE"), primary_key=True
+    )
+    mode_id: Mapped[int] = mapped_column(
+        ForeignKey("game_modes.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+
 
 class Rulesets(Base):
     """
@@ -80,14 +89,16 @@ class Rulesets(Base):
 
     __tablename__ = "rulesets"
 
-    id: Mapped[int] = mapped_column(primary_key = True)
-    game_id: Mapped[int] = mapped_column(SmallInteger, ForeignKey("games.id", ondelete = "RESTRICT"), index = True)
-    game_title_id: Mapped[int | None] = mapped_column(ForeignKey("game_titles.id", ondelete = "RESTRICT"), nullable = True)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    game_id: Mapped[int] = mapped_column(
+        SmallInteger, ForeignKey("games.id", ondelete="RESTRICT"), index=True
+    )
+    game_title_id: Mapped[int | None] = mapped_column(
+        ForeignKey("game_titles.id", ondelete="RESTRICT"), nullable=True
+    )
     key: Mapped[str] = mapped_column()
     name: Mapped[str] = mapped_column()
     url: Mapped[str] = mapped_column()
-    sort_order: Mapped[int] = mapped_column(SmallInteger, default = 0, server_default = "0")
+    sort_order: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
 
-    __table_args__ = (
-        UniqueConstraint("game_id", "key", name = "uq_rulesets_game_key"),
-    )
+    __table_args__ = (UniqueConstraint("game_id", "key", name="uq_rulesets_game_key"),)

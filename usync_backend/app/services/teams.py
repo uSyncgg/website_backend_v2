@@ -11,7 +11,13 @@ from app.models.users import Profiles
 from app.models.teams import Teams, TeamGames, TeamMembers, TeamInvites
 from app.models.games import Games
 from app.models.brackets import BracketEntries
-from app.services.naming import new_public_id, canonical_username, profile_summary, get_own_profile, moderate_name
+from app.services.naming import (
+    new_public_id,
+    canonical_username,
+    profile_summary,
+    get_own_profile,
+    moderate_name,
+)
 from app.services.pictures import process_pfp, remove_pfps, storage_path
 from app.services.brackets import sync_team, before_team_deleted, refresh_events
 from app.services.lookups import games_by_keys
@@ -23,7 +29,7 @@ from app.schemas.users import (
     TeamInviteOut,
     TeamCreate,
     TeamUpdate,
-    MyTeamInviteOut
+    MyTeamInviteOut,
 )
 
 # Teams are owned by one profile: an org's teams, or a team a player made themselves. The owner
@@ -40,21 +46,25 @@ MAX_TEAMS_PER_OWNER = 50
 SEARCH_LIMIT = 8
 TAKEN_NAME = "You already have a team with that name."
 
+
 def canonical_team_name(name: str) -> str:
     return unicodedata.normalize("NFKC", name).casefold().strip()
 
+
 def new_team(owner_profile_id, name: str, picture: str | None = None) -> Teams:
     return Teams(
-        id = uuid.uuid4(),
-        public_id = new_public_id(),
-        owner_profile_id = owner_profile_id,
-        name = name.strip(),
-        canonical_name = canonical_team_name(name),
-        picture = picture
+        id=uuid.uuid4(),
+        public_id=new_public_id(),
+        owner_profile_id=owner_profile_id,
+        name=name.strip(),
+        canonical_name=canonical_team_name(name),
+        picture=picture,
     )
 
+
 def team_game_rows(team: Teams, game_ids) -> list[TeamGames]:
-    return [TeamGames(team_id = team.id, game_id = g) for g in dict.fromkeys(game_ids)]
+    return [TeamGames(team_id=team.id, game_id=g) for g in dict.fromkeys(game_ids)]
+
 
 async def game_ids_for(keys: list[str], db: AsyncSession) -> list[int]:
     """
@@ -64,16 +74,27 @@ async def game_ids_for(keys: list[str], db: AsyncSession) -> list[int]:
     games = {g.key: g.id for g in await games_by_keys(keys, db)}
     return [games[k] for k in keys]
 
+
 async def _team_games(team_ids, db: AsyncSession) -> dict:
     out: dict = {t: [] for t in team_ids}
-    for team_id, key, name in (await db.execute(
-        select(TeamGames.team_id, Games.key, Games.name).join(Games, Games.id == TeamGames.game_id)
-        .where(TeamGames.team_id.in_(list(team_ids))).order_by(Games.sort_order, Games.name)
-    )).all():
+    for team_id, key, name in (
+        await db.execute(
+            select(TeamGames.team_id, Games.key, Games.name)
+            .join(Games, Games.id == TeamGames.game_id)
+            .where(TeamGames.team_id.in_(list(team_ids)))
+            .order_by(Games.sort_order, Games.name)
+        )
+    ).all():
         out[team_id].append({"key": key, "name": name})
     return out
 
-async def _teams_out(teams: list[Teams], db: AsyncSession, viewer_id: str | None = None, include_invites: bool = False) -> list[TeamOut]:
+
+async def _teams_out(
+    teams: list[Teams],
+    db: AsyncSession,
+    viewer_id: str | None = None,
+    include_invites: bool = False,
+) -> list[TeamOut]:
     """
     Teams with their owner and members (captains first). `include_invites` adds the pending
     invites, for teams the viewer owns only. `viewer_id` (an account id) fills in my_role.
@@ -84,9 +105,14 @@ async def _teams_out(teams: list[Teams], db: AsyncSession, viewer_id: str | None
 
     team_ids = [t.id for t in teams]
     owners = {
-        p.id: p for p in (await db.execute(
-            select(Profiles).where(Profiles.id.in_({t.owner_profile_id for t in teams}))
-        )).scalars().all()
+        p.id: p
+        for p in (
+            await db.execute(
+                select(Profiles).where(Profiles.id.in_({t.owner_profile_id for t in teams}))
+            )
+        )
+        .scalars()
+        .all()
     }
     members: dict = {t.id: [] for t in teams}
     invites: dict = {t.id: [] for t in teams}
@@ -101,17 +127,23 @@ async def _teams_out(teams: list[Teams], db: AsyncSession, viewer_id: str | None
     )
 
     for member, profile in rows.all():
-        members[member.team_id].append(TeamMemberOut(
-            public_id = profile.public_id,
-            username = profile.username,
-            profile_picture = profile.profile_picture,
-            role = member.role
-        ))
+        members[member.team_id].append(
+            TeamMemberOut(
+                public_id=profile.public_id,
+                username=profile.username,
+                profile_picture=profile.profile_picture,
+                role=member.role,
+            )
+        )
 
         if viewer_id and str(profile.account_id) == str(viewer_id):
             my_roles[member.team_id] = member.role
 
-    owned = {t.id for t in teams if viewer_id and str(owners[t.owner_profile_id].account_id) == str(viewer_id)}
+    owned = {
+        t.id
+        for t in teams
+        if viewer_id and str(owners[t.owner_profile_id].account_id) == str(viewer_id)
+    }
 
     if include_invites and owned:
         rows = await db.execute(
@@ -123,39 +155,53 @@ async def _teams_out(teams: list[Teams], db: AsyncSession, viewer_id: str | None
         )
 
         for invite, profile in rows.all():
-            invites[invite.team_id].append(TeamInviteOut(
-                id = str(invite.id),
-                public_id = profile.public_id,
-                username = profile.username,
-                profile_picture = profile.profile_picture,
-                created_at = invite.created_at
-            ))
+            invites[invite.team_id].append(
+                TeamInviteOut(
+                    id=str(invite.id),
+                    public_id=profile.public_id,
+                    username=profile.username,
+                    profile_picture=profile.profile_picture,
+                    created_at=invite.created_at,
+                )
+            )
 
     return [
         TeamOut(
-            public_id = t.public_id,
-            name = t.name,
-            games = games[t.id],
-            picture = t.picture,
-            created_at = t.created_at,
-            owner = profile_summary(owners[t.owner_profile_id]),
-            my_role = "owner" if t.id in owned else my_roles.get(t.id),
-            members = members[t.id],
-            invites = invites[t.id]
+            public_id=t.public_id,
+            name=t.name,
+            games=games[t.id],
+            picture=t.picture,
+            created_at=t.created_at,
+            owner=profile_summary(owners[t.owner_profile_id]),
+            my_role="owner" if t.id in owned else my_roles.get(t.id),
+            members=members[t.id],
+            invites=invites[t.id],
         )
         for t in teams
     ]
 
-async def org_teams(owner_profile_id, db: AsyncSession, include_invites: bool = False) -> list[TeamOut]:
+
+async def org_teams(
+    owner_profile_id, db: AsyncSession, include_invites: bool = False
+) -> list[TeamOut]:
     """
     The teams a profile owns, oldest first, as shown on its public profile page.
     """
 
-    teams = (await db.execute(
-        select(Teams).where(Teams.owner_profile_id == owner_profile_id).order_by(Teams.created_at, Teams.name)
-    )).scalars().all()
+    teams = (
+        (
+            await db.execute(
+                select(Teams)
+                .where(Teams.owner_profile_id == owner_profile_id)
+                .order_by(Teams.created_at, Teams.name)
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     return await _teams_out(list(teams), db)
+
 
 async def _account_team_ids(user_id: str, db: AsyncSession):
     """
@@ -164,21 +210,35 @@ async def _account_team_ids(user_id: str, db: AsyncSession):
 
     my_profiles = select(Profiles.id).where(Profiles.account_id == user_id)
 
-    return select(Teams.id).where(or_(
-        Teams.owner_profile_id.in_(my_profiles),
-        Teams.id.in_(select(TeamMembers.team_id).where(TeamMembers.profile_id.in_(my_profiles)))
-    ))
+    return select(Teams.id).where(
+        or_(
+            Teams.owner_profile_id.in_(my_profiles),
+            Teams.id.in_(
+                select(TeamMembers.team_id).where(TeamMembers.profile_id.in_(my_profiles))
+            ),
+        )
+    )
+
 
 async def my_teams(user_id: str, db: AsyncSession) -> list[TeamOut]:
     """
     Every team the signed in account owns (with pending invites) or plays on, newest first.
     """
 
-    teams = (await db.execute(
-        select(Teams).where(Teams.id.in_(await _account_team_ids(user_id, db))).order_by(Teams.created_at.desc())
-    )).scalars().all()
+    teams = (
+        (
+            await db.execute(
+                select(Teams)
+                .where(Teams.id.in_(await _account_team_ids(user_id, db)))
+                .order_by(Teams.created_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
 
-    return await _teams_out(list(teams), db, user_id, include_invites = True)
+    return await _teams_out(list(teams), db, user_id, include_invites=True)
+
 
 async def get_team(public_id: str, user_id: str | None, db: AsyncSession) -> TeamOut:
     """
@@ -191,43 +251,73 @@ async def get_team(public_id: str, user_id: str | None, db: AsyncSession) -> Tea
     if not team:
         raise HTTPException(status_code=404, detail="Team not found.")
 
-    return (await _teams_out([team], db, user_id, include_invites = True))[0]
+    return (await _teams_out([team], db, user_id, include_invites=True))[0]
+
 
 async def _owned_team(user_id: str, team_public_id: str, db: AsyncSession) -> Teams:
     """
     One of the teams the signed in account owns (through any of its profiles), or a 404.
     """
 
-    team = (await db.execute(
-        select(Teams)
-        .where(Teams.public_id == team_public_id)
-        .where(Teams.owner_profile_id.in_(select(Profiles.id).where(Profiles.account_id == user_id)))
-    )).scalars().first()
+    team = (
+        (
+            await db.execute(
+                select(Teams)
+                .where(Teams.public_id == team_public_id)
+                .where(
+                    Teams.owner_profile_id.in_(
+                        select(Profiles.id).where(Profiles.account_id == user_id)
+                    )
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
 
     if not team:
         raise HTTPException(status_code=404, detail="Team not found.")
 
     return team
 
+
 async def _player_by_public_id(public_id: str, db: AsyncSession) -> Profiles:
-    profile = (await db.execute(
-        select(Profiles).where(Profiles.public_id == public_id).where(Profiles.type == "player")
-    )).scalars().first()
+    profile = (
+        (
+            await db.execute(
+                select(Profiles)
+                .where(Profiles.public_id == public_id)
+                .where(Profiles.type == "player")
+            )
+        )
+        .scalars()
+        .first()
+    )
 
     if not profile:
         raise HTTPException(status_code=404, detail="Player not found.")
 
     return profile
 
+
 async def _player_by_username(username: str, db: AsyncSession) -> Profiles:
-    player = (await db.execute(
-        select(Profiles).where(Profiles.type == "player").where(Profiles.canonical_username == canonical_username(username))
-    )).scalars().first()
+    player = (
+        (
+            await db.execute(
+                select(Profiles)
+                .where(Profiles.type == "player")
+                .where(Profiles.canonical_username == canonical_username(username))
+            )
+        )
+        .scalars()
+        .first()
+    )
 
     if not player:
         raise HTTPException(status_code=404, detail=f"No player named {username.strip()}.")
 
     return player
+
 
 async def _invitable_player(user_id: str, username: str, db: AsyncSession) -> Profiles:
     """
@@ -242,8 +332,10 @@ async def _invitable_player(user_id: str, username: str, db: AsyncSession) -> Pr
 
     return player
 
+
 async def _team_view(user_id: str, team: Teams, db: AsyncSession) -> TeamOut:
-    return (await _teams_out([team], db, user_id, include_invites = True))[0]
+    return (await _teams_out([team], db, user_id, include_invites=True))[0]
+
 
 async def search_players(query: str, user_id: str, db: AsyncSession) -> list[ProfileSummary]:
     """
@@ -257,16 +349,26 @@ async def search_players(query: str, user_id: str, db: AsyncSession) -> list[Pro
         return []
 
     escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    rows = (await db.execute(
-        select(Profiles)
-        .where(Profiles.type == "player")
-        .where(Profiles.account_id != user_id)
-        .where(Profiles.canonical_username.like(f"%{escaped}%", escape = "\\"))
-        .order_by(~Profiles.canonical_username.like(f"{escaped}%", escape = "\\"), Profiles.canonical_username)
-        .limit(SEARCH_LIMIT)
-    )).scalars().all()
+    rows = (
+        (
+            await db.execute(
+                select(Profiles)
+                .where(Profiles.type == "player")
+                .where(Profiles.account_id != user_id)
+                .where(Profiles.canonical_username.like(f"%{escaped}%", escape="\\"))
+                .order_by(
+                    ~Profiles.canonical_username.like(f"{escaped}%", escape="\\"),
+                    Profiles.canonical_username,
+                )
+                .limit(SEARCH_LIMIT)
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     return [profile_summary(p) for p in rows]
+
 
 async def create_team(
     user_id: str,
@@ -274,7 +376,7 @@ async def create_team(
     picture: UploadFile | None,
     db: AsyncSession,
     supabase: AsyncClient,
-    openai: AsyncOpenAI
+    openai: AsyncOpenAI,
 ) -> TeamOut:
     """
     Creates a team owned by one of the account's profiles, with an optional picture, and
@@ -283,14 +385,22 @@ async def create_team(
     """
 
     owner = await get_own_profile(user_id, body.owner_type, db)
-    count = len((await db.execute(select(Teams.id).where(Teams.owner_profile_id == owner.id))).all())
+    count = len(
+        (await db.execute(select(Teams.id).where(Teams.owner_profile_id == owner.id))).all()
+    )
 
     if count >= MAX_TEAMS_PER_OWNER:
-        raise HTTPException(status_code=409, detail=f"A profile can own up to {MAX_TEAMS_PER_OWNER} teams.")
+        raise HTTPException(
+            status_code=409, detail=f"A profile can own up to {MAX_TEAMS_PER_OWNER} teams."
+        )
 
-    taken = (await db.execute(
-        select(Teams.id).where(Teams.owner_profile_id == owner.id).where(Teams.canonical_name == canonical_team_name(body.name))
-    )).first()
+    taken = (
+        await db.execute(
+            select(Teams.id)
+            .where(Teams.owner_profile_id == owner.id)
+            .where(Teams.canonical_name == canonical_team_name(body.name))
+        )
+    ).first()
 
     if taken:
         raise HTTPException(status_code=409, detail=TAKEN_NAME)
@@ -320,8 +430,13 @@ async def create_team(
         db.add_all(team_game_rows(team, game_ids))
         # A player who makes their own team is on it as its captain.
         if body.owner_type == "player":
-            db.add(TeamMembers(team_id = team.id, profile_id = owner_id, role = "captain"))
-        db.add_all([TeamInvites(team_id = team.id, profile_id = pid, invited_by_profile_id = owner_id) for pid in invitees])
+            db.add(TeamMembers(team_id=team.id, profile_id=owner_id, role="captain"))
+        db.add_all(
+            [
+                TeamInvites(team_id=team.id, profile_id=pid, invited_by_profile_id=owner_id)
+                for pid in invitees
+            ]
+        )
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -334,7 +449,14 @@ async def create_team(
 
     return await _team_view(user_id, team, db)
 
-async def update_team(user_id: str, team_public_id: str, body: TeamUpdate, db: AsyncSession, openai: AsyncOpenAI | None = None) -> TeamOut:
+
+async def update_team(
+    user_id: str,
+    team_public_id: str,
+    body: TeamUpdate,
+    db: AsyncSession,
+    openai: AsyncOpenAI | None = None,
+) -> TeamOut:
     team = await _owned_team(user_id, team_public_id, db)
     values = body.model_dump(exclude_unset=True)
 
@@ -370,13 +492,14 @@ async def update_team(user_id: str, team_public_id: str, body: TeamUpdate, db: A
 
     return await _team_view(user_id, team, db)
 
+
 async def update_team_picture(
     user_id: str,
     team_public_id: str,
     picture: UploadFile,
     db: AsyncSession,
     supabase: AsyncClient,
-    openai: AsyncOpenAI
+    openai: AsyncOpenAI,
 ) -> TeamOut:
     team = await _owned_team(user_id, team_public_id, db)
     team_id = team.id
@@ -386,7 +509,7 @@ async def update_team_picture(
     url, path = await process_pfp(picture, supabase, user_id, openai)
 
     try:
-        await db.execute(update(Teams).where(Teams.id == team_id).values(picture = url))
+        await db.execute(update(Teams).where(Teams.id == team_id).values(picture=url))
         await db.commit()
     except Exception:
         await db.rollback()
@@ -398,7 +521,10 @@ async def update_team_picture(
 
     return await _team_view(user_id, team, db)
 
-async def delete_team(user_id: str, team_public_id: str, db: AsyncSession, supabase: AsyncClient) -> None:
+
+async def delete_team(
+    user_id: str, team_public_id: str, db: AsyncSession, supabase: AsyncClient
+) -> None:
     team = await _owned_team(user_id, team_public_id, db)
     old = storage_path(team.picture) if team.picture else None
 
@@ -412,7 +538,10 @@ async def delete_team(user_id: str, team_public_id: str, db: AsyncSession, supab
 
     await remove_pfps([old] if old else [], supabase)
 
-async def invite_player(user_id: str, team_public_id: str, username: str, db: AsyncSession) -> TeamOut:
+
+async def invite_player(
+    user_id: str, team_public_id: str, username: str, db: AsyncSession
+) -> TeamOut:
     """
     Invites a player profile (by its username) onto one of the account's teams.
     """
@@ -420,9 +549,13 @@ async def invite_player(user_id: str, team_public_id: str, username: str, db: As
     team = await _owned_team(user_id, team_public_id, db)
     player = await _invitable_player(user_id, username, db)
 
-    on_team = (await db.execute(
-        select(TeamMembers.profile_id).where(TeamMembers.team_id == team.id).where(TeamMembers.profile_id == player.id)
-    )).first()
+    on_team = (
+        await db.execute(
+            select(TeamMembers.profile_id)
+            .where(TeamMembers.team_id == team.id)
+            .where(TeamMembers.profile_id == player.id)
+        )
+    ).first()
 
     if on_team:
         raise HTTPException(status_code=409, detail=f"{player.username} is already on {team.name}.")
@@ -432,7 +565,11 @@ async def invite_player(user_id: str, team_public_id: str, username: str, db: As
     duplicate = f"{player.username} already has an invite to {team.name}."
 
     try:
-        db.add(TeamInvites(team_id = team.id, profile_id = player.id, invited_by_profile_id = team.owner_profile_id))
+        db.add(
+            TeamInvites(
+                team_id=team.id, profile_id=player.id, invited_by_profile_id=team.owner_profile_id
+            )
+        )
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -440,7 +577,10 @@ async def invite_player(user_id: str, team_public_id: str, username: str, db: As
 
     return await _team_view(user_id, team, db)
 
-async def cancel_invite(user_id: str, team_public_id: str, invite_id: uuid.UUID, db: AsyncSession) -> TeamOut:
+
+async def cancel_invite(
+    user_id: str, team_public_id: str, invite_id: uuid.UUID, db: AsyncSession
+) -> TeamOut:
     team = await _owned_team(user_id, team_public_id, db)
 
     await db.execute(
@@ -448,13 +588,16 @@ async def cancel_invite(user_id: str, team_public_id: str, invite_id: uuid.UUID,
         .where(TeamInvites.id == invite_id)
         .where(TeamInvites.team_id == team.id)
         .where(TeamInvites.status == "pending")
-        .values(status = "cancelled", responded_at = func.now())
+        .values(status="cancelled", responded_at=func.now())
     )
     await db.commit()
 
     return await _team_view(user_id, team, db)
 
-async def set_member_role(user_id: str, team_public_id: str, player_public_id: str, role: str, db: AsyncSession) -> TeamOut:
+
+async def set_member_role(
+    user_id: str, team_public_id: str, player_public_id: str, role: str, db: AsyncSession
+) -> TeamOut:
     team = await _owned_team(user_id, team_public_id, db)
     player = await _player_by_public_id(player_public_id, db)
 
@@ -462,7 +605,7 @@ async def set_member_role(user_id: str, team_public_id: str, player_public_id: s
         update(TeamMembers)
         .where(TeamMembers.team_id == team.id)
         .where(TeamMembers.profile_id == player.id)
-        .values(role = role)
+        .values(role=role)
     )
 
     if result.rowcount == 0:
@@ -473,18 +616,24 @@ async def set_member_role(user_id: str, team_public_id: str, player_public_id: s
 
     return await _team_view(user_id, team, db)
 
-async def remove_member(user_id: str, team_public_id: str, player_public_id: str, db: AsyncSession) -> TeamOut:
+
+async def remove_member(
+    user_id: str, team_public_id: str, player_public_id: str, db: AsyncSession
+) -> TeamOut:
 
     team = await _owned_team(user_id, team_public_id, db)
     player = await _player_by_public_id(player_public_id, db)
 
     await db.execute(
-        delete(TeamMembers).where(TeamMembers.team_id == team.id).where(TeamMembers.profile_id == player.id)
+        delete(TeamMembers)
+        .where(TeamMembers.team_id == team.id)
+        .where(TeamMembers.profile_id == player.id)
     )
     await sync_team(team.id, db)
     await db.commit()
 
     return await _team_view(user_id, team, db)
+
 
 async def leave_team(user_id: str, team_public_id: str, db: AsyncSession) -> None:
     """
@@ -492,7 +641,9 @@ async def leave_team(user_id: str, team_public_id: str, db: AsyncSession) -> Non
     """
 
     player = await get_own_profile(user_id, "player", db)
-    team = (await db.execute(select(Teams).where(Teams.public_id == team_public_id))).scalars().first()
+    team = (
+        (await db.execute(select(Teams).where(Teams.public_id == team_public_id))).scalars().first()
+    )
 
     if not team:
         raise HTTPException(status_code=404, detail="Team not found.")
@@ -500,12 +651,17 @@ async def leave_team(user_id: str, team_public_id: str, db: AsyncSession) -> Non
     if team.owner_profile_id == player.id:
         raise HTTPException(status_code=409, detail="You own this team. Delete it instead.")
 
-
-    await db.execute(delete(TeamMembers).where(TeamMembers.team_id == team.id).where(TeamMembers.profile_id == player.id))
+    await db.execute(
+        delete(TeamMembers)
+        .where(TeamMembers.team_id == team.id)
+        .where(TeamMembers.profile_id == player.id)
+    )
     await sync_team(team.id, db)
     await db.commit()
 
+
 # ---- the invited player's side ---------------------------------------------
+
 
 async def my_invites(user_id: str, db: AsyncSession) -> list[MyTeamInviteOut]:
     """
@@ -513,15 +669,17 @@ async def my_invites(user_id: str, db: AsyncSession) -> list[MyTeamInviteOut]:
     it's for (and its roster) and who sent it.
     """
 
-    rows = (await db.execute(
-        select(TeamInvites, Teams)
-        .join(Teams, Teams.id == TeamInvites.team_id)
-        .join(Profiles, Profiles.id == TeamInvites.profile_id)
-        .where(Profiles.account_id == user_id)
-        .where(Profiles.type == "player")
-        .where(TeamInvites.status == "pending")
-        .order_by(TeamInvites.created_at.desc())
-    )).all()
+    rows = (
+        await db.execute(
+            select(TeamInvites, Teams)
+            .join(Teams, Teams.id == TeamInvites.team_id)
+            .join(Profiles, Profiles.id == TeamInvites.profile_id)
+            .where(Profiles.account_id == user_id)
+            .where(Profiles.type == "player")
+            .where(TeamInvites.status == "pending")
+            .order_by(TeamInvites.created_at.desc())
+        )
+    ).all()
 
     if not rows:
         return []
@@ -530,28 +688,37 @@ async def my_invites(user_id: str, db: AsyncSession) -> list[MyTeamInviteOut]:
 
     return [
         MyTeamInviteOut(
-            id = str(invite.id),
-            team = teams[team.public_id],
-            invited_by = teams[team.public_id].owner,
-            created_at = invite.created_at
+            id=str(invite.id),
+            team=teams[team.public_id],
+            invited_by=teams[team.public_id].owner,
+            created_at=invite.created_at,
         )
         for invite, team in rows
     ]
 
-async def respond_to_invite(user_id: str, invite_id: uuid.UUID, accept: bool, db: AsyncSession) -> list[MyTeamInviteOut]:
+
+async def respond_to_invite(
+    user_id: str, invite_id: uuid.UUID, accept: bool, db: AsyncSession
+) -> list[MyTeamInviteOut]:
     """
     Accepts (joins the team as a player) or declines one of the signed in player's invites.
     """
 
     player = await get_own_profile(user_id, "player", db)
 
-    invite = (await db.execute(
-        select(TeamInvites)
-        .where(TeamInvites.id == invite_id)
-        .where(TeamInvites.profile_id == player.id)
-        .where(TeamInvites.status == "pending")
-        .with_for_update()
-    )).scalars().first()
+    invite = (
+        (
+            await db.execute(
+                select(TeamInvites)
+                .where(TeamInvites.id == invite_id)
+                .where(TeamInvites.profile_id == player.id)
+                .where(TeamInvites.status == "pending")
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .first()
+    )
 
     if not invite:
         raise HTTPException(status_code=404, detail="Invite not found.")
@@ -560,33 +727,56 @@ async def respond_to_invite(user_id: str, invite_id: uuid.UUID, accept: bool, db
     invite.responded_at = func.now()
 
     if accept:
-        already = (await db.execute(
-            select(TeamMembers.profile_id).where(TeamMembers.team_id == invite.team_id).where(TeamMembers.profile_id == player.id)
-        )).first()
+        already = (
+            await db.execute(
+                select(TeamMembers.profile_id)
+                .where(TeamMembers.team_id == invite.team_id)
+                .where(TeamMembers.profile_id == player.id)
+            )
+        ).first()
 
         if not already:
-            db.add(TeamMembers(team_id = invite.team_id, profile_id = player.id))
+            db.add(TeamMembers(team_id=invite.team_id, profile_id=player.id))
             await db.flush()
 
             # Tell the owner and the captains, then update the team's event sign-ups.
             team = await db.get(Teams, invite.team_id)
-            owner_account = (await db.execute(select(Profiles.account_id).where(Profiles.id == team.owner_profile_id))).scalar()
-            captain_accounts = (await db.execute(
-                select(Profiles.account_id)
-                .join(TeamMembers, TeamMembers.profile_id == Profiles.id)
-                .where(TeamMembers.team_id == team.id)
-                .where(TeamMembers.role == "captain")
-            )).scalars().all()
-            notify(db, {owner_account, *captain_accounts} - {player.account_id}, "team_joined", {
-                "team_id": team.public_id, "team_name": team.name, "who": player.username,
-            })
+            owner_account = (
+                await db.execute(
+                    select(Profiles.account_id).where(Profiles.id == team.owner_profile_id)
+                )
+            ).scalar()
+            captain_accounts = (
+                (
+                    await db.execute(
+                        select(Profiles.account_id)
+                        .join(TeamMembers, TeamMembers.profile_id == Profiles.id)
+                        .where(TeamMembers.team_id == team.id)
+                        .where(TeamMembers.role == "captain")
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            notify(
+                db,
+                {owner_account, *captain_accounts} - {player.account_id},
+                "team_joined",
+                {
+                    "team_id": team.public_id,
+                    "team_name": team.name,
+                    "who": player.username,
+                },
+            )
             await sync_team(team.id, db)
 
     await db.commit()
 
     return await my_invites(user_id, db)
 
+
 # ---- when profiles are deleted ---------------------------------------------
+
 
 async def before_profiles_deleted(profile_ids: set, db: AsyncSession) -> list:
     """
@@ -605,43 +795,77 @@ async def before_profiles_deleted(profile_ids: set, db: AsyncSession) -> list:
     if not profile_ids:
         return []
 
-    owned = (await db.execute(select(Teams).where(Teams.owner_profile_id.in_(profile_ids)).with_for_update())).scalars().all()
+    owned = (
+        (
+            await db.execute(
+                select(Teams).where(Teams.owner_profile_id.in_(profile_ids)).with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     for team in owned:
-        successor = (await db.execute(
-            select(TeamMembers)
-            .where(TeamMembers.team_id == team.id)
-            .where(TeamMembers.profile_id.not_in(profile_ids))
-            .order_by((TeamMembers.role == "captain").desc(), TeamMembers.joined_at, TeamMembers.profile_id)
-            .limit(1)
-        )).scalars().first()
+        successor = (
+            (
+                await db.execute(
+                    select(TeamMembers)
+                    .where(TeamMembers.team_id == team.id)
+                    .where(TeamMembers.profile_id.not_in(profile_ids))
+                    .order_by(
+                        (TeamMembers.role == "captain").desc(),
+                        TeamMembers.joined_at,
+                        TeamMembers.profile_id,
+                    )
+                    .limit(1)
+                )
+            )
+            .scalars()
+            .first()
+        )
 
         if not successor:
             continue
 
         team.owner_profile_id = successor.profile_id
         successor.role = "captain"
-        new_owner_account = (await db.execute(select(Profiles.account_id).where(Profiles.id == successor.profile_id))).scalar()
-        notify(db, [new_owner_account], "team_ownership", {"team_id": team.public_id, "team_name": team.name})
+        new_owner_account = (
+            await db.execute(select(Profiles.account_id).where(Profiles.id == successor.profile_id))
+        ).scalar()
+        notify(
+            db,
+            [new_owner_account],
+            "team_ownership",
+            {"team_id": team.public_id, "team_name": team.name},
+        )
 
     await db.flush()
 
     # Team sign-ups registered by a profile that's going: hand them to the team's owner.
-    entries = (await db.execute(
-        select(BracketEntries, Teams.owner_profile_id)
-        .join(Teams, Teams.id == BracketEntries.team_id)
-        .where(BracketEntries.profile_id.in_(profile_ids))
-        .where(Teams.owner_profile_id.not_in(profile_ids))
-    )).all()
+    entries = (
+        await db.execute(
+            select(BracketEntries, Teams.owner_profile_id)
+            .join(Teams, Teams.id == BracketEntries.team_id)
+            .where(BracketEntries.profile_id.in_(profile_ids))
+            .where(Teams.owner_profile_id.not_in(profile_ids))
+        )
+    ).all()
 
     for entry, owner_profile_id in entries:
         entry.profile_id = owner_profile_id
 
-    member_of = (await db.execute(
-        select(TeamMembers.team_id).where(TeamMembers.profile_id.in_(profile_ids))
-    )).scalars().all()
+    member_of = (
+        (
+            await db.execute(
+                select(TeamMembers.team_id).where(TeamMembers.profile_id.in_(profile_ids))
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     return list(set(member_of))
+
 
 async def after_profiles_deleted(team_ids: list, db: AsyncSession) -> None:
     """

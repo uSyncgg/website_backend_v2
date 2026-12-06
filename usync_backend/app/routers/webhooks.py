@@ -6,6 +6,7 @@ from app.services.webhooks import handle_stripe_webhook
 
 router = APIRouter(prefix="/webhooks", tags=["Webhooks"])
 
+
 @router.post("/stripe")
 @limiter.exempt
 async def stripeRoute(request: Request, db: AsyncSession = Depends(get_db)):

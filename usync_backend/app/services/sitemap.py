@@ -10,10 +10,11 @@ EVENT_TYPE_LOOKUP = {
     "wagers": WagerEvents,
     "lans": LanEvents,
     "head-to-head": XpEvents,
-    "league-parents": LeagueParentEvents
+    "league-parents": LeagueParentEvents,
 }
 
 BASE_URL = "https://www.usync.gg"
+
 
 def _format_sitemap_entries(entries: dict[str, list[dict[str, Any]]]) -> list[dict]:
     """
@@ -54,10 +55,7 @@ async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[dict]:
 
     table = EVENT_TYPE_LOOKUP[event]
 
-    stmt = (
-        select(table.path, table.updated_at, table.game)
-        .where(table.status != "pending")
-    )
+    stmt = select(table.path, table.updated_at, table.game).where(table.status != "pending")
 
     result = await db.execute(stmt)
     return result.mappings().all()
@@ -106,6 +104,7 @@ async def get_sitemap_xml(db: AsyncSession, cache: TTLCache) -> bytes:
     xml = await _to_sitemap_xml(db)
     cache["sitemap"] = xml
     return xml
+
 
 async def invalidate_sitemap_cache(cache: TTLCache) -> None:
     """

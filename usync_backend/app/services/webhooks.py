@@ -15,6 +15,7 @@ from app.services.registration_holds import release_registration, RELEASED_STATU
 
 logger = logging.getLogger(__name__)
 
+
 async def handle_stripe_webhook(payload: bytes, signature: str, db: AsyncSession) -> dict:
     """
     Asynchronous function to interact with and handle the response of Stripe via webhooks.
@@ -35,18 +36,26 @@ async def handle_stripe_webhook(payload: bytes, signature: str, db: AsyncSession
     # payment_intent.* events carry the PaymentIntent itself; charge.* events (including
     # charge.dispute.*) and refund.* carry a Charge, Dispute or Refund that points at its PaymentIntent.
     payment_intent_id = (
-        stripe_object.get("payment_intent") if event["type"].startswith(("charge.", "refund.")) else stripe_object["id"]
+        stripe_object.get("payment_intent")
+        if event["type"].startswith(("charge.", "refund."))
+        else stripe_object["id"]
     )
 
     # Wallet deposits are their own PaymentIntents; everything else here is a LAN pass.
-    deposit = await wallet.deposit_for_payment_intent(payment_intent_id, db, lock = True) if payment_intent_id else None
+    deposit = (
+        await wallet.deposit_for_payment_intent(payment_intent_id, db, lock=True)
+        if payment_intent_id
+        else None
+    )
     if deposit is not None:
         await wallet.handle_deposit_event(event["type"], deposit, db, stripe_object)
         return {"status": "ok"}
 
-    stmt = select(EventRegistrations).where(EventRegistrations.stripe_payment_intent_id == payment_intent_id)
+    stmt = select(EventRegistrations).where(
+        EventRegistrations.stripe_payment_intent_id == payment_intent_id
+    )
     result = await db.execute(stmt)
-    registration = result.scalars().first()        
+    registration = result.scalars().first()
 
     if registration is None:
         return {"status": "ignored"}
@@ -56,7 +65,10 @@ async def handle_stripe_webhook(payload: bytes, signature: str, db: AsyncSession
     if event["type"] == "payment_intent.succeeded":
         if registration.payment_status in RELEASED_STATUSES:
             # Shouldn't happen: slots are only released after Stripe confirms the cancel.
-            logger.error("Registration %s paid after its slot was released; check pass counts", registration.id)
+            logger.error(
+                "Registration %s paid after its slot was released; check pass counts",
+                registration.id,
+            )
         registration.payment_status = "paid"
         registration.paid_at = datetime.now(timezone.utc)
         await db.commit()

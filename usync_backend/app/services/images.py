@@ -10,6 +10,7 @@ MAX_IMAGE_SIZE = 5 * 1024 * 1024
 ACCEPTED_IMAGE_TYPES = {"JPEG", "WEBP", "PNG"}
 MAX_PIXELS = 25_000_000
 
+
 def sanitize_image(raw: bytes, *, square: int | None = None, max_side: int | None = None) -> bytes:
     """
     Checks the bytes really are an accepted image and re-encodes them as WebP, which drops any
@@ -34,9 +35,10 @@ def sanitize_image(raw: bytes, *, square: int | None = None, max_side: int | Non
             img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
 
         out = io.BytesIO()
-        img.save(out, "WEBP", quality = 85)
+        img.save(out, "WEBP", quality=85)
 
         return out.getvalue()
+
 
 async def read_image_upload(file: UploadFile, **sanitize_options) -> bytes:
     """
@@ -47,7 +49,7 @@ async def read_image_upload(file: UploadFile, **sanitize_options) -> bytes:
     raw = await file.read(MAX_IMAGE_SIZE + 1)
 
     if len(raw) > MAX_IMAGE_SIZE:
-        raise HTTPException(status_code = 413, detail = "Image size is too large")
+        raise HTTPException(status_code=413, detail="Image size is too large")
 
     try:
         return await run_in_threadpool(sanitize_image, raw, **sanitize_options)

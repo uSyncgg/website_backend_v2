@@ -21,28 +21,42 @@ logger = logging.getLogger(__name__)
 _INFO_KEY = "chat_broadcasts"
 _tasks: set = set()  # keeps fire-and-forget sends alive until they finish
 
+
 def topic(chat_id) -> str:
     return f"chat:{chat_id}"
+
 
 def queue(db: AsyncSession, chat_id, kind: str, payload: dict) -> None:
     """
     Broadcasts {type: kind, ...payload} on the chat's channel once db's transaction commits.
     """
 
-    db.sync_session.info.setdefault(_INFO_KEY, []).append((topic(chat_id), kind, {"type": kind, **payload}))
+    db.sync_session.info.setdefault(_INFO_KEY, []).append(
+        (topic(chat_id), kind, {"type": kind, **payload})
+    )
+
 
 async def _send(messages: list[tuple[str, str, dict]]) -> None:
-    body = {"messages": [{"topic": t, "event": kind, "payload": payload, "private": True} for t, kind, payload in messages]}
+    body = {
+        "messages": [
+            {"topic": t, "event": kind, "payload": payload, "private": True}
+            for t, kind, payload in messages
+        ]
+    }
     try:
-        async with httpx.AsyncClient(timeout = 5.0) as client:
+        async with httpx.AsyncClient(timeout=5.0) as client:
             response = await client.post(
                 f"{os.getenv('SUPABASE_URL', '').rstrip('/')}/realtime/v1/api/broadcast",
-                json = body, headers = {"apikey": os.getenv("SUPABASE_SECRET_KEY", "")},
+                json=body,
+                headers={"apikey": os.getenv("SUPABASE_SECRET_KEY", "")},
             )
         if response.status_code >= 300:
-            logger.warning("Chat broadcast refused (%s): %s", response.status_code, response.text[:200])
+            logger.warning(
+                "Chat broadcast refused (%s): %s", response.status_code, response.text[:200]
+            )
     except httpx.HTTPError as exc:
         logger.warning("Chat broadcast failed: %s", exc)
+
 
 @event.listens_for(Session, "after_commit")
 def _send_after_commit(session: Session) -> None:
@@ -52,6 +66,7 @@ def _send_after_commit(session: Session) -> None:
     task = asyncio.get_running_loop().create_task(_send(messages))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
+
 
 @event.listens_for(Session, "after_rollback")
 def _drop_after_rollback(session: Session) -> None:

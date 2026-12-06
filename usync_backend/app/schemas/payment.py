@@ -3,6 +3,7 @@ import uuid
 from pydantic import BaseModel
 from typing import Any
 
+
 class PaymentFormIn(BaseModel):
     """
     Validation class for payload information for the /payment/event endpoint.
@@ -13,6 +14,7 @@ class PaymentFormIn(BaseModel):
     team_name: str
     event_name: str
     user_id: uuid.UUID
+
 
 class PaymentFormOut(BaseModel):
     """

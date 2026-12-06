@@ -1,6 +1,16 @@
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile, HTTPException, Request, Response
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    UploadFile,
+    HTTPException,
+    Request,
+    Response,
+)
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
@@ -11,11 +21,12 @@ from app.services.event_claims import get_claim_target, submit_event_claim
 
 router = APIRouter(prefix="/host/event-claims", tags=["Event claims"])
 
-@router.get("/events/{event_id}", response_model = ClaimTargetOut)
+
+@router.get("/events/{event_id}", response_model=ClaimTargetOut)
 async def claimTarget(
     event_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    claims: dict = Depends(verify_supabase_jwt)
+    claims: dict = Depends(verify_supabase_jwt),
 ):
     """
     The event a claim page is for: its name and type, and whether this account can still claim it.
@@ -23,7 +34,8 @@ async def claimTarget(
 
     return await get_claim_target(event_id, claims["sub"], db)
 
-@router.post("", response_model = EventClaimOut, status_code = 201)
+
+@router.post("", response_model=EventClaimOut, status_code=201)
 @limiter.limit(STRICT_FORM_SUBMISSION)
 async def createEventClaim(
     request: Request,
@@ -37,7 +49,7 @@ async def createEventClaim(
     proof: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
     supabase: AsyncClient = Depends(get_supabase),
-    claims: dict = Depends(verify_supabase_jwt)
+    claims: dict = Depends(verify_supabase_jwt),
 ):
     """
     Files a claim that the signed in host runs an existing event, with a picture as proof.
@@ -47,13 +59,15 @@ async def createEventClaim(
 
     try:
         claim = EventClaimIn(
-            event_id = event_id,
-            role = role,
-            description = description,
-            contact_method = contact_method,
-            contact = contact,
+            event_id=event_id,
+            role=role,
+            description=description,
+            contact_method=contact_method,
+            contact=contact,
         )
     except ValidationError as e:
-        raise HTTPException(status_code = 422, detail = e.errors(include_context = False))
+        raise HTTPException(status_code=422, detail=e.errors(include_context=False))
 
-    return await submit_event_claim(claim, proof, claims["sub"], claims.get("email"), db, supabase, background_tasks)
+    return await submit_event_claim(
+        claim, proof, claims["sub"], claims.get("email"), db, supabase, background_tasks
+    )
