@@ -1,37 +1,42 @@
 import logging
 from datetime import UTC, datetime
+from typing import Literal, TypedDict
 
-import stripe
-from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.event_registration import EventRegistrations
-from app.services import STRIPE_WEBHOOK_SECRET, wallet
+from app.services import wallet
 from app.services.event_registration import check_and_send, get_pass_event_helper, host_confirmation
 from app.services.registration_holds import RELEASED_STATUSES, release_registration
+from app.services.stripe_events import read_stripe_event
 
 logger = logging.getLogger(__name__)
 
 
-async def handle_stripe_webhook(payload: bytes, signature: str, db: AsyncSession) -> dict:
+class WebhookResult(TypedDict):
+    """
+    Our reply to Stripe. "ignored" means the event isn't about one of our payments.
+    """
+
+    status: Literal["ok", "ignored"]
+
+
+async def handle_stripe_webhook(
+    payload: bytes, signature: str | None, db: AsyncSession
+) -> WebhookResult:
     """
     Asynchronous function to interact with and handle the response of Stripe via webhooks.
 
-    ::param payload the bytes to send to Stripe
-    ::param signature the signature to sent to Stripe
+    ::param payload the request body Stripe sent
+    ::param signature the stripe-signature header, or None if it wasn't sent
     ::param db the Asynchronous database Session
 
-    ::return a dict containing the response from Stripe
+    ::return our reply to Stripe
     """
 
-    try:
-        event = stripe.Webhook.construct_event(payload, signature, STRIPE_WEBHOOK_SECRET)
-    except stripe.error.SignatureVerificationError:
-        raise HTTPException(status_code=400, detail="Invalid signature")
-
-    # Stripe's objects aren't dicts (no .get()).
-    stripe_object = event["data"]["object"].to_dict()
+    event = read_stripe_event(payload, signature)
+    stripe_object = event["object"]
     # payment_intent.* events carry the PaymentIntent itself; charge.* events (including
     # charge.dispute.*) and refund.* carry a Charge, Dispute or Refund that points at its PaymentIntent.
     payment_intent_id = (

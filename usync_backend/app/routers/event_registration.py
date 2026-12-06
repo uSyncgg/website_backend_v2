@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Sequence
 
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -6,6 +7,7 @@ from stripe import StripeClient
 
 from app.core.dependencies import get_db, get_stripe_client
 from app.core.limiter import MODERATE, STRICT_FORM_SUBMISSION, STRICT_PAYMENT, limiter
+from app.models.event_registration import EventPassTiers
 from app.schemas.event_registration import (
     EventPassesOut,
     EventSubmissionIn,
@@ -27,7 +29,7 @@ router = APIRouter(prefix="/event-registration", tags=["Event Registration"])
 @limiter.limit(MODERATE)
 async def passes_by_path(
     request: Request, response: Response, path: str, db: AsyncSession = Depends(get_db)
-):
+) -> Sequence[EventPassTiers]:
     """
     GET route to fetch all event passes via the frontend path slug.
 
@@ -49,7 +51,7 @@ async def submit_event_form(
     response: Response,
     payload: EventSubmissionIn,
     db: AsyncSession = Depends(get_db),
-):
+) -> EventSubmissionOut:
     """
     POST route to submit the event form prior to paying.
 
@@ -72,7 +74,7 @@ async def registration_payment_intent(
     registration_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
     stripeClient: StripeClient = Depends(get_stripe_client),
-):
+) -> PaymentIntentOut:
     """
     POST route to submit a registration id and craft a payment intent to interact with Stripe via webhooks.
 
@@ -95,7 +97,7 @@ async def registration_receipt(
     response: Response,
     registration_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-):
+) -> ReceiptOut:
     """
     GET route to fetch the receipt information by providing the registration id.
 

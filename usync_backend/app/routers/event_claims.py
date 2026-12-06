@@ -15,8 +15,9 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
 
-from app.core.dependencies import get_db, get_supabase, verify_supabase_jwt
+from app.core.dependencies import LoginClaims, get_db, get_supabase, verify_supabase_jwt
 from app.core.limiter import STRICT_FORM_SUBMISSION, limiter
+from app.models.event_claims import EventClaims
 from app.schemas.event_claims import ClaimTargetOut, EventClaimIn, EventClaimOut
 from app.services.event_claims import get_claim_target, submit_event_claim
 
@@ -27,8 +28,8 @@ router = APIRouter(prefix="/host/event-claims", tags=["Event claims"])
 async def claimTarget(
     event_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    claims: dict = Depends(verify_supabase_jwt),
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+) -> ClaimTargetOut:
     """
     The event a claim page is for: its name and type, and whether this account can still claim it.
     """
@@ -50,8 +51,8 @@ async def createEventClaim(
     proof: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
     supabase: AsyncClient = Depends(get_supabase),
-    claims: dict = Depends(verify_supabase_jwt),
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+) -> EventClaims:
     """
     Files a claim that the signed in host runs an existing event, with a picture as proof.
     uSync reviews it by hand, and contact@usync.gg is emailed about it. The claimant comes from
@@ -59,12 +60,14 @@ async def createEventClaim(
     """
 
     try:
-        claim = EventClaimIn(
-            event_id=event_id,
-            role=role,
-            description=description,
-            contact_method=contact_method,
-            contact=contact,
+        claim = EventClaimIn.model_validate(
+            {
+                "event_id": event_id,
+                "role": role,
+                "description": description,
+                "contact_method": contact_method,
+                "contact": contact,
+            }
         )
     except ValidationError as e:
         raise HTTPException(status_code=422, detail=e.errors(include_context=False))

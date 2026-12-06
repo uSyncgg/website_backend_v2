@@ -3,14 +3,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_db
 from app.core.limiter import limiter
-from app.services.webhooks import handle_stripe_webhook
+from app.services.webhooks import WebhookResult, handle_stripe_webhook
 
 router = APIRouter(prefix="/webhooks", tags=["Webhooks"])
 
 
-@router.post("/stripe")
-@limiter.exempt
-async def stripeRoute(request: Request, db: AsyncSession = Depends(get_db)):
+@router.post("/stripe", response_model=None)
+@limiter.exempt  # type: ignore[untyped-decorator]  # slowapi ships it without types
+async def stripeRoute(request: Request, db: AsyncSession = Depends(get_db)) -> WebhookResult:
     """
     Sends the stripe payment via a StripeSubmission function which will be imported via webhooks.py
     """

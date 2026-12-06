@@ -30,6 +30,7 @@ from app.services import (
 )
 from app.services.email import FROM_EMAIL
 from app.services.notifications import notify
+from app.services.stripe_events import StripeEventObject
 
 logger = logging.getLogger(__name__)
 
@@ -293,7 +294,7 @@ async def _has(deposit: Deposits, kind: str, db: AsyncSession) -> bool:
 
 
 async def handle_deposit_event(
-    event_type: str, deposit: Deposits, db: AsyncSession, stripe_object: dict
+    event_type: str, deposit: Deposits, db: AsyncSession, stripe_object: StripeEventObject
 ) -> None:
     """
     Stripe webhook events for a wallet deposit. Each is safe to receive twice (or at the same

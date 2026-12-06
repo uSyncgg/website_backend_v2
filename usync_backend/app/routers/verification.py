@@ -8,7 +8,7 @@ router = APIRouter(prefix="/verification", tags=["Verification"])
 
 
 @router.post("/verification", response_model=VerificationOut)
-async def verification(payload: VerificationIn, db: AsyncSession = Depends(get_db)):
+async def verification(payload: VerificationIn, db: AsyncSession = Depends(get_db)) -> None:
     """
     Calls functionality to update a users verification status.
     """
