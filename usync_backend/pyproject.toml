@@ -64,8 +64,6 @@ init_typed = true
 # Modules with type errors left to fix. This list may only shrink.
 [[tool.mypy.overrides]]
 module = [
-    "app.routers.brackets",
-    "app.services.brackets",
     "app.services.event_registration",
 ]
 ignore_errors = true
