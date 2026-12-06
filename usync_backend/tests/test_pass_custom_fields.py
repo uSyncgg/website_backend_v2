@@ -12,15 +12,11 @@ EMAIL: PassField = {"key": "parent_email", "label": "Parent's email", "type": "e
 
 BLANK_ANSWERS = [
     pytest.param({}, id="missing"),
-    pytest.param(None, id="null"),
-    pytest.param("", id="empty"),
-    pytest.param("   ", id="spaces"),
-    pytest.param(False, id="unticked"),
+    pytest.param({"question": None}, id="null"),
+    pytest.param({"question": ""}, id="empty"),
+    pytest.param({"question": "   "}, id="spaces"),
+    pytest.param({"question": False}, id="unticked"),
 ]
-
-
-def answering(field: PassField, answer: Any) -> dict[str, Any]:
-    return {} if answer == {} else {field["key"]: answer}
 
 
 @pytest.mark.parametrize("shirt_size", ["Large", "my shirt_size is M", "0", 0])
@@ -38,30 +34,30 @@ async def test_order_answering_every_required_custom_field_is_accepted(
     assert receipt.json()["custom_fields"] == answers
 
 
-@pytest.mark.parametrize("answer", BLANK_ANSWERS)
+@pytest.mark.parametrize("answers", BLANK_ANSWERS)
 @pytest.mark.parametrize("type_", ["text", "checkbox", "email"])
 async def test_blank_required_custom_field_is_refused_and_takes_no_slot(
-    client: httpx.AsyncClient, type_: str, answer: Any
+    client: httpx.AsyncClient, type_: str, answers: dict[str, Any]
 ):
     field: PassField = {"key": "question", "type": type_, "required": True}
     lan_pass = await create_pass(shared_capacity=10, custom_fields=[field])
 
-    order = await order_pass(client, lan_pass, answers=answering(field, answer))
+    order = await order_pass(client, lan_pass, answers=answers)
 
     assert order.status_code == 400
     assert order.json()["detail"] == "Missing required field: question"
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
 
 
-@pytest.mark.parametrize("answer", BLANK_ANSWERS)
+@pytest.mark.parametrize("answers", BLANK_ANSWERS)
 @pytest.mark.parametrize("type_", ["text", "checkbox", "email"])
 async def test_optional_custom_field_can_be_left_blank(
-    client: httpx.AsyncClient, type_: str, answer: Any
+    client: httpx.AsyncClient, type_: str, answers: dict[str, Any]
 ):
     field: PassField = {"key": "question", "type": type_, "required": False}
     lan_pass = await create_pass(custom_fields=[field])
 
-    order = await order_pass(client, lan_pass, answers=answering(field, answer))
+    order = await order_pass(client, lan_pass, answers=answers)
 
     assert order.status_code == 200
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=None)
