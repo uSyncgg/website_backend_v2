@@ -190,6 +190,21 @@ async def test_html_the_buyer_types_is_escaped_for_the_host_and_left_out_of_the_
     assert "evil.example" not in receipt["html"]
 
 
+async def test_pass_bought_without_a_name_still_emails_the_host_and_buyer(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    lan_pass = await create_pass()
+    ordered = await order_pass(client, lan_pass, email="buyer@example.com", name=None)
+    order_id = ordered.json()["registration_id"]
+    await start_payment(client, order_id)
+    [payment_intent] = fake_stripe.payment_intents.values()
+
+    await stripe_confirms_payment(client, Order(order_id, payment_intent))
+
+    assert len(sent_to(fake_resend, "host@example.com")) == 1
+    assert len(sent_to(fake_resend, "buyer@example.com")) == 1
+
+
 async def test_receipt_email_that_fails_to_send_does_not_undo_the_order(
     client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
 ):
