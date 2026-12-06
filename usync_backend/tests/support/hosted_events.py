@@ -1,0 +1,321 @@
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db import AsyncSessionLocal
+from app.models.brackets import (
+    BracketEntries,
+    BracketEntryPlayers,
+    BracketEvents,
+    Brackets,
+    BracketSeeds,
+)
+from app.models.games import Games
+from app.models.teams import TeamGames, TeamMembers, Teams
+from app.models.wallet import (
+    EntryPayments,
+    LedgerAccounts,
+    LedgerLines,
+    LedgerTransactions,
+    Wallets,
+)
+from tests.support.accounts import Account, create_account
+from tests.support.money import fund_wallet
+
+EventAccount = Literal["event_pool", "event_guarantee"]
+PayMode = Literal["team", "each"]
+
+
+@dataclass(frozen=True)
+class Team:
+    id: uuid.UUID
+    public_id: str
+    name: str
+    # The captains come first. The first one owns the team.
+    players: tuple[Account, ...]
+
+    @property
+    def captain(self) -> Account:
+        return self.players[0]
+
+
+@dataclass(frozen=True)
+class HostedEvent:
+    id: uuid.UUID
+    public_id: str
+    host: Account
+    team_size: int
+    entry_fee_cents: int | None
+
+
+@dataclass(frozen=True)
+class Entry:
+    id: uuid.UUID
+    team: Team
+
+
+async def create_team(players: int = 2, *, captains: int = 1) -> Team:
+    unique = uuid.uuid4().hex[:12]
+    team = Team(
+        id=uuid.uuid4(),
+        public_id=unique,
+        name=f"team-{unique}",
+        players=tuple([await create_account() for _ in range(players)]),
+    )
+    async with AsyncSessionLocal.begin() as db:
+        db.add(
+            Teams(
+                id=team.id,
+                public_id=team.public_id,
+                owner_profile_id=team.captain.profile_id,
+                name=team.name,
+                canonical_name=team.name,
+            )
+        )
+        await db.flush()
+        db.add(TeamGames(team_id=team.id, game_id=await _call_of_duty(db)))
+        db.add_all(
+            TeamMembers(
+                team_id=team.id,
+                profile_id=player.profile_id,
+                role="captain" if number < captains else "player",
+            )
+            for number, player in enumerate(team.players)
+        )
+    return team
+
+
+async def create_event(
+    *,
+    team_size: int = 2,
+    entry_fee_cents: int | None = None,
+    guarantee_cents: int | None = None,
+    guarantee_from_earnings_cents: int = 0,
+    host_cut_bps: int = 0,
+    payout_structure: tuple[int, ...] = (10_000,),
+    **columns: Any,
+) -> HostedEvent:
+    """
+    A hosted event with a new host and registration open. It's free, unless it's given an entry fee
+    (entry-funded) or a guarantee (guaranteed, with or without an entry fee).
+
+    The host starts with exactly the guarantee, from deposited funds unless told otherwise, and has
+    paid it in. `columns` sets any other bracket_events column, such as starts_at or min_entrants.
+    """
+
+    event = HostedEvent(
+        id=uuid.uuid4(),
+        public_id=uuid.uuid4().hex[:12],
+        host=await create_account("host"),
+        team_size=team_size,
+        entry_fee_cents=entry_fee_cents,
+    )
+    money: dict[str, Any] = {}
+    if guarantee_cents is not None:
+        money = {"prize_funding": "guaranteed", "guarantee_cents": guarantee_cents}
+    elif entry_fee_cents is not None:
+        money = {"prize_funding": "entry_funded", "host_cut_bps": host_cut_bps}
+    if money:
+        money |= {"entry_fee_cents": entry_fee_cents, "payout_structure": list(payout_structure)}
+    defaults = {
+        "name": f"event-{event.public_id}",
+        "event_type": "tournament",
+        "format": "single_elim",
+        "best_of": 3,
+        "starts_at": datetime.now(UTC) + timedelta(days=7),
+    }
+    async with AsyncSessionLocal.begin() as db:
+        db.add(
+            BracketEvents(
+                id=event.id,
+                public_id=event.public_id,
+                host_profile_id=event.host.profile_id,
+                game_id=await _call_of_duty(db),
+                team_size=team_size,
+                **(defaults | money | columns),
+            )
+        )
+    if guarantee_cents is not None:
+        await fund_wallet(
+            event.host,
+            deposited_cents=guarantee_cents - guarantee_from_earnings_cents,
+            earnings_cents=guarantee_from_earnings_cents,
+        )
+        async with AsyncSessionLocal.begin() as db:
+            await _pay_in(
+                db,
+                event,
+                event.host,
+                "event_guarantee",
+                guarantee_cents,
+                from_earnings_cents=guarantee_from_earnings_cents,
+                transaction=LedgerTransactions(kind="guarantee_fund"),
+            )
+    return event
+
+
+async def add_entry(
+    event: HostedEvent,
+    team: Team,
+    *,
+    pay_mode: PayMode = "team",
+    from_earnings_cents: Mapping[Account, int] | None = None,
+) -> Entry:
+    """
+    Enters the team with its first players, and pays if there's an entry fee: the captain for the
+    whole team, or each player their own.
+
+    Payers are first given exactly what they pay. It's deposited funds, except the part
+    `from_earnings_cents` lists for a payer.
+    """
+
+    entry = Entry(id=uuid.uuid4(), team=team)
+    roster = team.players[: event.team_size]
+    fee = event.entry_fee_cents
+    earnings = from_earnings_cents or {}
+    async with AsyncSessionLocal.begin() as db:
+        db.add(
+            BracketEntries(
+                id=entry.id,
+                event_id=event.id,
+                profile_id=team.captain.profile_id,
+                team_id=team.id,
+                name=team.name if event.team_size > 1 else team.captain.username,
+                email=team.captain.email,
+                pay_mode=pay_mode if fee else None,
+            )
+        )
+        await db.flush()
+        db.add_all(
+            BracketEntryPlayers(
+                event_id=event.id,
+                entry_id=entry.id,
+                team_id=team.id,
+                profile_id=player.profile_id,
+            )
+            for player in roster
+        )
+    if fee:
+        payers = (team.captain,) if pay_mode == "team" else roster
+        cents = fee * event.team_size if pay_mode == "team" else fee
+        for payer in payers:
+            await _pay_entry_fee(event, entry, payer, pay_mode, cents, earnings.get(payer, 0))
+    return entry
+
+
+async def go_live(event: HostedEvent, entries: list[Entry]) -> None:
+    """Publishes the event's bracket, seeded in the order given. It has no matches."""
+
+    async with AsyncSessionLocal.begin() as db:
+        bracket = Brackets(
+            id=uuid.uuid4(),
+            event_id=event.id,
+            format="single_elim",
+            status="published",
+            published_at=datetime.now(UTC),
+        )
+        db.add(bracket)
+        await db.flush()
+        db.add_all(
+            BracketSeeds(bracket_id=bracket.id, entry_id=entry.id, seed=seed)
+            for seed, entry in enumerate(entries, start=1)
+        )
+
+
+async def event_balance(event: HostedEvent, ledger_account: EventAccount = "event_pool") -> int:
+    """The balance, in cents, of an event's pool or guarantee. 0 if no money ever moved."""
+
+    async with AsyncSessionLocal() as db:
+        balance = await db.execute(
+            select(LedgerAccounts.balance_cents)
+            .where(LedgerAccounts.event_id == event.id)
+            .where(LedgerAccounts.type == ledger_account)
+        )
+        return balance.scalar_one_or_none() or 0
+
+
+async def _call_of_duty(db: AsyncSession) -> int:
+    return (await db.execute(select(Games.id).where(Games.key == "call_of_duty"))).scalar_one()
+
+
+async def _pay_entry_fee(
+    event: HostedEvent,
+    entry: Entry,
+    payer: Account,
+    pay_mode: PayMode,
+    cents: int,
+    from_earnings_cents: int,
+) -> None:
+    await fund_wallet(
+        payer, deposited_cents=cents - from_earnings_cents, earnings_cents=from_earnings_cents
+    )
+    async with AsyncSessionLocal.begin() as db:
+        wallet_id = (
+            await db.execute(select(Wallets.id).where(Wallets.account_id == payer.id))
+        ).scalar_one()
+        payment = EntryPayments(
+            id=uuid.uuid4(),
+            event_id=event.id,
+            entry_id=entry.id,
+            profile_id=payer.profile_id if pay_mode == "each" else None,
+            payer_wallet_id=wallet_id,
+            covers="player" if pay_mode == "each" else "team",
+            amount_cents=cents,
+        )
+        db.add(payment)
+        await db.flush()
+        await _pay_in(
+            db,
+            event,
+            payer,
+            "event_pool",
+            cents,
+            from_earnings_cents=from_earnings_cents,
+            transaction=LedgerTransactions(kind="entry_fee", entry_payment_id=payment.id),
+        )
+
+
+async def _pay_in(
+    db: AsyncSession,
+    event: HostedEvent,
+    payer: Account,
+    into: EventAccount,
+    cents: int,
+    *,
+    from_earnings_cents: int,
+    transaction: LedgerTransactions,
+) -> None:
+    opened = await db.execute(select(LedgerAccounts.id).where(LedgerAccounts.event_id == event.id))
+    if opened.first() is None:
+        db.add_all(
+            LedgerAccounts(type=type_, event_id=event.id)
+            for type_ in ("event_pool", "event_guarantee")
+        )
+        await db.flush()
+    ledger_accounts = await db.execute(
+        select(LedgerAccounts.type, LedgerAccounts.id)
+        .outerjoin(Wallets, Wallets.id == LedgerAccounts.wallet_id)
+        .where((Wallets.account_id == payer.id) | (LedgerAccounts.event_id == event.id))
+    )
+    ids = {type_: id_ for type_, id_ in ledger_accounts}
+    transaction.id = uuid.uuid4()
+    transaction.event_id = event.id
+    db.add(transaction)
+    await db.flush()
+    amounts = {
+        "wallet_deposited": from_earnings_cents - cents,
+        "wallet_earnings": -from_earnings_cents,
+        into: cents,
+    }
+    db.add_all(
+        LedgerLines(
+            transaction_id=transaction.id, ledger_account_id=ids[type_], amount_cents=amount
+        )
+        for type_, amount in amounts.items()
+        if amount
+    )
