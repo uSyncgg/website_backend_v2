@@ -228,8 +228,9 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
     revenue = await ledger.system_account("platform_revenue", db)
 
     payees = {a: c for a, c in plan.players.items() if c}
-    # plan_payout holds the payout if the host has a share but no account.
-    if plan.host and plan.host_account is not None:
+    if plan.host:
+        if plan.host_account is None:
+            raise PayoutHeld(f"No wallet for accounts {[plan.host_account]}.")
         payees[plan.host_account] = payees.get(plan.host_account, 0) + plan.host
     wallets = await event_money._lock_wallets(payees.keys(), db)
     missing = [a for a in payees if a not in wallets]

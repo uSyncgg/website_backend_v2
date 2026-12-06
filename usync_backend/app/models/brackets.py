@@ -33,9 +33,7 @@ class SignupFormData(TypedDict, total=False):
 
 
 # Built by call because "from" is a Python keyword.
-EventDelayData = TypedDict(
-    "EventDelayData", {"from": str | None, "to": str | None, "reason": str, "at": str | None}
-)
+EventDelayData = TypedDict("EventDelayData", {"from": str, "to": str, "reason": str, "at": str})
 
 
 class ReportedScore(TypedDict):

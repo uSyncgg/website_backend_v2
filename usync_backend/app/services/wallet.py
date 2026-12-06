@@ -53,6 +53,10 @@ logger = logging.getLogger(__name__)
 DEPOSIT_ID_NAMESPACE = uuid.UUID("8f1c2b6e-3d4a-4e5f-9a7b-1c2d3e4f5a6b")
 
 
+# What alert emails and the audit log say about a money action. Each action has its own labels.
+type MoneyRecord = Mapping[str, str | int | None]
+
+
 class WalletView(TypedDict):
     depositedCents: int
     earningsCents: int
@@ -594,7 +598,7 @@ async def admin_wallet(email: str, db: AsyncSession) -> AdminWallet:
     }
 
 
-async def _alert(subject: str, rows: Mapping[str, object]) -> None:
+async def _alert(subject: str, rows: MoneyRecord) -> None:
     """Emails uSync about a money action. A failed email never undoes the action."""
     body = "".join(
         f"<p><strong>{html.escape(k)}:</strong> {html.escape(str(v))}</p>" for k, v in rows.items()
@@ -607,7 +611,7 @@ async def _alert(subject: str, rows: Mapping[str, object]) -> None:
         logger.exception("Failed to send money alert: %s", subject)
 
 
-def _audit(db: AsyncSession, admin: LoginClaims, action: str, details: dict[str, object]) -> None:
+def _audit(db: AsyncSession, admin: LoginClaims, action: str, details: MoneyRecord) -> None:
     db.add(
         AdminAuditLog(
             admin_id=uuid.UUID(admin["sub"]),
@@ -694,7 +698,7 @@ async def manual_move(
     )
     await db.flush()
     await ledger.unfreeze_if_clear(wallet, db)
-    details = {
+    details: MoneyRecord = {
         "account": str(user.id),
         "email": user.email,
         "amount_cents": amount_cents,
@@ -901,7 +905,7 @@ async def refund_deposit(
         reason=reason.strip() or None,
     )
     deposit.status = "refund_pending"
-    details = {
+    details: MoneyRecord = {
         "deposit": str(deposit.id),
         "wallet": str(wallet.id),
         "amount_cents": deposit.amount_cents,

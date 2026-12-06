@@ -91,7 +91,6 @@ class MatchResult(TypedDict):
     forfeit: bool
 
 
-# By match id.
 Results = dict[str, MatchResult]
 
 # Swiss rounds already paired: {round: [(match id, side a, side b), ...]}.

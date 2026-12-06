@@ -1,9 +1,10 @@
 import math
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import NotNullable, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.brackets import (
@@ -52,8 +53,12 @@ STALLED_MATCH_MINUTES = 60
 STALLED_LEAGUE_MATCH_MINUTES = 7 * 24 * 60
 DISPUTE_WINDOW_MINUTES = 5
 
-# (status, score a, score b, winner's entry id)
-type ResultSnapshot = tuple[str, int | None, int | None, uuid.UUID | None]
+
+class ResultSnapshot(NamedTuple):
+    status: str
+    score_a: int | None
+    score_b: int | None
+    winner_entry_id: uuid.UUID | None
 
 
 def _now() -> datetime:
@@ -439,10 +444,10 @@ def _decision(
         action=action,
         issue_id=issue_id,
         reverts_decision_id=reverts,
-        prev_status=before[0],
-        prev_score_a=before[1],
-        prev_score_b=before[2],
-        prev_winner_entry_id=before[3],
+        prev_status=before.status,
+        prev_score_a=before.score_a,
+        prev_score_b=before.score_b,
+        prev_winner_entry_id=before.winner_entry_id,
         new_status=match.status,
         new_score_a=match.score_a,
         new_score_b=match.score_b,
@@ -451,7 +456,7 @@ def _decision(
 
 
 def _snapshot(match: BracketMatches) -> ResultSnapshot:
-    return (match.status, match.score_a, match.score_b, match.winner_entry_id)
+    return ResultSnapshot(match.status, match.score_a, match.score_b, match.winner_entry_id)
 
 
 async def rule(
@@ -560,11 +565,9 @@ async def revert(
 
     me = await issues.acting_profile(user_id, event, db)
     before = _snapshot(match)
-    if (
-        decision.prev_status == "complete"
-        and decision.prev_score_a is not None
-        and decision.prev_score_b is not None
-    ):
+    if decision.prev_status == "complete" and decision.prev_score_a is not None:
+        if decision.prev_score_b is None:
+            raise RuntimeError(f"Ruling {decision.id} has only one score to go back to.")
         _set_result(match, decision.prev_score_a, decision.prev_score_b, forfeit=False, ruled=True)
     else:
         match.status, match.score_a, match.score_b, match.winner_entry_id = (
@@ -653,7 +656,7 @@ async def flag_stalled_matches(db: AsyncSession) -> int:
     candidates = (
         (
             await db.execute(
-                select(BracketMatches, BracketEvents)
+                select(BracketMatches, BracketEvents, NotNullable(BracketMatches.ready_at))
                 .join(Brackets, Brackets.id == BracketMatches.bracket_id)
                 .join(BracketEvents, BracketEvents.id == Brackets.event_id)
                 .where(BracketMatches.status == "ready")
@@ -667,11 +670,11 @@ async def flag_stalled_matches(db: AsyncSession) -> int:
         .all()
     )
     raised = 0
-    for match, event in candidates:
+    for match, event, ready_at in candidates:
         minutes = (
             STALLED_LEAGUE_MATCH_MINUTES if event.event_type == "league" else STALLED_MATCH_MINUTES
         )
-        if match.ready_at is None or match.ready_at > now - timedelta(minutes=minutes):
+        if ready_at > now - timedelta(minutes=minutes):
             continue
         sides = await _sides(db, match)
         names = " vs ".join(

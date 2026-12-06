@@ -67,7 +67,7 @@ async def getHostingEvents(
     limit: int = Query(50, ge=1, le=50),
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventPageView:
+) -> svc.EventSummaryListView:
     return await svc.hosting_events(claims["sub"], db, cursor, limit)
 
 
@@ -77,7 +77,7 @@ async def getEnteredEvents(
     limit: int = Query(50, ge=1, le=50),
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventPageView:
+) -> svc.EventSummaryListView:
     return await svc.entered_events(claims["sub"], db, cursor, limit)
 
 
@@ -105,7 +105,7 @@ async def getProfileEvents(
     limit: int = Query(50, ge=1, le=50),
     claims: LoginClaims | None = Depends(optional_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventPageView:
+) -> svc.EventSummaryListView:
     return await svc.profile_events(public_id, _uid(claims), db, cursor, limit)
 
 
@@ -116,7 +116,7 @@ async def getDiscoverEvents(
     cursor: str | None = None,
     limit: int = Query(6, ge=1, le=50),
     db: AsyncSession = Depends(get_db),
-) -> svc.HostedEventPageView:
+) -> svc.HostedEventCardListView:
     # Public: the Hosted Events a game's Leagues / LANs / Tournaments page lists. Declared
     # before /{event_id} so "discover" isn't read as an event id.
     return await svc.discover_events(game, type, db, cursor, limit)
@@ -127,7 +127,7 @@ async def getEvent(
     event_id: str,
     claims: LoginClaims | None = Depends(optional_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.get_event(event_id, _uid(claims), db)
 
 
@@ -143,7 +143,7 @@ async def createEvent(
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
     openai: AsyncOpenAI = Depends(get_openai),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.create_event(claims["sub"], body, db, openai)
 
 
@@ -154,7 +154,7 @@ async def updateEvent(
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
     openai: AsyncOpenAI = Depends(get_openai),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.update_event(claims["sub"], event_id, body, db, openai)
 
 
@@ -175,7 +175,7 @@ async def cancelEvent(
     event_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     """
     The host calls the event off: every entry fee and the guaranteed prize are refunded. Final.
     """
@@ -192,7 +192,7 @@ async def delayEvent(
     body: EventDelay,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.delay_start(claims["sub"], event_id, body, db)
 
 
@@ -205,7 +205,7 @@ async def inviteAdmin(
     body: AdminInvite,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.invite_admin(claims["sub"], event_id, body, db)
 
 
@@ -215,7 +215,7 @@ async def removeAdmin(
     admin_id: uuid.UUID,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.remove_admin(claims["sub"], event_id, admin_id, db)
 
 
@@ -225,7 +225,7 @@ async def removeEntrant(
     entrant_id: uuid.UUID,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.remove_entrant(claims["sub"], event_id, entrant_id, db)
 
 
@@ -241,7 +241,7 @@ async def register(
     body: Registration,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.register(claims["sub"], event_id, body, db)
 
 
@@ -267,7 +267,7 @@ async def setPlayers(
     body: PlayersUpdate,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.set_players(claims["sub"], event_id, body.players, db, body.entrant_id)
 
 
@@ -277,7 +277,7 @@ async def unregister(
     entrant_id: str | None = Query(default=None, alias="entrantId"),
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.unregister(claims["sub"], event_id, db, entrant_id)
 
 
@@ -290,7 +290,7 @@ async def saveDraft(
     body: SeedsUpdate,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.save_draft(claims["sub"], event_id, body.seeds, db)
 
 
@@ -299,7 +299,7 @@ async def publishBracket(
     event_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.publish(claims["sub"], event_id, db)
 
 
@@ -308,7 +308,7 @@ async def resetBracket(
     event_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.reset_bracket(claims["sub"], event_id, db)
 
 
@@ -322,7 +322,7 @@ async def reportScore(
     body: MatchScore,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.report(claims["sub"], event_id, match_id, body, db)
 
 
@@ -335,7 +335,7 @@ async def reportNoShow(
     match_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.report_no_show(claims["sub"], event_id, match_id, db)
 
 
@@ -348,7 +348,7 @@ async def disputeResult(
     match_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.dispute(claims["sub"], event_id, match_id, db)
 
 
@@ -359,7 +359,7 @@ async def ruleOnMatch(
     body: Ruling,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.rule(claims["sub"], event_id, match_id, body, db)
 
 
@@ -378,7 +378,7 @@ async def revertDecision(
     decision_id: uuid.UUID,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> svc.EventView:
+) -> svc.HostedEventView:
     return await svc.revert(claims["sub"], event_id, decision_id, db)
 
 
@@ -426,7 +426,7 @@ async def claimIssue(
     issue_id: uuid.UUID,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> event_issues.ClaimView:
+) -> event_issues.IssueClaimView:
     return await event_issues.claim(claims["sub"], event_id, issue_id, db)
 
 

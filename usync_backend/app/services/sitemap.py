@@ -6,11 +6,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import SitemapCache
-from app.models.host_data import LanEvents, LeagueEvents, LeagueParentEvents, WagerEvents, XpEvents
+from app.models.host_data import (
+    LanEvents,
+    LeagueEvents,
+    LeagueParentEvents,
+    ListedEvent,
+    WagerEvents,
+    XpEvents,
+)
 
-type ListedEventTable = type[LanEvents | LeagueEvents | LeagueParentEvents | WagerEvents | XpEvents]
-
-EVENT_TYPE_LOOKUP: dict[str, ListedEventTable] = {
+EVENT_TYPE_LOOKUP: dict[str, type[ListedEvent]] = {
     "leagues": LeagueEvents,
     "wagers": WagerEvents,
     "lans": LanEvents,

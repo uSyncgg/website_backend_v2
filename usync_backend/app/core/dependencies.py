@@ -16,7 +16,7 @@ from supabase import AsyncClient
 
 from app.core.settings import required_setting
 from app.models.admin import AdminAuditLog, Admins
-from app.models.host_data import LanEvents, LeagueEvents, LeagueParentEvents, WagerEvents, XpEvents
+from app.models.host_data import ListedEvent
 from app.models.users import UsersParent
 
 from .db import AsyncSessionLocal
@@ -32,17 +32,13 @@ class LoginClaims(TypedDict):
     The claims uSync uses from a verified Supabase login token.
     """
 
-    # The account's id (a UUID).
     sub: str
     email: NotRequired[str]
 
 
 type SitemapCache = TTLCache[str, bytes]
 # { game or table name: { table name: its verified events } }
-type VerifiedEventsCache = TTLCache[
-    str,
-    dict[str, Sequence[LanEvents | LeagueEvents | LeagueParentEvents | WagerEvents | XpEvents]],
-]
+type VerifiedEventsCache = TTLCache[str, dict[str, Sequence[ListedEvent]]]
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

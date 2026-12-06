@@ -6,7 +6,7 @@ from itertools import pairwise
 from typing import Any, Literal, TypedDict, Unpack
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, text
+from sqlalchemy import ColumnElement, NotNullable, and_, delete, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -57,7 +57,7 @@ POOL = "event_pool"
 GUARANTEE = "event_guarantee"
 
 
-class MoneySettings(TypedDict):
+class MoneyColumns(TypedDict):
     entry_fee_cents: int | None
     prize_funding: str | None
     guarantee_cents: int | None
@@ -105,7 +105,7 @@ def _names(names: list[str]) -> str:
 # ---- settings ----------------------------------------------------------------------------
 
 
-def _check_payout_structure(shares: object) -> list[int]:
+def _check_payout_structure(shares: list[int] | None) -> list[int]:
     if not isinstance(shares, list) or not 1 <= len(shares) <= MAX_PAID_PLACES:
         raise HTTPException(status_code=422, detail=f"Pay between 1 and {MAX_PAID_PLACES} places.")
     if any(not isinstance(s, int) or isinstance(s, bool) or s < 100 for s in shares):
@@ -124,21 +124,46 @@ def _check_payout_structure(shares: object) -> list[int]:
     return shares
 
 
+def _stored_settings(event: BracketEvents | None) -> MoneyColumns:
+    if event is None:
+        return {
+            "entry_fee_cents": None,
+            "prize_funding": None,
+            "guarantee_cents": None,
+            "host_cut_bps": None,
+            "payout_structure": None,
+        }
+    return {
+        "entry_fee_cents": event.entry_fee_cents,
+        "prize_funding": event.prize_funding,
+        "guarantee_cents": event.guarantee_cents,
+        "host_cut_bps": event.host_cut_bps,
+        "payout_structure": event.payout_structure,
+    }
+
+
 def money_settings(
-    values: Mapping[str, object],
+    # Dumped from schemas.brackets.MoneySettings, which has already checked each value's type.
+    values: Mapping[str, Any],
     current: BracketEvents | None = None,
     payments: dict[str, Any] | None = None,
-) -> MoneySettings:
+) -> MoneyColumns:
     """
     The five money settings after applying `values` (snake_case, any subset) to the event's
     current ones, checked and tidied, as column values. The same rules as Postgres's
     ck_bracket_events_money, with messages a host can act on. 0 or null entry fee = free.
     """
 
-    merged = {f: getattr(current, f) if current is not None else None for f in MONEY_FIELDS}
-    merged.update({k: v for k, v in values.items() if k in MONEY_FIELDS})
-    fee: int | None = merged["entry_fee_cents"] or None
-    funding: str | None = merged["prize_funding"] or None
+    stored = _stored_settings(current)
+    merged: MoneyColumns = {
+        "entry_fee_cents": values.get("entry_fee_cents", stored["entry_fee_cents"]),
+        "prize_funding": values.get("prize_funding", stored["prize_funding"]),
+        "guarantee_cents": values.get("guarantee_cents", stored["guarantee_cents"]),
+        "host_cut_bps": values.get("host_cut_bps", stored["host_cut_bps"]),
+        "payout_structure": values.get("payout_structure", stored["payout_structure"]),
+    }
+    fee = merged["entry_fee_cents"] or None
+    funding = merged["prize_funding"] or None
 
     if fee is not None and not ENTRY_FEE_MIN_CENTS <= fee <= ENTRY_FEE_MAX_CENTS:
         raise HTTPException(
@@ -168,7 +193,7 @@ def money_settings(
             raise HTTPException(
                 status_code=422, detail="A prize paid from entry fees needs an entry fee."
             )
-        cut: int = merged["host_cut_bps"] or 0
+        cut = merged["host_cut_bps"] or 0
         if not 0 <= cut <= HOST_CUT_MAX_BPS:
             raise HTTPException(
                 status_code=422, detail="Your cut can be 0% to 50% of the entry fees."
@@ -181,7 +206,7 @@ def money_settings(
             "payout_structure": _check_payout_structure(merged["payout_structure"]),
         }
     if funding == "guaranteed":
-        guarantee: int | None = merged["guarantee_cents"]
+        guarantee = merged["guarantee_cents"]
         if not guarantee or guarantee <= 0 or guarantee % 100:
             raise HTTPException(
                 status_code=422, detail="A guaranteed prize is a whole number of dollars."
@@ -720,7 +745,7 @@ async def auto_cancel_due(db: AsyncSession) -> int:
     due = (
         (
             await db.execute(
-                select(BracketEvents)
+                select(BracketEvents, NotNullable(BracketEvents.min_entrants))
                 .where(BracketEvents.prize_funding.is_not(None))
                 .where(BracketEvents.cancelled_at.is_(None))
                 .where(BracketEvents.min_entrants.is_not(None))
@@ -731,11 +756,11 @@ async def auto_cancel_due(db: AsyncSession) -> int:
                 .with_for_update(skip_locked=True)
             )
         )
-        .scalars()
+        .tuples()
         .all()
     )
     cancelled = 0
-    for event in due:
+    for event, min_entrants in due:
         signed_up = (
             await db.execute(
                 select(func.count())
@@ -744,7 +769,7 @@ async def auto_cancel_due(db: AsyncSession) -> int:
                 .where(BracketEntries.status == "signed_up")
             )
         ).scalar() or 0
-        if event.min_entrants is not None and signed_up < event.min_entrants:
+        if signed_up < min_entrants:
             await cancel(event, "min_entrants", db)
             cancelled += 1
     return cancelled

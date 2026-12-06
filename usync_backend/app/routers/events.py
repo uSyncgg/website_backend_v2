@@ -10,11 +10,10 @@ from app.core.dependencies import (
     verify_sitemap_token,
 )
 from app.core.limiter import limiter
-from app.models.host_data import LanEvents, LeagueEvents, WagerEvents, XpEvents
+from app.models.host_data import LanEvents, LeagueEvents, ListedEvent, WagerEvents, XpEvents
 from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
 from app.services.events import (
     EventUnion,
-    ListedEvent,
     get_all_lans,
     get_event_by_path,
     get_lan_information,

@@ -140,7 +140,6 @@ class EventBracketView(TypedDict):
     format: str
     seeds: list[str]
     built: bsync.BracketView
-    # By match code.
     matches: dict[str, MatchView]
 
 
@@ -164,7 +163,7 @@ class EventAdminView(TypedDict):
     profile_picture: str | None
 
 
-class EventView(TypedDict):
+class HostedEventView(TypedDict):
     """
     A full hosted event, as its own page shows it to the viewer.
     """
@@ -257,7 +256,7 @@ class EventSummaryView(TypedDict):
     viewerPrizeCents: int | None
 
 
-class EventPageView(TypedDict):
+class EventSummaryListView(TypedDict):
     events: list[EventSummaryView]
     nextCursor: str | None
 
@@ -291,7 +290,7 @@ class HostedEventCardView(TypedDict):
     stage: str
 
 
-class HostedEventPageView(TypedDict):
+class HostedEventCardListView(TypedDict):
     events: list[HostedEventCardView]
     nextCursor: str | None
 
@@ -492,7 +491,9 @@ async def _match_views(
     return out
 
 
-async def _event_out(event: BracketEvents, user_id: str | None, db: AsyncSession) -> EventView:
+async def _event_out(
+    event: BracketEvents, user_id: str | None, db: AsyncSession
+) -> HostedEventView:
     entries = await access.entries_of(event.id, db)
     players = await access.entry_players([e.id for e in entries], db)
     registrants: dict[uuid.UUID | None, Profiles] = {
@@ -680,7 +681,7 @@ async def _event_out(event: BracketEvents, user_id: str | None, db: AsyncSession
     }
 
 
-async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> EventView:
+async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> HostedEventView:
     return await _event_out(await access.event_by_public_id(public_id, db), user_id, db)
 
 
@@ -715,7 +716,7 @@ async def _page(
     db: AsyncSession,
     cursor: str | None,
     limit: int,
-) -> EventPageView:
+) -> EventSummaryListView:
     limit = max(1, min(limit, PAGE_SIZE))
     query = select(BracketEvents).where(condition)
     after = _after(cursor)
@@ -897,7 +898,7 @@ async def _summaries(
 
 async def hosting_events(
     user_id: str, db: AsyncSession, cursor: str | None = None, limit: int = PAGE_SIZE
-) -> EventPageView:
+) -> EventSummaryListView:
     """
     Events any of the signed in account's profiles run or are an admin of, latest start first.
     """
@@ -913,7 +914,7 @@ async def hosting_events(
 
 async def entered_events(
     user_id: str, db: AsyncSession, cursor: str | None = None, limit: int = PAGE_SIZE
-) -> EventPageView:
+) -> EventSummaryListView:
     """
     Events the account is in: playing for an entrant, or owning / captaining / on a team entered.
     """
@@ -941,7 +942,7 @@ async def profile_events(
     db: AsyncSession,
     cursor: str | None = None,
     limit: int = PAGE_SIZE,
-) -> EventPageView:
+) -> EventSummaryListView:
     """
     Events a host or venue profile runs, for its public profile page.
     """
@@ -978,7 +979,7 @@ async def discover_events(
     db: AsyncSession,
     cursor: str | None = None,
     limit: int = PAGE_SIZE,
-) -> HostedEventPageView:
+) -> HostedEventCardListView:
     """
     The Hosted Events a game's Leagues / LANs / Tournaments page lists, soonest first: every one of
     that game and type that isn't cancelled or complete. One whose start is more than
@@ -1149,7 +1150,7 @@ def _check_limits(
 
 async def create_event(
     user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI | None = None
-) -> EventView:
+) -> HostedEventView:
     await moderate_name(body.name, openai, "event name")
     host = (
         (
@@ -1240,7 +1241,7 @@ async def update_event(
     body: EventUpdate,
     db: AsyncSession,
     openai: AsyncOpenAI | None = None,
-) -> EventView:
+) -> HostedEventView:
     values = body.model_dump(exclude_unset=True)
     values.pop("rules", None)
     if values.get("name"):
@@ -1314,7 +1315,7 @@ async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
     await db.commit()
 
 
-async def cancel_event(user_id: str, public_id: str, db: AsyncSession) -> EventView:
+async def cancel_event(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
     """
     The host calls the event off: every entry fee and the guarantee are refunded and the event is
     kept, read-only. Not once the bracket is complete (the prizes are owed by then). Repeating it
@@ -1349,7 +1350,7 @@ async def admin_cancel_event(public_id: str, db: AsyncSession) -> BracketEvents:
 
 async def delay_start(
     user_id: str, public_id: str, body: EventDelay, db: AsyncSession
-) -> EventView:
+) -> HostedEventView:
     """
     Moves the start time and tells everyone entered.
     """
@@ -1631,7 +1632,9 @@ async def _full_roster(
     return chosen
 
 
-async def register(user_id: str, public_id: str, body: Registration, db: AsyncSession) -> EventView:
+async def register(
+    user_id: str, public_id: str, body: Registration, db: AsyncSession
+) -> HostedEventView:
     """
     A team's owner or captain enters it with a full roster. In a solo event they pick one player
     (themself or a teammate), and can enter other teammates as separate entries.
@@ -1751,7 +1754,7 @@ async def set_players(
     player_ids: list[str],
     db: AsyncSession,
     entrant_id: str | None = None,
-) -> EventView:
+) -> HostedEventView:
     """
     The captain changes which of the team's players play, until the bracket is published. It's
     always a full roster. entrant_id picks which entry when they have several (solo events).
@@ -1822,7 +1825,7 @@ async def _remove_entry(event: BracketEvents, entry: BracketEntries, db: AsyncSe
 
 async def unregister(
     user_id: str, public_id: str, db: AsyncSession, entrant_id: str | None = None
-) -> EventView:
+) -> HostedEventView:
     """
     Takes an entry out: the team's owner or a captain, or in a solo event the player themself.
     entrant_id picks which entry when they have several.
@@ -1850,7 +1853,7 @@ async def unregister(
 
 async def remove_entrant(
     user_id: str, public_id: str, entrant_id: uuid.UUID, db: AsyncSession
-) -> EventView:
+) -> HostedEventView:
     event = await access.managed_event(user_id, public_id, db, lock=True)
     bracket = await _bracket(event.id, db)
     if bracket and bracket.status != "draft":
@@ -1942,7 +1945,9 @@ async def refresh_events(event_ids: Iterable[uuid.UUID], db: AsyncSession) -> No
 # ---- seeding and publishing ----------------------------------------------------------
 
 
-async def save_draft(user_id: str, public_id: str, seeds: list[str], db: AsyncSession) -> EventView:
+async def save_draft(
+    user_id: str, public_id: str, seeds: list[str], db: AsyncSession
+) -> HostedEventView:
     """
     Saves (or replaces) the draft seeding. The response carries the bracket it makes, so the
     seeding page previews it straight from the server.
@@ -1993,7 +1998,7 @@ async def _write_seeds(bracket: Brackets, seeds: list[str], db: AsyncSession) ->
     await db.flush()
 
 
-async def publish(user_id: str, public_id: str, db: AsyncSession) -> EventView:
+async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
     """
     Posts the bracket: rechecks the field (dropping entries that still need players), closes
     sign-ups, locks the event's rosters, creates the matches and tells everyone with a match. If the field changed since the draft was seeded, the
@@ -2087,7 +2092,7 @@ async def _throw_away_bracket(
     await db.commit()
 
 
-async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> EventView:
+async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
     """
     Throws the draft seeding away so the event can be reseeded. Once the bracket is published the
     host and admins can't reset it; only uSync staff can (admin_reset_bracket).
@@ -2214,7 +2219,7 @@ async def _invite_admin(
 
 async def invite_admin(
     user_id: str, public_id: str, body: AdminInvite, db: AsyncSession
-) -> EventView:
+) -> HostedEventView:
     event = await access.owned_event(user_id, public_id, db, lock=True)
     host = await db.get_one(Profiles, event.host_profile_id)
     await _invite_admin(event, host, body.profile, db)
@@ -2224,7 +2229,7 @@ async def invite_admin(
 
 async def remove_admin(
     user_id: str, public_id: str, admin_id: uuid.UUID, db: AsyncSession
-) -> EventView:
+) -> HostedEventView:
     """
     The host removes an admin (or cancels an invite), or an admin steps down.
     """
@@ -2345,15 +2350,17 @@ async def respond_admin_invite(
 
 async def report(
     user_id: str, public_id: str, code: str, body: MatchScore, db: AsyncSession
-) -> EventView:
+) -> HostedEventView:
     return await _event_out(await play.report(user_id, public_id, code, body, db), user_id, db)
 
 
-async def report_no_show(user_id: str, public_id: str, code: str, db: AsyncSession) -> EventView:
+async def report_no_show(
+    user_id: str, public_id: str, code: str, db: AsyncSession
+) -> HostedEventView:
     return await _event_out(await play.report_no_show(user_id, public_id, code, db), user_id, db)
 
 
-async def dispute(user_id: str, public_id: str, code: str, db: AsyncSession) -> EventView:
+async def dispute(user_id: str, public_id: str, code: str, db: AsyncSession) -> HostedEventView:
     return await _event_out(
         await play.dispute_after_advancing(user_id, public_id, code, db), user_id, db
     )
@@ -2361,13 +2368,13 @@ async def dispute(user_id: str, public_id: str, code: str, db: AsyncSession) -> 
 
 async def rule(
     user_id: str, public_id: str, code: str, body: Ruling, db: AsyncSession
-) -> EventView:
+) -> HostedEventView:
     return await _event_out(await play.rule(user_id, public_id, code, body, db), user_id, db)
 
 
 async def revert(
     user_id: str, public_id: str, decision_id: uuid.UUID, db: AsyncSession
-) -> EventView:
+) -> HostedEventView:
     return await _event_out(await play.revert(user_id, public_id, decision_id, db), user_id, db)
 
 

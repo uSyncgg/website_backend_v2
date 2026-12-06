@@ -89,21 +89,19 @@ async def match_rows(
 
 
 def _results(rows: list[BracketMatches]) -> engine.Results:
-    return {
-        r.code: {
-            "a": str(r.entry_a_id),
-            "b": str(r.entry_b_id),
-            "scoreA": r.score_a,
-            "scoreB": r.score_b,
-            "forfeit": r.forfeit,
-        }
-        for r in rows
-        if r.status == "complete"
-        and r.entry_a_id
-        and r.entry_b_id
-        and r.score_a is not None
-        and r.score_b is not None
-    }
+    results: engine.Results = {}
+    for r in rows:
+        if r.status == "complete" and r.entry_a_id and r.entry_b_id and r.score_a is not None:
+            if r.score_b is None:
+                raise RuntimeError(f"Complete match {r.id} has only one score.")
+            results[r.code] = {
+                "a": str(r.entry_a_id),
+                "b": str(r.entry_b_id),
+                "scoreA": r.score_a,
+                "scoreB": r.score_b,
+                "forfeit": r.forfeit,
+            }
+    return results
 
 
 def _fixed_swiss(rows: list[BracketMatches]) -> engine.FixedRounds:

@@ -844,7 +844,7 @@ async def _apply_profile_changes(
     user_id: str,
     profile_id: uuid.UUID,
     profile_type: ProfileType,
-    payload: dict[str, object],
+    payload: dict[str, str | bool | list[str] | None],
     links: dict[str, str] | None,
     details: DetailsUpdate | None,
     db: AsyncSession,

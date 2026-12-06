@@ -65,7 +65,7 @@ class QueueView(TypedDict):
     closed: list[IssueView]
 
 
-class ClaimView(TypedDict):
+class IssueClaimView(TypedDict):
     matchId: str | None
 
 
@@ -308,7 +308,9 @@ async def _refused(issue_id: uuid.UUID, db: AsyncSession) -> NoReturn:
     raise HTTPException(status_code=409, detail="This notification has been resolved.")
 
 
-async def claim(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSession) -> ClaimView:
+async def claim(
+    user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSession
+) -> IssueClaimView:
     """
     "Go to issue": takes the issue if it's still open. Returns where to go.
     """

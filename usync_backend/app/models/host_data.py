@@ -169,3 +169,6 @@ class WagerEvents(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
     seo_title: Mapped[str | None] = mapped_column()
     seo_description: Mapped[str | None] = mapped_column()
+
+
+type ListedEvent = LanEvents | LeagueEvents | LeagueParentEvents | WagerEvents | XpEvents

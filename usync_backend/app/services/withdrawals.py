@@ -110,7 +110,9 @@ async def request_withdrawal(
         if amount_cents <= 0:
             raise HTTPException(status_code=409, detail="You have no Earnings to withdraw.")
     else:
-        if amount_cents is None or amount_cents < WITHDRAWAL_MIN_CENTS:
+        if amount_cents is None:
+            raise RuntimeError("A withdrawal needs an amount or withdraw_all.")
+        if amount_cents < WITHDRAWAL_MIN_CENTS:
             raise HTTPException(
                 status_code=422,
                 detail=f"The minimum withdrawal is {_money(WITHDRAWAL_MIN_CENTS)}. To withdraw less, withdraw all of your Earnings.",

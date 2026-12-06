@@ -8,17 +8,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import LoginClaims, VerifiedEventsCache
 from app.models.base import Base
-from app.models.host_data import LanEvents, LeagueEvents, LeagueParentEvents, WagerEvents, XpEvents
+from app.models.host_data import (
+    LanEvents,
+    LeagueEvents,
+    LeagueParentEvents,
+    ListedEvent,
+    WagerEvents,
+    XpEvents,
+)
 from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
 from app.services import GAMES
 
 type EventUnion = LanEvents | LeagueEvents | WagerEvents | XpEvents
-type ListedEvent = EventUnion | LeagueParentEvents
 type EventOut = LansOut | LeaguesOut | WagersOut | XpsOut
-type EventView = ListedEvent | EventOut | LeagueParentsOut
+type ListedEventView = ListedEvent | EventOut | LeagueParentsOut
 
 type EventTable = type[LanEvents | LeagueEvents | WagerEvents | XpEvents]
-type ListedEventTable = EventTable | type[LeagueParentEvents]
 
 EVENT_TYPE_LOOKUP: dict[str, EventTable] = {
     "leagues": LeagueEvents,
@@ -34,7 +39,7 @@ EVENT_TYPE_STRING_LOOKUP = {
     "head-to-head": "xp_events",
 }
 
-TABLE_NAME_LOOKUP: dict[str, ListedEventTable] = {
+TABLE_NAME_LOOKUP: dict[str, type[ListedEvent]] = {
     "league_parent_events": LeagueParentEvents,
     "league_events": LeagueEvents,
     "wager_events": WagerEvents,
@@ -52,7 +57,7 @@ OUT_SCHEMA_LOOKUP: dict[
 }
 
 
-def _redact_event(event: EventView) -> EventView:
+def _redact_event(event: ListedEventView) -> ListedEventView:
     """
     Return a copy of a single event with its details emptied.
 
@@ -82,9 +87,9 @@ def _redact_event(event: EventView) -> EventView:
 
 
 def withhold_details(
-    payload: EventView | list[EventView] | dict[str, Sequence[EventView]],
+    payload: ListedEventView | list[ListedEventView] | dict[str, Sequence[ListedEventView]],
     claims: LoginClaims | None,
-) -> EventView | list[EventView] | dict[str, Sequence[EventView]]:
+) -> ListedEventView | list[ListedEventView] | dict[str, Sequence[ListedEventView]]:
     """
     Strip event details for anonymous viewers so they never leave the backend.
 
