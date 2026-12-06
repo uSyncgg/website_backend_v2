@@ -293,7 +293,7 @@ async def _has(deposit: Deposits, kind: str, db: AsyncSession) -> bool:
 
 
 async def handle_deposit_event(
-    event_type: str, deposit: Deposits, db: AsyncSession, stripe_object: dict | None = None
+    event_type: str, deposit: Deposits, db: AsyncSession, stripe_object: dict
 ) -> None:
     """
     Stripe webhook events for a wallet deposit. Each is safe to receive twice (or at the same
@@ -378,9 +378,21 @@ async def handle_deposit_event(
         # Our refund landed. Backs up refund_deposit / the sweeper if their Stripe reply got lost.
         if deposit.status == "refund_pending":
             _refund_done(deposit, wallet, db)
+        elif deposit.status != "refunded":
+            # Refunded in the Stripe dashboard, which skips our check that the money is unspent.
+            refunded_cents = stripe_object["amount_refunded"]
+            await _alert(
+                f"uSync deposit refunded in the Stripe dashboard: {_money(refunded_cents)}",
+                {
+                    "deposit": str(deposit.id),
+                    "wallet": str(wallet.id),
+                    "what happened": "the wallet was NOT changed",
+                    "what to do": "check the refund in Stripe, then take the money out with a manual debit",
+                },
+            )
     elif (
         event_type in ("refund.failed", "charge.refund.updated")
-        and (stripe_object or {}).get("status") == "failed"
+        and stripe_object.get("status") == "failed"
         and (stripe_object.get("metadata") or {}).get("deposit_id") == str(deposit.id)
     ):
         # A refund the bank bounced later: put the money back in the wallet.
@@ -697,7 +709,9 @@ async def _stripe_refund(deposit: Deposits, stripeClient: StripeClient):
         {"payment_intent": deposit.stripe_payment_intent_id, "limit": 100}
     )
     for refund in existing.data:
-        if (refund.metadata or {}).get("deposit_id") == str(deposit.id) and refund.status not in (
+        # Stripe's objects aren't dicts (no .get()).
+        metadata = refund.to_dict().get("metadata") or {}
+        if metadata.get("deposit_id") == str(deposit.id) and refund.status not in (
             "failed",
             "canceled",
         ):
