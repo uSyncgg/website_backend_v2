@@ -29,6 +29,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "mypy>=2.4.1",
     "ruff>=0.17.6",
 ]
 
@@ -47,3 +48,78 @@ known-third-party = ["supabase"]
 [tool.ruff.lint.per-file-ignores]
 # Imported so every model registers on Base.metadata.
 "app/models/__init__.py" = ["F401"]
+
+[tool.mypy]
+files = ["app", "main.py"]
+strict = true
+plugins = ["pydantic.mypy"]
+explicit_package_bases = true
+enable_error_code = ["ignore-without-code"]
+
+[tool.pydantic-mypy]
+# Without these the plugin accepts wrong field names and types that plain mypy rejects.
+init_forbid_extra = true
+init_typed = true
+
+# Modules with type errors left to fix. This list may only shrink.
+[[tool.mypy.overrides]]
+module = [
+    "app.core.db",
+    "app.core.dependencies",
+    "app.core.limiter",
+    "app.core.middleware",
+    "app.models.brackets",
+    "app.models.event_registration",
+    "app.models.host_data",
+    "app.routers.admin",
+    "app.routers.brackets",
+    "app.routers.chats",
+    "app.routers.event_claims",
+    "app.routers.event_registration",
+    "app.routers.events",
+    "app.routers.healthcheck",
+    "app.routers.host_forms",
+    "app.routers.sitemap",
+    "app.routers.teams",
+    "app.routers.tournaments",
+    "app.routers.users",
+    "app.routers.verification",
+    "app.routers.wallet",
+    "app.routers.webhooks",
+    "app.schemas.brackets",
+    "app.schemas.event_claims",
+    "app.schemas.event_registration",
+    "app.schemas.users",
+    "app.schemas.wallet",
+    "app.services.admin",
+    "app.services.bracket_access",
+    "app.services.bracket_engine",
+    "app.services.bracket_sync",
+    "app.services.brackets",
+    "app.services.chat_broadcast",
+    "app.services.chats",
+    "app.services.email",
+    "app.services.event_claims",
+    "app.services.event_issues",
+    "app.services.event_money",
+    "app.services.event_registration",
+    "app.services.events",
+    "app.services.images",
+    "app.services.ledger",
+    "app.services.lookups",
+    "app.services.match_chats",
+    "app.services.matches",
+    "app.services.naming",
+    "app.services.notifications",
+    "app.services.payouts",
+    "app.services.pictures",
+    "app.services.sitemap",
+    "app.services.sweeper",
+    "app.services.teams",
+    "app.services.users",
+    "app.services.wallet",
+    "app.services.webhooks",
+    "app.services.withdrawals",
+    "main",
+]
+ignore_errors = true
