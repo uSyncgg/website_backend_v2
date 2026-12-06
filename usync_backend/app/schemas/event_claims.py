@@ -1,8 +1,8 @@
 import re
 import uuid
-
 from datetime import datetime
 from typing import Annotated, Literal
+
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
 ClaimRole = Literal["owner", "organizer", "staff", "other"]

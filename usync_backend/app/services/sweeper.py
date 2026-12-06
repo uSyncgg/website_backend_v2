@@ -1,15 +1,12 @@
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 
-from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, select, text
+
 from app.core.db import AsyncSessionLocal
 from app.models.teams import TeamInvites
-from app.services import event_issues
-from app.services import event_money
-from app.services import match_chats
-from app.services import matches
-from app.services import payouts
+from app.services import event_issues, event_money, match_chats, matches, payouts
 from app.services.notifications import delete_old_read
 
 logger = logging.getLogger(__name__)
@@ -52,7 +49,7 @@ async def sweep_once() -> None:
         await event_issues.housekeep(db)
         chats_closed = await match_chats.sweep(db)
         removed = await delete_old_read(db)
-        cutoff = datetime.now(timezone.utc) - timedelta(days=INVITE_RETENTION_DAYS)
+        cutoff = datetime.now(UTC) - timedelta(days=INVITE_RETENTION_DAYS)
         invites = (
             await db.execute(
                 delete(TeamInvites)

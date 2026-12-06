@@ -1,11 +1,12 @@
-import uuid
 import base64
 import logging
+import uuid
 
 from fastapi import HTTPException, UploadFile
-from supabase import AsyncClient
-from storage3.utils import StorageException
 from openai import AsyncOpenAI
+from storage3.utils import StorageException
+from supabase import AsyncClient
+
 from app.services.images import read_image_upload
 
 # Profile and team pictures: moderated, re-encoded and stored in the profile_pictures bucket
@@ -23,7 +24,7 @@ async def deposit_pfp(pfp: bytes, supabase: AsyncClient, user_id: str) -> tuple[
     Uploads an already processed picture and returns its (public url, storage path).
     """
 
-    path = f"{user_id}/{str(uuid.uuid4())}.webp"
+    path = f"{user_id}/{uuid.uuid4()!s}.webp"
 
     try:
         await supabase.storage.from_(PFP_BUCKET).upload(
@@ -55,8 +56,6 @@ async def moderate_pfp(file: bytes, openai: AsyncOpenAI) -> None:
     if response.results[0].flagged:
         raise ValueError("This profile picture is not allowed. Please upload another.")
 
-    return None
-
 
 async def process_pfp(
     file: UploadFile, supabase: AsyncClient, user_id: str, openai: AsyncOpenAI
@@ -82,7 +81,7 @@ async def copy_pfp(source_path: str, supabase: AsyncClient, user_id: str) -> tup
     (which deletes its old file) never breaks another's.
     """
 
-    path = f"{user_id}/{str(uuid.uuid4())}.webp"
+    path = f"{user_id}/{uuid.uuid4()!s}.webp"
 
     try:
         await supabase.storage.from_(PFP_BUCKET).copy(source_path, path)
@@ -101,14 +100,14 @@ async def remove_pfps(paths: list[str], supabase: AsyncClient) -> None:
     """
 
     if not paths:
-        return None
+        return
 
     try:
         await supabase.storage.from_(PFP_BUCKET).remove(paths)
     except Exception:
         logger.exception("Failed to clean up profile pictures %s", paths)
 
-    return None
+    return
 
 
 def storage_path(pfp_url: str) -> str | None:

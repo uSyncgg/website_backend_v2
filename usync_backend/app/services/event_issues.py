@@ -1,18 +1,19 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
-from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
-from sqlalchemy import select, update, func
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.users import Profiles
+
 from app.models.brackets import (
-    BracketEvents,
-    BracketEventAdmins,
-    BracketMatches,
     BracketEntries,
-    EventIssues,
+    BracketEventAdmins,
+    BracketEvents,
+    BracketMatches,
     EventIssueActions,
+    EventIssues,
 )
+from app.models.users import Profiles
 from app.services import bracket_access as access
 from app.services.notifications import notify
 
@@ -42,7 +43,7 @@ SETTLED_BY_RESULT = ("dispute", "one_sided_report", "no_show", "stalled_match")
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _log(db: AsyncSession, issue_id, profile_id, action: str) -> None:

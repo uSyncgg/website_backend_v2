@@ -1,8 +1,9 @@
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.games import Games, GameTitles, GameModes, GameTitleModes, Rulesets
+
 from app.models.brackets import BracketFormats
+from app.models.games import GameModes, Games, GameTitleModes, GameTitles, Rulesets
 
 # The lookup tables (games, titles, modes, rulesets, formats) as the event form and team form need them,
 # plus resolving the keys a request sends into rows. These tables only change with a migration.

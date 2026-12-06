@@ -1,7 +1,6 @@
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field, AliasChoices
-from typing import Any
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class LeaguesOut(BaseModel):

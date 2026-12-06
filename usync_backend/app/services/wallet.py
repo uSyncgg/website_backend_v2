@@ -1,32 +1,33 @@
 import html
 import logging
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import resend
 import stripe
-from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
-from sqlalchemy import select, func, or_, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
+
 from app.core.db import AsyncSessionLocal
-from app.models.users import UsersParent
 from app.models.admin import AdminAuditLog
 from app.models.brackets import BracketEvents
-from app.models.wallet import Wallets, LedgerAccounts, LedgerTransactions, LedgerLines, Deposits
+from app.models.users import UsersParent
+from app.models.wallet import Deposits, LedgerAccounts, LedgerLines, LedgerTransactions, Wallets
 from app.services import (
-    STRIPE_CURRENCY,
-    STRIPE_PAYMENT_METHOD_TYPES,
-    DEPOSIT_MIN_CENTS,
+    DEPOSIT_DAILY_LIMIT_CENTS,
     DEPOSIT_FEE_PERCENT,
+    DEPOSIT_FEE_SMALL_FLAT_CENTS,
     DEPOSIT_FEE_SMALL_MAX_CENTS,
     DEPOSIT_FEE_SMALL_PERCENT,
-    DEPOSIT_FEE_SMALL_FLAT_CENTS,
-    DEPOSIT_DAILY_LIMIT_CENTS,
     DEPOSIT_HOLD_MINUTES,
+    DEPOSIT_MIN_CENTS,
     MONEY_ALERT_EMAIL,
+    STRIPE_CURRENCY,
+    STRIPE_PAYMENT_METHOD_TYPES,
+    ledger,
 )
-from app.services import ledger
 from app.services.email import FROM_EMAIL
 from app.services.notifications import notify
 
@@ -48,7 +49,7 @@ DEPOSIT_ID_NAMESPACE = uuid.UUID("8f1c2b6e-3d4a-4e5f-9a7b-1c2d3e4f5a6b")
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def deposit_fee(amount_cents: int) -> int:

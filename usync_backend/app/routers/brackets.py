@@ -1,38 +1,37 @@
 import uuid
-
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.dependencies import get_db, verify_supabase_jwt, optional_supabase_jwt, get_openai
-from app.core.limiter import limiter, MODERATE
+
+from app.core.dependencies import get_db, get_openai, optional_supabase_jwt, verify_supabase_jwt
+from app.core.limiter import MODERATE, limiter
 from app.schemas.brackets import (
-    EventCreate,
-    EventUpdate,
-    EventDelay,
-    Registration,
-    PlayersUpdate,
-    SeedsUpdate,
-    MatchScore,
-    Ruling,
-    NotificationsRead,
     AdminInvite,
+    AdminInviteOut,
     AdminResponse,
     AutoPayRequest,
+    ClaimOut,
+    EventCreate,
+    EventDelay,
     EventOut,
     EventPage,
+    EventUpdate,
     HostedEventPage,
-    QueueOut,
-    ClaimOut,
-    AdminInviteOut,
-    NotificationOut,
+    MatchScore,
     MetaOut,
+    NotificationOut,
+    NotificationsRead,
+    PlayersUpdate,
+    QueueOut,
+    Registration,
+    Ruling,
+    SeedsUpdate,
 )
-from app.services import brackets as svc
-from app.services import event_issues
-from app.services import match_chats
 from app.schemas.chats import ChatOut
+from app.services import brackets as svc
+from app.services import event_issues, match_chats
 from app.services.lookups import bracket_meta
 from app.services.notifications import list_notifications, mark_read
 

@@ -1,10 +1,11 @@
 import uuid
-
 from datetime import datetime
-from app.models.base import Base
-from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import ForeignKey, String, text, func, UniqueConstraint
+
+from sqlalchemy import ForeignKey, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
 
 
 class EventFormParent(Base):

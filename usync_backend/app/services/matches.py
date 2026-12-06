@@ -1,20 +1,21 @@
 import math
 import uuid
+from datetime import UTC, datetime, timedelta
 
-from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
-from sqlalchemy import select, delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.users import Profiles
+
 from app.models.brackets import (
-    BracketEvents,
     BracketEntries,
-    Brackets,
+    BracketEvents,
     BracketMatches,
-    MatchReports,
-    MatchDecisions,
+    Brackets,
     EventIssues,
+    MatchDecisions,
+    MatchReports,
 )
+from app.models.users import Profiles
 from app.schemas.brackets import MatchScore, Ruling
 from app.services import bracket_access as access
 from app.services import bracket_sync as bsync
@@ -52,7 +53,7 @@ DISPUTE_WINDOW_MINUTES = 5
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def _live(

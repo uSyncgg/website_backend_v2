@@ -1,39 +1,38 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
-from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 from openai import AsyncOpenAI
-from sqlalchemy import select, delete, func, or_, and_
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.users import Profiles
-from app.models.teams import Teams, TeamMembers, TeamGames
-from app.models.games import Games, GameTitles, GameModes, Rulesets
-from app.models.wallet import LedgerAccounts
+
 from app.models.brackets import (
-    BracketEvents,
     BracketEntries,
     BracketEntryPlayers,
     BracketEventAdmins,
+    BracketEvents,
+    BracketFormats,
+    BracketMatches,
     Brackets,
     BracketSeeds,
-    BracketMatches,
-    BracketFormats,
-    MatchReports,
-    MatchDecisions,
     EventIssues,
+    MatchDecisions,
+    MatchReports,
     Notifications,
 )
-from app.schemas.brackets import EventCreate, EventUpdate, EventDelay, Registration, AdminInvite
-from app.services import bracket_engine as engine
+from app.models.games import GameModes, Games, GameTitles, Rulesets
+from app.models.teams import TeamGames, TeamMembers, Teams
+from app.models.users import Profiles
+from app.models.wallet import LedgerAccounts
+from app.schemas.brackets import AdminInvite, EventCreate, EventDelay, EventUpdate, Registration
 from app.services import bracket_access as access
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
-from app.services import lookups
 from app.services import event_money as money
+from app.services import lookups, match_chats
 from app.services import matches as play
-from app.services import match_chats
-from app.services.naming import new_public_id, moderate_name
+from app.services.naming import moderate_name, new_public_id
 from app.services.notifications import notify
 
 # Bracket hosting: events a host or venue profile runs, their sign-ups and their brackets.
@@ -68,7 +67,7 @@ PAGE_SIZE = 50
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _iso(dt: datetime | None) -> str | None:

@@ -1,7 +1,8 @@
-import os
 import html
-import resend
+import os
 import uuid
+
+import resend
 
 resend_api_key = os.getenv("RESEND_API_KEY")
 FROM_EMAIL = "contact@usync.gg"
@@ -42,8 +43,6 @@ async def send_receipt_email(
             "html": html,
         }
     )
-
-    return None
 
 
 async def send_host_confirmation(
@@ -124,8 +123,6 @@ async def send_host_confirmation(
         }
     )
 
-    return None
-
 
 CLAIMS_INBOX = "contact@usync.gg"
 
@@ -185,5 +182,3 @@ async def send_event_claim_notification(
             "html": body,
         }
     )
-
-    return None

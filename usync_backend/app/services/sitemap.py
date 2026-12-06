@@ -1,9 +1,11 @@
-from sqlalchemy.ext.asyncio import AsyncSession
-from cachetools import TTLCache
 from typing import Any
-from sqlalchemy import select
-from app.models.host_data import LanEvents, LeagueEvents, WagerEvents, XpEvents, LeagueParentEvents
 from xml.etree.ElementTree import Element, SubElement, tostring
+
+from cachetools import TTLCache
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.host_data import LanEvents, LeagueEvents, LeagueParentEvents, WagerEvents, XpEvents
 
 EVENT_TYPE_LOOKUP = {
     "leagues": LeagueEvents,
@@ -114,5 +116,3 @@ async def invalidate_sitemap_cache(cache: TTLCache) -> None:
     """
 
     cache.pop("sitemap", None)
-
-    return None

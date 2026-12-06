@@ -1,11 +1,12 @@
 import uuid
-
 from datetime import datetime
 from typing import Any
-from app.models.base import Base
-from sqlalchemy.orm import Mapped, mapped_column
+
 from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, text
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
 
 
 class Admins(Base):

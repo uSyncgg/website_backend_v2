@@ -1,22 +1,21 @@
 import logging
-import uuid
-
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from fractions import Fraction
-from sqlalchemy import select, exists, update
+
+from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.users import Profiles
+
 from app.models.brackets import (
-    BracketEvents,
     BracketEntryPlayers,
+    BracketEvents,
     Brackets,
     EventIssues,
     EventStandings,
 )
+from app.models.users import Profiles
 from app.models.wallet import LedgerTransactions
-from app.services import ledger
-from app.services import event_money
+from app.services import event_money, ledger
 from app.services.bracket_sync import PAYOUT_DELAY
 from app.services.notifications import notify
 from app.services.wallet import _alert
@@ -54,7 +53,7 @@ class PayoutHeld(Exception):
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _bps(cents: int, bps: int) -> int:

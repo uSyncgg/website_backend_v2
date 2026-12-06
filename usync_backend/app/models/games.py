@@ -1,6 +1,7 @@
-from app.models.base import Base
-from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy import ForeignKey, SmallInteger, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
 
 # Lookup tables for what an event (or a team) plays. They're maintained by migrations only - no
 # API writes to them - so rows change only with a deploy.

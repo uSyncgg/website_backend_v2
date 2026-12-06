@@ -1,75 +1,75 @@
-import uuid
 import logging
-import unicodedata
 import re
-
-from datetime import datetime, timezone
-
+import unicodedata
+import uuid
+from datetime import UTC, datetime
 from typing import NoReturn
-from pydantic import ValidationError
-from sqlalchemy import select, insert, update, delete
-from sqlalchemy.ext.asyncio import AsyncSession
+
 from fastapi import HTTPException, UploadFile
+from openai import AsyncOpenAI
+from pydantic import ValidationError
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from supabase import AsyncClient
+from supabase_auth.errors import AuthApiError
+
+from app.models.teams import Teams
+from app.models.users import (
+    Hosts,
+    Organizations,
+    Players,
+    ProfileLinks,
+    Profiles,
+    UsersParent,
+    Venues,
+)
 from app.schemas.users import (
-    RegistrationIn,
-    RegistrationOut,
-    ProfileIn,
-    ProfileType,
-    Me,
-    Profile,
-    PlayerPublic,
     HostPublic,
-    VenuePublic,
-    VenueOut,
-    PlayerSettings,
     HostSettings,
-    VenueSettings,
-    ProfileSettingsOut,
-    ProfileUpdate,
-    PlayerUpdate,
     HostUpdate,
-    VenueUpdate,
+    Me,
     OrgPublic,
     OrgSettings,
     OrgUpdate,
+    PlayerPublic,
+    PlayerSettings,
+    PlayerUpdate,
+    Profile,
+    ProfileIn,
+    ProfileSettingsOut,
+    ProfileType,
+    ProfileUpdate,
+    RegistrationIn,
+    RegistrationOut,
+    VenueOut,
+    VenuePublic,
+    VenueSettings,
+    VenueUpdate,
 )
-from app.models.users import (
-    UsersParent,
-    Profiles,
-    ProfileLinks,
-    Players,
-    Hosts,
-    Venues,
-    Organizations,
-)
-from app.services.wallet import check_can_delete_account
 from app.services import event_money
-from app.services.pictures import PFP_BUCKET, process_pfp, copy_pfp, remove_pfps, storage_path
+from app.services.event_claims import PROOF_BUCKET
 from app.services.naming import (
-    new_public_id,
-    normalize_username,
     canonical_username,
-    split_words,
-    profanity_moderation,
-    openai_text_moderation,
-    profile_summary,
     get_own_profile,
     moderate_name,
+    new_public_id,
+    normalize_username,
+    openai_text_moderation,
+    profanity_moderation,
+    profile_summary,
+    split_words,
 )
-from app.services.event_claims import PROOF_BUCKET
-from app.models.teams import Teams
+from app.services.pictures import PFP_BUCKET, copy_pfp, process_pfp, remove_pfps, storage_path
 from app.services.teams import (
-    new_team,
-    team_game_rows,
-    game_ids_for,
-    org_teams,
-    before_profiles_deleted,
     after_profiles_deleted,
+    before_profiles_deleted,
+    game_ids_for,
+    new_team,
+    org_teams,
+    team_game_rows,
 )
-from supabase import AsyncClient
-from supabase_auth.errors import AuthApiError
-from openai import AsyncOpenAI
+from app.services.wallet import check_can_delete_account
 
 logger = logging.getLogger(__name__)
 
@@ -272,8 +272,6 @@ async def _insert_profiles(rows: list[tuple[Profiles, list]], db: AsyncSession) 
     db.add_all([child for _, children in rows for child in children])
     await db.flush()
 
-    return None
-
 
 def _check_user_restrictions(canonical_username: str, allow_spaces: bool = False) -> None:
     """
@@ -311,15 +309,11 @@ def _check_user_restrictions(canonical_username: str, allow_spaces: bool = False
                 else "Usernames can only contain letters, numbers, and _ . -"
             )
 
-    return None
-
 
 def _check_display_chars(username: str) -> None:
     for ch in unicodedata.normalize("NFKC", username.strip()):
         if unicodedata.category(ch) == "Cf" and ch not in ALLOWED_CHAR_FORMATS:
             raise ValueError("Username contains invisible or formatting characters.")
-
-    return None
 
 
 def _check_picture_files(
@@ -354,8 +348,6 @@ def _check_picture_files(
                 "A picture was sent for a profile that isn't being created.",
             )
 
-    return None
-
 
 async def validate_username(
     username: str, openai: AsyncOpenAI, loc: tuple, profile_type: str | None = None
@@ -376,8 +368,6 @@ async def validate_username(
         await openai_text_moderation([normalized, split], openai)
     except ValueError as e:
         raise _field_error(loc, str(e))
-
-    return None
 
 
 async def _game_ids(profiles: list, db: AsyncSession) -> dict:
@@ -404,8 +394,6 @@ async def _moderate_team_names(profile: ProfileIn, openai: AsyncOpenAI) -> None:
     for team in getattr(getattr(profile, "details", None), "teams", None) or []:
         await moderate_name(team.name, openai, "team name")
 
-    return None
-
 
 async def check_username_available(
     username: str, profile_type: ProfileType, db: AsyncSession, loc: tuple
@@ -424,8 +412,6 @@ async def check_username_available(
     if result.first() is not None:
         raise HTTPException(status_code=409, detail=f"That {profile_type} username is taken.")
 
-    return None
-
 
 async def check_valid_username(
     username: str, profile_type: ProfileType, db: AsyncSession, openai: AsyncOpenAI, loc: tuple
@@ -436,8 +422,6 @@ async def check_valid_username(
 
     await validate_username(username, openai, loc, profile_type)
     await check_username_available(username, profile_type, db, loc)
-
-    return None
 
 
 async def handle_registration(
@@ -486,7 +470,7 @@ async def handle_registration(
             id=user_id,
             email=email,
             tos_version=payload.tos_version,
-            tos_accepted_at=datetime.now(timezone.utc),
+            tos_accepted_at=datetime.now(UTC),
         )
         db.add(user)
         await db.flush()
@@ -893,8 +877,6 @@ async def _apply_profile_changes(
                 update(table).where(table.profile_id == profile_id).values(**details_values)
             )
 
-    return None
-
 
 async def update_profile(
     user_id: str, profile_type: ProfileType, changes: ProfileUpdate, db: AsyncSession
@@ -1168,5 +1150,3 @@ async def delete_account(user_id: str, db: AsyncSession, supabase: AsyncClient) 
             logger.exception(
                 "Failed to remove stored %s files for deleted user %s", bucket, user_id
             )
-
-    return None

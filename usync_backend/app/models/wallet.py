@@ -1,6 +1,6 @@
 import uuid
-
 from datetime import datetime
+
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -13,6 +13,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
+
 from app.models.base import Base
 
 # Wallets and the double-entry ledger (docs/adr/0001-double-entry-wallet-ledger.md). The rules -

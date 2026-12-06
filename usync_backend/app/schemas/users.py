@@ -1,19 +1,19 @@
 import re
-
 from datetime import date, datetime
+from typing import Annotated, Any, ClassVar, Literal
 from urllib.parse import urlsplit
+
 from pydantic import (
-    BaseModel,
-    model_validator,
-    ConfigDict,
-    StringConstraints,
-    Field,
-    BeforeValidator,
     AfterValidator,
-    PlainSerializer,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
     EmailStr,
+    Field,
+    PlainSerializer,
+    StringConstraints,
+    model_validator,
 )
-from typing import Any, Literal, ClassVar, Annotated
 
 NONEMPTYSTR = Annotated[str, StringConstraints(min_length=1)]
 

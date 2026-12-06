@@ -7,15 +7,14 @@ Create Date: 2026-12-06
 On the allowlist in docs/adr/0001-api-roles-have-no-data-access.md in the home repo.
 """
 
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 from alembic import op
 
-
 revision: str = "e7b3f2a86d14"
-down_revision: Union[str, Sequence[str], None] = "c4a1d7e09b52"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = "c4a1d7e09b52"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:

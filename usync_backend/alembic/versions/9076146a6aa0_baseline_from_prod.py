@@ -19,16 +19,15 @@ Runs, in order:
 3. alembic/baseline/<revision>_reference_rows.sql: reference rows with prod's IDs.
 """
 
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence, Union
 
 from alembic import op
 
-
 revision: str = "9076146a6aa0"
-down_revision: Union[str, Sequence[str], None] = None
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = None
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 BASELINE_DIR = Path(__file__).resolve().parent.parent / "baseline"
 

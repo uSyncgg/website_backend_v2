@@ -1,15 +1,16 @@
-import uuid
 import asyncio
 import logging
-import stripe
+import uuid
+from datetime import UTC, datetime, timedelta
 
-from datetime import datetime, timedelta, timezone
-from sqlalchemy import select, update, func
+import stripe
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
+
 from app.core.db import AsyncSessionLocal
-from app.models.event_registration import EventRegistrations, EventPassTiers, PassPools
-from app.services import REGISTRATION_HOLD_MINUTES, HOLD_SWEEP_INTERVAL_SECONDS
+from app.models.event_registration import EventPassTiers, EventRegistrations, PassPools
+from app.services import HOLD_SWEEP_INTERVAL_SECONDS, REGISTRATION_HOLD_MINUTES
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,7 @@ def hold_expired(registration: EventRegistrations) -> bool:
         return True
 
     # created_at is a naive UTC timestamp (server default now() on a UTC database).
-    age = datetime.now(timezone.utc).replace(tzinfo=None) - registration.created_at
+    age = datetime.now(UTC).replace(tzinfo=None) - registration.created_at
     return registration.payment_status in UNPAID_HOLD_STATUSES and age > timedelta(
         minutes=REGISTRATION_HOLD_MINUTES
     )

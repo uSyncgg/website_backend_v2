@@ -6,17 +6,18 @@ from fastapi import (
     Depends,
     File,
     Form,
-    UploadFile,
     HTTPException,
     Request,
     Response,
+    UploadFile,
 )
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
+
 from app.core.dependencies import get_db, get_supabase, verify_supabase_jwt
-from app.core.limiter import limiter, STRICT_FORM_SUBMISSION
-from app.schemas.event_claims import EventClaimIn, EventClaimOut, ClaimTargetOut
+from app.core.limiter import STRICT_FORM_SUBMISSION, limiter
+from app.schemas.event_claims import ClaimTargetOut, EventClaimIn, EventClaimOut
 from app.services.event_claims import get_claim_target, submit_event_claim
 
 router = APIRouter(prefix="/host/event-claims", tags=["Event claims"])

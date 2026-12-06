@@ -1,4 +1,5 @@
 from fastapi import APIRouter
+
 from app.core.limiter import limiter
 
 router = APIRouter(tags=["Healthchecks"])
