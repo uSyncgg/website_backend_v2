@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -18,8 +19,8 @@ class EventPassesOut(BaseModel):
     pool_capacity: int | None = None
     pool_sold_count: int | None = None
     requires_team: bool
-    form_fields: list[dict]
-    player_fields: list[dict]
+    form_fields: list[dict[str, Any]]
+    player_fields: list[dict[str, Any]]
     team_size: int
 
 
@@ -32,8 +33,8 @@ class EventSubmissionIn(BaseModel):
     team_name: str | None
     contact_username: str | None
     contact_email: str
-    player_info: list[dict]
-    custom_fields: dict
+    player_info: list[dict[str, Any]]
+    custom_fields: dict[str, Any]
     org_twitter: str | None
 
 
@@ -68,6 +69,6 @@ class ReceiptOut(BaseModel):
     team_name: str | None
     contact_username: str | None
     contact_email: str
-    player_info: list[dict]
-    custom_fields: dict
+    player_info: list[dict[str, Any]]
+    custom_fields: dict[str, Any]
     org_twitter: str | None

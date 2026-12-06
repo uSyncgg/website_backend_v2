@@ -91,7 +91,7 @@ class EventCreate(MoneySettings):
     rules: str = Field(default="", max_length=5000)
     registration_open: bool = True
     no_show_minutes: int | None = Field(default=None, ge=0, le=240)
-    payments: dict = Field(default_factory=dict)
+    payments: dict[str, Any] = Field(default_factory=dict)
     signup_form: SignupForm = Field(default_factory=SignupForm)
 
 

@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Any, NotRequired, TypedDict
 
 from sqlalchemy import (
     BigInteger,
@@ -15,6 +16,66 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
+
+# What the JSON columns hold.
+
+
+class SignupQuestionData(TypedDict):
+    label: str
+    type: str
+    options: str
+    required: bool
+
+
+class SignupFormData(TypedDict, total=False):
+    playerFields: list[str]
+    questions: list[SignupQuestionData]
+
+
+# Built by call because "from" is a Python keyword.
+EventDelayData = TypedDict(
+    "EventDelayData", {"from": str | None, "to": str | None, "reason": str, "at": str | None}
+)
+
+
+class ReportedScore(TypedDict):
+    scoreA: int
+    scoreB: int
+
+
+class IssueData(TypedDict):
+    summary: NotRequired[str]
+    # By entry id, for a disputed score.
+    reports: NotRequired[dict[str, ReportedScore]]
+    # The entry id reported as a no-show.
+    against: NotRequired[str]
+
+
+# Every field any notification type uses. Each one sets only some of them.
+NotificationData = TypedDict(
+    "NotificationData",
+    {
+        "event_id": str,
+        "event_name": str,
+        "match_id": str,
+        "opponent": str,
+        "team_id": str,
+        "team_name": str,
+        "who": str,
+        "from": str,
+        "player": str,
+        "have": int,
+        "need": int,
+        "starts_at": str | None,
+        "reason": str,
+        "issue_type": str,
+        "label": str,
+        "summary": str,
+        "amount_cents": int | None,
+        "placement": int | None,
+    },
+    total=False,
+)
 
 
 class BracketFormats(Base):
@@ -84,7 +145,7 @@ class BracketEvents(Base):
     max_entrants: Mapped[int | None] = mapped_column(nullable=True)
     min_entrants: Mapped[int | None] = mapped_column(nullable=True)
     platform: Mapped[str] = mapped_column(default="pc_allowed", server_default=text("'pc_allowed'"))
-    restrictions: Mapped[list] = mapped_column(
+    restrictions: Mapped[list[str]] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb")
     )
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -97,11 +158,16 @@ class BracketEvents(Base):
     rules: Mapped[str] = mapped_column(default="", server_default=text("''"))
     registration_open: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     no_show_minutes: Mapped[int | None] = mapped_column(nullable=True)
-    payments: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
-    signup_form: Mapped[dict] = mapped_column(
+    # As the host sent it: its fields aren't validated.
+    payments: Mapped[dict[str, Any]] = mapped_column(
         JSONB, default=dict, server_default=text("'{}'::jsonb")
     )
-    delays: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    signup_form: Mapped[SignupFormData] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    delays: Mapped[list[EventDelayData]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
@@ -110,7 +176,9 @@ class BracketEvents(Base):
     guarantee_cents: Mapped[int | None] = mapped_column(nullable=True)
     host_cut_bps: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     # none_as_null: Python None is SQL NULL here, not the JSON value null (a free event has none).
-    payout_structure: Mapped[list | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    payout_structure: Mapped[list[int] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     platform_fee_bps: Mapped[int] = mapped_column(
         SmallInteger, default=500, server_default=text("500")
     )
@@ -208,7 +276,9 @@ class BracketEntries(Base):
     name: Mapped[str] = mapped_column()
     status: Mapped[str] = mapped_column(default="signed_up", server_default=text("'signed_up'"))
     email: Mapped[str] = mapped_column(default="", server_default=text("''"))
-    answers: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    answers: Mapped[dict[str, str]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
     pass_name: Mapped[str | None] = mapped_column(nullable=True)
     registered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
@@ -558,7 +628,7 @@ class EventIssues(Base):
     raised_by_entry_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("bracket_entries.id", ondelete="SET NULL"), nullable=True
     )
-    data: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    data: Mapped[IssueData] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     status: Mapped[str] = mapped_column(default="open", server_default=text("'open'"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
@@ -670,7 +740,9 @@ class Notifications(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     type: Mapped[str] = mapped_column()
-    data: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    data: Mapped[NotificationData] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
     read: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     # When it was read (or dismissed). Read notifications are deleted 90 days after this.
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

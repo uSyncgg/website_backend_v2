@@ -1,11 +1,26 @@
 import uuid
 from datetime import datetime
+from typing import Any, NotRequired, TypedDict
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
+
+
+class PassField(TypedDict):
+    """
+    One question on a pass's sign-up form.
+    """
+
+    key: str
+    label: NotRequired[str]
+    type: NotRequired[str]
+    field_type: NotRequired[str]
+    required: NotRequired[bool]
+    options: NotRequired[list[str]]
+    placeholder: NotRequired[str]
 
 
 class PassPools(Base):
@@ -60,8 +75,8 @@ class EventPassTiers(Base):
     pool: Mapped[PassPools | None] = relationship(lazy="raise")
     requires_team: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     is_active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
-    form_fields: Mapped[list[dict]] = mapped_column(JSONB, default=list)
-    player_fields: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    form_fields: Mapped[list[PassField]] = mapped_column(JSONB, default=list)
+    player_fields: Mapped[list[PassField]] = mapped_column(JSONB, default=list)
     team_size: Mapped[int] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
@@ -93,7 +108,8 @@ class EventRegistrations(Base):
     contact_username: Mapped[str | None] = mapped_column()
     contact_email: Mapped[str] = mapped_column()
     org_twitter: Mapped[str | None] = mapped_column(nullable=True, default=None)
-    player_info: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    # player_info and custom_fields are as the buyer sent them: their fields aren't validated.
+    player_info: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     price_snapshot_cents: Mapped[int] = mapped_column()
     fee_snapshot_cents: Mapped[int] = mapped_column()
     total_snapshot_cents: Mapped[int] = mapped_column()
@@ -110,7 +126,7 @@ class EventRegistrations(Base):
     host_confirmation_sent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, default=None
     )
-    custom_fields: Mapped[dict] = mapped_column(JSONB, default=dict)
+    custom_fields: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 

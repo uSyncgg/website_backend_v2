@@ -13,13 +13,13 @@ from app.core.limiter import (
     STRICT_USERNAME_CHECK,
     limiter,
 )
+from app.models.users import ProfileType
 from app.schemas.users import (
     DefaultProfileUpdate,
     Me,
     Profile,
     ProfileIn,
     ProfileSettingsOut,
-    ProfileType,
     ProfileUpdate,
     RegistrationIn,
     RegistrationOut,

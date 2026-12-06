@@ -21,6 +21,7 @@ from app.models.users import (
     Players,
     ProfileLinks,
     Profiles,
+    ProfileType,
     UsersParent,
     Venues,
 )
@@ -38,7 +39,6 @@ from app.schemas.users import (
     Profile,
     ProfileIn,
     ProfileSettingsOut,
-    ProfileType,
     ProfileUpdate,
     RegistrationIn,
     RegistrationOut,

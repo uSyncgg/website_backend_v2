@@ -1,6 +1,8 @@
 import asyncio
 import logging
 import os
+import uuid
+from collections.abc import Mapping
 
 import httpx
 from sqlalchemy import event
@@ -19,14 +21,14 @@ logger = logging.getLogger(__name__)
 # (GET /chats/{id}/messages?after=) when they open a chat or reconnect.
 
 _INFO_KEY = "chat_broadcasts"
-_tasks: set = set()  # keeps fire-and-forget sends alive until they finish
+_tasks: set[asyncio.Task[None]] = set()  # keeps fire-and-forget sends alive until they finish
 
 
-def topic(chat_id) -> str:
+def topic(chat_id: uuid.UUID) -> str:
     return f"chat:{chat_id}"
 
 
-def queue(db: AsyncSession, chat_id, kind: str, payload: dict) -> None:
+def queue(db: AsyncSession, chat_id: uuid.UUID, kind: str, payload: Mapping[str, object]) -> None:
     """
     Broadcasts {type: kind, ...payload} on the chat's channel once db's transaction commits.
     """
@@ -36,7 +38,7 @@ def queue(db: AsyncSession, chat_id, kind: str, payload: dict) -> None:
     )
 
 
-async def _send(messages: list[tuple[str, str, dict]]) -> None:
+async def _send(messages: list[tuple[str, str, dict[str, object]]]) -> None:
     body = {
         "messages": [
             {"topic": t, "event": kind, "payload": payload, "private": True}

@@ -1,9 +1,10 @@
 import time
 
-from fastapi import Request
+from fastapi import Request, Response
+from starlette.middleware.base import RequestResponseEndpoint
 
 
-async def add_process_time(request: Request, call_next):
+async def add_process_time(request: Request, call_next: RequestResponseEndpoint) -> Response:
     """
     Middleware wrapper to run prior to and after all functions within the backend.
 

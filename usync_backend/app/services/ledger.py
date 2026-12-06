@@ -25,7 +25,7 @@ PENDING_WITHDRAWAL = "wallet_pending_withdrawal"
 SPENDABLE = (DEPOSITED, EARNINGS)
 
 
-async def wallet_of(account_id, db: AsyncSession, lock: bool = False) -> Wallets:
+async def wallet_of(account_id: uuid.UUID | str, db: AsyncSession, lock: bool = False) -> Wallets:
     """
     The account's wallet. Every account with a profile has one (a trigger makes it); without a
     profile there's nothing to hold money for.
@@ -42,7 +42,7 @@ async def wallet_of(account_id, db: AsyncSession, lock: bool = False) -> Wallets
     return wallet
 
 
-async def wallet_accounts(wallet_id, db: AsyncSession) -> dict[str, LedgerAccounts]:
+async def wallet_accounts(wallet_id: uuid.UUID, db: AsyncSession) -> dict[str, LedgerAccounts]:
     """
     { 'wallet_deposited': ..., 'wallet_earnings': ..., 'wallet_pending_withdrawal': ... } for a
     wallet, freshly read.
@@ -75,14 +75,14 @@ async def post(
     kind: str,
     lines: list[tuple[uuid.UUID, int]],
     *,
-    deposit_id=None,
-    created_by=None,
+    deposit_id: uuid.UUID | None = None,
+    created_by: uuid.UUID | None = None,
     reason: str | None = None,
     reference: str | None = None,
     idempotency_key: str | None = None,
-    entry_payment_id=None,
-    event_id=None,
-    withdrawal_id=None,
+    entry_payment_id: uuid.UUID | None = None,
+    event_id: uuid.UUID | None = None,
+    withdrawal_id: uuid.UUID | None = None,
 ) -> LedgerTransactions:
     """
     Writes one ledger transaction: lines are (ledger account id, signed cents), positive = in.
