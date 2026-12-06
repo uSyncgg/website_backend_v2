@@ -7,22 +7,14 @@ import pytest
 from sqlalchemy import update
 
 from app.core.db import AsyncSessionLocal
-from app.models.admin import Admins
 from app.models.wallet import Wallets
-from tests.support.accounts import Account, create_account
+from tests.support.accounts import Account, create_account, create_staff
 from tests.support.fake_resend import FakeResend
 from tests.support.money import fund_wallet, usync_balance
 
 type Decision = Literal["complete", "return"]
 
 DECISIONS: list[Decision] = ["complete", "return"]
-
-
-async def create_staff(*, can_manage_money: bool = True) -> Account:
-    staff = await create_account()
-    async with AsyncSessionLocal.begin() as db:
-        db.add(Admins(user_id=staff.id, can_manage_money=can_manage_money))
-    return staff
 
 
 async def create_player(*, deposited_cents: int = 0, earnings_cents: int = 0) -> Account:

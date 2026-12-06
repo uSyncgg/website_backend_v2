@@ -2,6 +2,7 @@ import uuid
 from dataclasses import dataclass
 
 from app.core.db import AsyncSessionLocal
+from app.models.admin import Admins
 from app.models.users import Profiles, ProfileType, UsersParent
 from tests.support.login import login_token
 
@@ -45,3 +46,10 @@ async def create_account(profile_type: ProfileType = "player") -> Account:
             )
         )
     return account
+
+
+async def create_staff(*, can_manage_money: bool = True) -> Account:
+    staff = await create_account()
+    async with AsyncSessionLocal.begin() as db:
+        db.add(Admins(user_id=staff.id, can_manage_money=can_manage_money))
+    return staff
