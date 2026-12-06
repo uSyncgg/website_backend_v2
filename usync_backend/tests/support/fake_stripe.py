@@ -1,0 +1,113 @@
+import hashlib
+import hmac
+import json
+import os
+import re
+import time
+import uuid
+from typing import Any
+from urllib.parse import parse_qsl
+
+import httpx
+
+from tests.support.outside_request import OutsideRequest, OutsideResponse
+
+
+class FakeStripe:
+    """
+    Stripe's PaymentIntents, kept by id in `payment_intents`. To put one in another state, such as
+    mid-payment, edit it there: `payment_intents[id]["status"] = "processing"`.
+
+    To fake more of Stripe's API, add to respond().
+    """
+
+    def __init__(self) -> None:
+        self.payment_intents: dict[str, dict[str, Any]] = {}
+        self._created_by_key: dict[str, dict[str, Any]] = {}
+
+    def respond(self, request: OutsideRequest) -> OutsideResponse | None:
+        if (request.method, request.path) == ("POST", "/v1/payment_intents"):
+            return self._create(request)
+        if match := re.fullmatch(r"/v1/payment_intents/(\w+)(/cancel)?", request.path):
+            intent = self.payment_intents.get(match[1])
+            if intent is None:
+                return _refused(404, "resource_missing")
+            if request.method == "GET" and not match[2]:
+                return OutsideResponse(200, intent)
+            if request.method == "POST" and match[2]:
+                return _cancel(intent)
+        return None
+
+    def _create(self, request: OutsideRequest) -> OutsideResponse:
+        # Like Stripe: a repeated idempotency key gets the first PaymentIntent back.
+        key = request.headers["idempotency-key"]
+        if key not in self._created_by_key:
+            form = dict(parse_qsl(request.body.decode()))
+            number = len(self.payment_intents) + 1
+            intent = {
+                "id": f"pi_test{number}",
+                "object": "payment_intent",
+                "amount": int(form["amount"]),
+                "currency": form["currency"],
+                "client_secret": f"pi_test{number}_secret_test",
+                "livemode": False,
+                "metadata": {
+                    name.removeprefix("metadata[").removesuffix("]"): value
+                    for name, value in form.items()
+                    if name.startswith("metadata[")
+                },
+                "status": "requires_payment_method",
+            }
+            self.payment_intents[intent["id"]] = intent
+            self._created_by_key[key] = intent
+        return OutsideResponse(200, self._created_by_key[key])
+
+
+def _cancel(intent: dict[str, Any]) -> OutsideResponse:
+    if not intent["status"].startswith("requires_"):
+        return _refused(400, "payment_intent_unexpected_state")
+    intent["status"] = "canceled"
+    return OutsideResponse(200, intent)
+
+
+def _refused(status: int, code: str) -> OutsideResponse:
+    return OutsideResponse(
+        status, {"error": {"type": "invalid_request_error", "code": code, "message": code}}
+    )
+
+
+async def send_webhook(
+    client: httpx.AsyncClient,
+    event_type: str,
+    stripe_object: dict[str, Any],
+    *,
+    secret: str | None = None,
+) -> httpx.Response:
+    """
+    Sends the app a webhook the way Stripe would, about a PaymentIntent, Charge, Dispute or Refund.
+    """
+
+    payload = json.dumps(
+        {
+            "id": f"evt_{uuid.uuid4().hex}",
+            "object": "event",
+            "created": int(time.time()),
+            "data": {"object": stripe_object},
+            "livemode": False,
+            "type": event_type,
+        }
+    )
+    timestamp = int(time.time())
+    signature = hmac.new(
+        (secret or os.environ["STRIPE_TEST_WEBHOOK_KEY"]).encode(),
+        f"{timestamp}.{payload}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return await client.post(
+        "/webhooks/stripe",
+        content=payload,
+        headers={
+            "Content-Type": "application/json",
+            "Stripe-Signature": f"t={timestamp},v1={signature}",
+        },
+    )

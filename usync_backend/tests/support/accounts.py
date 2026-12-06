@@ -1,0 +1,47 @@
+import uuid
+from dataclasses import dataclass
+
+from app.core.db import AsyncSessionLocal
+from app.models.users import Profiles, ProfileType, UsersParent
+from tests.support.login import login_token
+
+
+@dataclass(frozen=True)
+class Account:
+    id: uuid.UUID
+    email: str
+    profile_id: uuid.UUID
+    profile_public_id: str
+    username: str
+
+    @property
+    def headers(self) -> dict[str, str]:
+        """Pass these with a request to make it as this account."""
+        return {"Authorization": f"Bearer {login_token(self.id, self.email)}"}
+
+
+async def create_account(profile_type: ProfileType = "player") -> Account:
+    """An account with one profile, so it has an empty wallet too."""
+
+    unique = uuid.uuid4().hex[:12]
+    account = Account(
+        id=uuid.uuid4(),
+        email=f"{unique}@example.com",
+        profile_id=uuid.uuid4(),
+        profile_public_id=unique,
+        username=f"{profile_type}-{unique}",
+    )
+    async with AsyncSessionLocal.begin() as db:
+        db.add(UsersParent(id=account.id, email=account.email))
+        await db.flush()
+        db.add(
+            Profiles(
+                id=account.profile_id,
+                public_id=account.profile_public_id,
+                account_id=account.id,
+                type=profile_type,
+                username=account.username,
+                canonical_username=account.username,
+            )
+        )
+    return account
