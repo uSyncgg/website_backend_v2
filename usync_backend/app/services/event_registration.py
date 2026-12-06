@@ -330,7 +330,6 @@ async def check_and_send(
 
     await send_receipt_email(
         to=registration.contact_email,
-        display_name=registration.contact_username or "there",
         total_snapshot_cents=registration.total_snapshot_cents,
         event_name=event_name,
         id=registration.id,

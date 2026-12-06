@@ -84,6 +84,8 @@ async def order_pass(
     lan_pass: Pass,
     *,
     email: str | None = None,
+    name: str | None = "Buyer",
+    players: list[dict[str, Any]] | None = None,
     answers: dict[str, Any] | None = None,
 ) -> httpx.Response:
     """Orders as a new buyer, unless given an email."""
@@ -93,9 +95,9 @@ async def order_pass(
         json={
             "pass_tier_id": str(lan_pass.tier_id),
             "team_name": None,
-            "contact_username": "Buyer",
+            "contact_username": name,
             "contact_email": email or f"{uuid.uuid4().hex}@example.com",
-            "player_info": [{"gamertag": "Buyer", "socials": {}}],
+            "player_info": players or [{"gamertag": "Buyer", "socials": {}}],
             "custom_fields": answers or {},
             "org_twitter": None,
         },

@@ -150,6 +150,46 @@ async def test_stripe_confirming_payment_marks_the_order_paid_and_emails_the_rec
         assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
 
 
+async def test_html_the_buyer_types_is_escaped_for_the_host_and_left_out_of_the_receipt(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    def link(text: str) -> str:
+        return f'<a href="https://evil.example">{text}</a>'
+
+    lan_pass = await create_pass()
+    ordered = await order_pass(
+        client,
+        lan_pass,
+        email="buyer@example.com",
+        name=link("name"),
+        players=[
+            {"gamertag": link("gamertag"), "socials": {link("social name"): link("social value")}}
+        ],
+        answers={link("answer key"): link("answer value")},
+    )
+    order_id = ordered.json()["registration_id"]
+    await start_payment(client, order_id)
+    [payment_intent] = fake_stripe.payment_intents.values()
+
+    await stripe_confirms_payment(client, Order(order_id, payment_intent))
+
+    [host_email] = sent_to(fake_resend, "host@example.com")
+    assert "<a" not in host_email["html"]
+    for typed in [
+        "name",
+        "gamertag",
+        "social name",
+        "social value",
+        "answer key",
+        "answer value",
+    ]:
+        escaped = f"&lt;a href=&quot;https://evil.example&quot;&gt;{typed}&lt;/a&gt;"
+        assert escaped in host_email["html"]
+    [receipt] = sent_to(fake_resend, "buyer@example.com")
+    assert "Hi there," in receipt["html"]
+    assert "evil.example" not in receipt["html"]
+
+
 async def test_receipt_email_that_fails_to_send_does_not_undo_the_order(
     client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
 ):
