@@ -1,13 +1,14 @@
-import os
 from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.core.settings import required_setting
 
 # Runs through Supabase's transaction-mode pooler (port 6543), so prepared statements can't be
 # cached or reused by name across transactions: disable both caches (asyncpg's own and the one
 # SQLAlchemy keeps on top of it) and give each statement a unique name.
 engine = create_async_engine(
-    os.getenv("ASYNC_SUPABASE_CONNECTION_URL"),
+    required_setting("ASYNC_SUPABASE_CONNECTION_URL"),
     pool_size=5,
     max_overflow=5,
     connect_args={
