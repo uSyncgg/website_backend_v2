@@ -4,7 +4,6 @@ import os
 from contextlib import asynccontextmanager
 
 from cachetools import TTLCache
-from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from jwt import PyJWKClient
@@ -37,8 +36,6 @@ from app.services.events import populate_verified_events_cache, populate_verifie
 from app.services.registration_holds import run_hold_sweeper
 from app.services.sitemap import get_sitemap_xml
 from app.services.sweeper import run_bracket_sweeper
-
-load_dotenv()
 
 logging.basicConfig(
     level=logging.INFO,
