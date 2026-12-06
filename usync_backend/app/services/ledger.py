@@ -3,7 +3,8 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.wallet import Wallets, LedgerAccounts, LedgerTransactions, LedgerLines
+
+from app.models.wallet import LedgerAccounts, LedgerLines, LedgerTransactions, Wallets
 
 # The one way money moves (docs/adr/0001-double-entry-wallet-ledger.md). post() writes a ledger
 # transaction and its lines; Postgres then moves the balances, refuses an overdrawn wallet that

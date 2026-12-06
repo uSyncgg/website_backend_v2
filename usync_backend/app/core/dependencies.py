@@ -1,21 +1,23 @@
-import os
-import jwt
 import logging
+import os
 import secrets
 import uuid
-
 from collections.abc import AsyncGenerator
+
+import jwt
+from cachetools import TTLCache
+from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from openai import AsyncOpenAI
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
-from fastapi import Request, Header, HTTPException, status, Depends
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy import select, text
-from .db import AsyncSessionLocal
-from app.models.admin import Admins, AdminAuditLog
-from app.models.users import UsersParent
-from cachetools import TTLCache
 from supabase import AsyncClient
-from openai import AsyncOpenAI
+
+from app.models.admin import AdminAuditLog, Admins
+from app.models.users import UsersParent
+
+from .db import AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
 
@@ -92,14 +94,10 @@ def verify_sitemap_token(x_sitemap_token: str = Header(...)) -> None:
     if not secrets.compare_digest(x_sitemap_token, os.getenv("SITEMAP_INVALIDATION_TOKEN")):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
 
-    return None
-
 
 def verify_supabase_jwt(
     request: Request, creds: HTTPAuthorizationCredentials = Depends(bearer_scheme)
 ) -> dict:
-    """ """
-
     try:
         signing_key = request.app.state.jwk_client.get_signing_key_from_jwt(creds.credentials)
 
@@ -137,14 +135,10 @@ def optional_supabase_jwt(
 
 
 def get_supabase(request: Request) -> AsyncClient:
-    """ """
-
     return request.app.state.supabase
 
 
 def get_openai(request: Request) -> AsyncOpenAI:
-    """ """
-
     return request.app.state.openai
 
 

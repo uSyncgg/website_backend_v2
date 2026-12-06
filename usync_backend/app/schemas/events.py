@@ -1,7 +1,6 @@
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field, AliasChoices
-from typing import Any
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class LeaguesOut(BaseModel):
@@ -56,7 +55,6 @@ class LeagueParentsOut(BaseModel):
     is_college: bool
     seo_title: str | None
     seo_description: str | None
-    game: str
 
 
 class LansOut(BaseModel):
@@ -86,7 +84,6 @@ class LansOut(BaseModel):
     seo_title: str | None
     seo_description: str | None
     usync_pass: bool
-    game: str
 
 
 class WagersOut(BaseModel):

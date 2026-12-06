@@ -1,6 +1,6 @@
 import uuid
-
 from datetime import datetime
+
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -12,6 +12,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
+
 from app.models.base import Base
 
 # Chats (see GLOSSARY.md "Chat" and docs/adr/0002-chat-realtime-via-broadcast.md). `chats` holds

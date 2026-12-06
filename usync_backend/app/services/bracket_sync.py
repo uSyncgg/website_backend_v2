@@ -1,15 +1,16 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
-from datetime import datetime, timedelta, timezone
-from sqlalchemy import select, delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models.brackets import (
     BracketEvents,
+    BracketMatches,
     Brackets,
     BracketSeeds,
-    BracketMatches,
-    MatchReports,
     EventStandings,
+    MatchReports,
 )
 from app.services import bracket_engine as engine
 
@@ -33,7 +34,7 @@ PAYOUT_DELAY = timedelta(hours=24)
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _uuid(value) -> uuid.UUID | None:

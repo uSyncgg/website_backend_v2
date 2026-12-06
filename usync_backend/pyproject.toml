@@ -26,3 +26,24 @@ dependencies = [
     "supabase>=2.31.0",
     "uvicorn>=0.48.0",
 ]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["alembic"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI reads these calls from argument defaults, so B008 doesn't apply to them.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.File"]
+
+[tool.ruff.lint.isort]
+# Our folder shares this library's name; without this it sorts as our own code.
+known-third-party = ["supabase"]
+
+[tool.ruff.lint.per-file-ignores]
+# Imported so every model registers on Base.metadata.
+"app/models/__init__.py" = ["F401"]

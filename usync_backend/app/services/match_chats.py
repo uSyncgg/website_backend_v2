@@ -1,10 +1,11 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
-from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -14,7 +15,7 @@ from app.models.brackets import (
     EventIssues,
     MatchReports,
 )
-from app.models.chat import Chats, ChatMembers, MatchChats
+from app.models.chat import ChatMembers, Chats, MatchChats
 from app.models.users import Profiles
 from app.services import bracket_access as access
 from app.services import chats
@@ -38,7 +39,7 @@ WARN_BEFORE = timedelta(minutes=2)
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def _picked(db: AsyncSession, entry_ids) -> list[tuple]:

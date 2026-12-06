@@ -1,12 +1,13 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
-from datetime import datetime, timedelta, timezone
 from better_profanity import profanity
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models.brackets import BracketEntries, BracketEvents, BracketMatches
-from app.models.chat import Chats, ChatMembers, ChatMessages, MatchChats
+from app.models.chat import ChatMembers, ChatMessages, Chats, MatchChats
 from app.models.users import Profiles
 from app.services import chat_broadcast
 
@@ -27,7 +28,7 @@ profanity.load_censor_words()
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _iso(value: datetime | None) -> str | None:

@@ -1,8 +1,8 @@
 import uuid
-
 from datetime import datetime
 from typing import Annotated, Any, Literal
-from pydantic import StringConstraints, BaseModel, ConfigDict, Field, field_validator
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from pydantic.alias_generators import to_camel
 
 # Request and response bodies for /brackets. The frontend speaks camelCase (the shape the

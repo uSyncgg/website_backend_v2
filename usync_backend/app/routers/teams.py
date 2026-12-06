@@ -1,42 +1,43 @@
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from openai import AsyncOpenAI
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
-from openai import AsyncOpenAI
+
 from app.core.dependencies import (
     get_db,
-    verify_supabase_jwt,
-    optional_supabase_jwt,
-    get_supabase,
     get_openai,
+    get_supabase,
+    optional_supabase_jwt,
+    verify_supabase_jwt,
 )
-from app.core.limiter import limiter, MODERATE, STRICT_ACCOUNT_CHANGE, STRICT_USERNAME_CHECK
+from app.core.limiter import MODERATE, STRICT_ACCOUNT_CHANGE, STRICT_USERNAME_CHECK, limiter
 from app.schemas.users import (
-    ProfileSummary,
-    TeamOut,
-    TeamCreate,
-    TeamUpdate,
-    TeamInviteCreate,
-    TeamRoleUpdate,
     MyTeamInviteOut,
+    ProfileSummary,
+    TeamCreate,
+    TeamInviteCreate,
+    TeamOut,
+    TeamRoleUpdate,
+    TeamUpdate,
 )
 from app.services.teams import (
-    my_teams,
-    get_team,
-    search_players,
-    create_team,
-    update_team,
-    update_team_picture,
-    delete_team,
-    invite_player,
     cancel_invite,
-    set_member_role,
-    remove_member,
+    create_team,
+    delete_team,
+    get_team,
+    invite_player,
     leave_team,
     my_invites,
+    my_teams,
+    remove_member,
     respond_to_invite,
+    search_players,
+    set_member_role,
+    update_team,
+    update_team_picture,
 )
 
 # Teams are owned by one of an account's profiles (an org's teams, or a player's own team).

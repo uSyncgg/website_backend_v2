@@ -1,17 +1,15 @@
-import os
-import stripe
 import logging
+from datetime import UTC, datetime
 
-from datetime import datetime, timezone
+import stripe
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from fastapi import HTTPException
-from app.models.host_data import LanEvents
-from app.models.event_registration import EventRegistrations, EventPassTiers
-from app.services.event_registration import check_and_send, host_confirmation, get_pass_event_helper
-from app.services import STRIPE_WEBHOOK_SECRET
-from app.services import wallet
-from app.services.registration_holds import release_registration, RELEASED_STATUSES
+
+from app.models.event_registration import EventRegistrations
+from app.services import STRIPE_WEBHOOK_SECRET, wallet
+from app.services.event_registration import check_and_send, get_pass_event_helper, host_confirmation
+from app.services.registration_holds import RELEASED_STATUSES, release_registration
 
 logger = logging.getLogger(__name__)
 
@@ -70,21 +68,19 @@ async def handle_stripe_webhook(payload: bytes, signature: str, db: AsyncSession
                 registration.id,
             )
         registration.payment_status = "paid"
-        registration.paid_at = datetime.now(timezone.utc)
+        registration.paid_at = datetime.now(UTC)
         await db.commit()
 
         try:
             await check_and_send(registration, db, event_name)
         except Exception:
             logger.exception("Failed to send receipt email for registration %s", registration.id)
-            pass
 
         try:
             await host_confirmation(event_pass, event_name, registration, db)
         except Exception:
             logger.exception(f"REGISTRATION: {registration}")
             logger.exception(f"Failed to send host confirmation email {event_pass.id}")
-            pass
 
     elif event["type"] == "payment_intent.payment_failed":
         registration.payment_status = "payment_failed"

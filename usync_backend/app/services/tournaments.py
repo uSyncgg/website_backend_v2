@@ -1,10 +1,11 @@
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.tournaments import CodTournament
 from collections.abc import Sequence
-
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.tournaments import CodTournament
 
 GAME_MODELS = {
     "cod": CodTournament,

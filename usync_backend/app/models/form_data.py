@@ -1,9 +1,10 @@
 import uuid
 
-from app.models.base import Base
-from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy import ForeignKey, String
 from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
 
 
 class FormParent(Base):

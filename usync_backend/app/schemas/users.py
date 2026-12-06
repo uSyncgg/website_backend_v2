@@ -1,19 +1,19 @@
 import re
-
 from datetime import date, datetime
+from typing import Annotated, Any, ClassVar, Literal
 from urllib.parse import urlsplit
+
 from pydantic import (
-    BaseModel,
-    model_validator,
-    ConfigDict,
-    StringConstraints,
-    Field,
-    BeforeValidator,
     AfterValidator,
-    PlainSerializer,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
     EmailStr,
+    Field,
+    PlainSerializer,
+    StringConstraints,
+    model_validator,
 )
-from typing import Any, Literal, ClassVar, Annotated
 
 NONEMPTYSTR = Annotated[str, StringConstraints(min_length=1)]
 
@@ -508,8 +508,6 @@ class Updater(StrictIn):
     @model_validator(mode="before")
     @classmethod
     def check_fields(cls, data) -> Any:
-        """ """
-
         if not isinstance(data, dict):
             return data
 
@@ -523,8 +521,6 @@ class Updater(StrictIn):
 
 
 class PlayerUpdate(Updater):
-    """ """
-
     never_null: ClassVar[set[str]] = {"first_name", "last_name"}
 
     first_name: NONEMPTYSTR | None = None
@@ -542,8 +538,6 @@ class PlayerUpdate(Updater):
 
 
 class HostUpdate(Updater):
-    """ """
-
     never_null: ClassVar[set[str]] = {"organization", "host_country"}
 
     hosted_games: list[str] | None = Field(default=None, serialization_alias="games")
@@ -554,8 +548,6 @@ class HostUpdate(Updater):
 
 
 class VenueUpdate(Updater):
-    """ """
-
     never_null: ClassVar[set[str]] = {"locations"}
 
     locations: list[VenueIn] | None = Field(default=None, min_length=1)

@@ -2,8 +2,9 @@ import uuid
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.dependencies import get_db, verify_supabase_jwt
-from app.schemas.chats import ChatMessageIn, ChatReadIn, ChatMessageOut, ChatOut
+from app.schemas.chats import ChatMessageIn, ChatMessageOut, ChatOut, ChatReadIn
 from app.services import chats as svc
 
 # Chats the signed-in account is a member of. New messages arrive over Supabase Realtime

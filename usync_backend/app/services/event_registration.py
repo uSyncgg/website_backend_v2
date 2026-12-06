@@ -1,11 +1,16 @@
-import uuid
 import logging
+import uuid
+from collections.abc import Sequence
+from datetime import UTC, datetime
 
+from fastapi import HTTPException
 from sqlalchemy import select, update
-from sqlalchemy.orm import selectinload
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 from stripe import StripeClient
-from app.models.event_registration import EventRegistrations, EventPassTiers, PassPools
+
+from app.models.event_registration import EventPassTiers, EventRegistrations, PassPools
 from app.models.host_data import LanEvents
 from app.schemas.event_registration import (
     EventPassesOut,
@@ -14,15 +19,9 @@ from app.schemas.event_registration import (
     PaymentIntentOut,
     ReceiptOut,
 )
-from collections.abc import Sequence
-from collections import defaultdict
-from fastapi import HTTPException
-from sqlalchemy.exc import IntegrityError
-from cachetools import TTLCache
 from app.services import PLATFORM_FEE_PERCENT, STRIPE_CURRENCY, STRIPE_PAYMENT_METHOD_TYPES
-from app.services.email import send_receipt_email, send_host_confirmation
+from app.services.email import send_host_confirmation, send_receipt_email
 from app.services.registration_holds import hold_expired
-from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -141,7 +140,7 @@ async def check_and_claim(registration: EventRegistrations, db: AsyncSession) ->
 
     pool_id = claimed_tier.pool_id
     if pool_id is None:
-        return None
+        return
 
     # Same atomic pattern on the shared pool row. Always tier first, then pool, so concurrent
     # claims lock rows in the same order and can't deadlock. If the pool is full we raise and the
@@ -156,7 +155,7 @@ async def check_and_claim(registration: EventRegistrations, db: AsyncSession) ->
         await db.rollback()
         raise HTTPException(status_code=409, detail="This pass is sold out")
 
-    return None
+    return
 
 
 def validate_form_fields(form_fields: list[dict], custom_fields: dict) -> None:
@@ -177,8 +176,6 @@ def validate_form_fields(form_fields: list[dict], custom_fields: dict) -> None:
             and "@" not in custom_fields[key]
         ):
             raise HTTPException(status_code=400, detail=f"Invalid email for field: {key}")
-
-    return None
 
 
 async def deposit_form_data(payload: EventSubmissionIn, db: AsyncSession) -> EventSubmissionOut:
@@ -291,7 +288,7 @@ async def check_and_send(
     """
 
     if registration.payment_status != "paid":
-        return None
+        return
 
     claim_stmt = (
         update(EventRegistrations)
@@ -299,7 +296,7 @@ async def check_and_send(
             EventRegistrations.id == registration.id,
             EventRegistrations.receipt_email_sent_at.is_(None),
         )
-        .values(receipt_email_sent_at=datetime.now(timezone.utc))
+        .values(receipt_email_sent_at=datetime.now(UTC))
     )
 
     try:
@@ -308,12 +305,12 @@ async def check_and_send(
     except Exception:
         await db.rollback()
         logger.exception("Error claiming receipt email send")
-        return None
+        return
 
     if result.rowcount == 0:
-        return None
+        return
 
-    registration.receipt_email_sent_at = datetime.now(timezone.utc)
+    registration.receipt_email_sent_at = datetime.now(UTC)
 
     await send_receipt_email(
         to=registration.contact_email,
@@ -323,7 +320,7 @@ async def check_and_send(
         id=registration.id,
     )
 
-    return None
+    return
 
 
 async def host_confirmation(
@@ -339,7 +336,7 @@ async def host_confirmation(
     """
 
     if registration.payment_status != "paid":
-        return None
+        return
 
     claim_stmt = (
         update(EventRegistrations)
@@ -347,7 +344,7 @@ async def host_confirmation(
             EventRegistrations.id == registration.id,
             EventRegistrations.host_confirmation_sent_at.is_(None),
         )
-        .values(host_confirmation_sent_at=datetime.now(timezone.utc))
+        .values(host_confirmation_sent_at=datetime.now(UTC))
     )
 
     try:
@@ -356,12 +353,12 @@ async def host_confirmation(
     except Exception:
         await db.rollback()
         logger.exception("Error claiming host confirmation email send")
-        return None
+        return
 
     if result.rowcount == 0:
-        return None
+        return
 
-    registration.host_confirmation_sent_at = datetime.now(timezone.utc)
+    registration.host_confirmation_sent_at = datetime.now(UTC)
 
     await send_host_confirmation(
         to=event_pass.host_email,
@@ -373,7 +370,7 @@ async def host_confirmation(
         pass_name=event_pass.tier_name,
     )
 
-    return None
+    return
 
 
 async def get_pass_event_helper(
@@ -425,13 +422,11 @@ async def get_receipt(registration_id: uuid.UUID, db: AsyncSession) -> ReceiptOu
         await check_and_send(registration, db, event_name)
     except Exception:
         logger.exception("Failed to send receipt email for registration %s", registration.id)
-        pass
 
     try:
         await host_confirmation(event_pass, event_name, registration, db)
     except Exception:
         logger.exception(f"Failed to send host confirmation email {event_pass.id}")
-        pass
 
     return ReceiptOut(
         payment_status=registration.payment_status,

@@ -1,26 +1,26 @@
+from cachetools import TTLCache
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.dependencies import get_db, get_verified_cache, verify_sitemap_token
 from app.core.limiter import limiter
-from app.schemas.event_forms import FormReviewIn, FormReviewOut, FormSubmissionIn, FormSubmissionOut
-from app.schemas.events import LeaguesOut, LansOut, WagersOut, XpsOut, LeagueParentsOut
-from cachetools import TTLCache
+from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
 from app.services.events import (
-    get_lans,
-    get_leagues,
-    get_wagers,
-    get_xps,
-    get_league_parents,
-    league_nesting,
-    get_league_children,
+    get_all_lans,
     get_event_by_path,
     get_lan_information,
+    get_lans,
+    get_league_children,
     get_league_information,
+    get_league_parents,
+    get_leagues,
     get_verified_events,
-    invalidate_verified_events_cache,
-    get_all_lans,
     get_verified_events_type,
+    get_wagers,
+    get_xps,
+    invalidate_verified_events_cache,
     invalidate_verified_events_type_cache,
+    league_nesting,
 )
 
 router = APIRouter(prefix="/events", tags=["Events"])
@@ -96,7 +96,7 @@ async def lans(game: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/all_lans", response_model=list[LansOut])
-async def lans(db: AsyncSession = Depends(get_db)):
+async def all_lans(db: AsyncSession = Depends(get_db)):
     """
     Calls functionality to return all non-archived lans.
 

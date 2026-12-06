@@ -1,17 +1,18 @@
 import uuid
-
 from datetime import datetime
-from app.models.base import Base
-from sqlalchemy.orm import Mapped, mapped_column
+
 from sqlalchemy import (
     CheckConstraint,
-    ForeignKey,
     DateTime,
+    ForeignKey,
     Index,
     SmallInteger,
     UniqueConstraint,
     text,
 )
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
 
 
 class Teams(Base):

@@ -1,8 +1,9 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
-from datetime import datetime, timedelta, timezone
-from sqlalchemy import select, update, delete
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models.brackets import Notifications
 
 # Account notifications for the navbar bell. Team invites aren't stored here (they're their own
@@ -73,7 +74,7 @@ async def mark_read(user_id: str, ids: list[uuid.UUID] | None, db: AsyncSession)
         update(Notifications)
         .where(Notifications.account_id == user_id)
         .where(Notifications.read.is_(False))
-        .values(read=True, read_at=datetime.now(timezone.utc))
+        .values(read=True, read_at=datetime.now(UTC))
     )
 
     if ids is not None:
@@ -90,7 +91,7 @@ async def delete_old_read(db: AsyncSession) -> int:
     Deletes notifications read more than 90 days ago (the background sweeper; the caller commits).
     """
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
+    cutoff = datetime.now(UTC) - timedelta(days=RETENTION_DAYS)
     result = await db.execute(
         delete(Notifications)
         .where(Notifications.read.is_(True))

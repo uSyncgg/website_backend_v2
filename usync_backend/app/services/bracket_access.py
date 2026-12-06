@@ -1,14 +1,15 @@
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.users import Profiles
-from app.models.teams import Teams, TeamMembers
+
 from app.models.brackets import (
-    BracketEvents,
     BracketEntries,
     BracketEntryPlayers,
     BracketEventAdmins,
+    BracketEvents,
 )
+from app.models.teams import TeamMembers, Teams
+from app.models.users import Profiles
 from app.services.naming import account_profile_ids
 
 # Who can see and do what in a bracket event, and the lookups every bracket service needs. This

@@ -1,9 +1,10 @@
 import uuid
-
 from datetime import datetime
-from app.models.base import Base
-from sqlalchemy.orm import Mapped, mapped_column
+
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
 
 # Allowed values, shared with the request schema so the two can't drift apart.
 CLAIM_STATUSES = ("pending", "approved", "rejected")

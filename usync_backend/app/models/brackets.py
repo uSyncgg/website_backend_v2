@@ -1,19 +1,20 @@
 import uuid
-
 from datetime import datetime
-from app.models.base import Base
-from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.dialects.postgresql import JSONB
+
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
-    ForeignKey,
     DateTime,
+    ForeignKey,
     Index,
     SmallInteger,
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
 
 
 class BracketFormats(Base):

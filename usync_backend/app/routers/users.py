@@ -1,43 +1,44 @@
-from fastapi import APIRouter, Depends, File, Form, UploadFile, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from openai import AsyncOpenAI
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.dependencies import get_db, verify_supabase_jwt, get_supabase, get_openai
+from supabase import AsyncClient
+
+from app.core.dependencies import get_db, get_openai, get_supabase, verify_supabase_jwt
 from app.core.limiter import (
-    limiter,
-    STRICT_REGISTER,
-    STRICT_USERNAME_CHECK,
+    MODERATE,
     STRICT_ACCOUNT_CHANGE,
     STRICT_ACCOUNT_DELETE,
-    MODERATE,
+    STRICT_REGISTER,
+    STRICT_USERNAME_CHECK,
+    limiter,
 )
 from app.schemas.users import (
+    DefaultProfileUpdate,
+    Me,
+    Profile,
+    ProfileIn,
+    ProfileSettingsOut,
+    ProfileType,
+    ProfileUpdate,
     RegistrationIn,
     RegistrationOut,
-    ProfileIn,
-    ProfileType,
-    Profile,
-    Me,
-    ProfileSettingsOut,
-    ProfileUpdate,
     UsernameUpdate,
-    DefaultProfileUpdate,
 )
 from app.services.users import (
-    handle_registration,
-    check_valid_username,
-    get_profile,
-    get_me,
-    get_profile_settings,
     add_profile,
+    change_username,
+    check_valid_username,
+    delete_account,
+    delete_profile,
+    get_me,
+    get_profile,
+    get_profile_settings,
+    handle_registration,
+    set_default_profile,
     update_profile,
     update_profile_picture,
-    change_username,
-    set_default_profile,
-    delete_profile,
-    delete_account,
 )
-from pydantic import TypeAdapter, ValidationError
-from supabase import AsyncClient
-from openai import AsyncOpenAI
 
 router = APIRouter(prefix="/users", tags=["Users"])
 

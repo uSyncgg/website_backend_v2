@@ -1,36 +1,37 @@
-import uuid
 import unicodedata
+import uuid
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import select, update, delete, or_, func
+from openai import AsyncOpenAI
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
-from openai import AsyncOpenAI
-from app.models.users import Profiles
-from app.models.teams import Teams, TeamGames, TeamMembers, TeamInvites
-from app.models.games import Games
+
 from app.models.brackets import BracketEntries
+from app.models.games import Games
+from app.models.teams import TeamGames, TeamInvites, TeamMembers, Teams
+from app.models.users import Profiles
+from app.schemas.users import (
+    MyTeamInviteOut,
+    ProfileSummary,
+    TeamCreate,
+    TeamInviteOut,
+    TeamMemberOut,
+    TeamOut,
+    TeamUpdate,
+)
+from app.services.brackets import before_team_deleted, refresh_events, sync_team
+from app.services.lookups import games_by_keys
 from app.services.naming import (
-    new_public_id,
     canonical_username,
-    profile_summary,
     get_own_profile,
     moderate_name,
+    new_public_id,
+    profile_summary,
 )
-from app.services.pictures import process_pfp, remove_pfps, storage_path
-from app.services.brackets import sync_team, before_team_deleted, refresh_events
-from app.services.lookups import games_by_keys
 from app.services.notifications import notify
-from app.schemas.users import (
-    ProfileSummary,
-    TeamOut,
-    TeamMemberOut,
-    TeamInviteOut,
-    TeamCreate,
-    TeamUpdate,
-    MyTeamInviteOut,
-)
+from app.services.pictures import process_pfp, remove_pfps, storage_path
 
 # Teams are owned by one profile: an org's teams, or a team a player made themselves. The owner
 # manages it (invites, captains, entering events and paying for entries); players join by

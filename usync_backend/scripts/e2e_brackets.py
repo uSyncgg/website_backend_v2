@@ -15,8 +15,8 @@ import asyncio
 import os
 import sys
 import uuid
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace as NS
-from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 sys.path.insert(0, ".")
@@ -30,30 +30,31 @@ if _host not in ("127.0.0.1", "localhost") and os.environ.get("E2E_ALLOW_REMOTE"
     )
 
 from fastapi import HTTPException
-from sqlalchemy import select, delete, update
+from sqlalchemy import delete, select, update
+
 from app.core.db import AsyncSessionLocal, engine
-from app.models.users import UsersParent, Profiles
-from app.models.teams import TeamMembers
 from app.models.brackets import (
-    Notifications,
-    BracketMatches,
-    MatchReports,
-    EventIssues,
-    Brackets,
     BracketEvents,
+    BracketMatches,
+    Brackets,
+    EventIssues,
+    MatchReports,
+    Notifications,
 )
+from app.models.teams import TeamMembers
+from app.models.users import Profiles, UsersParent
+from app.schemas.brackets import AdminInvite, EventCreate, MatchScore, Registration, Ruling
+from app.schemas.users import TeamUpdate
 from app.services import brackets as svc
-from app.services import teams as team_svc
 from app.services import event_issues as queue_svc
 from app.services import matches as match_svc
-from app.services.notifications import list_notifications, mark_read, delete_old_read
-from app.schemas.brackets import EventCreate, Registration, MatchScore, Ruling, AdminInvite
-from app.schemas.users import TeamUpdate
+from app.services import teams as team_svc
+from app.services.notifications import delete_old_read, list_notifications, mark_read
 
 RUN = uuid.uuid4().hex[:6]
 accounts = []
 failures = []
-NOW = datetime.now(timezone.utc)
+NOW = datetime.now(UTC)
 
 
 def check(label, ok):
@@ -118,17 +119,17 @@ def match(ev, code):
 
 
 def event_body(host, name, **kw):
-    base = dict(
-        host_profile=host.public_id,
-        name=f"E2E {name} {RUN}",
-        event_type="tournament",
-        game="halo",
-        game_title="halo_infinite",
-        format="single_elim",
-        team_size="2v2",
-        best_of=3,
-        starts_at=NOW - timedelta(minutes=30),
-    )
+    base = {
+        "host_profile": host.public_id,
+        "name": f"E2E {name} {RUN}",
+        "event_type": "tournament",
+        "game": "halo",
+        "game_title": "halo_infinite",
+        "format": "single_elim",
+        "team_size": "2v2",
+        "best_of": 3,
+        "starts_at": NOW - timedelta(minutes=30),
+    }
     return EventCreate(**{**base, **kw})
 
 
@@ -706,8 +707,10 @@ async def main():
         top = d4["bracket"]["seeds"][0]
         played = 0
         while d4["stage"] != "complete" and played < 20:
-            code, view = next(
-                (c, v) for c, v in d4["bracket"]["matches"].items() if v["state"] == "ready"
+            code = next(
+                match_code
+                for match_code, match_view in d4["bracket"]["matches"].items()
+                if match_view["state"] == "ready"
             )
             m = match(d4, code)
             # The top seed wins everything except the first grand final, which forces the reset.
@@ -807,7 +810,7 @@ async def cleanup():
 async def run():
     try:
         await main()
-    except Exception:
+    except Exception:  # noqa: BLE001 - any crash is reported as a failed run
         import traceback
 
         traceback.print_exc(limit=6)

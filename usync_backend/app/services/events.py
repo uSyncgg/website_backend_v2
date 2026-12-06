@@ -1,11 +1,13 @@
+from collections import defaultdict
+from collections.abc import Sequence
+
+from cachetools import TTLCache
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.host_data import LanEvents, LeagueEvents, WagerEvents, XpEvents, LeagueParentEvents
-from app.schemas.events import LeagueParentsOut, LeaguesOut, LansOut, WagersOut, XpsOut
-from collections.abc import Sequence
-from collections import defaultdict
-from fastapi import HTTPException
-from cachetools import TTLCache
+
+from app.models.host_data import LanEvents, LeagueEvents, LeagueParentEvents, WagerEvents, XpEvents
+from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
 from app.services import GAMES
 
 EVENT_TYPE_LOOKUP = {
@@ -411,8 +413,6 @@ async def invalidate_verified_events_cache(cache: TTLCache, game: str) -> None:
 
     cache.pop(game, None)
 
-    return None
-
 
 async def get_verified_events(
     game: str, db: AsyncSession, cache: TTLCache
@@ -448,12 +448,8 @@ async def populate_verified_events_cache(db: AsyncSession, cache: TTLCache) -> N
     for game in GAMES:
         await get_verified_events(game, db, cache)
 
-    return None
-
 
 async def _query_table(db: AsyncSession, table_name: str) -> Sequence[EventUnion]:
-    """ """
-
     table = TABLE_NAME_LOOKUP[table_name]
 
     stmt = select(table).where(table.status != "pending", table.verified.is_(True))
@@ -501,8 +497,6 @@ async def invalidate_verified_events_type_cache(cache: TTLCache, table_name: str
 
     cache.pop(table_name, None)
 
-    return None
-
 
 async def get_verified_events_type(
     event_type: str, db: AsyncSession, cache: TTLCache
@@ -538,5 +532,3 @@ async def populate_verified_events_type_cache(db: AsyncSession, cache: TTLCache)
 
     for event_type in EVENT_TYPE_STRING_LOOKUP:
         await get_verified_events_type(event_type, db, cache)
-
-    return None

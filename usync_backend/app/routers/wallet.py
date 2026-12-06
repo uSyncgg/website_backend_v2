@@ -1,19 +1,19 @@
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
+
 from app.core.dependencies import get_db, get_stripe_client, verify_supabase_jwt
-from app.core.limiter import limiter, MODERATE, STRICT_PAYMENT
+from app.core.limiter import MODERATE, STRICT_PAYMENT, limiter
 from app.schemas.wallet import (
-    WalletOut,
-    WalletHistoryOut,
+    AutoPayIn,
     DepositIn,
     DepositStartOut,
-    AutoPayIn,
+    WalletHistoryOut,
+    WalletOut,
     WithdrawalIn,
 )
+from app.services import event_money, withdrawals
 from app.services import wallet as svc
-from app.services import event_money
-from app.services import withdrawals
 
 # The signed in account's own wallet. Nobody else's is ever readable here.
 router = APIRouter(prefix="/wallet", tags=["Wallet"])

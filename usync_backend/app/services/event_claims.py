@@ -1,12 +1,13 @@
-import uuid
 import logging
+import uuid
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile
-from sqlalchemy import select, literal, union_all
+from sqlalchemy import literal, select, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from supabase import AsyncClient
 from storage3.utils import StorageException
+from supabase import AsyncClient
+
 from app.models.event_claims import EventClaims
 from app.models.host_data import (
     EventFormParent,
@@ -17,9 +18,9 @@ from app.models.host_data import (
     XpEvents,
 )
 from app.models.users import Profiles
-from app.schemas.event_claims import EventClaimIn, ClaimTargetOut
-from app.services.images import read_image_upload
+from app.schemas.event_claims import ClaimTargetOut, EventClaimIn
 from app.services.email import send_event_claim_notification
+from app.services.images import read_image_upload
 
 logger = logging.getLogger(__name__)
 

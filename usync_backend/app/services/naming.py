@@ -3,11 +3,12 @@ import secrets
 import string
 import unicodedata
 
+from better_profanity import profanity
 from fastapi import HTTPException
+from openai import AsyncOpenAI
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from openai import AsyncOpenAI
-from better_profanity import profanity
+
 from app.models.users import Profiles
 from app.schemas.users import ProfileSummary
 
@@ -65,8 +66,6 @@ def profanity_moderation(normalized: str, split: str, what: str = "username") ->
         if profanity.contains_profanity(candidate):
             raise ValueError(f"This {what} is not allowed. Please choose another.")
 
-    return None
-
 
 async def openai_text_moderation(
     texts: list[str], openai: AsyncOpenAI, what: str = "username"
@@ -80,8 +79,6 @@ async def openai_text_moderation(
 
     if any(r.flagged for r in response.results):
         raise ValueError(f"This {what} is not allowed. Please choose another.")
-
-    return None
 
 
 async def moderate_name(
@@ -103,8 +100,6 @@ async def moderate_name(
         raise HTTPException(
             status_code=422, detail=[{"loc": ["body", field], "msg": str(e), "type": "value_error"}]
         )
-
-    return None
 
 
 # ---- profiles ----------------------------------------------------------------

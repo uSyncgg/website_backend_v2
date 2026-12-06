@@ -1,16 +1,16 @@
 import uuid
+from datetime import UTC, datetime
 
-from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.users import UsersParent, Profiles
+
+from app.models.users import Profiles, UsersParent
 from app.models.wallet import Wallets, Withdrawals
-from app.services import WITHDRAWAL_MIN_CENTS
-from app.services import ledger
+from app.services import WITHDRAWAL_MIN_CENTS, ledger
 from app.services.notifications import notify
-from app.services.wallet import my_wallet, _money, _alert, _audit
+from app.services.wallet import _alert, _audit, _money, my_wallet
 
 # Withdrawals (GLOSSARY.md): a user asks to withdraw some or all of their Earnings, never
 # Deposited Funds. Asking moves the money from Earnings to the wallet's Pending Withdrawal
@@ -26,7 +26,7 @@ from app.services.wallet import my_wallet, _money, _alert, _audit
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # ---- the user ------------------------------------------------------------------------------

@@ -59,7 +59,7 @@ class CheckResult:
 
 def run_command(arguments: list[str], environment: dict[str, str] | None = None) -> str:
     completed = subprocess.run(
-        arguments, cwd=BACKEND_DIR, env=environment, capture_output=True, text=True
+        arguments, check=False, cwd=BACKEND_DIR, env=environment, capture_output=True, text=True
     )
     if completed.returncode != 0:
         sys.exit(

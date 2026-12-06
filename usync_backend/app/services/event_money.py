@@ -1,23 +1,24 @@
 import uuid
-
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
+
 from fastapi import HTTPException
-from sqlalchemy import select, func, delete, exists, and_, or_, text
+from sqlalchemy import and_, delete, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.brackets import BracketEntries, BracketEntryPlayers, BracketEvents, Brackets
 from app.models.users import Profiles
-from app.models.brackets import BracketEvents, BracketEntries, BracketEntryPlayers, Brackets
 from app.models.wallet import (
-    Wallets,
-    LedgerAccounts,
-    LedgerTransactions,
-    LedgerLines,
-    EntryPayments,
     EVENT_ACCOUNT_TYPES,
+    EntryPayments,
+    LedgerAccounts,
+    LedgerLines,
+    LedgerTransactions,
+    Wallets,
 )
-from app.services import PLATFORM_FEE_PERCENT
-from app.services import ledger
+from app.services import PLATFORM_FEE_PERCENT, ledger
 from app.services import bracket_access as access
 from app.services.notifications import notify
 
@@ -55,7 +56,7 @@ GUARANTEE = "event_guarantee"
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def money(cents: int) -> str:
@@ -78,7 +79,7 @@ def _check_payout_structure(shares) -> list[int]:
             status_code=422,
             detail="Every paid place gets at least 1% of the prize pool, in whole hundredths of a percent.",
         )
-    if any(b > a for a, b in zip(shares, shares[1:])):
+    if any(lower_place > higher_place for higher_place, lower_place in pairwise(shares)):
         raise HTTPException(
             status_code=422, detail="A place can't be paid more than the place above it."
         )

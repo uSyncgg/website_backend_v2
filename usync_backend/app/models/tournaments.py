@@ -1,9 +1,10 @@
 import uuid
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, text
+from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
-from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import ForeignKey, DateTime, text
-from datetime import datetime
 
 
 class TournamentParent(Base):

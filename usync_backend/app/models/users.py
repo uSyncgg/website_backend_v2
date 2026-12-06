@@ -1,10 +1,11 @@
 import uuid
-
 from datetime import date, datetime
-from app.models.base import Base
-from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import ForeignKey, ForeignKeyConstraint, String, DateTime, text, UniqueConstraint
+
+from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import ARRAY, ENUM, ExcludeConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
 
 # The enum types are created by the migration, so the models never try to create them.
 PROFILE_TYPE = ENUM("player", "host", "venue", "org", name="profile_type", create_type=False)
@@ -194,8 +195,6 @@ class Venues(Base):
 
 
 class CompetitiveSites(Base):
-    """ """
-
     __tablename__ = "competitive_sites"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, unique=True, default=uuid.uuid4)
@@ -203,8 +202,6 @@ class CompetitiveSites(Base):
 
 
 class CompetitiveSiteGames(Base):
-    """ """
-
     __tablename__ = "competitive_site_games"
 
     id: Mapped[uuid.UUID] = mapped_column(ForeignKey("competitive_sites.id"), primary_key=True)
@@ -212,8 +209,6 @@ class CompetitiveSiteGames(Base):
 
 
 class PlayerCompSiteAccounts(Base):
-    """ """
-
     __tablename__ = "player_comp_site_accounts"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, unique=True, default=uuid.uuid4)

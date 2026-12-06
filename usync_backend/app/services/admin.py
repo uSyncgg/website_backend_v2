@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -156,7 +157,7 @@ async def get_admin_analytics(db: AsyncSession) -> dict:
         games[row["audience"]][row["game"]] = row["n"]
 
     return {
-        "generated_at": datetime.now(timezone.utc),
+        "generated_at": datetime.now(UTC),
         "totals": totals,
         "signups": signups,
         "games": games,
@@ -174,7 +175,7 @@ async def get_admin_events(db: AsyncSession) -> dict:
 
     events = [dict(row) for row in (await db.execute(EVENTS_SQL)).mappings()]
 
-    return {"generated_at": datetime.now(timezone.utc), "events": events}
+    return {"generated_at": datetime.now(UTC), "events": events}
 
 
 async def get_admin_accounts(db: AsyncSession) -> dict:
@@ -188,7 +189,7 @@ async def get_admin_accounts(db: AsyncSession) -> dict:
 
     accounts = [dict(row) for row in (await db.execute(ACCOUNTS_SQL)).mappings()]
 
-    return {"generated_at": datetime.now(timezone.utc), "accounts": accounts}
+    return {"generated_at": datetime.now(UTC), "accounts": accounts}
 
 
 # Every wallet with its three balances, for the Finance tab's Wallets table and the Accounts
@@ -256,7 +257,7 @@ async def get_admin_wallets(db: AsyncSession) -> dict:
                 deleted[key] += money[key]
 
     return {
-        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "generatedAt": datetime.now(UTC).isoformat(),
         "items": items,
         "totals": totals,
         "deletedAccounts": deleted,
