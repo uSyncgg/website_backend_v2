@@ -122,4 +122,6 @@ INSERT INTO public.rulesets ("id", "game_id", "game_title_id", "key", "name", "u
 SELECT setval(pg_get_serial_sequence('public.rulesets', 'id'), (SELECT max(id) FROM public.rulesets)) WHERE pg_get_serial_sequence('public.rulesets', 'id') IS NOT NULL;
 
 -- System ledger accounts. Balances start at zero on a fresh database.
-INSERT INTO public.ledger_accounts (type) VALUES ('external'), ('platform_revenue');
+INSERT INTO public.ledger_accounts ("id", "type") VALUES
+    ('54d1b989-4843-4844-a8bf-254ec05864bc', 'external'),
+    ('71fc2dfe-36c2-4b7d-96da-897417ec6d14', 'platform_revenue');
