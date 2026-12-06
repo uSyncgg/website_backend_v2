@@ -25,6 +25,7 @@ from tests.support.local_database import (
 )
 from tests.support.login import login_token
 from tests.support.money import fund_wallet, usync_balance
+from tests.support.wallets import WalletBalances, wallet_balances
 
 OTHER_DATABASES = [
     "db.supabase.invalid:54322/postgres",
@@ -129,8 +130,7 @@ async def test_funded_wallet_shows_its_money(client: httpx.AsyncClient):
 
     await fund_wallet(player, deposited_cents=1000, earnings_cents=500)
 
-    wallet = (await client.get("/wallet", headers=player.headers)).json()
-    assert (wallet["depositedCents"], wallet["earningsCents"]) == (1000, 500)
+    assert await wallet_balances(client, player) == WalletBalances(deposited=1000, earnings=500)
     assert await usync_balance("external") == -1500
 
 

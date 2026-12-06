@@ -59,10 +59,10 @@ async def test_host_cancelling_refunds_every_entry_fee_to_whoever_paid_it(
     event = await create_event(team_size=2, entry_fee_cents=1250, host_cut_bps=1000)
     paid_for_team, paid_own = await create_team(2), await create_team(2)
     captain, teammate = paid_for_team.players
-    mixed, winner = paid_own.players
+    mixed, earner = paid_own.players
     await add_entry(event, paid_for_team, pay_mode="team", from_earnings_cents={captain: 900})
     await add_entry(
-        event, paid_own, pay_mode="each", from_earnings_cents={mixed: 400, winner: 1250}
+        event, paid_own, pay_mode="each", from_earnings_cents={mixed: 400, earner: 1250}
     )
     assert await event_balance(event) == 5000
 
@@ -72,7 +72,7 @@ async def test_host_cancelling_refunds_every_entry_fee_to_whoever_paid_it(
     assert await wallet_balances(client, captain) == WalletBalances(deposited=1600, earnings=900)
     assert await wallet_balances(client, teammate) == WalletBalances()
     assert await wallet_balances(client, mixed) == WalletBalances(deposited=850, earnings=400)
-    assert await wallet_balances(client, winner) == WalletBalances(earnings=1250)
+    assert await wallet_balances(client, earner) == WalletBalances(earnings=1250)
     assert await wallet_balances(client, event.host) == WalletBalances()
     await assert_holds_no_money(event)
     await assert_kept_as_cancelled(client, event, "host")

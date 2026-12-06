@@ -1,6 +1,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import httpx
 from sqlalchemy import select, update
@@ -25,12 +25,14 @@ class WalletBalances(NamedTuple):
 async def wallet_balances(client: httpx.AsyncClient, account: Account) -> WalletBalances:
     """What the account sees in its wallet, in cents."""
 
-    response = await client.get("/wallet", headers=account.headers)
-    assert response.status_code == 200, response.text
-    wallet = response.json()
+    wallet = await _wallet(client, account)
     return WalletBalances(
         wallet["depositedCents"], wallet["earningsCents"], wallet["pendingWithdrawalCents"]
     )
+
+
+async def wallet_is_frozen(client: httpx.AsyncClient, account: Account) -> bool:
+    return (await _wallet(client, account))["frozen"]
 
 
 async def turn_on_auto_pay(account: Account, *, lasts: timedelta = timedelta(days=7)) -> None:
@@ -78,6 +80,12 @@ async def hold_pending_withdrawal(account: Account, cents: int) -> None:
             )
             for type_, amount in [("wallet_earnings", -cents), ("wallet_pending_withdrawal", cents)]
         )
+
+
+async def _wallet(client: httpx.AsyncClient, account: Account) -> dict[str, Any]:
+    response = await client.get("/wallet", headers=account.headers)
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
 async def _update_wallet(account: Account, **columns: datetime) -> None:

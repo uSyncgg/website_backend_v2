@@ -15,6 +15,7 @@ from tests.support.accounts import Account, create_account
 from tests.support.fake_stripe import FakeStripe, send_webhook
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.money import fund_wallet, usync_balance
+from tests.support.wallets import WalletBalances, wallet_balances, wallet_is_frozen
 
 
 async def start_deposit(
@@ -92,9 +93,8 @@ async def check_money(
     earnings: int = 0,
     frozen: bool = False,
 ) -> None:
-    wallet = (await client.get("/wallet", headers=account.headers)).json()
-    assert (wallet["depositedCents"], wallet["earningsCents"]) == (deposited, earnings)
-    assert wallet["frozen"] is frozen
+    assert await wallet_balances(client, account) == WalletBalances(deposited, earnings)
+    assert await wallet_is_frozen(client, account) is frozen
     assert await usync_balance("platform_revenue") == revenue
     assert await usync_balance("external") == external
 
@@ -110,20 +110,12 @@ async def test_deposit_credits_the_wallet_once_stripe_confirms_payment(
     [payment_intent] = fake_stripe.payment_intents.values()
     assert payment_intent["amount"] == 1060
     assert started.json()["clientSecret"] == payment_intent["client_secret"]
-    wallet = (await client.get("/wallet", headers=player.headers)).json()
-    assert (wallet["depositedCents"], wallet["earningsCents"]) == (0, 0)
-    assert await usync_balance("platform_revenue") == 0
-    assert await usync_balance("external") == 0
+    await check_money(client, player, deposited=0, revenue=0, external=0)
 
-    webhook = await send_webhook(
-        client, "payment_intent.succeeded", payment_intent | {"status": "succeeded"}
-    )
+    webhook = await pay(client, payment_intent)
 
     assert webhook.status_code == 200
-    wallet = (await client.get("/wallet", headers=player.headers)).json()
-    assert (wallet["depositedCents"], wallet["earningsCents"]) == (1000, 0)
-    assert await usync_balance("platform_revenue") == 60
-    assert await usync_balance("external") == -1060
+    await check_money(client, player, deposited=1000, revenue=60, external=-1060)
 
 
 @pytest.mark.parametrize(("amount_cents", "charged_cents"), [(1500, 1575), (2000, 2100)])
@@ -288,13 +280,13 @@ async def test_chargeback_takes_the_deposit_out_of_the_wallet_once(
 ):
     player = await create_account()
     await make_paid_deposit(client, fake_stripe, player, 2000)
-    disputed = await make_paid_deposit(client, fake_stripe, player, 1000)
+    charged_back = await make_paid_deposit(client, fake_stripe, player, 1000)
     await check_money(client, player, deposited=3000, revenue=160, external=-3160)
 
-    await charge_back(client, disputed)
+    await charge_back(client, charged_back)
     await check_money(client, player, deposited=2000, revenue=100, external=-2100)
 
-    await charge_back(client, disputed)
+    await charge_back(client, charged_back)
     await check_money(client, player, deposited=2000, revenue=100, external=-2100)
 
 

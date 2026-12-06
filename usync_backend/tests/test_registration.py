@@ -229,8 +229,8 @@ async def test_pull_out_refunds_whoever_paid_for_the_team(client: httpx.AsyncCli
 async def test_pull_out_refunds_every_player_who_paid_their_own(client: httpx.AsyncClient):
     event = await create_event(team_size=3, entry_fee_cents=1250)
     team = await create_team(3)
-    captain, winner, mixed = team.players
-    await add_entry(event, team, pay_mode="each", from_earnings_cents={winner: 1250, mixed: 400})
+    captain, earner, mixed = team.players
+    await add_entry(event, team, pay_mode="each", from_earnings_cents={earner: 1250, mixed: 400})
     assert await event_balance(event) == 3750
 
     response = await pull_out(client, event, captain)
@@ -238,7 +238,7 @@ async def test_pull_out_refunds_every_player_who_paid_their_own(client: httpx.As
     assert response.status_code == 200, response.text
     assert await entered_teams(client, event) == []
     assert await wallet_balances(client, captain) == WalletBalances(deposited=1250)
-    assert await wallet_balances(client, winner) == WalletBalances(earnings=1250)
+    assert await wallet_balances(client, earner) == WalletBalances(earnings=1250)
     assert await wallet_balances(client, mixed) == WalletBalances(deposited=850, earnings=400)
     assert await event_balance(event) == 0
 

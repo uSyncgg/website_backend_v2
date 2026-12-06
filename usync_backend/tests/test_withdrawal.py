@@ -1,16 +1,13 @@
 import uuid
-from datetime import UTC, datetime
 from typing import Any, Literal
 
 import httpx
 import pytest
-from sqlalchemy import update
 
-from app.core.db import AsyncSessionLocal
-from app.models.wallet import Wallets
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.fake_resend import FakeResend
 from tests.support.money import fund_wallet, usync_balance
+from tests.support.wallets import WalletBalances, freeze_wallet, wallet_balances
 
 type Decision = Literal["complete", "return"]
 
@@ -23,15 +20,10 @@ async def create_player(*, deposited_cents: int = 0, earnings_cents: int = 0) ->
     return player
 
 
-async def freeze_wallet(player: Account, *, owed_cents: int) -> None:
+async def freeze_below_zero(player: Account, *, owed_cents: int) -> None:
     """Leaves the wallet as a chargeback would: frozen, with its deposited funds below zero."""
 
-    async with AsyncSessionLocal.begin() as db:
-        await db.execute(
-            update(Wallets)
-            .where(Wallets.account_id == player.id)
-            .values(frozen_at=datetime.now(UTC))
-        )
+    await freeze_wallet(player)
     await fund_wallet(player, deposited_cents=-owed_cents)
 
 
@@ -96,25 +88,9 @@ async def assert_wallet(
 ) -> None:
     """Checks both sides: the player's wallet, and the money uSync holds outside it."""
 
-    response = await client.get("/wallet", headers=player.headers)
-    assert response.status_code == 200
-    wallet = response.json()
-    assert {
-        "deposited": wallet["depositedCents"],
-        "earnings": wallet["earningsCents"],
-        "pending": wallet["pendingWithdrawalCents"],
-        "external": await usync_balance("external"),
-        "platform_revenue": await usync_balance("platform_revenue"),
-    } == {
-        "deposited": deposited,
-        "earnings": earnings,
-        "pending": pending,
-        "external": external,
-        "platform_revenue": 0,
-    }
-
-
-# Requesting
+    assert await wallet_balances(client, player) == WalletBalances(deposited, earnings, pending)
+    assert await usync_balance("external") == external
+    assert await usync_balance("platform_revenue") == 0
 
 
 async def test_request_moves_the_amount_from_earnings_to_pending_withdrawal(
@@ -255,16 +231,13 @@ async def test_frozen_wallet_cannot_request_a_withdrawal(
     client: httpx.AsyncClient, amount_cents: int | Literal["all"]
 ):
     player = await create_player(earnings_cents=2000)
-    await freeze_wallet(player, owed_cents=300)
+    await freeze_below_zero(player, owed_cents=300)
 
     requested = await request_withdrawal(client, player, amount_cents)
 
     assert requested.status_code == 409
     assert "Your wallet is frozen" in requested.json()["detail"]
     await assert_wallet(client, player, deposited=-300, earnings=2000, external=-1700)
-
-
-# uSync staff deciding
 
 
 async def test_completing_takes_the_money_out_of_the_wallet_for_good(client: httpx.AsyncClient):
@@ -384,7 +357,7 @@ async def test_frozen_wallets_withdrawal_can_be_returned_but_not_completed(
     player = await create_player(earnings_cents=2000)
     await start_withdrawal(client, player, 1500)
     withdrawal_id = await pending_withdrawal_id(client, staff)
-    await freeze_wallet(player, owed_cents=300)
+    await freeze_below_zero(player, owed_cents=300)
 
     completed = await decide(client, staff.headers, withdrawal_id, "complete")
 
