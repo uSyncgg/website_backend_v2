@@ -4,7 +4,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
 
-from app.core.dependencies import get_db, get_openai, get_supabase, verify_supabase_jwt
+from app.core.dependencies import LoginClaims, get_db, get_openai, get_supabase, verify_supabase_jwt
 from app.core.limiter import (
     MODERATE,
     STRICT_ACCOUNT_CHANGE,
@@ -42,7 +42,7 @@ from app.services.users import (
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
-_profile_in = TypeAdapter(ProfileIn)
+_profile_in: TypeAdapter[ProfileIn] = TypeAdapter(ProfileIn)
 
 
 @router.post("/register", response_model=RegistrationOut)
@@ -55,11 +55,11 @@ async def registerUser(
     profile_picture_host: UploadFile | None = File(None),
     profile_picture_venue: UploadFile | None = File(None),
     profile_picture_org: UploadFile | None = File(None),
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
     supabase: AsyncClient = Depends(get_supabase),
     openai: AsyncOpenAI = Depends(get_openai),
-):
+) -> RegistrationOut:
     """
     Creates the signed in user's account and one profile per entry in `data`. Each profile set
     to upload a picture sends it as profile_picture_<type>.
@@ -83,7 +83,9 @@ async def registerUser(
 
 
 @router.get("/me", response_model=Me)
-async def getMe(claims: dict = Depends(verify_supabase_jwt), db: AsyncSession = Depends(get_db)):
+async def getMe(
+    claims: LoginClaims = Depends(verify_supabase_jwt), db: AsyncSession = Depends(get_db)
+) -> Me:
     """
     Returns the signed in user's default profile and all their profiles, or a 404 if sign up isn't complete.
     """
@@ -100,7 +102,7 @@ async def checkUsername(
     type: ProfileType,
     db: AsyncSession = Depends(get_db),
     openai: AsyncOpenAI = Depends(get_openai),
-):
+) -> None:
     """
     Checks a username against the rules and against other profiles of the same type.
     """
@@ -109,7 +111,7 @@ async def checkUsername(
 
 
 @router.get("/profiles/{public_id}", response_model=Profile)
-async def getProfile(public_id: str, db: AsyncSession = Depends(get_db)):
+async def getProfile(public_id: str, db: AsyncSession = Depends(get_db)) -> Profile:
     """
     Returns a public profile and a list of the account's other profiles to switch to.
     """
@@ -121,8 +123,8 @@ async def getProfile(public_id: str, db: AsyncSession = Depends(get_db)):
 async def getProfileSettings(
     profile_type: ProfileType,
     db: AsyncSession = Depends(get_db),
-    claims: dict = Depends(verify_supabase_jwt),
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+) -> ProfileSettingsOut:
     """
     Returns everything the signed in user can edit on one of their profiles.
     """
@@ -140,8 +142,8 @@ async def addProfile(
     db: AsyncSession = Depends(get_db),
     supabase: AsyncClient = Depends(get_supabase),
     openai: AsyncOpenAI = Depends(get_openai),
-    claims: dict = Depends(verify_supabase_jwt),
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+) -> ProfileSettingsOut:
     """
     Adds a profile of a new type (player, host, venue or org) to the signed in user's account.
     409 if they already have one of that type or the username is taken.
@@ -163,8 +165,8 @@ async def updateProfile(
     profile_type: ProfileType,
     changes: ProfileUpdate,
     db: AsyncSession = Depends(get_db),
-    claims: dict = Depends(verify_supabase_jwt),
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+) -> ProfileSettingsOut:
     """
     Partially updates one of the signed in user's profiles. 404 if they don't have that type.
     """
@@ -181,8 +183,8 @@ async def updateUsername(
     body: UsernameUpdate,
     db: AsyncSession = Depends(get_db),
     openai: AsyncOpenAI = Depends(get_openai),
-    claims: dict = Depends(verify_supabase_jwt),
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+) -> ProfileSettingsOut:
     """
     Renames one of the signed in user's profiles, using the same rules as sign up.
     """
@@ -200,8 +202,8 @@ async def updateProfilePicture(
     db: AsyncSession = Depends(get_db),
     supabase: AsyncClient = Depends(get_supabase),
     openai: AsyncOpenAI = Depends(get_openai),
-    claims: dict = Depends(verify_supabase_jwt),
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+) -> ProfileSettingsOut:
     """
     Replaces one of the signed in user's profile pictures.
     """
@@ -218,8 +220,8 @@ async def updateDefaultProfile(
     response: Response,
     body: DefaultProfileUpdate,
     db: AsyncSession = Depends(get_db),
-    claims: dict = Depends(verify_supabase_jwt),
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+) -> Me:
     """
     Sets which of the signed in user's profiles is their default.
     """
@@ -235,8 +237,8 @@ async def deleteProfile(
     profile_type: ProfileType,
     db: AsyncSession = Depends(get_db),
     supabase: AsyncClient = Depends(get_supabase),
-    claims: dict = Depends(verify_supabase_jwt),
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+) -> Me:
     """
     Deletes one of the signed in user's profiles and returns the updated /me. 404 if they don't
     have that type, 409 if it's their only profile. Deleting the default promotes the oldest remaining profile.
@@ -252,8 +254,8 @@ async def deleteAccount(
     response: Response,
     db: AsyncSession = Depends(get_db),
     supabase: AsyncClient = Depends(get_supabase),
-    claims: dict = Depends(verify_supabase_jwt),
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+) -> Response:
     """
     Permanently deletes the signed in user's account: app data, Supabase auth user and stored files.
     """
