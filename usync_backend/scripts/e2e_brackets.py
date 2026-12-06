@@ -707,7 +707,11 @@ async def main():
         top = d4["bracket"]["seeds"][0]
         played = 0
         while d4["stage"] != "complete" and played < 20:
-            code = next(c for c, v in d4["bracket"]["matches"].items() if v["state"] == "ready")
+            code = next(
+                match_code
+                for match_code, match_view in d4["bracket"]["matches"].items()
+                if match_view["state"] == "ready"
+            )
             m = match(d4, code)
             # The top seed wins everything except the first grand final, which forces the reset.
             a_wins = (m["a"] == top) != (code == "gf1")

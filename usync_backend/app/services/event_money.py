@@ -79,7 +79,7 @@ def _check_payout_structure(shares) -> list[int]:
             status_code=422,
             detail="Every paid place gets at least 1% of the prize pool, in whole hundredths of a percent.",
         )
-    if any(b > a for a, b in pairwise(shares)):
+    if any(lower_place > higher_place for higher_place, lower_place in pairwise(shares)):
         raise HTTPException(
             status_code=422, detail="A place can't be paid more than the place above it."
         )
