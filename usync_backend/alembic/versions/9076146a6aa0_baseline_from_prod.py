@@ -12,12 +12,11 @@ Runs, in order:
 0. Clear the API roles' grants that a fresh Supabase hands out by default, so
    every object ends up with exactly the grants prod's dump lists. The dump sets
    prod's default privileges itself, at its end.
-1. alembic/baseline/9076146a6aa0_prod_schema.sql: prod's `public` schema dump,
+1. alembic/baseline/<revision>_prod_schema.sql: prod's `public` schema dump,
    including notifications in the supabase_realtime publication.
 2. The chat_members_receive policy on realtime.messages (match chat, ADR
    backend-0002), which the dump leaves out with the rest of the realtime schema.
-3. alembic/baseline/9076146a6aa0_reference_rows.sql: games, game titles, bracket
-   formats, game modes, rulesets and system ledger accounts, with prod's IDs.
+3. alembic/baseline/<revision>_reference_rows.sql: reference rows with prod's IDs.
 """
 from pathlib import Path
 from typing import Sequence, Union
@@ -60,20 +59,18 @@ def _run_sql(sql: str) -> None:
         cursor.execute(sql)
 
 
-def _run_sql_file(name: str) -> None:
-    _run_sql((BASELINE_DIR / name).read_text())
+def _run_baseline_file(suffix: str) -> None:
+    _run_sql((BASELINE_DIR / f'{revision}_{suffix}.sql').read_text())
 
 
 def upgrade() -> None:
-    """Upgrade schema."""
     _run_sql(CLEAR_API_ROLE_GRANTS)
-    _run_sql_file('9076146a6aa0_prod_schema.sql')
+    _run_baseline_file('prod_schema')
     # The dump sets search_path to '' and other session settings; undo them.
     op.execute('RESET ALL')
     _run_sql(REALTIME_POLICIES)
-    _run_sql_file('9076146a6aa0_reference_rows.sql')
+    _run_baseline_file('reference_rows')
 
 
 def downgrade() -> None:
-    """Downgrade schema."""
     raise NotImplementedError('Cannot downgrade below the baseline (ADR backend-0003).')
