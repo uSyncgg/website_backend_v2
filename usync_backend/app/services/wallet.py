@@ -1,7 +1,6 @@
 import html
 import logging
 import uuid
-from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import TypedDict
 
@@ -15,7 +14,7 @@ from stripe import StripeClient
 from app.core.db import AsyncSessionLocal
 from app.core.dependencies import LoginClaims
 from app.core.results import affected_rows
-from app.models.admin import AdminAuditLog
+from app.models.admin import AdminAuditLog, MoneyRecord
 from app.models.brackets import BracketEvents
 from app.models.users import UsersParent
 from app.models.wallet import Deposits, LedgerAccounts, LedgerLines, LedgerTransactions, Wallets
@@ -51,10 +50,6 @@ logger = logging.getLogger(__name__)
 
 # Deposit ids are derived from the browser's idempotency key (see start_deposit).
 DEPOSIT_ID_NAMESPACE = uuid.UUID("8f1c2b6e-3d4a-4e5f-9a7b-1c2d3e4f5a6b")
-
-
-# What alert emails and the audit log say about a money action. Each action has its own labels.
-type MoneyRecord = Mapping[str, str | int | None]
 
 
 class WalletView(TypedDict):

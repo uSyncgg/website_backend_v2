@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Any, NotRequired, TypedDict, overload
+from typing import NotRequired, TypedDict, overload
 
 from fastapi import HTTPException
 from openai import AsyncOpenAI
@@ -24,6 +24,7 @@ from app.models.brackets import (
     MatchReports,
     NotificationData,
     Notifications,
+    PaymentsData,
     SignupFormData,
 )
 from app.models.games import GameModes, Games, GameTitles, Rulesets
@@ -163,6 +164,17 @@ class EventAdminView(TypedDict):
     profile_picture: str | None
 
 
+class PassTierView(TypedDict):
+    name: str | None
+    price: str | None
+    capacity: str | None
+
+
+class PublicPaymentsView(TypedDict):
+    enabled: bool
+    tiers: list[PassTierView]
+
+
 class HostedEventView(TypedDict):
     """
     A full hosted event, as its own page shows it to the viewer.
@@ -197,7 +209,7 @@ class HostedEventView(TypedDict):
     registrationOpen: bool
     noShowMinutes: int | None
     # As the host sent it: its fields aren't validated.
-    payments: dict[str, Any]
+    payments: PaymentsData | PublicPaymentsView
     signupForm: SignupFormData
     delays: list[EventDelayData]
     createdAt: str
@@ -358,7 +370,9 @@ def _stage_of(event: BracketEvents, bracket_status: str | None) -> str:
     return {"draft": "seeding", "published": "live", "complete": "complete"}[bracket_status]
 
 
-def _payments_out(payments: dict[str, Any] | None, can_manage: bool) -> dict[str, Any]:
+def _payments_out(
+    payments: PaymentsData | None, can_manage: bool
+) -> PaymentsData | PublicPaymentsView:
     """
     The host and admins see the whole payment setup; everyone else only whether fees are
     collected and the passes on sale (never the host's notification email).
@@ -1189,9 +1203,7 @@ async def create_event(
     location_type = "in_person" if body.event_type == "lan" else "online"
     if location_type == "in_person" and not body.venue.strip():
         raise HTTPException(status_code=422, detail="Add where the LAN is held.")
-    settings = money.money_settings(
-        body.model_dump(include=set(money.MONEY_FIELDS)), payments=body.payments
-    )
+    settings = money.money_settings(body, sells_passes=bool(body.payments.get("enabled")))
 
     event = BracketEvents(
         id=uuid.uuid4(),
@@ -1283,10 +1295,12 @@ async def update_event(
         title = await db.get(GameTitles, event.game_title_id) if event.game_title_id else None
         ruleset = await lookups.resolve_ruleset(game, title, values.pop("ruleset"), db)
         values["ruleset_id"] = ruleset.id if ruleset else None
-    money_values = {k: values.pop(k) for k in money.MONEY_FIELDS if k in values}
-    if money_values:
+    for field in money.MONEY_FIELDS:
+        values.pop(field, None)
+    if not body.model_fields_set.isdisjoint(money.MONEY_FIELDS):
         await money.check_settings_editable(event, db)
-        values.update(money.money_settings(money_values, event, event.payments))
+        sells_passes = bool((event.payments or {}).get("enabled"))
+        values.update(money.money_settings(body, event, sells_passes=sells_passes))
     for key, value in values.items():
         setattr(
             event, key, value.strip() if isinstance(value, str) and key != "description" else value
