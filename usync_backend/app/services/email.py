@@ -1,9 +1,10 @@
 import html
 import os
 import uuid
-from typing import Any
 
 import resend
+
+from app.models.event_registration import PassAnswers, PassPlayer
 
 resend_api_key = os.getenv("RESEND_API_KEY")
 FROM_EMAIL = "contact@usync.gg"
@@ -49,8 +50,8 @@ async def send_receipt_email(
 async def send_host_confirmation(
     to: str,
     event_name: str,
-    player_info: list[dict[str, Any]],
-    custom_fields: dict[str, Any],
+    player_info: list[PassPlayer],
+    custom_fields: PassAnswers,
     pass_snapshot_cents: int,
     display_name: str,
     pass_name: str,
@@ -72,17 +73,17 @@ async def send_host_confirmation(
     for index in range(len(player_info)):
         rows: list[str] = []
 
-        for info in player_info[index]:
+        for info, value in player_info[index].items():
             if info == "gamertag":
-                rows.append(
-                    f'<p style="margin:2px 0;"><strong>Gamertag:</strong> {player_info[index][info]}</p>'
-                )
-            else:
-                for socials in player_info[index][info]:
+                rows.append(f'<p style="margin:2px 0;"><strong>Gamertag:</strong> {value}</p>')
+            elif not isinstance(value, str):
+                for socials in value:
                     label = f"{socials[0].upper()}{socials[1:]}"
                     rows.append(
-                        f'<p style="margin:2px 0;"><strong>{label}:</strong> {player_info[index][info][socials]}</p>'
+                        f'<p style="margin:2px 0;"><strong>{label}:</strong> {value[socials]}</p>'
                     )
+            elif value:
+                raise TypeError(f"Player field {info} isn't a set of answers")
 
         player_cards.append(f"""
         <div style="border:1px solid #e0e0e0; border-radius:6px; padding:10px 14px; margin-bottom:10px;">

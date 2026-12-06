@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Any, NotRequired, TypedDict
+from typing import NotRequired, TypedDict
 
 from sqlalchemy import (
     BigInteger,
@@ -30,6 +30,23 @@ class SignupQuestionData(TypedDict):
 class SignupFormData(TypedDict, total=False):
     playerFields: list[str]
     questions: list[SignupQuestionData]
+
+
+class PassTierData(TypedDict, total=False):
+    name: str
+    # Typed in by the host, so text.
+    price: str
+    capacity: str
+
+
+class PaymentsData(TypedDict, total=False):
+    """
+    The passes a host sells for an event.
+    """
+
+    enabled: bool
+    notifyEmail: str
+    tiers: list[PassTierData]
 
 
 # Built by call because "from" is a Python keyword.
@@ -157,7 +174,7 @@ class BracketEvents(Base):
     registration_open: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     no_show_minutes: Mapped[int | None] = mapped_column(nullable=True)
     # As the host sent it: its fields aren't validated.
-    payments: Mapped[dict[str, Any]] = mapped_column(
+    payments: Mapped[PaymentsData] = mapped_column(
         JSONB, default=dict, server_default=text("'{}'::jsonb")
     )
     signup_form: Mapped[SignupFormData] = mapped_column(

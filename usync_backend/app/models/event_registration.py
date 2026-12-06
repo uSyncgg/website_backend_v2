@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Any, NotRequired, TypedDict
+from typing import NotRequired, TypedDict
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -21,6 +21,12 @@ class PassField(TypedDict):
     required: NotRequired[bool]
     options: NotRequired[list[str]]
     placeholder: NotRequired[str]
+
+
+# By question key. A checkbox's answer is a bool.
+PassAnswers = dict[str, str | bool]
+# A player's "gamertag" and "socials". Not a TypedDict: the host's email lists whichever are there.
+PassPlayer = dict[str, str | PassAnswers]
 
 
 class PassPools(Base):
@@ -109,7 +115,7 @@ class EventRegistrations(Base):
     contact_email: Mapped[str] = mapped_column()
     org_twitter: Mapped[str | None] = mapped_column(nullable=True, default=None)
     # player_info and custom_fields are as the buyer sent them: their fields aren't validated.
-    player_info: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    player_info: Mapped[list[PassPlayer]] = mapped_column(JSONB, default=list)
     price_snapshot_cents: Mapped[int] = mapped_column()
     fee_snapshot_cents: Mapped[int] = mapped_column()
     total_snapshot_cents: Mapped[int] = mapped_column()
@@ -126,7 +132,7 @@ class EventRegistrations(Base):
     host_confirmation_sent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, default=None
     )
-    custom_fields: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    custom_fields: Mapped[PassAnswers] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 

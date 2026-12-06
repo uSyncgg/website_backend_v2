@@ -1,9 +1,9 @@
 import uuid
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
-from typing import Any, Literal, TypedDict, Unpack
+from typing import Literal, TypedDict, Unpack
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, NotNullable, and_, delete, exists, func, or_, select, text
@@ -20,6 +20,7 @@ from app.models.wallet import (
     LedgerTransactions,
     Wallets,
 )
+from app.schemas.brackets import MoneySettings
 from app.services import PLATFORM_FEE_PERCENT, ledger
 from app.services import bracket_access as access
 from app.services.notifications import notify
@@ -143,25 +144,29 @@ def _stored_settings(event: BracketEvents | None) -> MoneyColumns:
 
 
 def money_settings(
-    # Dumped from schemas.brackets.MoneySettings, which has already checked each value's type.
-    values: Mapping[str, Any],
+    submitted: MoneySettings,
     current: BracketEvents | None = None,
-    payments: dict[str, Any] | None = None,
+    *,
+    sells_passes: bool,
 ) -> MoneyColumns:
     """
-    The five money settings after applying `values` (snake_case, any subset) to the event's
-    current ones, checked and tidied, as column values. The same rules as Postgres's
-    ck_bracket_events_money, with messages a host can act on. 0 or null entry fee = free.
+    The five money settings after applying the ones the host sent to the event's current ones,
+    checked and tidied, as column values. The same rules as Postgres's ck_bracket_events_money,
+    with messages a host can act on. 0 or null entry fee = free.
     """
 
-    stored = _stored_settings(current)
-    merged: MoneyColumns = {
-        "entry_fee_cents": values.get("entry_fee_cents", stored["entry_fee_cents"]),
-        "prize_funding": values.get("prize_funding", stored["prize_funding"]),
-        "guarantee_cents": values.get("guarantee_cents", stored["guarantee_cents"]),
-        "host_cut_bps": values.get("host_cut_bps", stored["host_cut_bps"]),
-        "payout_structure": values.get("payout_structure", stored["payout_structure"]),
-    }
+    merged = _stored_settings(current)
+    sent = submitted.model_fields_set
+    if "entry_fee_cents" in sent:
+        merged["entry_fee_cents"] = submitted.entry_fee_cents
+    if "prize_funding" in sent:
+        merged["prize_funding"] = submitted.prize_funding
+    if "guarantee_cents" in sent:
+        merged["guarantee_cents"] = submitted.guarantee_cents
+    if "host_cut_bps" in sent:
+        merged["host_cut_bps"] = submitted.host_cut_bps
+    if "payout_structure" in sent:
+        merged["payout_structure"] = submitted.payout_structure
     fee = merged["entry_fee_cents"] or None
     funding = merged["prize_funding"] or None
 
@@ -170,7 +175,7 @@ def money_settings(
             status_code=422,
             detail=f"Entry fees are {money(ENTRY_FEE_MIN_CENTS)} to {money(ENTRY_FEE_MAX_CENTS)} per player.",
         )
-    if fee is not None and (payments or {}).get("enabled"):
+    if fee is not None and sells_passes:
         raise HTTPException(
             status_code=422, detail="An event can take wallet entry fees or sell passes, not both."
         )
