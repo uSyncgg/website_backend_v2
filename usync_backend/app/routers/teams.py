@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
 
 from app.core.dependencies import (
+    LoginClaims,
     get_db,
     get_openai,
     get_supabase,
@@ -47,8 +48,8 @@ router = APIRouter(prefix="/teams", tags=["Teams"])
 
 @router.get("/me", response_model=list[TeamOut])
 async def getMyTeams(
-    claims: dict = Depends(verify_supabase_jwt), db: AsyncSession = Depends(get_db)
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt), db: AsyncSession = Depends(get_db)
+) -> list[TeamOut]:
     """
     Every team the signed in account owns or plays on.
     """
@@ -58,8 +59,8 @@ async def getMyTeams(
 
 @router.get("/invites/me", response_model=list[MyTeamInviteOut])
 async def getMyInvites(
-    claims: dict = Depends(verify_supabase_jwt), db: AsyncSession = Depends(get_db)
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt), db: AsyncSession = Depends(get_db)
+) -> list[MyTeamInviteOut]:
     """
     Pending invites to the signed in user's player profile, with the team each is for.
     """
@@ -73,9 +74,9 @@ async def acceptInvite(
     request: Request,
     response: Response,
     invite_id: uuid.UUID,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> list[MyTeamInviteOut]:
     return await respond_to_invite(claims["sub"], invite_id, True, db)
 
 
@@ -85,9 +86,9 @@ async def declineInvite(
     request: Request,
     response: Response,
     invite_id: uuid.UUID,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> list[MyTeamInviteOut]:
     return await respond_to_invite(claims["sub"], invite_id, False, db)
 
 
@@ -97,9 +98,9 @@ async def searchPlayers(
     request: Request,
     response: Response,
     q: str,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> list[ProfileSummary]:
     """
     Player profiles matching `q`, for the invite picker.
     """
@@ -114,11 +115,11 @@ async def createTeam(
     response: Response,
     data: str = Form(...),
     picture: UploadFile | None = File(None),
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
     supabase: AsyncClient = Depends(get_supabase),
     openai: AsyncOpenAI = Depends(get_openai),
-):
+) -> TeamOut:
     """
     Creates a team. `data` is TeamCreate as JSON; `picture` is the optional team image.
     """
@@ -134,9 +135,9 @@ async def createTeam(
 @router.get("/{team_id}", response_model=TeamOut)
 async def getTeam(
     team_id: str,
-    claims: dict | None = Depends(optional_supabase_jwt),
+    claims: LoginClaims | None = Depends(optional_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> TeamOut:
     """
     A team's public page. Signed in, it also says your place on it (and, for its owner, the pending invites).
     """
@@ -151,10 +152,10 @@ async def updateTeam(
     response: Response,
     team_id: str,
     body: TeamUpdate,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
     openai: AsyncOpenAI = Depends(get_openai),
-):
+) -> TeamOut:
     return await update_team(claims["sub"], team_id, body, db, openai)
 
 
@@ -165,11 +166,11 @@ async def updateTeamPicture(
     response: Response,
     team_id: str,
     picture: UploadFile = File(...),
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
     supabase: AsyncClient = Depends(get_supabase),
     openai: AsyncOpenAI = Depends(get_openai),
-):
+) -> TeamOut:
     return await update_team_picture(claims["sub"], team_id, picture, db, supabase, openai)
 
 
@@ -179,10 +180,10 @@ async def deleteTeam(
     request: Request,
     response: Response,
     team_id: str,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
     supabase: AsyncClient = Depends(get_supabase),
-):
+) -> Response:
     await delete_team(claims["sub"], team_id, db, supabase)
 
     return Response(status_code=204)
@@ -194,9 +195,9 @@ async def leaveTeam(
     request: Request,
     response: Response,
     team_id: str,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> Response:
     await leave_team(claims["sub"], team_id, db)
 
     return Response(status_code=204)
@@ -209,9 +210,9 @@ async def invitePlayer(
     response: Response,
     team_id: str,
     body: TeamInviteCreate,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> TeamOut:
     return await invite_player(claims["sub"], team_id, body.username, db)
 
 
@@ -222,9 +223,9 @@ async def cancelInvite(
     response: Response,
     team_id: str,
     invite_id: uuid.UUID,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> TeamOut:
     return await cancel_invite(claims["sub"], team_id, invite_id, db)
 
 
@@ -236,9 +237,9 @@ async def setMemberRole(
     team_id: str,
     player_id: str,
     body: TeamRoleUpdate,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> TeamOut:
     return await set_member_role(claims["sub"], team_id, player_id, body.role, db)
 
 
@@ -249,7 +250,7 @@ async def removeMember(
     response: Response,
     team_id: str,
     player_id: str,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> TeamOut:
     return await remove_member(claims["sub"], team_id, player_id, db)

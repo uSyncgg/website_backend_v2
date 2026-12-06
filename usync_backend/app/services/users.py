@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
 from supabase_auth.errors import AuthApiError
 
-from app.models.teams import Teams
+from app.models.base import Base
 from app.models.users import (
     Hosts,
     Organizations,
@@ -81,11 +81,19 @@ MAX_ORG_NAME_LEN = 40
 # Org usernames are their organization name, which can have spaces.
 SPACED_USERNAME_TYPES = {"org"}
 
-DETAIL_UPDATES = {
+DetailsUpdate = PlayerUpdate | HostUpdate | VenueUpdate | OrgUpdate
+
+DETAIL_UPDATES: dict[ProfileType, type[DetailsUpdate]] = {
     "player": PlayerUpdate,
     "host": HostUpdate,
     "venue": VenueUpdate,
     "org": OrgUpdate,
+}
+# Not venues: they have a row per location, replaced as a whole set.
+DETAIL_TABLES: dict[ProfileType, type[Players] | type[Hosts] | type[Organizations]] = {
+    "player": Players,
+    "host": Hosts,
+    "org": Organizations,
 }
 # Orgs run teams and enter events but never post them, so they never host brackets.
 # Only host and venue profiles (commission-based admins) can run brackets. See the Terms of Service.
@@ -112,7 +120,7 @@ _USERNAME_CONFLICT_RE = re.compile(r"\(type, canonical_username\)=\((\w+),")
 _LINK_CONFLICT_RE = re.compile(r"\(platform, canonical_handle, account_id\)=\((\w+),")
 
 
-def _field_error(loc: tuple, msg: str) -> HTTPException:
+def _field_error(loc: tuple[str | int, ...], msg: str) -> HTTPException:
     """
     A 422 shaped like FastAPI's own validation errors, so the frontend can point at the field.
     """
@@ -169,8 +177,8 @@ def _canonical_handle(handle: str) -> str:
 
 
 def _build_profile(
-    profile: ProfileIn, account_id: str, pfp_url: str | None, game_ids: dict | None = None
-) -> tuple[Profiles, list]:
+    profile: ProfileIn, account_id: str, pfp_url: str | None, game_ids: dict[str, int]
+) -> tuple[Profiles, list[Base]]:
     """
     Builds a profiles row and the rows that hang off it (links and the type's details, and an
     org's teams with their games). The profile's id is set here so the child rows can point at
@@ -191,7 +199,7 @@ def _build_profile(
         other_role_detail=profile.other_role_detail,
     )
 
-    children: list[ProfileLinks | Players | Hosts | Venues | Organizations | Teams] = [
+    children: list[Base] = [
         ProfileLinks(
             profile_id=row.id,
             account_id=account_id,
@@ -202,35 +210,33 @@ def _build_profile(
         for platform, handle in (profile.links or {}).items()
     ]
 
-    details = profile.details
-
     if profile.type == "player":
         children.append(
             Players(
                 profile_id=row.id,
-                first_name=details.first_name,
-                last_name=details.last_name,
-                phone_number=details.phone_number,
-                gender=details.gender,
-                date_of_birth=details.date_of_birth,
-                country=details.country,
-                games=details.interests,
-                other_games=details.other_games,
-                battlenet=details.battlenet,
-                activision=details.activision,
-                steam=details.steam,
-                riot=details.riot,
+                first_name=profile.details.first_name,
+                last_name=profile.details.last_name,
+                phone_number=profile.details.phone_number,
+                gender=profile.details.gender,
+                date_of_birth=profile.details.date_of_birth,
+                country=profile.details.country,
+                games=profile.details.interests,
+                other_games=profile.details.other_games,
+                battlenet=profile.details.battlenet,
+                activision=profile.details.activision,
+                steam=profile.details.steam,
+                riot=profile.details.riot,
             )
         )
     elif profile.type == "host":
         children.append(
             Hosts(
                 profile_id=row.id,
-                games=details.hosted_games,
-                other_games=details.other_hosted_games,
-                organization=details.organization,
-                host_country=details.host_country,
-                event_types=details.event_types,
+                games=profile.details.hosted_games,
+                other_games=profile.details.other_hosted_games,
+                organization=profile.details.organization,
+                host_country=profile.details.host_country,
+                event_types=profile.details.event_types,
             )
         )
     elif profile.type == "org":
@@ -239,21 +245,21 @@ def _build_profile(
                 profile_id=row.id,
                 # The org's name is its username; one field at sign up.
                 organization=profile.username.strip(),
-                org_country=details.org_country,
-                games=details.games,
-                other_games=details.other_games,
-                website=details.website,
-                contact_email=details.contact_email,
+                org_country=profile.details.org_country,
+                games=profile.details.games,
+                other_games=profile.details.other_games,
+                website=profile.details.website,
+                contact_email=profile.details.contact_email,
             )
         )
         # Teams picked at sign up (optional). More can be added later from the profile.
-        for team_in in details.teams:
+        for team_in in profile.details.teams:
             team = new_team(row.id, team_in.name)
             children.append(team)
             children.extend(team_game_rows(team, [game_ids[k] for k in team_in.games]))
     else:
         # Keyed by name since (profile_id, venue_name) is the primary key.
-        unique_locations = {v.name: v.location for v in details.locations}
+        unique_locations = {v.name: v.location for v in profile.details.locations}
         children.extend(
             Venues(profile_id=row.id, venue_name=name, location=location)
             for name, location in unique_locations.items()
@@ -262,7 +268,7 @@ def _build_profile(
     return row, children
 
 
-async def _insert_profiles(rows: list[tuple[Profiles, list]], db: AsyncSession) -> None:
+async def _insert_profiles(rows: list[tuple[Profiles, list[Base]]], db: AsyncSession) -> None:
     """
     Profiles are flushed before their child rows so the child foreign keys have something to point at.
     """
@@ -318,24 +324,28 @@ def _check_display_chars(username: str) -> None:
 
 def _check_picture_files(
     profiles: list[ProfileIn], files: dict[str, UploadFile | None], field: str
-) -> None:
+) -> dict[str, UploadFile]:
     """
     Every profile set to "upload" has a file, and no file is sent that nothing will use.
-    `field` formats the form field name for errors, e.g. "profile_picture_{type}".
+    `field` formats the form field name for errors, e.g. "profile_picture_{type}". Returns the
+    file of each profile type set to "upload".
     """
 
     types = {p.type for p in profiles}
+    uploads: dict[str, UploadFile] = {}
 
     for profile in profiles:
         file = files.get(profile.type)
 
-        if profile.picture == "upload" and file is None:
-            raise _field_error(
-                ("body", field.format(type=profile.type)),
-                "Upload a picture or choose another picture option.",
-            )
+        if profile.picture == "upload":
+            if file is None:
+                raise _field_error(
+                    ("body", field.format(type=profile.type)),
+                    "Upload a picture or choose another picture option.",
+                )
 
-        if profile.picture != "upload" and file is not None:
+            uploads[profile.type] = file
+        elif file is not None:
             raise _field_error(
                 ("body", field.format(type=profile.type)),
                 "A picture was sent but this profile isn't set to upload one.",
@@ -348,9 +358,11 @@ def _check_picture_files(
                 "A picture was sent for a profile that isn't being created.",
             )
 
+    return uploads
+
 
 async def validate_username(
-    username: str, openai: AsyncOpenAI, loc: tuple, profile_type: str | None = None
+    username: str, openai: AsyncOpenAI, loc: tuple[str | int, ...], profile_type: str | None = None
 ) -> None:
     """
     The format and moderation rules for a new username. Doesn't touch the database, so it can
@@ -370,18 +382,13 @@ async def validate_username(
         raise _field_error(loc, str(e))
 
 
-async def _game_ids(profiles: list, db: AsyncSession) -> dict:
+async def _game_ids(profiles: list[ProfileIn], db: AsyncSession) -> dict[str, int]:
     """
     {game key: lookup id} for every game the org teams in these profiles play (422 if unknown).
     """
 
     keys = sorted(
-        {
-            k
-            for p in profiles
-            for t in (getattr(getattr(p, "details", None), "teams", None) or [])
-            for k in t.games
-        }
+        {k for p in profiles if p.type == "org" for t in p.details.teams for k in t.games}
     )
     return dict(zip(keys, await game_ids_for(keys, db))) if keys else {}
 
@@ -391,12 +398,13 @@ async def _moderate_team_names(profile: ProfileIn, openai: AsyncOpenAI) -> None:
     An org can name its teams at sign up; those names get the same moderation as any team name.
     """
 
-    for team in getattr(getattr(profile, "details", None), "teams", None) or []:
-        await moderate_name(team.name, openai, "team name")
+    if profile.type == "org":
+        for team in profile.details.teams:
+            await moderate_name(team.name, openai, "team name")
 
 
 async def check_username_available(
-    username: str, profile_type: ProfileType, db: AsyncSession, loc: tuple
+    username: str, profile_type: ProfileType, db: AsyncSession, loc: tuple[str | int, ...]
 ) -> None:
     """
     409 if another profile of the same type has this name. A player and a host can share one.
@@ -414,7 +422,11 @@ async def check_username_available(
 
 
 async def check_valid_username(
-    username: str, profile_type: ProfileType, db: AsyncSession, openai: AsyncOpenAI, loc: tuple
+    username: str,
+    profile_type: ProfileType,
+    db: AsyncSession,
+    openai: AsyncOpenAI,
+    loc: tuple[str | int, ...],
 ) -> None:
     """
     Full check used by the sign up form's live username field.
@@ -440,7 +452,7 @@ async def handle_registration(
     written in one transaction, and uploaded pictures are removed if that fails.
     """
 
-    _check_picture_files(payload.profiles, files, "profile_picture_{type}")
+    uploads = _check_picture_files(payload.profiles, files, "profile_picture_{type}")
 
     existing = await db.execute(select(UsersParent.id).where(UsersParent.id == user_id))
 
@@ -463,7 +475,7 @@ async def handle_registration(
         )
         await _moderate_team_names(profile, openai)
 
-    urls, paths = await _prepare_pictures(payload, files, supabase, user_id, openai)
+    urls, paths = await _prepare_pictures(payload, uploads, supabase, user_id, openai)
 
     try:
         user = UsersParent(
@@ -496,7 +508,7 @@ async def handle_registration(
 
 async def _prepare_pictures(
     payload: RegistrationIn,
-    files: dict[str, UploadFile | None],
+    uploads: dict[str, UploadFile],
     supabase: AsyncClient,
     user_id: str,
     openai: AsyncOpenAI,
@@ -518,7 +530,7 @@ async def _prepare_pictures(
         for profile in order:
             if profile.picture == "upload":
                 urls[profile.type], paths[profile.type] = await process_pfp(
-                    files[profile.type], supabase, user_id, openai
+                    uploads[profile.type], supabase, user_id, openai
                 )
             elif profile.picture == "copy_default":
                 urls[profile.type], paths[profile.type] = await copy_pfp(
@@ -545,7 +557,7 @@ async def _get_user(user_id: str, db: AsyncSession) -> UsersParent:
     return user
 
 
-async def _account_profiles(account_id, db: AsyncSession) -> list[Profiles]:
+async def _account_profiles(account_id: uuid.UUID | str, db: AsyncSession) -> list[Profiles]:
     result = await db.execute(
         select(Profiles)
         .where(Profiles.account_id == account_id)
@@ -555,13 +567,13 @@ async def _account_profiles(account_id, db: AsyncSession) -> list[Profiles]:
     return list(result.scalars().all())
 
 
-async def _links(profile_id, db: AsyncSession) -> dict[str, str]:
+async def _links(profile_id: uuid.UUID, db: AsyncSession) -> dict[str, str]:
     result = await db.execute(select(ProfileLinks).where(ProfileLinks.profile_id == profile_id))
 
     return {link.platform: link.handle for link in result.scalars().all()}
 
 
-async def _locations(profile_id, db: AsyncSession) -> list[VenueOut]:
+async def _locations(profile_id: uuid.UUID, db: AsyncSession) -> list[VenueOut]:
     result = await db.execute(
         select(Venues).where(Venues.profile_id == profile_id).order_by(Venues.venue_name)
     )
@@ -612,6 +624,7 @@ async def get_profile(public_id: str, db: AsyncSession) -> Profile:
         raise HTTPException(status_code=404, detail="User does not exist.")
 
     profile, verified = row
+    details: PlayerPublic | HostPublic | VenuePublic | OrgPublic
 
     if profile.type == "player":
         player = (
@@ -686,6 +699,7 @@ async def get_profile_settings(
         raise HTTPException(status_code=404, detail=f"You don't have a {profile_type} profile.")
 
     profile, verified, default_profile_id = row
+    details: PlayerSettings | HostSettings | VenueSettings | OrgSettings
 
     if profile_type == "player":
         player = (
@@ -766,7 +780,7 @@ async def add_profile(
     up: database checks, release the connection, outside calls, then one write.
     """
 
-    _check_picture_files([profile], {profile.type: file}, "profile_picture")
+    uploads = _check_picture_files([profile], {profile.type: file}, "profile_picture")
 
     user = await _get_user(user_id, db)
 
@@ -782,7 +796,7 @@ async def add_profile(
     await check_username_available(profile.username, profile.type, db, ("body", "username"))
     game_ids = await _game_ids([profile], db)
 
-    default_picture = None
+    default_path = None
 
     if profile.picture == "copy_default":
         result = await db.execute(
@@ -790,7 +804,9 @@ async def add_profile(
         )
         default_picture = result.scalar_one_or_none()
 
-        if not default_picture or not storage_path(default_picture):
+        default_path = storage_path(default_picture) if default_picture else None
+
+        if not default_path:
             raise _field_error(("body", "picture"), "Your default profile has no picture to copy.")
 
     # Release the connection before the outside calls below.
@@ -803,9 +819,9 @@ async def add_profile(
     pfp_path = None
 
     if profile.picture == "upload":
-        pfp_url, pfp_path = await process_pfp(file, supabase, user_id, openai)
-    elif profile.picture == "copy_default":
-        pfp_url, pfp_path = await copy_pfp(storage_path(default_picture), supabase, user_id)
+        pfp_url, pfp_path = await process_pfp(uploads[profile.type], supabase, user_id, openai)
+    elif default_path:
+        pfp_url, pfp_path = await copy_pfp(default_path, supabase, user_id)
 
     paths = [pfp_path] if pfp_path else []
 
@@ -826,11 +842,11 @@ async def add_profile(
 
 async def _apply_profile_changes(
     user_id: str,
-    profile_id,
+    profile_id: uuid.UUID,
     profile_type: ProfileType,
-    payload: dict,
-    links: dict | None,
-    details_values: dict | None,
+    payload: dict[str, object],
+    links: dict[str, str] | None,
+    details: DetailsUpdate | None,
     db: AsyncSession,
 ) -> None:
     """
@@ -858,10 +874,10 @@ async def _apply_profile_changes(
                 ],
             )
 
-    if details_values:
-        if profile_type == "venue":
+    if isinstance(details, VenueUpdate):
+        if details.locations:
             # Keyed by name since (profile_id, venue_name) is the primary key.
-            unique_locations = {v["name"]: v["location"] for v in details_values["locations"]}
+            unique_locations = {v.name: v.location for v in details.locations}
 
             await db.execute(delete(Venues).where(Venues.profile_id == profile_id))
             await db.execute(
@@ -871,8 +887,11 @@ async def _apply_profile_changes(
                     for name, location in unique_locations.items()
                 ],
             )
-        else:
-            table = {"player": Players, "host": Hosts, "org": Organizations}[profile_type]
+    elif details is not None:
+        details_values = details.model_dump(exclude_unset=True, by_alias=True)
+
+        if details_values:
+            table = DETAIL_TABLES[profile_type]
             await db.execute(
                 update(table).where(table.profile_id == profile_id).values(**details_values)
             )
@@ -888,16 +907,12 @@ async def update_profile(
 
     payload = changes.model_dump(exclude_unset=True)
     links = payload.pop("links", None)
-    details = payload.pop("details", None)
-    details_values = None
+    details_in = payload.pop("details", None)
+    details: DetailsUpdate | None = None
 
-    if details is not None:
+    if details_in is not None:
         try:
-            details_values = (
-                DETAIL_UPDATES[profile_type]
-                .model_validate(details)
-                .model_dump(exclude_unset=True, by_alias=True)
-            )
+            details = DETAIL_UPDATES[profile_type].model_validate(details_in)
         except ValidationError as e:
             raise HTTPException(
                 status_code=422,
@@ -918,9 +933,7 @@ async def update_profile(
 
     # Constraints are checked as each statement runs, so the writes sit inside the try too.
     try:
-        await _apply_profile_changes(
-            user_id, profile_id, profile_type, payload, links, details_values, db
-        )
+        await _apply_profile_changes(user_id, profile_id, profile_type, payload, links, details, db)
         await db.commit()
     except IntegrityError as e:
         await db.rollback()
