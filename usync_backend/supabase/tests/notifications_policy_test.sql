@@ -1,26 +1,27 @@
--- notifications_select_own: an account reads its own notifications and nobody else's.
+-- Browsers get notifications straight from Realtime, skipping the backend's access checks (ADR 0001).
+-- Only this policy stops one account from reading another's.
 begin;
+\ir helpers/accounts.psql
 select plan(2);
 
-insert into public.users (id, email) values
-    ('00000000-0000-0000-0000-00000000000a', 'own@example.com'),
-    ('00000000-0000-0000-0000-00000000000b', 'other@example.com');
+select
+    pg_temp.create_account('owner@example.com') as owner_account_id,
+    pg_temp.create_account('other@example.com') as other_account_id,
+    gen_random_uuid() as owner_notification_id
+\gset
+
 insert into public.notifications (id, account_id, type) values
-    ('10000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000a', 'match_ready'),
-    ('10000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0000-00000000000b', 'match_ready');
+    (:'owner_notification_id', :'owner_account_id', 'match_ready'),
+    (gen_random_uuid(), :'other_account_id', 'match_ready');
 
-set local role authenticated;
-set local request.jwt.claims = '{"sub": "00000000-0000-0000-0000-00000000000a", "role": "authenticated"}';
-
+select pg_temp.log_in_as(:'owner_account_id');
 select results_eq(
     'select id from public.notifications',
-    $$ values ('10000000-0000-0000-0000-00000000000a'::uuid) $$,
+    array[:'owner_notification_id'::uuid],
     'an account sees its own notifications and not another account''s'
 );
 
-set local role anon;
-set local request.jwt.claims = '{"role": "anon"}';
-
+select pg_temp.log_out();
 select throws_ok(
     'select id from public.notifications',
     '42501',

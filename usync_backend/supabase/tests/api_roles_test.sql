@@ -1,4 +1,5 @@
--- ADR 0001: anon and authenticated get no data access, apart from the allowlists below.
+-- Anyone can query Supabase's public API, so one stray grant can expose wallet or chat data (ADR 0001).
+-- Alembic autogenerate can't see grants or RLS, so nothing else would catch it.
 begin;
 select plan(3);
 
@@ -13,7 +14,7 @@ select is_empty(
     'every public table has RLS enabled'
 );
 
--- Effective privileges: includes anything granted through PUBLIC or on single columns.
+-- Effective privileges, because a grant to PUBLIC or on one column exposes data just the same.
 select set_eq(
     $$
         select role, relname::text, privilege
@@ -27,7 +28,6 @@ select set_eq(
               else has_table_privilege(role, pg_class.oid, privilege)
           end
     $$,
-    -- Allowlist
     $$ values ('authenticated', 'notifications', 'SELECT') $$,
     'API roles hold only allowlisted privileges on public tables'
 );
@@ -40,7 +40,6 @@ select set_eq(
         where pronamespace = 'public'::regnamespace
           and has_function_privilege(role, pg_proc.oid, 'EXECUTE')
     $$,
-    -- Allowlist
     $$ values ('authenticated', 'is_open_chat_member(text)') $$,
     'API roles can execute only allowlisted public functions'
 );
