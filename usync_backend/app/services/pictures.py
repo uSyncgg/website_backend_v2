@@ -1,11 +1,12 @@
-import uuid
 import base64
 import logging
+import uuid
 
 from fastapi import HTTPException, UploadFile
-from supabase import AsyncClient
-from storage3.utils import StorageException
 from openai import AsyncOpenAI
+from storage3.utils import StorageException
+from supabase import AsyncClient
+
 from app.services.images import read_image_upload
 
 # Profile and team pictures: moderated, re-encoded and stored in the profile_pictures bucket
@@ -17,12 +18,13 @@ logger = logging.getLogger(__name__)
 PFP_SIZE = 512
 PFP_BUCKET = "profile_pictures"
 
+
 async def deposit_pfp(pfp: bytes, supabase: AsyncClient, user_id: str) -> tuple[str, str]:
     """
     Uploads an already processed picture and returns its (public url, storage path).
     """
 
-    path = f"{user_id}/{str(uuid.uuid4())}.webp"
+    path = f"{user_id}/{uuid.uuid4()!s}.webp"
 
     try:
         await supabase.storage.from_(PFP_BUCKET).upload(
@@ -36,6 +38,7 @@ async def deposit_pfp(pfp: bytes, supabase: AsyncClient, user_id: str) -> tuple[
 
     return url, path
 
+
 async def moderate_pfp(file: bytes, openai: AsyncOpenAI) -> None:
     """
     Raises ValueError when OpenAI's moderation flags the image.
@@ -44,8 +47,8 @@ async def moderate_pfp(file: bytes, openai: AsyncOpenAI) -> None:
     b64 = base64.b64encode(file).decode("ascii")
 
     response = await openai.moderations.create(
-        model = "omni-moderation-latest",
-        input = [
+        model="omni-moderation-latest",
+        input=[
             {"type": "image_url", "image_url": {"url": f"data:image/webp;base64,{b64}"}},
         ],
     )
@@ -53,14 +56,15 @@ async def moderate_pfp(file: bytes, openai: AsyncOpenAI) -> None:
     if response.results[0].flagged:
         raise ValueError("This profile picture is not allowed. Please upload another.")
 
-    return None
 
-async def process_pfp(file: UploadFile, supabase: AsyncClient, user_id: str, openai: AsyncOpenAI) -> tuple[str, str]:
+async def process_pfp(
+    file: UploadFile, supabase: AsyncClient, user_id: str, openai: AsyncOpenAI
+) -> tuple[str, str]:
     """
     Reads, moderates and uploads a picture. Returns its (public url, storage path).
     """
 
-    pfp = await read_image_upload(file, square = PFP_SIZE)
+    pfp = await read_image_upload(file, square=PFP_SIZE)
 
     try:
         await moderate_pfp(pfp, openai)
@@ -69,6 +73,7 @@ async def process_pfp(file: UploadFile, supabase: AsyncClient, user_id: str, ope
 
     return await deposit_pfp(pfp, supabase, user_id)
 
+
 async def copy_pfp(source_path: str, supabase: AsyncClient, user_id: str) -> tuple[str, str]:
     """
     Copies an already moderated picture to a new file, so another profile can use it without
@@ -76,7 +81,7 @@ async def copy_pfp(source_path: str, supabase: AsyncClient, user_id: str) -> tup
     (which deletes its old file) never breaks another's.
     """
 
-    path = f"{user_id}/{str(uuid.uuid4())}.webp"
+    path = f"{user_id}/{uuid.uuid4()!s}.webp"
 
     try:
         await supabase.storage.from_(PFP_BUCKET).copy(source_path, path)
@@ -88,20 +93,22 @@ async def copy_pfp(source_path: str, supabase: AsyncClient, user_id: str) -> tup
 
     return url, path
 
+
 async def remove_pfps(paths: list[str], supabase: AsyncClient) -> None:
     """
     Best-effort cleanup of pictures uploaded for a request that then failed.
     """
 
     if not paths:
-        return None
+        return
 
     try:
         await supabase.storage.from_(PFP_BUCKET).remove(paths)
     except Exception:
         logger.exception("Failed to clean up profile pictures %s", paths)
 
-    return None
+    return
+
 
 def storage_path(pfp_url: str) -> str | None:
     """

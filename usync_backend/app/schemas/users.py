@@ -1,15 +1,36 @@
 import re
-
 from datetime import date, datetime
+from typing import Annotated, Any, ClassVar, Literal
 from urllib.parse import urlsplit
-from pydantic import BaseModel, model_validator, ConfigDict, StringConstraints, Field, BeforeValidator, AfterValidator, PlainSerializer, EmailStr
-from typing import Any, Literal, ClassVar, Annotated
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    EmailStr,
+    Field,
+    PlainSerializer,
+    StringConstraints,
+    model_validator,
+)
 
 NONEMPTYSTR = Annotated[str, StringConstraints(min_length=1)]
 
 ProfileType = Literal["player", "host", "venue", "org"]
 # Socials plus competitive site accounts (CMG, Gankster, FACEIT, Battlefy).
-LinkPlatform = Literal["twitch", "twitter", "youtube", "kick", "discord", "instagram", "cmg", "gankster", "faceit", "battlefy"]
+LinkPlatform = Literal[
+    "twitch",
+    "twitter",
+    "youtube",
+    "kick",
+    "discord",
+    "instagram",
+    "cmg",
+    "gankster",
+    "faceit",
+    "battlefy",
+]
 PictureSource = Literal["upload", "copy_default"]
 
 # other_roles is a set (no duplicates) that leaves as a sorted list, so the
@@ -32,6 +53,7 @@ OtherRolesOut = Annotated[set[str], _SORTED]
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MIN_BIRTH_DATE = date(1900, 1, 1)
 
+
 def _parse_birth_date(value: Any) -> Any:
     """
     Only accepts a YYYY-MM-DD string (what a browser date input sends) or a date. A blank
@@ -52,13 +74,18 @@ def _parse_birth_date(value: Any) -> Any:
 
     raise ValueError("Date of birth must be in YYYY-MM-DD format.")
 
+
 def _check_birth_date_range(value: date | None) -> date | None:
     if value is not None and not (MIN_BIRTH_DATE <= value <= date.today()):
         raise ValueError("Enter a real date of birth.")
 
     return value
 
-BirthDate = Annotated[date | None, BeforeValidator(_parse_birth_date), AfterValidator(_check_birth_date_range)]
+
+BirthDate = Annotated[
+    date | None, BeforeValidator(_parse_birth_date), AfterValidator(_check_birth_date_range)
+]
+
 
 def _blank_to_none(value: Any) -> Any:
     if isinstance(value, str) and value.strip() == "":
@@ -66,16 +93,19 @@ def _blank_to_none(value: Any) -> Any:
 
     return value
 
+
 def _clean_handle(value: Any) -> Any:
     if isinstance(value, str):
         return value.strip().removeprefix("@").strip()
 
     return value
 
+
 # A linked account handle, stored without a leading @ (so "@SamTV" and "SamTV" are the same).
 LinkHandle = Annotated[str, BeforeValidator(_clean_handle), StringConstraints(min_length=1)]
 
 MAX_WEBSITE_LEN = 2048
+
 
 def _clean_website(value: Any) -> Any:
     """
@@ -108,6 +138,7 @@ def _clean_website(value: Any) -> Any:
 
     return value
 
+
 Website = Annotated[str | None, BeforeValidator(_clean_website)]
 # A blank contact email means "none".
 ContactEmail = Annotated[EmailStr | None, BeforeValidator(_blank_to_none)]
@@ -116,12 +147,14 @@ ContactEmail = Annotated[EmailStr | None, BeforeValidator(_blank_to_none)]
 # allows any number of NULLs in a unique column, but only one "").
 GameAccount = Annotated[str | None, BeforeValidator(_blank_to_none)]
 
+
 class StrictIn(BaseModel):
     """
     Base for request bodies: unknown fields are a 422 and strings are trimmed.
     """
 
-    model_config = ConfigDict(extra = "forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
 
 class VenueIn(StrictIn):
     """
@@ -130,6 +163,7 @@ class VenueIn(StrictIn):
 
     name: NONEMPTYSTR
     location: NONEMPTYSTR
+
 
 class PlayerDetails(StrictIn):
     """
@@ -149,6 +183,7 @@ class PlayerDetails(StrictIn):
     steam: GameAccount = None
     riot: GameAccount = None
 
+
 class HostDetails(StrictIn):
     """
     The details of a host profile, sent at sign up or when adding the profile.
@@ -160,8 +195,10 @@ class HostDetails(StrictIn):
     host_country: NONEMPTYSTR
     event_types: list[str] | None = None
 
+
 TEAM_NAME = Annotated[str, StringConstraints(min_length=2, max_length=40)]
 MAX_TEAMS_AT_SIGN_UP = 20
+
 
 class TeamIn(StrictIn):
     """
@@ -171,6 +208,7 @@ class TeamIn(StrictIn):
     name: TEAM_NAME
     # Game keys (GET /brackets/meta): every team plays at least one game.
     games: list[NONEMPTYSTR] = Field(min_length=1, max_length=10)
+
 
 class OrgDetails(StrictIn):
     """
@@ -186,7 +224,7 @@ class OrgDetails(StrictIn):
     contact_email: ContactEmail = None
     teams: list[TeamIn] = Field(default_factory=list, max_length=MAX_TEAMS_AT_SIGN_UP)
 
-    @model_validator(mode = "after")
+    @model_validator(mode="after")
     def unique_team_names(self):
         names = [t.name.casefold() for t in self.teams]
 
@@ -195,12 +233,14 @@ class OrgDetails(StrictIn):
 
         return self
 
+
 class VenueDetails(StrictIn):
     """
     The details of a venue profile: its locations, at least one.
     """
 
     locations: list[VenueIn] = Field(min_length=1)
+
 
 class ProfileBase(StrictIn):
     """
@@ -217,24 +257,32 @@ class ProfileBase(StrictIn):
     other_role_detail: str | None = None
     links: dict[LinkPlatform, LinkHandle] | None = None
 
+
 class PlayerProfileIn(ProfileBase):
     type: Literal["player"]
     details: PlayerDetails
+
 
 class HostProfileIn(ProfileBase):
     type: Literal["host"]
     details: HostDetails
 
+
 class VenueProfileIn(ProfileBase):
     type: Literal["venue"]
     details: VenueDetails
+
 
 class OrgProfileIn(ProfileBase):
     type: Literal["org"]
     details: OrgDetails
 
+
 # `type` picks the model, so a player profile must send player details and so on.
-ProfileIn = Annotated[PlayerProfileIn | HostProfileIn | VenueProfileIn | OrgProfileIn, Field(discriminator="type")]
+ProfileIn = Annotated[
+    PlayerProfileIn | HostProfileIn | VenueProfileIn | OrgProfileIn, Field(discriminator="type")
+]
+
 
 class RegistrationOut(BaseModel):
     """
@@ -242,6 +290,7 @@ class RegistrationOut(BaseModel):
     """
 
     message: str
+
 
 class RegistrationIn(StrictIn):
     """
@@ -255,7 +304,7 @@ class RegistrationIn(StrictIn):
     tos_accepted: Literal[True]
     tos_version: str = Field(min_length=1, max_length=32)
 
-    @model_validator(mode = "after")
+    @model_validator(mode="after")
     def check_profiles(self):
         """
         One profile per type, the default must be one of them, and only other profiles can copy
@@ -280,6 +329,7 @@ class RegistrationIn(StrictIn):
 
         return self
 
+
 class ProfileSummary(BaseModel):
     """
     The minimum needed to show a profile in a list or link to it (/profile/<public_id>/<username>).
@@ -289,6 +339,7 @@ class ProfileSummary(BaseModel):
     username: str
     public_id: str
     profile_picture: str | None = None
+
 
 class Me(BaseModel):
     """
@@ -300,20 +351,25 @@ class Me(BaseModel):
     default_profile: ProfileSummary | None = None
     profiles: list[ProfileSummary] = []
 
+
 class VenueOut(BaseModel):
     name: str
     location: str
 
+
 class PlayerPublic(BaseModel):
     games: list[str] = []
+
 
 class HostPublic(BaseModel):
     organization: str
     hosted_games: list[str] = []
     event_types: list[str] = []
 
+
 class VenuePublic(BaseModel):
     locations: list[VenueOut] = []
+
 
 class TeamMemberOut(BaseModel):
     """
@@ -325,6 +381,7 @@ class TeamMemberOut(BaseModel):
     profile_picture: str | None = None
     role: str
 
+
 class TeamInviteOut(BaseModel):
     id: str
     public_id: str
@@ -332,9 +389,11 @@ class TeamInviteOut(BaseModel):
     profile_picture: str | None = None
     created_at: datetime
 
+
 class GameRef(BaseModel):
     key: str
     name: str
+
 
 class TeamOut(BaseModel):
     """
@@ -353,6 +412,7 @@ class TeamOut(BaseModel):
     members: list[TeamMemberOut] = []
     invites: list[TeamInviteOut] = []
 
+
 class OrgPublic(BaseModel):
     organization: str
     verified: bool = False
@@ -360,6 +420,7 @@ class OrgPublic(BaseModel):
     website: str | None = None
     contact_email: str | None = None
     teams: list[TeamOut] = []
+
 
 class Profile(BaseModel):
     """
@@ -379,6 +440,7 @@ class Profile(BaseModel):
     details: PlayerPublic | HostPublic | VenuePublic | OrgPublic
     others: list[ProfileSummary] = []
 
+
 class PlayerSettings(BaseModel):
     first_name: str
     last_name: str
@@ -393,6 +455,7 @@ class PlayerSettings(BaseModel):
     steam: str | None = None
     riot: str | None = None
 
+
 class HostSettings(BaseModel):
     organization: str
     hosted_games: list[str] = []
@@ -400,8 +463,10 @@ class HostSettings(BaseModel):
     host_country: str
     event_types: list[str] = []
 
+
 class VenueSettings(BaseModel):
     locations: list[VenueOut] = []
+
 
 class OrgSettings(BaseModel):
     organization: str
@@ -411,6 +476,7 @@ class OrgSettings(BaseModel):
     other_games: str | None = None
     website: str | None = None
     contact_email: str | None = None
+
 
 class ProfileSettingsOut(BaseModel):
     """
@@ -430,6 +496,7 @@ class ProfileSettingsOut(BaseModel):
     links: dict[str, str] = {}
     details: PlayerSettings | HostSettings | VenueSettings | OrgSettings
 
+
 class Updater(StrictIn):
     """
     Base for partial updates. Fields listed in never_null can't be cleared, so a null for one
@@ -441,10 +508,6 @@ class Updater(StrictIn):
     @model_validator(mode="before")
     @classmethod
     def check_fields(cls, data) -> Any:
-        """
-
-        """
-
         if not isinstance(data, dict):
             return data
 
@@ -456,15 +519,9 @@ class Updater(StrictIn):
 
         return data
 
+
 class PlayerUpdate(Updater):
-    """
-
-    """
-
-    never_null: ClassVar[set[str]] = {
-        "first_name",
-        "last_name"
-    }
+    never_null: ClassVar[set[str]] = {"first_name", "last_name"}
 
     first_name: NONEMPTYSTR | None = None
     last_name: NONEMPTYSTR | None = None
@@ -479,32 +536,22 @@ class PlayerUpdate(Updater):
     steam: GameAccount = None
     riot: GameAccount = None
 
+
 class HostUpdate(Updater):
-    """
-
-    """
-
-    never_null: ClassVar[set[str]] = {
-        "organization",
-        "host_country"
-    }
+    never_null: ClassVar[set[str]] = {"organization", "host_country"}
 
     hosted_games: list[str] | None = Field(default=None, serialization_alias="games")
-    other_hosted_games: str | None = Field(default = None, serialization_alias="other_games")
+    other_hosted_games: str | None = Field(default=None, serialization_alias="other_games")
     organization: NONEMPTYSTR | None = None
     host_country: NONEMPTYSTR | None = None
     event_types: list[str] | None = None
 
+
 class VenueUpdate(Updater):
-    """
-
-    """
-
-    never_null: ClassVar[set[str]] = {
-        "locations"
-    }
+    never_null: ClassVar[set[str]] = {"locations"}
 
     locations: list[VenueIn] | None = Field(default=None, min_length=1)
+
 
 class OrgUpdate(Updater):
     """
@@ -512,9 +559,7 @@ class OrgUpdate(Updater):
     (PATCH /me/profiles/org/username), and `verified` can't be changed by the org.
     """
 
-    never_null: ClassVar[set[str]] = {
-        "org_country"
-    }
+    never_null: ClassVar[set[str]] = {"org_country"}
 
     org_country: NONEMPTYSTR | None = None
     games: list[str] | None = None
@@ -522,17 +567,14 @@ class OrgUpdate(Updater):
     website: Website = None
     contact_email: ContactEmail = None
 
+
 class ProfileUpdate(Updater):
     """
     Partial update of one of the user's profiles. `links`, when sent, replaces the whole set.
     `details` is checked against the profile's type (PlayerUpdate, HostUpdate, VenueUpdate or OrgUpdate).
     """
 
-    never_null: ClassVar[set[str]] = {
-        "bracket_hosting",
-        "links",
-        "details"
-    }
+    never_null: ClassVar[set[str]] = {"bracket_hosting", "links", "details"}
 
     bio: str | None = None
     bracket_hosting: bool | None = None
@@ -541,6 +583,7 @@ class ProfileUpdate(Updater):
     links: dict[LinkPlatform, LinkHandle] | None = None
     details: dict[str, Any] | None = None
 
+
 class UsernameUpdate(StrictIn):
     """
     Validation class for payload information for the PATCH /me/profiles/{type}/username endpoint.
@@ -548,12 +591,14 @@ class UsernameUpdate(StrictIn):
 
     username: str
 
+
 class DefaultProfileUpdate(StrictIn):
     """
     Validation class for payload information for the PATCH /me/default-profile endpoint.
     """
 
     type: ProfileType
+
 
 class TeamCreate(TeamIn):
     """
@@ -563,6 +608,7 @@ class TeamCreate(TeamIn):
 
     owner_type: ProfileType
     invites: list[NONEMPTYSTR] = Field(default_factory=list, max_length=20)
+
 
 class TeamUpdate(Updater):
     """
@@ -574,6 +620,7 @@ class TeamUpdate(Updater):
     name: TEAM_NAME | None = None
     games: list[NONEMPTYSTR] | None = Field(default=None, min_length=1, max_length=10)
 
+
 class TeamInviteCreate(StrictIn):
     """
     POST /teams/{team_public_id}/invites: the player profile's username.
@@ -581,8 +628,10 @@ class TeamInviteCreate(StrictIn):
 
     username: NONEMPTYSTR
 
+
 class TeamRoleUpdate(StrictIn):
     role: Literal["captain", "player"]
+
 
 class MyTeamInviteOut(BaseModel):
     """
@@ -595,6 +644,7 @@ class MyTeamInviteOut(BaseModel):
     invited_by: "ProfileSummary"
     created_at: datetime
 
+
 class UpdateProfileIn(BaseModel):
     """
     Validation class for payload information for the /profile/update endpoint.
@@ -602,12 +652,14 @@ class UpdateProfileIn(BaseModel):
 
     payload: dict[str, Any]
 
+
 class UpdateProfileOut(BaseModel):
     """
     Validation class for the response payload information for the /profile/update endpoint.
     """
 
     message: str
+
 
 TeamOut.model_rebuild()
 MyTeamInviteOut.model_rebuild()

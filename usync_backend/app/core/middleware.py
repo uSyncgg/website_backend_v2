@@ -2,6 +2,7 @@ import time
 
 from fastapi import Request
 
+
 async def add_process_time(request: Request, call_next):
     """
     Middleware wrapper to run prior to and after all functions within the backend.

@@ -18,28 +18,30 @@ Runs, in order:
    backend-0002), which the dump leaves out with the rest of the realtime schema.
 3. alembic/baseline/<revision>_reference_rows.sql: reference rows with prod's IDs.
 """
+
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence, Union
 
 from alembic import op
 
+revision: str = "9076146a6aa0"
+down_revision: str | Sequence[str] | None = None
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
-revision: str = '9076146a6aa0'
-down_revision: Union[str, Sequence[str], None] = None
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+BASELINE_DIR = Path(__file__).resolve().parent.parent / "baseline"
 
-BASELINE_DIR = Path(__file__).resolve().parent.parent / 'baseline'
-
-API_ROLES = 'anon, authenticated, service_role'
-CLEAR_API_ROLE_GRANTS = '\n'.join([
-    *(
-        f'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON {kind} FROM {API_ROLES};'
-        for kind in ('TABLES', 'SEQUENCES', 'FUNCTIONS')
-    ),
-    # Alembic creates alembic_version before this runs, under Supabase's defaults.
-    f'REVOKE ALL ON TABLE public.alembic_version FROM {API_ROLES};',
-])
+API_ROLES = "anon, authenticated, service_role"
+CLEAR_API_ROLE_GRANTS = "\n".join(
+    [
+        *(
+            f"ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON {kind} FROM {API_ROLES};"
+            for kind in ("TABLES", "SEQUENCES", "FUNCTIONS")
+        ),
+        # Alembic creates alembic_version before this runs, under Supabase's defaults.
+        f"REVOKE ALL ON TABLE public.alembic_version FROM {API_ROLES};",
+    ]
+)
 
 REALTIME_POLICIES = """
 CREATE POLICY chat_members_receive ON realtime.messages
@@ -60,17 +62,17 @@ def _run_sql(sql: str) -> None:
 
 
 def _run_baseline_file(suffix: str) -> None:
-    _run_sql((BASELINE_DIR / f'{revision}_{suffix}.sql').read_text())
+    _run_sql((BASELINE_DIR / f"{revision}_{suffix}.sql").read_text())
 
 
 def upgrade() -> None:
     _run_sql(CLEAR_API_ROLE_GRANTS)
-    _run_baseline_file('prod_schema')
+    _run_baseline_file("prod_schema")
     # The dump sets search_path to '' and other session settings; undo them.
-    op.execute('RESET ALL')
+    op.execute("RESET ALL")
     _run_sql(REALTIME_POLICIES)
-    _run_baseline_file('reference_rows')
+    _run_baseline_file("reference_rows")
 
 
 def downgrade() -> None:
-    raise NotImplementedError('Cannot downgrade below the baseline (ADR backend-0003).')
+    raise NotImplementedError("Cannot downgrade below the baseline (ADR backend-0003).")

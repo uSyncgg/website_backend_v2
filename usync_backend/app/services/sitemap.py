@@ -1,19 +1,22 @@
-from sqlalchemy.ext.asyncio import AsyncSession
-from cachetools import TTLCache
 from typing import Any
-from sqlalchemy import select
-from app.models.host_data import LanEvents, LeagueEvents, WagerEvents, XpEvents, LeagueParentEvents
 from xml.etree.ElementTree import Element, SubElement, tostring
+
+from cachetools import TTLCache
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.host_data import LanEvents, LeagueEvents, LeagueParentEvents, WagerEvents, XpEvents
 
 EVENT_TYPE_LOOKUP = {
     "leagues": LeagueEvents,
     "wagers": WagerEvents,
     "lans": LanEvents,
     "head-to-head": XpEvents,
-    "league-parents": LeagueParentEvents
+    "league-parents": LeagueParentEvents,
 }
 
 BASE_URL = "https://www.usync.gg"
+
 
 def _format_sitemap_entries(entries: dict[str, list[dict[str, Any]]]) -> list[dict]:
     """
@@ -26,8 +29,8 @@ def _format_sitemap_entries(entries: dict[str, list[dict[str, Any]]]) -> list[di
 
     sitemap_entries = []
 
-    for table in entries:
-        for entry in entries[table]:
+    for table, table_entries in entries.items():
+        for entry in table_entries:
             temp_dict = {}
 
             if table != "lans":
@@ -54,10 +57,7 @@ async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[dict]:
 
     table = EVENT_TYPE_LOOKUP[event]
 
-    stmt = (
-        select(table.path, table.updated_at, table.game)
-        .where(table.status != "pending")
-    )
+    stmt = select(table.path, table.updated_at, table.game).where(table.status != "pending")
 
     result = await db.execute(stmt)
     return result.mappings().all()
@@ -107,6 +107,7 @@ async def get_sitemap_xml(db: AsyncSession, cache: TTLCache) -> bytes:
     cache["sitemap"] = xml
     return xml
 
+
 async def invalidate_sitemap_cache(cache: TTLCache) -> None:
     """
     Asynchronous function to invalidate the sitemap from the cache by popping it.
@@ -115,5 +116,3 @@ async def invalidate_sitemap_cache(cache: TTLCache) -> None:
     """
 
     cache.pop("sitemap", None)
-
-    return None

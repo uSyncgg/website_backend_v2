@@ -10,6 +10,7 @@ Reads the reference DB only. WIPES the local Supabase DB.
 
 SCHEMA_PARITY_REFERENCE_URL can also live in .env.
 """
+
 import difflib
 import os
 import re
@@ -38,7 +39,9 @@ REALTIME_QUERIES = {
 
 INSERT_PATTERN = re.compile(r"INSERT INTO (public\.\w+) \(([^)]*)\) VALUES")
 VARCHAR_LITERAL = r"'(?:[^']|'')*'::character varying"
-VARCHAR_ARRAY_CAST = re.compile(rf'\(ARRAY\[((?:{VARCHAR_LITERAL})(?:, {VARCHAR_LITERAL})*)\]\)::"text"\[\]')
+VARCHAR_ARRAY_CAST = re.compile(
+    rf'\(ARRAY\[((?:{VARCHAR_LITERAL})(?:, {VARCHAR_LITERAL})*)\]\)::"text"\[\]'
+)
 BOOLEAN_EXPRESSION_START = re.compile(r"\b(?:CHECK|USING) \(")
 
 
@@ -55,9 +58,13 @@ class CheckResult:
 
 
 def run_command(arguments: list[str], environment: dict[str, str] | None = None) -> str:
-    completed = subprocess.run(arguments, cwd=BACKEND_DIR, env=environment, capture_output=True, text=True)
+    completed = subprocess.run(
+        arguments, check=False, cwd=BACKEND_DIR, env=environment, capture_output=True, text=True
+    )
     if completed.returncode != 0:
-        sys.exit(f"`{' '.join(arguments[:3])} ...` failed ({completed.returncode}):\n{completed.stderr or completed.stdout}")
+        sys.exit(
+            f"`{' '.join(arguments[:3])} ...` failed ({completed.returncode}):\n{completed.stderr or completed.stdout}"
+        )
     return completed.stdout
 
 
@@ -65,7 +72,10 @@ def reference_tables() -> list[ReferenceTable]:
     # The seed files are the single list of reference tables; the check follows whatever they insert.
     tables = []
     for path in REFERENCE_ROWS_FILES:
-        tables += [ReferenceTable(name, columns) for name, columns in INSERT_PATTERN.findall(path.read_text())]
+        tables += [
+            ReferenceTable(name, columns)
+            for name, columns in INSERT_PATTERN.findall(path.read_text())
+        ]
     if not tables:
         sys.exit("No INSERT statements found in alembic/baseline/*_reference_rows.sql")
     return tables
@@ -86,7 +96,10 @@ def start_empty_local_database() -> str:
 
 def migrate_local_database(local_url: str) -> None:
     # Explicit override: .env's SUPABASE_CONNECTION_URL points at prod and must never reach alembic here.
-    run_command(["uv", "run", "alembic", "upgrade", "head"], {**os.environ, "SUPABASE_CONNECTION_URL": local_url})
+    run_command(
+        ["uv", "run", "alembic", "upgrade", "head"],
+        {**os.environ, "SUPABASE_CONNECTION_URL": local_url},
+    )
 
 
 def dump_schema(connection_arguments: list[str], path: Path) -> str:
@@ -149,7 +162,9 @@ def rewrite_inner_groups(expression: str) -> str:
 
 
 def sole_top_level_operator(expression: str) -> str | None:
-    found = {operator for operator in (" AND ", " OR ") if len(split_top_level(expression, operator)) > 1}
+    found = {
+        operator for operator in (" AND ", " OR ") if len(split_top_level(expression, operator)) > 1
+    }
     return found.pop() if len(found) == 1 else None
 
 
@@ -209,7 +224,9 @@ def compare(name: str, reference: list[str], local: list[str]) -> CheckResult:
     return CheckResult(name, differences)
 
 
-def compare_reference_rows(table: ReferenceTable, reference_url: str, local_url: str) -> CheckResult:
+def compare_reference_rows(
+    table: ReferenceTable, reference_url: str, local_url: str
+) -> CheckResult:
     # The reference DB may hold more rows than the seed (e.g. users' ledger accounts), so check
     # that every seeded row exists there unchanged rather than comparing whole tables.
     sql = f"SELECT {table.columns} FROM {table.name} ORDER BY 1"

@@ -1,37 +1,44 @@
 import uuid
-
 from datetime import datetime
 from typing import Annotated, Any, Literal
-from pydantic import StringConstraints, BaseModel, ConfigDict, Field, field_validator
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from pydantic.alias_generators import to_camel
 
 # Request and response bodies for /brackets. The frontend speaks camelCase (the shape the
 # bracket pages use), so fields take camelCase aliases and also accept snake_case. Response
 # models list every field the API may send; anything not listed here never leaves the API.
 
+
 class CamelModel(BaseModel):
-    model_config = ConfigDict(alias_generator = to_camel, populate_by_name = True, extra = "ignore")
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="ignore")
+
 
 class Out(BaseModel):
     """
     Response models: built from the services' camelCase dicts, sent as they are.
     """
 
-    model_config = ConfigDict(extra = "ignore")
+    model_config = ConfigDict(extra="ignore")
+
 
 # ---- requests ------------------------------------------------------------------
 
+
 class SignupQuestion(CamelModel):
-    label: str = Field(min_length = 1, max_length = 120)
-    type: str = Field(default = "text", pattern = "^(text|select)$")
-    options: str = Field(default = "", max_length = 1000)
+    label: str = Field(min_length=1, max_length=120)
+    type: str = Field(default="text", pattern="^(text|select)$")
+    options: str = Field(default="", max_length=1000)
     required: bool = False
 
-class SignupForm(CamelModel):
-    player_fields: list[str] = Field(default_factory = list, max_length = 10)
-    questions: list[SignupQuestion] = Field(default_factory = list, max_length = 20)
 
-Restriction = Annotated[str, StringConstraints(strip_whitespace = True, min_length = 1, max_length = 200)]
+class SignupForm(CamelModel):
+    player_fields: list[str] = Field(default_factory=list, max_length=10)
+    questions: list[SignupQuestion] = Field(default_factory=list, max_length=20)
+
+
+Restriction = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
 
 class MoneySettings(CamelModel):
     """
@@ -40,75 +47,87 @@ class MoneySettings(CamelModel):
     """
 
     # Per player, in cents; 0 or null = free entry.
-    entry_fee_cents: int | None = Field(default = None, ge = 0, le = 50_000)
+    entry_fee_cents: int | None = Field(default=None, ge=0, le=50_000)
     prize_funding: Literal["guaranteed", "entry_funded"] | None = None
     # Guaranteed events: whole dollars, in cents.
-    guarantee_cents: int | None = Field(default = None, gt = 0, le = 10_000_000)
+    guarantee_cents: int | None = Field(default=None, gt=0, le=10_000_000)
     # Entry-funded events: the host's cut of the pool after the platform fee, in basis points.
-    host_cut_bps: int | None = Field(default = None, ge = 0, le = 5_000)
+    host_cut_bps: int | None = Field(default=None, ge=0, le=5_000)
     # The prize pool's split by placement, in basis points (100 = 1%), adding up to 10000.
-    payout_structure: list[int] | None = Field(default = None, min_length = 1, max_length = 16)
+    payout_structure: list[int] | None = Field(default=None, min_length=1, max_length=16)
+
 
 class EventCreate(MoneySettings):
     host_profile: str
-    name: str = Field(min_length = 1, max_length = 80)
-    event_type: str = Field(pattern = "^(league|lan|tournament)$")
-    game: str = Field(min_length = 1, max_length = 60, description = "A game key from /brackets/meta")
-    game_title: str | None = Field(default = None, max_length = 80, description = "A title key, for games that have titles")
-    game_mode: str | None = Field(default = None, max_length = 80, description = "A mode key, for games that have modes")
-    ruleset: str | None = Field(default = None, max_length = 80, description = "A ruleset key from /brackets/meta, for games that have rulesets")
-    format: str = Field(min_length = 1, max_length = 40)
-    team_size: str = Field(pattern = "^([1-9]|10)v([1-9]|10)$")
-    best_of: int = Field(ge = 1, le = 9)
-    final_best_of: int | None = Field(default = None, ge = 1, le = 9)
-    max_entrants: int | None = Field(default = None, ge = 2, le = 1024)
-    min_entrants: int | None = Field(default = None, ge = 2, le = 1024)
-    platform: str = Field(default = "pc_allowed", pattern = "^(pc_allowed|console_only)$")
-    restrictions: list[Restriction] = Field(default_factory = list, max_length = 10)
-    admins: list[str] = Field(default_factory = list, max_length = 10)
+    name: str = Field(min_length=1, max_length=80)
+    event_type: str = Field(pattern="^(league|lan|tournament)$")
+    game: str = Field(min_length=1, max_length=60, description="A game key from /brackets/meta")
+    game_title: str | None = Field(
+        default=None, max_length=80, description="A title key, for games that have titles"
+    )
+    game_mode: str | None = Field(
+        default=None, max_length=80, description="A mode key, for games that have modes"
+    )
+    ruleset: str | None = Field(
+        default=None,
+        max_length=80,
+        description="A ruleset key from /brackets/meta, for games that have rulesets",
+    )
+    format: str = Field(min_length=1, max_length=40)
+    team_size: str = Field(pattern="^([1-9]|10)v([1-9]|10)$")
+    best_of: int = Field(ge=1, le=9)
+    final_best_of: int | None = Field(default=None, ge=1, le=9)
+    max_entrants: int | None = Field(default=None, ge=2, le=1024)
+    min_entrants: int | None = Field(default=None, ge=2, le=1024)
+    platform: str = Field(default="pc_allowed", pattern="^(pc_allowed|console_only)$")
+    restrictions: list[Restriction] = Field(default_factory=list, max_length=10)
+    admins: list[str] = Field(default_factory=list, max_length=10)
     starts_at: datetime
-    venue: str = Field(default = "", max_length = 200)
-    entry_fee: str = Field(default = "Free", max_length = 40)
-    prize: str = Field(default = "", max_length = 200)
-    description: str = Field(default = "", max_length = 5000)
+    venue: str = Field(default="", max_length=200)
+    entry_fee: str = Field(default="Free", max_length=40)
+    prize: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=5000)
     # Ignored: hosts pick a ruleset instead. Still accepted so older clients don't get a 422.
-    rules: str = Field(default = "", max_length = 5000)
+    rules: str = Field(default="", max_length=5000)
     registration_open: bool = True
-    no_show_minutes: int | None = Field(default = None, ge = 0, le = 240)
-    payments: dict = Field(default_factory = dict)
-    signup_form: SignupForm = Field(default_factory = SignupForm)
+    no_show_minutes: int | None = Field(default=None, ge=0, le=240)
+    payments: dict = Field(default_factory=dict)
+    signup_form: SignupForm = Field(default_factory=SignupForm)
+
 
 class EventUpdate(MoneySettings):
-    name: str | None = Field(default = None, min_length = 1, max_length = 80)
-    description: str | None = Field(default = None, max_length = 5000)
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=5000)
     # Ignored, as on EventCreate.
-    rules: str | None = Field(default = None, max_length = 5000)
+    rules: str | None = Field(default=None, max_length=5000)
     # Can change only while the bracket is a draft (dropped after, like best_of).
-    ruleset: str | None = Field(default = None, max_length = 80)
-    prize: str | None = Field(default = None, max_length = 200)
-    venue: str | None = Field(default = None, max_length = 200)
-    best_of: int | None = Field(default = None, ge = 1, le = 9)
-    final_best_of: int | None = Field(default = None, ge = 1, le = 9)
-    max_entrants: int | None = Field(default = None, ge = 2, le = 1024)
-    min_entrants: int | None = Field(default = None, ge = 2, le = 1024)
-    platform: str | None = Field(default = None, pattern = "^(pc_allowed|console_only)$")
-    restrictions: list[Restriction] | None = Field(default = None, max_length = 10)
+    ruleset: str | None = Field(default=None, max_length=80)
+    prize: str | None = Field(default=None, max_length=200)
+    venue: str | None = Field(default=None, max_length=200)
+    best_of: int | None = Field(default=None, ge=1, le=9)
+    final_best_of: int | None = Field(default=None, ge=1, le=9)
+    max_entrants: int | None = Field(default=None, ge=2, le=1024)
+    min_entrants: int | None = Field(default=None, ge=2, le=1024)
+    platform: str | None = Field(default=None, pattern="^(pc_allowed|console_only)$")
+    restrictions: list[Restriction] | None = Field(default=None, max_length=10)
     registration_open: bool | None = None
-    no_show_minutes: int | None = Field(default = None, ge = 0, le = 240)
+    no_show_minutes: int | None = Field(default=None, ge=0, le=240)
+
 
 class EventDelay(CamelModel):
     starts_at: datetime
-    reason: str = Field(default = "", max_length = 300)
+    reason: str = Field(default="", max_length=300)
+
 
 class Registration(CamelModel):
     # Every entry comes from a team (its public id), entered by its owner or a captain.
     team_id: str | None = None
     # Exactly the event's team size in players from the team (profile public ids); in a solo event
     # the one player who'll compete, the captain or a teammate.
-    players: list[str] = Field(default_factory = list, max_length = 10)
-    email: str = Field(max_length = 200)
-    answers: dict[str, str] = Field(default_factory = dict)
-    pass_name: str | None = Field(default = None, alias = "pass", max_length = 80)
+    players: list[str] = Field(default_factory=list, max_length=10)
+    email: str = Field(max_length=200)
+    answers: dict[str, str] = Field(default_factory=dict)
+    pass_name: str | None = Field(default=None, alias="pass", max_length=80)
     # Events with an entry fee: 'team' (the captain pays for everyone) or 'each' (every player
     # pays their own; needs Auto-Pay on for everyone but the captain).
     pay_mode: Literal["team", "each"] | None = None
@@ -128,45 +147,56 @@ class Registration(CamelModel):
             raise ValueError("Answers are too long.")
         return {k: x.strip() for k, x in v.items()}
 
+
 class AutoPayRequest(CamelModel):
     # The team asking, and the teammates (profile public ids) to ask to turn Auto-Pay on.
-    team_id: str = Field(min_length = 1, max_length = 64)
-    players: list[str] = Field(min_length = 1, max_length = 10)
+    team_id: str = Field(min_length=1, max_length=64)
+    players: list[str] = Field(min_length=1, max_length=10)
+
 
 class PlayersUpdate(CamelModel):
-    players: list[str] = Field(max_length = 10)
+    players: list[str] = Field(max_length=10)
     # Which entry, when the account acts for several (a team's entries in a solo event).
     entrant_id: str | None = None
 
+
 class SeedsUpdate(CamelModel):
-    seeds: list[str] = Field(max_length = 1024)
+    seeds: list[str] = Field(max_length=1024)
+
 
 class MatchScore(CamelModel):
-    score_a: int = Field(ge = 0, le = 9)
-    score_b: int = Field(ge = 0, le = 9)
+    score_a: int = Field(ge=0, le=9)
+    score_b: int = Field(ge=0, le=9)
+
 
 class Ruling(CamelModel):
     action: Literal["award", "clear", "uphold"]
-    score_a: int | None = Field(default = None, ge = 0, le = 9)
-    score_b: int | None = Field(default = None, ge = 0, le = 9)
+    score_a: int | None = Field(default=None, ge=0, le=9)
+    score_b: int | None = Field(default=None, ge=0, le=9)
     forfeit: bool = False
+
 
 class NotificationsRead(BaseModel):
     ids: list[uuid.UUID] | None = None
 
+
 class AdminInvite(CamelModel):
-    profile: str = Field(min_length = 1, max_length = 64)
+    profile: str = Field(min_length=1, max_length=64)
+
 
 class AdminResponse(CamelModel):
     accept: bool
 
+
 # ---- responses -----------------------------------------------------------------
+
 
 class ProfileRef(Out):
     type: str | None = None
     username: str
     public_id: str
     profile_picture: str | None = None
+
 
 class EntrantOut(Out):
     id: str
@@ -184,9 +214,10 @@ class EntrantOut(Out):
     # Only for the host, admins and the entrant's own captain / player.
     email: str | None = None
     answers: dict[str, str] | None = None
-    pass_: str | None = Field(default = None, alias = "pass", serialization_alias = "pass")
+    pass_: str | None = Field(default=None, alias="pass", serialization_alias="pass")
 
-    model_config = ConfigDict(extra = "ignore", populate_by_name = True)
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
 
 class AdminOut(Out):
     id: str
@@ -194,6 +225,7 @@ class AdminOut(Out):
     username: str
     public_id: str
     profile_picture: str | None = None
+
 
 class BracketOut(Out):
     status: str
@@ -204,6 +236,7 @@ class BracketOut(Out):
     built: dict[str, Any]
     # Per playable match: the viewer's view of it (state, reports, timers, what they can do).
     matches: dict[str, dict[str, Any]]
+
 
 class EventOut(Out):
     id: str
@@ -260,6 +293,7 @@ class EventOut(Out):
     viewerActsFor: list[str] = []
     bracket: BracketOut | None
 
+
 class EventSummary(Out):
     id: str
     name: str
@@ -289,9 +323,11 @@ class EventSummary(Out):
     viewerPlace: int | None
     viewerPrizeCents: int | None = None
 
+
 class EventPage(Out):
     events: list[EventSummary]
     nextCursor: str | None
+
 
 class HostedEventCard(Out):
     """
@@ -322,9 +358,11 @@ class HostedEventCard(Out):
     maxEntrants: int | None
     stage: str
 
+
 class HostedEventPage(Out):
     events: list[HostedEventCard]
     nextCursor: str | None
+
 
 class IssueOut(Out):
     id: str
@@ -340,12 +378,15 @@ class IssueOut(Out):
     closedBy: str | None
     closedAt: str | None
 
+
 class QueueOut(Out):
     open: list[IssueOut]
     closed: list[IssueOut]
 
+
 class ClaimOut(Out):
     matchId: str | None
+
 
 class AdminInviteOut(Out):
     id: str
@@ -355,12 +396,14 @@ class AdminInviteOut(Out):
     startsAt: str | None
     host: ProfileRef
 
+
 class NotificationOut(Out):
     id: str
     type: str
     data: dict[str, Any]
     read: bool
     created_at: datetime
+
 
 class MetaOut(Out):
     games: list[dict[str, Any]]

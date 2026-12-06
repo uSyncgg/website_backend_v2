@@ -1,15 +1,16 @@
-import uuid
 import asyncio
 import logging
-import stripe
+import uuid
+from datetime import UTC, datetime, timedelta
 
-from datetime import datetime, timedelta, timezone
-from sqlalchemy import select, update, func
+import stripe
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
+
 from app.core.db import AsyncSessionLocal
-from app.models.event_registration import EventRegistrations, EventPassTiers, PassPools
-from app.services import REGISTRATION_HOLD_MINUTES, HOLD_SWEEP_INTERVAL_SECONDS
+from app.models.event_registration import EventPassTiers, EventRegistrations, PassPools
+from app.services import HOLD_SWEEP_INTERVAL_SECONDS, REGISTRATION_HOLD_MINUTES
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,7 @@ UNPAID_HOLD_STATUSES = ("pending", "payment_failed")
 # Statuses whose slot has been given back. Must match the unique indexes on event_registrations.
 RELEASED_STATUSES = ("expired", "canceled", "refunded")
 SWEEP_BATCH_SIZE = 50
+
 
 def hold_expired(registration: EventRegistrations) -> bool:
     """
@@ -33,8 +35,11 @@ def hold_expired(registration: EventRegistrations) -> bool:
         return True
 
     # created_at is a naive UTC timestamp (server default now() on a UTC database).
-    age = datetime.now(timezone.utc).replace(tzinfo=None) - registration.created_at
-    return registration.payment_status in UNPAID_HOLD_STATUSES and age > timedelta(minutes=REGISTRATION_HOLD_MINUTES)
+    age = datetime.now(UTC).replace(tzinfo=None) - registration.created_at
+    return registration.payment_status in UNPAID_HOLD_STATUSES and age > timedelta(
+        minutes=REGISTRATION_HOLD_MINUTES
+    )
+
 
 async def release_registration(
     registration_id: uuid.UUID,
@@ -66,7 +71,11 @@ async def release_registration(
         EventRegistrations.payment_status.in_(from_statuses),
     ]
     if check_payment_intent:
-        conditions.append(EventRegistrations.stripe_payment_intent_id.is_not_distinct_from(expected_payment_intent_id))
+        conditions.append(
+            EventRegistrations.stripe_payment_intent_id.is_not_distinct_from(
+                expected_payment_intent_id
+            )
+        )
 
     status_stmt = (
         update(EventRegistrations)
@@ -90,8 +99,14 @@ async def release_registration(
     tier_row = (await db.execute(tier_stmt)).one_or_none()
 
     if tier_row is None:
-        logger.error("Releasing registration %s: tier %s sold_count already 0", registration_id, pass_tier_id)
-        pool_id = (await db.execute(select(EventPassTiers.pool_id).where(EventPassTiers.id == pass_tier_id))).scalar_one_or_none()
+        logger.error(
+            "Releasing registration %s: tier %s sold_count already 0", registration_id, pass_tier_id
+        )
+        pool_id = (
+            await db.execute(
+                select(EventPassTiers.pool_id).where(EventPassTiers.id == pass_tier_id)
+            )
+        ).scalar_one_or_none()
     else:
         pool_id = tier_row.pool_id
 
@@ -103,11 +118,14 @@ async def release_registration(
             .returning(PassPools.id)
         )
         if (await db.execute(pool_stmt)).scalar_one_or_none() is None:
-            logger.error("Releasing registration %s: pool %s sold_count already 0", registration_id, pool_id)
+            logger.error(
+                "Releasing registration %s: pool %s sold_count already 0", registration_id, pool_id
+            )
 
     await db.commit()
     logger.info("Released registration %s (%s)", registration_id, new_status)
     return True
+
 
 async def cancel_payment_intent(payment_intent_id: str, stripeClient: StripeClient) -> bool:
     """
@@ -127,6 +145,7 @@ async def cancel_payment_intent(payment_intent_id: str, stripeClient: StripeClie
         # already be canceled, which is fine for us.
         intent = await stripeClient.v1.payment_intents.retrieve_async(payment_intent_id)
         return intent.status == "canceled"
+
 
 async def expire_stale_holds(stripeClient: StripeClient) -> int:
     """
@@ -156,12 +175,17 @@ async def expire_stale_holds(stripeClient: StripeClient) -> int:
             try:
                 # Cancel at Stripe first. If the buyer is mid-payment, Stripe refuses and we leave
                 # the slot alone; the succeeded webhook will mark it paid, or the next sweep retries.
-                if payment_intent_id is not None and not await cancel_payment_intent(payment_intent_id, stripeClient):
+                if payment_intent_id is not None and not await cancel_payment_intent(
+                    payment_intent_id, stripeClient
+                ):
                     continue
 
                 if await release_registration(
-                    registration_id, "expired", db,
-                    expected_payment_intent_id=payment_intent_id, check_payment_intent=True,
+                    registration_id,
+                    "expired",
+                    db,
+                    expected_payment_intent_id=payment_intent_id,
+                    check_payment_intent=True,
                 ):
                     released += 1
             except Exception:
@@ -169,6 +193,7 @@ async def expire_stale_holds(stripeClient: StripeClient) -> int:
                 logger.exception("Failed to expire registration %s", registration_id)
 
         return released
+
 
 async def run_hold_sweeper(stripeClient: StripeClient) -> None:
     """
@@ -183,6 +208,7 @@ async def run_hold_sweeper(stripeClient: StripeClient) -> None:
             if released:
                 logger.info("Hold sweeper released %d registration(s)", released)
             from app.services.wallet import expire_stale_deposits, retry_pending_refunds
+
             canceled = await expire_stale_deposits(stripeClient)
             if canceled:
                 logger.info("Hold sweeper canceled %d unpaid wallet deposit(s)", canceled)

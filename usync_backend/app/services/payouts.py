@@ -1,16 +1,21 @@
 import logging
-import uuid
-
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from fractions import Fraction
-from sqlalchemy import select, exists, update
+
+from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.brackets import (
+    BracketEntryPlayers,
+    BracketEvents,
+    Brackets,
+    EventIssues,
+    EventStandings,
+)
 from app.models.users import Profiles
-from app.models.brackets import BracketEvents, BracketEntryPlayers, Brackets, EventIssues, EventStandings
 from app.models.wallet import LedgerTransactions
-from app.services import ledger
-from app.services import event_money
+from app.services import event_money, ledger
 from app.services.bracket_sync import PAYOUT_DELAY
 from app.services.notifications import notify
 from app.services.wallet import _alert
@@ -42,15 +47,19 @@ logger = logging.getLogger(__name__)
 
 PAYOUT_BATCH = 20
 
+
 class PayoutHeld(Exception):
     """The event can't be paid out as it stands; uSync is told and it's retried later."""
 
+
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
+
 
 def _bps(cents: int, bps: int) -> int:
     """cents x bps / 10,000, rounded half up."""
     return (cents * bps + 5_000) // 10_000
+
 
 def split_even(cents: int, keys: list) -> dict:
     """
@@ -62,6 +71,7 @@ def split_even(cents: int, keys: list) -> dict:
         return {}
     each, left = divmod(cents, len(keys))
     return {k: each + (1 if i < left else 0) for i, k in enumerate(keys)}
+
 
 def split_prize(prize: int, shares: list[int], standings: list[tuple]) -> dict:
     """
@@ -78,16 +88,23 @@ def split_prize(prize: int, shares: list[int], standings: list[tuple]) -> dict:
 
     weights: dict = {}
     for placement, entries in by_place.items():
-        covered = sum(reached[i] for i in range(placement - 1, placement - 1 + len(entries)) if i < paid_places)
+        covered = sum(
+            reached[i]
+            for i in range(placement - 1, placement - 1 + len(entries))
+            if i < paid_places
+        )
         for entry_id in entries:
             weights[entry_id] = Fraction(covered, len(entries))
 
     out = {entry_id: int(prize * w / total) if total else 0 for entry_id, w in weights.items()}
     # Leftover cents: best placed first (ties by entry id), only to entries in the paid places.
-    winners = sorted((e for e, w in weights.items() if w), key = lambda e: (dict(standings)[e], str(e)))
+    winners = sorted(
+        (e for e, w in weights.items() if w), key=lambda e: (dict(standings)[e], str(e))
+    )
     for i in range(prize - sum(out.values())):
         out[winners[i % len(winners)]] += 1
     return out
+
 
 @dataclass
 class Plan:
@@ -95,11 +112,12 @@ class Plan:
     host: int
     pool: int
     guarantee: int
-    prizes: dict          # {entry id: cents}
-    players: dict         # {account id (str): cents}
+    prizes: dict  # {entry id: cents}
+    players: dict  # {account id (str): cents}
     host_account: str | None
-    placements: dict      # {entry id: placement}
-    player_places: dict   # {account id (str): best placement they were paid for}
+    placements: dict  # {entry id: placement}
+    player_places: dict  # {account id (str): best placement they were paid for}
+
 
 async def plan_payout(event: BracketEvents, db: AsyncSession) -> Plan:
     """
@@ -117,9 +135,13 @@ async def plan_payout(event: BracketEvents, db: AsyncSession) -> Plan:
         host = pool - fee
         prize = guarantee
 
-    standings = (await db.execute(
-        select(EventStandings.entry_id, EventStandings.placement).where(EventStandings.event_id == event.id)
-    )).all()
+    standings = (
+        await db.execute(
+            select(EventStandings.entry_id, EventStandings.placement).where(
+                EventStandings.event_id == event.id
+            )
+        )
+    ).all()
     if not standings:
         raise PayoutHeld("No final standings are stored.")
     standings = [tuple(r) for r in standings]
@@ -128,20 +150,32 @@ async def plan_payout(event: BracketEvents, db: AsyncSession) -> Plan:
 
     winners = [e for e, cents in prizes.items() if cents]
     rosters: dict = {e: [] for e in winners}
-    for entry_id, profile_id, account_id in (await db.execute(
-        select(BracketEntryPlayers.entry_id, BracketEntryPlayers.profile_id, Profiles.account_id)
-        .outerjoin(Profiles, Profiles.id == BracketEntryPlayers.profile_id)
-        .where(BracketEntryPlayers.entry_id.in_(winners))
-    )).all() if winners else []:
+    for entry_id, profile_id, account_id in (
+        (
+            await db.execute(
+                select(
+                    BracketEntryPlayers.entry_id,
+                    BracketEntryPlayers.profile_id,
+                    Profiles.account_id,
+                )
+                .outerjoin(Profiles, Profiles.id == BracketEntryPlayers.profile_id)
+                .where(BracketEntryPlayers.entry_id.in_(winners))
+            )
+        ).all()
+        if winners
+        else []
+    ):
         rosters[entry_id].append((profile_id, account_id))
 
     players: dict = {}
     player_places: dict = {}
-    for entry_id in sorted(winners, key = lambda e: (placements[e], str(e))):
+    for entry_id in sorted(winners, key=lambda e: (placements[e], str(e))):
         roster = rosters[entry_id]
         if not roster or any(p is None or a is None for p, a in roster):
-            raise PayoutHeld(f"Entry {entry_id} (placement {placements[entry_id]}) has a player with no profile or account.")
-        shares = split_even(prizes[entry_id], sorted(roster, key = lambda r: str(r[0])))
+            raise PayoutHeld(
+                f"Entry {entry_id} (placement {placements[entry_id]}) has a player with no profile or account."
+            )
+        shares = split_even(prizes[entry_id], sorted(roster, key=lambda r: str(r[0])))
         for (_, account_id), cents in shares.items():
             players[str(account_id)] = players.get(str(account_id), 0) + cents
             player_places.setdefault(str(account_id), placements[entry_id])
@@ -149,7 +183,18 @@ async def plan_payout(event: BracketEvents, db: AsyncSession) -> Plan:
     host_account = await event_money.host_account(event, db)
     if host and host_account is None:
         raise PayoutHeld("The host's profile is gone, so the host's share has nowhere to go.")
-    return Plan(fee, host, pool, guarantee, prizes, players, str(host_account) if host_account else None, placements, player_places)
+    return Plan(
+        fee,
+        host,
+        pool,
+        guarantee,
+        prizes,
+        players,
+        str(host_account) if host_account else None,
+        placements,
+        player_places,
+    )
+
 
 async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
     """
@@ -157,9 +202,16 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
     commits. Returns None if it was already paid out.
     """
 
-    if event.paid_out_at is not None or (await db.execute(
-        select(LedgerTransactions.id).where(LedgerTransactions.event_id == event.id).where(LedgerTransactions.kind == "event_payout")
-    )).first():
+    if (
+        event.paid_out_at is not None
+        or (
+            await db.execute(
+                select(LedgerTransactions.id)
+                .where(LedgerTransactions.event_id == event.id)
+                .where(LedgerTransactions.kind == "event_payout")
+            )
+        ).first()
+    ):
         return None
     plan = await plan_payout(event, db)
     event_accts = await event_money.event_accounts(event.id, db)
@@ -173,24 +225,38 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
     if missing:
         raise PayoutHeld(f"No wallet for accounts {missing}.")
 
-    lines = [(event_accts[event_money.POOL].id, -plan.pool), (event_accts[event_money.GUARANTEE].id, -plan.guarantee), (revenue.id, plan.fee)]
+    lines = [
+        (event_accts[event_money.POOL].id, -plan.pool),
+        (event_accts[event_money.GUARANTEE].id, -plan.guarantee),
+        (revenue.id, plan.fee),
+    ]
     for account_id, cents in payees.items():
         earnings = (await ledger.wallet_accounts(wallets[account_id].id, db))[ledger.EARNINGS]
         lines.append((earnings.id, cents))
-    await ledger.post(db, "event_payout", lines, event_id = event.id)
+    await ledger.post(db, "event_payout", lines, event_id=event.id)
 
     for entry_id, cents in plan.prizes.items():
-        await db.execute(update(EventStandings).where(EventStandings.event_id == event.id)
-                         .where(EventStandings.entry_id == entry_id).values(prize_cents = cents))
+        await db.execute(
+            update(EventStandings)
+            .where(EventStandings.event_id == event.id)
+            .where(EventStandings.entry_id == entry_id)
+            .values(prize_cents=cents)
+        )
     event.paid_out_at = _now()
 
     base = {"event_id": event.public_id, "event_name": event.name}
     for account_id, cents in plan.players.items():
         if cents:
-            notify(db, [account_id], "prize_paid", {**base, "amount_cents": cents, "placement": plan.player_places.get(account_id)})
+            notify(
+                db,
+                [account_id],
+                "prize_paid",
+                {**base, "amount_cents": cents, "placement": plan.player_places.get(account_id)},
+            )
     if plan.host:
         notify(db, [plan.host_account], "host_payout", {**base, "amount_cents": plan.host})
     return plan
+
 
 async def pay_out_due(db: AsyncSession) -> tuple[int, list[tuple[str, str, str]]]:
     """
@@ -201,16 +267,34 @@ async def pay_out_due(db: AsyncSession) -> tuple[int, list[tuple[str, str, str]]
     The caller commits, then alerts uSync about the held ones.
     """
 
-    complete = select(Brackets.id).where(Brackets.event_id == BracketEvents.id).where(Brackets.status == "complete")
-    open_issue = select(EventIssues.id).where(EventIssues.event_id == BracketEvents.id).where(EventIssues.status.in_(("open", "claimed")))
-    due = (await db.execute(
-        select(BracketEvents)
-        .where(BracketEvents.payout_due_at <= _now()).where(BracketEvents.paid_out_at.is_(None))
-        .where(BracketEvents.prize_funding.is_not(None)).where(BracketEvents.cancelled_at.is_(None))
-        .where(exists(complete)).where(~exists(open_issue))
-        .order_by(BracketEvents.payout_due_at).limit(PAYOUT_BATCH)
-        .with_for_update(skip_locked = True)
-    )).scalars().all()
+    complete = (
+        select(Brackets.id)
+        .where(Brackets.event_id == BracketEvents.id)
+        .where(Brackets.status == "complete")
+    )
+    open_issue = (
+        select(EventIssues.id)
+        .where(EventIssues.event_id == BracketEvents.id)
+        .where(EventIssues.status.in_(("open", "claimed")))
+    )
+    due = (
+        (
+            await db.execute(
+                select(BracketEvents)
+                .where(BracketEvents.payout_due_at <= _now())
+                .where(BracketEvents.paid_out_at.is_(None))
+                .where(BracketEvents.prize_funding.is_not(None))
+                .where(BracketEvents.cancelled_at.is_(None))
+                .where(exists(complete))
+                .where(~exists(open_issue))
+                .order_by(BracketEvents.payout_due_at)
+                .limit(PAYOUT_BATCH)
+                .with_for_update(skip_locked=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
     paid, held = 0, []
     for event in due:
         public_id, name = event.public_id, event.name
@@ -224,8 +308,11 @@ async def pay_out_due(db: AsyncSession) -> tuple[int, list[tuple[str, str, str]]
     await db.flush()
     return paid, held
 
+
 async def alert_held(held: list[tuple[str, str, str]]) -> None:
     """Emails uSync about each held payout (after the sweep has committed)."""
     for public_id, name, why in held:
         logger.error("Payout held for event %s: %s", public_id, why)
-        await _alert(f"Payout held: {name}", {"Event": public_id, "Why": why, "Retry": "in 24 hours"})
+        await _alert(
+            f"Payout held: {name}", {"Event": public_id, "Why": why, "Retry": "in 24 hours"}
+        )

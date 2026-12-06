@@ -18,6 +18,7 @@ MODERATE = "60/minute"
 ### Loose tier: public reads. Applied by default to every route without its own limit.
 LOOSE = "200/minute"
 
+
 def user_or_ip(request: Request) -> str:
     """
     Key function to identify who a request belongs to for rate limiting.
@@ -34,14 +35,16 @@ def user_or_ip(request: Request) -> str:
 
     return f"ip:{get_remote_address(request)}"
 
+
 limiter = Limiter(
-    key_func = user_or_ip,
-    default_limits = [LOOSE],
-    strategy = "moving-window",
-    key_style = "endpoint",
-    headers_enabled = True,
-    storage_uri = "memory://"
+    key_func=user_or_ip,
+    default_limits=[LOOSE],
+    strategy="moving-window",
+    key_style="endpoint",
+    headers_enabled=True,
+    storage_uri="memory://",
 )
+
 
 def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
     """
@@ -54,8 +57,7 @@ def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSO
     """
 
     response = JSONResponse(
-        status_code = 429,
-        content = {"detail": "Too many requests. Please try again later."}
+        status_code=429, content={"detail": "Too many requests. Please try again later."}
     )
 
     return request.app.state.limiter._inject_headers(response, request.state.view_rate_limit)
