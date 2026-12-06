@@ -378,12 +378,13 @@ async def handle_deposit_event(
         # Our refund landed. Backs up refund_deposit / the sweeper if their Stripe reply got lost.
         if deposit.status == "refund_pending":
             _refund_done(deposit, wallet, db)
-    elif event_type in ("refund.failed", "charge.refund.updated"):
+    elif (
+        event_type in ("refund.failed", "charge.refund.updated")
+        and (stripe_object or {}).get("status") == "failed"
+        and (stripe_object.get("metadata") or {}).get("deposit_id") == str(deposit.id)
+    ):
         # A refund the bank bounced later: put the money back in the wallet.
-        if (stripe_object or {}).get("status") == "failed" and (
-            stripe_object.get("metadata") or {}
-        ).get("deposit_id") == str(deposit.id):
-            await _refund_failed(deposit, wallet, db, "the bank returned the refund")
+        await _refund_failed(deposit, wallet, db, "the bank returned the refund")
     await db.commit()
 
 

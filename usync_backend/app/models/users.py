@@ -195,8 +195,6 @@ class Venues(Base):
 
 
 class CompetitiveSites(Base):
-    """ """
-
     __tablename__ = "competitive_sites"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, unique=True, default=uuid.uuid4)
@@ -204,8 +202,6 @@ class CompetitiveSites(Base):
 
 
 class CompetitiveSiteGames(Base):
-    """ """
-
     __tablename__ = "competitive_site_games"
 
     id: Mapped[uuid.UUID] = mapped_column(ForeignKey("competitive_sites.id"), primary_key=True)
@@ -213,8 +209,6 @@ class CompetitiveSiteGames(Base):
 
 
 class PlayerCompSiteAccounts(Base):
-    """ """
-
     __tablename__ = "player_comp_site_accounts"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, unique=True, default=uuid.uuid4)

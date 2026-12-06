@@ -29,8 +29,8 @@ def _format_sitemap_entries(entries: dict[str, list[dict[str, Any]]]) -> list[di
 
     sitemap_entries = []
 
-    for table in entries:
-        for entry in entries[table]:
+    for table, table_entries in entries.items():
+        for entry in table_entries:
             temp_dict = {}
 
             if table != "lans":

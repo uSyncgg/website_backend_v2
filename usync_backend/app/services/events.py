@@ -450,8 +450,6 @@ async def populate_verified_events_cache(db: AsyncSession, cache: TTLCache) -> N
 
 
 async def _query_table(db: AsyncSession, table_name: str) -> Sequence[EventUnion]:
-    """ """
-
     table = TABLE_NAME_LOOKUP[table_name]
 
     stmt = select(table).where(table.status != "pending", table.verified.is_(True))

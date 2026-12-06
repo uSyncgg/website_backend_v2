@@ -96,7 +96,7 @@ async def lans(game: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/all_lans", response_model=list[LansOut])
-async def lans(db: AsyncSession = Depends(get_db)):
+async def all_lans(db: AsyncSession = Depends(get_db)):
     """
     Calls functionality to return all non-archived lans.
 

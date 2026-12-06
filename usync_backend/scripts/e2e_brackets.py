@@ -119,17 +119,17 @@ def match(ev, code):
 
 
 def event_body(host, name, **kw):
-    base = dict(
-        host_profile=host.public_id,
-        name=f"E2E {name} {RUN}",
-        event_type="tournament",
-        game="halo",
-        game_title="halo_infinite",
-        format="single_elim",
-        team_size="2v2",
-        best_of=3,
-        starts_at=NOW - timedelta(minutes=30),
-    )
+    base = {
+        "host_profile": host.public_id,
+        "name": f"E2E {name} {RUN}",
+        "event_type": "tournament",
+        "game": "halo",
+        "game_title": "halo_infinite",
+        "format": "single_elim",
+        "team_size": "2v2",
+        "best_of": 3,
+        "starts_at": NOW - timedelta(minutes=30),
+    }
     return EventCreate(**{**base, **kw})
 
 
@@ -707,9 +707,7 @@ async def main():
         top = d4["bracket"]["seeds"][0]
         played = 0
         while d4["stage"] != "complete" and played < 20:
-            code, view = next(
-                (c, v) for c, v in d4["bracket"]["matches"].items() if v["state"] == "ready"
-            )
+            code = next(c for c, v in d4["bracket"]["matches"].items() if v["state"] == "ready")
             m = match(d4, code)
             # The top seed wins everything except the first grand final, which forces the reset.
             a_wins = (m["a"] == top) != (code == "gf1")
@@ -808,7 +806,7 @@ async def cleanup():
 async def run():
     try:
         await main()
-    except Exception:
+    except Exception:  # noqa: BLE001 - any crash is reported as a failed run
         import traceback
 
         traceback.print_exc(limit=6)

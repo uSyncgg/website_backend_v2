@@ -98,8 +98,6 @@ def verify_sitemap_token(x_sitemap_token: str = Header(...)) -> None:
 def verify_supabase_jwt(
     request: Request, creds: HTTPAuthorizationCredentials = Depends(bearer_scheme)
 ) -> dict:
-    """ """
-
     try:
         signing_key = request.app.state.jwk_client.get_signing_key_from_jwt(creds.credentials)
 
@@ -137,14 +135,10 @@ def optional_supabase_jwt(
 
 
 def get_supabase(request: Request) -> AsyncClient:
-    """ """
-
     return request.app.state.supabase
 
 
 def get_openai(request: Request) -> AsyncOpenAI:
-    """ """
-
     return request.app.state.openai
 
 
