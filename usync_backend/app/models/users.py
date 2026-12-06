@@ -1,11 +1,14 @@
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
 from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import ARRAY, ENUM, ExcludeConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
+
+ProfileType = Literal["player", "host", "venue", "org"]
 
 # The enum types are created by the migration, so the models never try to create them.
 PROFILE_TYPE = ENUM("player", "host", "venue", "org", name="profile_type", create_type=False)
@@ -64,7 +67,7 @@ class Profiles(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     public_id: Mapped[str] = mapped_column()
     account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    type: Mapped[str] = mapped_column(PROFILE_TYPE)
+    type: Mapped[ProfileType] = mapped_column(PROFILE_TYPE)
     username: Mapped[str] = mapped_column()
     canonical_username: Mapped[str] = mapped_column()
     bio: Mapped[str | None] = mapped_column(nullable=True)

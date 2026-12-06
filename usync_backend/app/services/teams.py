@@ -1,18 +1,21 @@
 import unicodedata
 import uuid
+from collections.abc import Iterable
 
 from fastapi import HTTPException, UploadFile
 from openai import AsyncOpenAI
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import Select, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
 
+from app.core.results import affected_rows
 from app.models.brackets import BracketEntries
 from app.models.games import Games
 from app.models.teams import TeamGames, TeamInvites, TeamMembers, Teams
 from app.models.users import Profiles
 from app.schemas.users import (
+    GameRef,
     MyTeamInviteOut,
     ProfileSummary,
     TeamCreate,
@@ -52,7 +55,7 @@ def canonical_team_name(name: str) -> str:
     return unicodedata.normalize("NFKC", name).casefold().strip()
 
 
-def new_team(owner_profile_id, name: str, picture: str | None = None) -> Teams:
+def new_team(owner_profile_id: uuid.UUID, name: str, picture: str | None = None) -> Teams:
     return Teams(
         id=uuid.uuid4(),
         public_id=new_public_id(),
@@ -63,7 +66,7 @@ def new_team(owner_profile_id, name: str, picture: str | None = None) -> Teams:
     )
 
 
-def team_game_rows(team: Teams, game_ids) -> list[TeamGames]:
+def team_game_rows(team: Teams, game_ids: Iterable[int]) -> list[TeamGames]:
     return [TeamGames(team_id=team.id, game_id=g) for g in dict.fromkeys(game_ids)]
 
 
@@ -76,17 +79,19 @@ async def game_ids_for(keys: list[str], db: AsyncSession) -> list[int]:
     return [games[k] for k in keys]
 
 
-async def _team_games(team_ids, db: AsyncSession) -> dict:
-    out: dict = {t: [] for t in team_ids}
+async def _team_games(
+    team_ids: list[uuid.UUID], db: AsyncSession
+) -> dict[uuid.UUID, list[GameRef]]:
+    out: dict[uuid.UUID, list[GameRef]] = {t: [] for t in team_ids}
     for team_id, key, name in (
         await db.execute(
             select(TeamGames.team_id, Games.key, Games.name)
             .join(Games, Games.id == TeamGames.game_id)
-            .where(TeamGames.team_id.in_(list(team_ids)))
+            .where(TeamGames.team_id.in_(team_ids))
             .order_by(Games.sort_order, Games.name)
         )
     ).all():
-        out[team_id].append({"key": key, "name": name})
+        out[team_id].append(GameRef(key=key, name=name))
     return out
 
 
@@ -115,10 +120,10 @@ async def _teams_out(
         .scalars()
         .all()
     }
-    members: dict = {t.id: [] for t in teams}
-    invites: dict = {t.id: [] for t in teams}
+    members: dict[uuid.UUID, list[TeamMemberOut]] = {t.id: [] for t in teams}
+    invites: dict[uuid.UUID, list[TeamInviteOut]] = {t.id: [] for t in teams}
     games = await _team_games(team_ids, db)
-    my_roles: dict = {}
+    my_roles: dict[uuid.UUID, str] = {}
 
     rows = await db.execute(
         select(TeamMembers, Profiles)
@@ -183,7 +188,7 @@ async def _teams_out(
 
 
 async def org_teams(
-    owner_profile_id, db: AsyncSession, include_invites: bool = False
+    owner_profile_id: uuid.UUID, db: AsyncSession, include_invites: bool = False
 ) -> list[TeamOut]:
     """
     The teams a profile owns, oldest first, as shown on its public profile page.
@@ -204,7 +209,7 @@ async def org_teams(
     return await _teams_out(list(teams), db)
 
 
-async def _account_team_ids(user_id: str, db: AsyncSession):
+async def _account_team_ids(user_id: str, db: AsyncSession) -> Select[tuple[uuid.UUID]]:
     """
     A subquery of the ids of every team the account owns or is on.
     """
@@ -406,7 +411,7 @@ async def create_team(
     if taken:
         raise HTTPException(status_code=409, detail=TAKEN_NAME)
 
-    invitees: dict = {}
+    invitees: dict[uuid.UUID, Profiles] = {}
 
     for username in body.invites:
         player = await _invitable_player(user_id, username, db)
@@ -609,7 +614,7 @@ async def set_member_role(
         .values(role=role)
     )
 
-    if result.rowcount == 0:
+    if affected_rows(result) == 0:
         await db.rollback()
         raise HTTPException(status_code=404, detail="That player isn't on this team.")
 
@@ -741,7 +746,7 @@ async def respond_to_invite(
             await db.flush()
 
             # Tell the owner and the captains, then update the team's event sign-ups.
-            team = await db.get(Teams, invite.team_id)
+            team = await db.get_one(Teams, invite.team_id)
             owner_account = (
                 await db.execute(
                     select(Profiles.account_id).where(Profiles.id == team.owner_profile_id)
@@ -779,7 +784,7 @@ async def respond_to_invite(
 # ---- when profiles are deleted ---------------------------------------------
 
 
-async def before_profiles_deleted(profile_ids: set, db: AsyncSession) -> list:
+async def before_profiles_deleted(profile_ids: set[uuid.UUID], db: AsyncSession) -> list[uuid.UUID]:
     """
     Runs before profiles are deleted (one profile, or every profile on an account).
 
@@ -868,7 +873,7 @@ async def before_profiles_deleted(profile_ids: set, db: AsyncSession) -> list:
     return list(set(member_of))
 
 
-async def after_profiles_deleted(team_ids: list, db: AsyncSession) -> None:
+async def after_profiles_deleted(team_ids: list[uuid.UUID], db: AsyncSession) -> None:
     """
     Updates the event sign-ups of teams that just lost a member (the caller commits).
     """

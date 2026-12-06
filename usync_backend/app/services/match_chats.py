@@ -1,8 +1,9 @@
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import CompoundSelect, Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,7 +43,9 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-async def _picked(db: AsyncSession, entry_ids) -> list[tuple]:
+async def _picked(
+    db: AsyncSession, entry_ids: Iterable[uuid.UUID]
+) -> list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]]:
     """
     [(entry id, profile id, account id)] for the picked players of the entries.
     """
@@ -54,7 +57,9 @@ async def _picked(db: AsyncSession, entry_ids) -> list[tuple]:
                 .join(Profiles, Profiles.id == BracketEntryPlayers.profile_id)
                 .where(BracketEntryPlayers.entry_id.in_(list(entry_ids)))
             )
-        ).all()
+        )
+        .tuples()
+        .all()
     )
 
 
@@ -119,18 +124,22 @@ async def open_for_ready(
 
 async def _match_and_chat(
     public_id: str, code: str, db: AsyncSession, event: BracketEvents | None = None
-):
+) -> tuple[BracketEvents, BracketMatches, Chats]:
     event = event or await access.event_by_public_id(public_id, db)
     row = (
-        await db.execute(
-            select(BracketMatches, Chats)
-            .join(Brackets, Brackets.id == BracketMatches.bracket_id)
-            .outerjoin(MatchChats, MatchChats.match_id == BracketMatches.id)
-            .outerjoin(Chats, Chats.id == MatchChats.chat_id)
-            .where(Brackets.event_id == event.id)
-            .where(BracketMatches.code == code)
+        (
+            await db.execute(
+                select(BracketMatches, Chats)
+                .join(Brackets, Brackets.id == BracketMatches.bracket_id)
+                .outerjoin(MatchChats, MatchChats.match_id == BracketMatches.id)
+                .outerjoin(Chats, Chats.id == MatchChats.chat_id)
+                .where(Brackets.event_id == event.id)
+                .where(BracketMatches.code == code)
+            )
         )
-    ).first()
+        .tuples()
+        .first()
+    )
     if row is None:
         raise HTTPException(status_code=404, detail="Match not found.")
     match, chat = row
@@ -141,7 +150,7 @@ async def _match_and_chat(
     return event, match, chat
 
 
-async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> dict:
+async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> chats.ChatView:
     """
     The host or an accepted event admin joins a match chat, seeing its whole history.
     """
@@ -156,7 +165,7 @@ async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> dic
         )
     already = await db.get(ChatMembers, (chat.id, profile_id))
     if already is None:
-        profile = await db.get(Profiles, profile_id)
+        profile = await db.get_one(Profiles, profile_id)
         db.add(
             ChatMembers(
                 chat_id=chat.id, profile_id=profile_id, account_id=profile.account_id, role="admin"
@@ -168,7 +177,7 @@ async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> dic
     return (await chats.my_chats(user_id, db, [chat.id]))[0]
 
 
-async def call_admin(user_id: str, public_id: str, code: str, db: AsyncSession) -> dict:
+async def call_admin(user_id: str, public_id: str, code: str, db: AsyncSession) -> chats.ChatView:
     """
     A player in the match asks for the host or an admin: it goes in the event's admin queue
     (one open call per match) and the chat is told.
@@ -193,7 +202,7 @@ async def call_admin(user_id: str, public_id: str, code: str, db: AsyncSession) 
         .scalars()
         .first()
     )
-    profile = await db.get(Profiles, me.profile_id)
+    profile = await db.get_one(Profiles, me.profile_id)
     try:
         issue = await issues.open_issue(
             db,
@@ -217,7 +226,7 @@ async def call_admin(user_id: str, public_id: str, code: str, db: AsyncSession) 
     return (await chats.my_chats(user_id, db, [chat.id]))[0]
 
 
-async def open_chat_ids(event_id, db: AsyncSession) -> dict:
+async def open_chat_ids(event_id: uuid.UUID, db: AsyncSession) -> dict[uuid.UUID, uuid.UUID]:
     """
     { match id: open chat id } for the event, for the match views.
     """
@@ -230,7 +239,9 @@ async def open_chat_ids(event_id, db: AsyncSession) -> dict:
                 .where(MatchChats.event_id == event_id)
                 .where(Chats.closed_at.is_(None))
             )
-        ).all()
+        )
+        .tuples()
+        .all()
     )
 
 
@@ -262,11 +273,12 @@ async def _closes_at(db: AsyncSession, match: BracketMatches) -> datetime | None
         if match.ruled
         else match.completed_at + timedelta(minutes=DISPUTE_WINDOW_MINUTES)
     )
-    following = select(BracketMatches.id).where(
+    linked = select(BracketMatches.id).where(
         BracketMatches.id.in_([x for x in (match.next_match_id, match.loser_next_match_id) if x])
     )
+    following: Select[tuple[uuid.UUID]] | CompoundSelect[tuple[uuid.UUID]] = linked
     if match.code == "gf1":
-        following = following.union(
+        following = linked.union(
             select(BracketMatches.id)
             .where(BracketMatches.bracket_id == match.bracket_id)
             .where(BracketMatches.code == "gf2")
@@ -310,14 +322,18 @@ async def sweep(db: AsyncSession) -> int:
     now = _now()
     closed = 0
     rows = (
-        await db.execute(
-            select(Chats, BracketMatches)
-            .join(MatchChats, MatchChats.chat_id == Chats.id)
-            .join(BracketMatches, BracketMatches.id == MatchChats.match_id)
-            .where(Chats.closed_at.is_(None))
-            .with_for_update(of=Chats, skip_locked=True)
+        (
+            await db.execute(
+                select(Chats, BracketMatches)
+                .join(MatchChats, MatchChats.chat_id == Chats.id)
+                .join(BracketMatches, BracketMatches.id == MatchChats.match_id)
+                .where(Chats.closed_at.is_(None))
+                .with_for_update(of=Chats, skip_locked=True)
+            )
         )
-    ).all()
+        .tuples()
+        .all()
+    )
     for chat, match in rows:
         if match.status not in ("ready", "complete"):
             await _delete(db, chat)

@@ -8,7 +8,7 @@ router = APIRouter(prefix="/hostForms", tags=["Host Forms"])
 
 
 @router.post("/hostform", response_model=HostFormOut)
-async def submitHostForm(payload: HostFormIn, db: AsyncSession = Depends(get_db)):
+async def submitHostForm(payload: HostFormIn, db: AsyncSession = Depends(get_db)) -> None:
     """
     Calls functionality to submit a host form.
     """

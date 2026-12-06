@@ -1,4 +1,5 @@
 import logging
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from fractions import Fraction
@@ -12,6 +13,7 @@ from app.models.brackets import (
     Brackets,
     EventIssues,
     EventStandings,
+    NotificationData,
 )
 from app.models.users import Profiles
 from app.models.wallet import LedgerTransactions
@@ -61,7 +63,7 @@ def _bps(cents: int, bps: int) -> int:
     return (cents * bps + 5_000) // 10_000
 
 
-def split_even(cents: int, keys: list) -> dict:
+def split_even[Key](cents: int, keys: list[Key]) -> dict[Key, int]:
     """
     `cents` split equally over `keys` in the order given; the leftover cents go one each to the
     first keys.
@@ -73,7 +75,9 @@ def split_even(cents: int, keys: list) -> dict:
     return {k: each + (1 if i < left else 0) for i, k in enumerate(keys)}
 
 
-def split_prize(prize: int, shares: list[int], standings: list[tuple]) -> dict:
+def split_prize(
+    prize: int, shares: list[int], standings: list[tuple[uuid.UUID, int]]
+) -> dict[uuid.UUID, int]:
     """
     {entry id: cents} for every entrant (0 for those outside the paid places). `shares` is the
     payout structure in basis points, best place first; `standings` is [(entry id, placement)].
@@ -82,11 +86,11 @@ def split_prize(prize: int, shares: list[int], standings: list[tuple]) -> dict:
     paid_places = min(len(shares), len(standings))
     reached = shares[:paid_places]
     total = sum(reached)
-    by_place: dict[int, list] = {}
+    by_place: dict[int, list[uuid.UUID]] = {}
     for entry_id, placement in standings:
         by_place.setdefault(placement, []).append(entry_id)
 
-    weights: dict = {}
+    weights: dict[uuid.UUID, Fraction] = {}
     for placement, entries in by_place.items():
         covered = sum(
             reached[i]
@@ -112,11 +116,11 @@ class Plan:
     host: int
     pool: int
     guarantee: int
-    prizes: dict  # {entry id: cents}
-    players: dict  # {account id (str): cents}
+    prizes: dict[uuid.UUID, int]  # {entry id: cents}
+    players: dict[str, int]  # {account id (str): cents}
     host_account: str | None
-    placements: dict  # {entry id: placement}
-    player_places: dict  # {account id (str): best placement they were paid for}
+    placements: dict[uuid.UUID, int]  # {entry id: placement}
+    player_places: dict[str, int]  # {account id (str): best placement they were paid for}
 
 
 async def plan_payout(event: BracketEvents, db: AsyncSession) -> Plan:
@@ -135,21 +139,27 @@ async def plan_payout(event: BracketEvents, db: AsyncSession) -> Plan:
         host = pool - fee
         prize = guarantee
 
-    standings = (
-        await db.execute(
-            select(EventStandings.entry_id, EventStandings.placement).where(
-                EventStandings.event_id == event.id
+    rows = (
+        (
+            await db.execute(
+                select(EventStandings.entry_id, EventStandings.placement).where(
+                    EventStandings.event_id == event.id
+                )
             )
         )
-    ).all()
-    if not standings:
+        .tuples()
+        .all()
+    )
+    if not rows:
         raise PayoutHeld("No final standings are stored.")
-    standings = [tuple(r) for r in standings]
+    standings = [(entry_id, placement) for entry_id, placement in rows]
     prizes = split_prize(prize, list(event.payout_structure or []), standings)
     placements = dict(standings)
 
     winners = [e for e, cents in prizes.items() if cents]
-    rosters: dict = {e: [] for e in winners}
+    rosters: dict[uuid.UUID, list[tuple[uuid.UUID | None, uuid.UUID | None]]] = {
+        e: [] for e in winners
+    }
     for entry_id, profile_id, account_id in (
         (
             await db.execute(
@@ -167,8 +177,8 @@ async def plan_payout(event: BracketEvents, db: AsyncSession) -> Plan:
     ):
         rosters[entry_id].append((profile_id, account_id))
 
-    players: dict = {}
-    player_places: dict = {}
+    players: dict[str, int] = {}
+    player_places: dict[str, int] = {}
     for entry_id in sorted(winners, key=lambda e: (placements[e], str(e))):
         roster = rosters[entry_id]
         if not roster or any(p is None or a is None for p, a in roster):
@@ -219,6 +229,8 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
 
     payees = {a: c for a, c in plan.players.items() if c}
     if plan.host:
+        if plan.host_account is None:
+            raise PayoutHeld(f"No wallet for accounts {[plan.host_account]}.")
         payees[plan.host_account] = payees.get(plan.host_account, 0) + plan.host
     wallets = await event_money._lock_wallets(payees.keys(), db)
     missing = [a for a in payees if a not in wallets]
@@ -244,7 +256,7 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
         )
     event.paid_out_at = _now()
 
-    base = {"event_id": event.public_id, "event_name": event.name}
+    base: NotificationData = {"event_id": event.public_id, "event_name": event.name}
     for account_id, cents in plan.players.items():
         if cents:
             notify(

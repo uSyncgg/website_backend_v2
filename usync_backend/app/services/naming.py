@@ -2,8 +2,9 @@ import re
 import secrets
 import string
 import unicodedata
+import uuid
 
-from better_profanity import profanity
+from better_profanity import profanity  # type: ignore[import-untyped]  # ships no types
 from fastapi import HTTPException
 from openai import AsyncOpenAI
 from sqlalchemy import select
@@ -140,7 +141,7 @@ async def get_own_profile(user_id: str, profile_type: str, db: AsyncSession) -> 
     return profile
 
 
-async def account_profile_ids(user_id: str | None, db: AsyncSession) -> set:
+async def account_profile_ids(user_id: str | None, db: AsyncSession) -> set[uuid.UUID]:
     """
     Every profile id belonging to the signed in account (the identity comes from the verified
     JWT's sub, never from the request).

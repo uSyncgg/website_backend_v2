@@ -1,16 +1,18 @@
 import uuid
 from datetime import UTC, datetime
+from typing import TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dependencies import LoginClaims
 from app.models.users import Profiles, UsersParent
 from app.models.wallet import Wallets, Withdrawals
 from app.services import WITHDRAWAL_MIN_CENTS, ledger
 from app.services.notifications import notify
-from app.services.wallet import _alert, _audit, _money, my_wallet
+from app.services.wallet import WalletView, _alert, _audit, _money, my_wallet
 
 # Withdrawals (GLOSSARY.md): a user asks to withdraw some or all of their Earnings, never
 # Deposited Funds. Asking moves the money from Earnings to the wallet's Pending Withdrawal
@@ -23,6 +25,25 @@ from app.services.wallet import _alert, _audit, _money, my_wallet
 # withdrawal (partial unique index), and each ledger kind is posted once per withdrawal (unique
 # index). Staff decisions lock the withdrawal row: repeating a decision returns the same result,
 # and the opposite decision is refused.
+
+
+class WithdrawalView(TypedDict):
+    id: str
+    accountId: str | None
+    email: str | None
+    usernames: list[str]
+    amountCents: int
+    status: str
+    requestedAt: str
+    decidedAt: str | None
+    returnReason: str | None
+    externalReference: str | None
+    walletFrozen: bool
+    earningsCents: int
+
+
+class WithdrawalList(TypedDict):
+    items: list[WithdrawalView]
 
 
 def _now() -> datetime:
@@ -38,7 +59,7 @@ async def request_withdrawal(
     withdraw_all: bool,
     idempotency_key: str,
     db: AsyncSession,
-) -> dict:
+) -> WalletView:
     """
     Moves `amount_cents` (or, with withdraw_all, every cent of Earnings at this moment) from
     Earnings to Pending Withdrawal. Returns the wallet.
@@ -89,6 +110,8 @@ async def request_withdrawal(
         if amount_cents <= 0:
             raise HTTPException(status_code=409, detail="You have no Earnings to withdraw.")
     else:
+        if amount_cents is None:
+            raise RuntimeError("A withdrawal needs an amount or withdraw_all.")
         if amount_cents < WITHDRAWAL_MIN_CENTS:
             raise HTTPException(
                 status_code=422,
@@ -145,7 +168,7 @@ async def request_withdrawal(
 # ---- uSync staff ---------------------------------------------------------------------------
 
 
-async def _out(rows: list[Withdrawals], db: AsyncSession) -> list[dict]:
+async def _out(rows: list[Withdrawals], db: AsyncSession) -> list[WithdrawalView]:
     """Withdrawals for the staff list, with who asked and what their wallet looks like now."""
     if not rows:
         return []
@@ -157,14 +180,16 @@ async def _out(rows: list[Withdrawals], db: AsyncSession) -> list[dict]:
         .all()
     }
     account_ids = {w.account_id for w in wallets.values() if w.account_id}
-    emails = dict(
+    emails: dict[uuid.UUID | None, str] = dict(
         (
             await db.execute(
                 select(UsersParent.id, UsersParent.email).where(UsersParent.id.in_(account_ids))
             )
-        ).all()
+        )
+        .tuples()
+        .all()
     )
-    usernames: dict = {}
+    usernames: dict[uuid.UUID | None, list[str]] = {}
     for account_id, username in (
         await db.execute(
             select(Profiles.account_id, Profiles.username)
@@ -173,7 +198,7 @@ async def _out(rows: list[Withdrawals], db: AsyncSession) -> list[dict]:
         )
     ).all():
         usernames.setdefault(account_id, []).append(username)
-    out = []
+    out: list[WithdrawalView] = []
     for w in rows:
         wallet = wallets[w.wallet_id]
         accounts = await ledger.wallet_accounts(wallet.id, db)
@@ -196,7 +221,7 @@ async def _out(rows: list[Withdrawals], db: AsyncSession) -> list[dict]:
     return out
 
 
-async def list_withdrawals(status: str, db: AsyncSession) -> dict:
+async def list_withdrawals(status: str, db: AsyncSession) -> WithdrawalList:
     """Withdrawals with this status, oldest first (the queue order). At most 200."""
     rows = (
         (
@@ -213,7 +238,7 @@ async def list_withdrawals(status: str, db: AsyncSession) -> dict:
     return {"items": await _out(list(rows), db)}
 
 
-async def _one(withdrawal_id: uuid.UUID, db: AsyncSession) -> dict:
+async def _one(withdrawal_id: uuid.UUID, db: AsyncSession) -> WithdrawalView:
     withdrawal = (
         (
             await db.execute(
@@ -253,8 +278,8 @@ async def _locked(withdrawal_id: uuid.UUID, db: AsyncSession) -> tuple[Withdrawa
 
 
 async def complete_withdrawal(
-    admin: dict, withdrawal_id: uuid.UUID, external_reference: str | None, db: AsyncSession
-) -> dict:
+    admin: LoginClaims, withdrawal_id: uuid.UUID, external_reference: str | None, db: AsyncSession
+) -> WithdrawalView:
     """
     Staff sent the money by hand: it leaves the wallet for good. Refused while the wallet is
     frozen (return it instead). Completing again returns the same result.
@@ -310,8 +335,8 @@ async def complete_withdrawal(
 
 
 async def return_withdrawal(
-    admin: dict, withdrawal_id: uuid.UUID, reason: str, db: AsyncSession
-) -> dict:
+    admin: LoginClaims, withdrawal_id: uuid.UUID, reason: str, db: AsyncSession
+) -> WithdrawalView:
     """
     Staff didn't send it: the money goes back to Earnings, and the user sees the reason.
     Returning again returns the same result.

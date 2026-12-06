@@ -1,6 +1,6 @@
 import asyncio
 import logging
-import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from cachetools import TTLCache
@@ -16,6 +16,7 @@ from supabase import acreate_client
 from app.core.db import AsyncSessionLocal, engine
 from app.core.limiter import limiter, rate_limit_exceeded_handler
 from app.core.middleware import add_process_time
+from app.core.settings import require_settings, required_setting
 from app.routers import (
     admin,
     brackets,
@@ -34,10 +35,8 @@ from app.routers import (
 from app.services import (
     EVENT_TYPES,
     GAMES,
-    STRIPE_LIVE_MODE,
     STRIPE_SECRET_KEY,
     STRIPE_SECRET_KEY_VARIABLE,
-    STRIPE_WEBHOOK_SECRET,
     STRIPE_WEBHOOK_SECRET_VARIABLE,
 )
 from app.services.events import populate_verified_events_cache, populate_verified_events_type_cache
@@ -51,20 +50,21 @@ logging.basicConfig(
 )
 
 
-def require_stripe_settings() -> None:
-    stripe_settings = {
-        STRIPE_SECRET_KEY_VARIABLE: STRIPE_SECRET_KEY,
-        STRIPE_WEBHOOK_SECRET_VARIABLE: STRIPE_WEBHOOK_SECRET,
-    }
-    missing = [name for name, value in stripe_settings.items() if not value or not value.strip()]
-    if missing:
-        raise RuntimeError(
-            f"Missing Stripe settings: {', '.join(missing)} (STRIPE_LIVE_MODE={STRIPE_LIVE_MODE})"
-        )
+REQUIRED_SETTINGS = (
+    "ASYNC_SUPABASE_CONNECTION_URL",
+    "SUPABASE_URL",
+    "SUPABASE_SECRET_KEY",
+    "SUPABASE_JWTK_URL",
+    STRIPE_SECRET_KEY_VARIABLE,
+    STRIPE_WEBHOOK_SECRET_VARIABLE,
+    "SITEMAP_INVALIDATION_TOKEN",
+    "RESEND_API_KEY",
+    "OPENAI_SECRET_KEY",
+)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
     Creating functionality for the lifespan of the backend application in order to know when
     to spin down resources and what to do upon startup.
@@ -72,17 +72,17 @@ async def lifespan(app: FastAPI):
     ::param app the FastAPI application.
     """
 
-    require_stripe_settings()
+    require_settings(REQUIRED_SETTINGS)
 
     app.state.stripe = StripeClient(STRIPE_SECRET_KEY)
     app.state.sitemap_cache = TTLCache(maxsize=1, ttl=3600)
     app.state.verified_cache = TTLCache(maxsize=len(GAMES) + len(EVENT_TYPES), ttl=3600)
-    app.state.jwk_client = PyJWKClient(os.getenv("SUPABASE_JWTK_URL"), cache_keys=True)
+    app.state.jwk_client = PyJWKClient(required_setting("SUPABASE_JWTK_URL"), cache_keys=True)
     app.state.supabase = await acreate_client(
-        os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_SECRET_KEY")
+        required_setting("SUPABASE_URL"), required_setting("SUPABASE_SECRET_KEY")
     )
     app.state.openai = AsyncOpenAI(
-        api_key=os.getenv("OPENAI_SECRET_KEY"), timeout=10.0, max_retries=2
+        api_key=required_setting("OPENAI_SECRET_KEY"), timeout=10.0, max_retries=2
     )
 
     async with AsyncSessionLocal() as db:

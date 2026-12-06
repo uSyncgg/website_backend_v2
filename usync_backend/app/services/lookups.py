@@ -1,5 +1,7 @@
+from typing import TypedDict
+
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.brackets import BracketFormats
@@ -9,7 +11,47 @@ from app.models.games import GameModes, Games, GameTitleModes, GameTitles, Rules
 # plus resolving the keys a request sends into rows. These tables only change with a migration.
 
 
-async def bracket_meta(db: AsyncSession) -> dict:
+class TitleMeta(TypedDict):
+    key: str
+    name: str
+    year: int | None
+    modes: list[str]
+
+
+class ModeMeta(TypedDict):
+    key: str
+    name: str
+
+
+class RulesetMeta(TypedDict):
+    key: str
+    name: str
+    url: str
+    title: str | None
+
+
+class GameMeta(TypedDict):
+    key: str
+    name: str
+    titles: list[TitleMeta]
+    modes: list[ModeMeta]
+    rulesets: list[RulesetMeta]
+
+
+class FormatMeta(TypedDict):
+    key: str
+    label: str
+    description: str
+    hasFinal: bool
+    minEntrants: int
+
+
+class BracketMeta(TypedDict):
+    games: list[GameMeta]
+    formats: list[FormatMeta]
+
+
+async def bracket_meta(db: AsyncSession) -> BracketMeta:
     """
     Everything the event form offers: games with their titles, modes and rulesets (each title
     lists the modes it has; a ruleset's title is null when it's general), and the enabled formats.
@@ -47,8 +89,8 @@ async def bracket_meta(db: AsyncSession) -> dict:
     )
 
     mode_keys = {m.id: m.key for m in modes}
-    title_keys = {t.id: t.key for t in titles}
-    by_title: dict = {}
+    title_keys: dict[int | None, str] = {t.id: t.key for t in titles}
+    by_title: dict[int, list[str]] = {}
     for tm in title_modes:
         by_title.setdefault(tm.title_id, []).append(mode_keys[tm.mode_id])
 
@@ -110,7 +152,7 @@ async def games_by_keys(keys: list[str], db: AsyncSession) -> list[Games]:
 
 async def resolve_game(
     game_key: str, title_key: str | None, mode_key: str | None, db: AsyncSession
-) -> tuple:
+) -> tuple[Games, GameTitles | None, GameModes | None]:
     """
     (game, title | None, mode | None) for an event, checked against each other:
     - the title has to belong to the game, and a game with titles needs one picked;
@@ -174,7 +216,7 @@ async def resolve_ruleset(
     the game's general ones plus the title's own; once there are any, picking one is required.
     """
 
-    applies = Rulesets.game_title_id.is_(None)
+    applies: ColumnElement[bool] = Rulesets.game_title_id.is_(None)
     if title:
         applies = applies | (Rulesets.game_title_id == title.id)
     offered = (

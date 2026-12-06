@@ -1,10 +1,13 @@
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from typing import TypedDict
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.brackets import Notifications
+from app.core.results import affected_rows
+from app.models.brackets import NotificationData, Notifications
 
 # Account notifications for the navbar bell. Team invites aren't stored here (they're their own
 # table and shown alongside); these are everything else. Types and their `data`:
@@ -34,12 +37,25 @@ NOTIFICATION_LIMIT = 50
 RETENTION_DAYS = 90
 
 
-def notify(db: AsyncSession, account_ids, type_: str, data: dict) -> None:
+class NotificationView(TypedDict):
+    id: str
+    type: str
+    data: NotificationData
+    read: bool
+    created_at: datetime
+
+
+def notify(
+    db: AsyncSession,
+    account_ids: Iterable[uuid.UUID | str | None],
+    type_: str,
+    data: NotificationData,
+) -> None:
     for account_id in {str(a) for a in account_ids if a}:
         db.add(Notifications(id=uuid.uuid4(), account_id=account_id, type=type_, data=data))
 
 
-async def list_notifications(user_id: str, db: AsyncSession) -> list[dict]:
+async def list_notifications(user_id: str, db: AsyncSession) -> list[NotificationView]:
     rows = (
         (
             await db.execute(
@@ -65,7 +81,9 @@ async def list_notifications(user_id: str, db: AsyncSession) -> list[dict]:
     ]
 
 
-async def mark_read(user_id: str, ids: list[uuid.UUID] | None, db: AsyncSession) -> list[dict]:
+async def mark_read(
+    user_id: str, ids: list[uuid.UUID] | None, db: AsyncSession
+) -> list[NotificationView]:
     """
     Marks the given notifications (or all of them when `ids` is None) as read.
     """
@@ -97,4 +115,4 @@ async def delete_old_read(db: AsyncSession) -> int:
         .where(Notifications.read.is_(True))
         .where(Notifications.read_at < cutoff)
     )
-    return result.rowcount or 0
+    return affected_rows(result)

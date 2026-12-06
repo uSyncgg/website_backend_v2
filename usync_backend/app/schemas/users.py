@@ -1,6 +1,6 @@
 import re
 from datetime import date, datetime
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -15,9 +15,10 @@ from pydantic import (
     model_validator,
 )
 
+from app.models.users import ProfileType
+
 NONEMPTYSTR = Annotated[str, StringConstraints(min_length=1)]
 
-ProfileType = Literal["player", "host", "venue", "org"]
 # Socials plus competitive site accounts (CMG, Gankster, FACEIT, Battlefy).
 LinkPlatform = Literal[
     "twitch",
@@ -225,7 +226,7 @@ class OrgDetails(StrictIn):
     teams: list[TeamIn] = Field(default_factory=list, max_length=MAX_TEAMS_AT_SIGN_UP)
 
     @model_validator(mode="after")
-    def unique_team_names(self):
+    def unique_team_names(self) -> Self:
         names = [t.name.casefold() for t in self.teams]
 
         if len(names) != len(set(names)):
@@ -305,7 +306,7 @@ class RegistrationIn(StrictIn):
     tos_version: str = Field(min_length=1, max_length=32)
 
     @model_validator(mode="after")
-    def check_profiles(self):
+    def check_profiles(self) -> Self:
         """
         One profile per type, the default must be one of them, and only other profiles can copy
         the default's picture.
@@ -507,7 +508,7 @@ class Updater(StrictIn):
 
     @model_validator(mode="before")
     @classmethod
-    def check_fields(cls, data) -> Any:
+    def check_fields(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
 

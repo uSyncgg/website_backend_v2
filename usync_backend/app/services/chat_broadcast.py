@@ -1,11 +1,17 @@
 import asyncio
 import logging
 import os
+import uuid
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 import httpx
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
+
+if TYPE_CHECKING:
+    # chats imports this module.
+    from app.services.chats import ChatMessageView
 
 logger = logging.getLogger(__name__)
 
@@ -19,24 +25,31 @@ logger = logging.getLogger(__name__)
 # (GET /chats/{id}/messages?after=) when they open a chat or reconnect.
 
 _INFO_KEY = "chat_broadcasts"
-_tasks: set = set()  # keeps fire-and-forget sends alive until they finish
+_tasks: set[asyncio.Task[None]] = set()  # keeps fire-and-forget sends alive until they finish
 
 
-def topic(chat_id) -> str:
+class ChatEvent(TypedDict):
+    message: NotRequired["ChatMessageView"]
+
+
+class BroadcastPayload(ChatEvent):
+    type: str
+
+
+def topic(chat_id: uuid.UUID) -> str:
     return f"chat:{chat_id}"
 
 
-def queue(db: AsyncSession, chat_id, kind: str, payload: dict) -> None:
+def queue(db: AsyncSession, chat_id: uuid.UUID, kind: str, payload: ChatEvent) -> None:
     """
     Broadcasts {type: kind, ...payload} on the chat's channel once db's transaction commits.
     """
 
-    db.sync_session.info.setdefault(_INFO_KEY, []).append(
-        (topic(chat_id), kind, {"type": kind, **payload})
-    )
+    broadcast: BroadcastPayload = {"type": kind, **payload}
+    db.sync_session.info.setdefault(_INFO_KEY, []).append((topic(chat_id), kind, broadcast))
 
 
-async def _send(messages: list[tuple[str, str, dict]]) -> None:
+async def _send(messages: list[tuple[str, str, BroadcastPayload]]) -> None:
     body = {
         "messages": [
             {"topic": t, "event": kind, "payload": payload, "private": True}

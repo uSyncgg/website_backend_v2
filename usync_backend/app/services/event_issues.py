@@ -1,5 +1,7 @@
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
+from typing import NoReturn, TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
@@ -12,6 +14,7 @@ from app.models.brackets import (
     BracketMatches,
     EventIssueActions,
     EventIssues,
+    IssueData,
 )
 from app.models.users import Profiles
 from app.services import bracket_access as access
@@ -42,11 +45,35 @@ LABELS = {
 SETTLED_BY_RESULT = ("dispute", "one_sided_report", "no_show", "stalled_match")
 
 
+class IssueView(TypedDict):
+    id: str
+    type: str
+    label: str
+    status: str
+    matchId: str | None
+    raisedBy: str | None
+    data: IssueData
+    createdAt: str
+    claimedBy: str | None
+    claimedAt: str | None
+    closedBy: str | None
+    closedAt: str | None
+
+
+class QueueView(TypedDict):
+    open: list[IssueView]
+    closed: list[IssueView]
+
+
+class IssueClaimView(TypedDict):
+    matchId: str | None
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _log(db: AsyncSession, issue_id, profile_id, action: str) -> None:
+def _log(db: AsyncSession, issue_id: uuid.UUID, profile_id: uuid.UUID | None, action: str) -> None:
     db.add(
         EventIssueActions(id=uuid.uuid4(), issue_id=issue_id, profile_id=profile_id, action=action)
     )
@@ -58,7 +85,7 @@ async def open_issue(
     match: BracketMatches,
     type_: str,
     raised_by: BracketEntries | None,
-    data: dict,
+    data: IssueData,
 ) -> EventIssues | None:
     """
     Puts an issue in the event's queue and tells the host and admins. Does nothing if the same
@@ -103,7 +130,10 @@ async def open_issue(
 
 
 async def resolve_for_match(
-    db: AsyncSession, match: BracketMatches, profile_id, types: tuple | None = None
+    db: AsyncSession,
+    match: BracketMatches,
+    profile_id: uuid.UUID | None,
+    types: tuple[str, ...] | None = None,
 ) -> None:
     """
     Closes the match's open or claimed issues because someone acted on the match (a ruling, or the
@@ -122,7 +152,7 @@ async def resolve_for_match(
         _log(db, issue.id, profile_id, "resolve" if profile_id else "auto_resolve")
 
 
-async def housekeep(db: AsyncSession, event_id=None) -> None:
+async def housekeep(db: AsyncSession, event_id: uuid.UUID | None = None) -> None:
     """
     Claims older than 10 minutes go back to open; issues whose match now has a result close
     themselves. Runs before the queue is shown and from the background sweeper. Caller commits.
@@ -158,24 +188,29 @@ async def housekeep(db: AsyncSession, event_id=None) -> None:
         _log(db, issue.id, None, "release")
 
 
-def _issue_out(issue: EventIssues, match: BracketMatches | None, names: dict) -> dict:
+def _issue_out(
+    issue: EventIssues, match: BracketMatches | None, names: dict[uuid.UUID, str]
+) -> IssueView:
+    def name(id_: uuid.UUID | None) -> str | None:
+        return names.get(id_) if id_ else None
+
     return {
         "id": str(issue.id),
         "type": issue.type,
         "label": LABELS.get(issue.type, issue.type),
         "status": issue.status,
         "matchId": match.code if match else None,
-        "raisedBy": names.get(issue.raised_by_entry_id),
+        "raisedBy": name(issue.raised_by_entry_id),
         "data": issue.data or {},
-        "createdAt": issue.created_at.isoformat() if issue.created_at else None,
-        "claimedBy": names.get(issue.claimed_by_profile_id),
+        "createdAt": issue.created_at.isoformat(),
+        "claimedBy": name(issue.claimed_by_profile_id),
         "claimedAt": issue.claimed_at.isoformat() if issue.claimed_at else None,
-        "closedBy": names.get(issue.closed_by_profile_id),
+        "closedBy": name(issue.closed_by_profile_id),
         "closedAt": issue.closed_at.isoformat() if issue.closed_at else None,
     }
 
 
-async def queue(user_id: str, public_id: str, db: AsyncSession) -> dict:
+async def queue(user_id: str, public_id: str, db: AsyncSession) -> QueueView:
     """
     The event's queue for the host and admins: open and claimed issues oldest first, then the 20
     most recently closed.
@@ -208,7 +243,7 @@ async def queue(user_id: str, public_id: str, db: AsyncSession) -> dict:
         i.closed_by_profile_id for i in issues
     }
     entry_ids = {i.raised_by_entry_id for i in issues}
-    names = {}
+    names: dict[uuid.UUID, str] = {}
     if profile_ids - {None}:
         names.update(
             dict(
@@ -218,7 +253,9 @@ async def queue(user_id: str, public_id: str, db: AsyncSession) -> dict:
                             Profiles.id.in_(profile_ids - {None})
                         )
                     )
-                ).all()
+                )
+                .tuples()
+                .all()
             )
         )
     if entry_ids - {None}:
@@ -230,7 +267,9 @@ async def queue(user_id: str, public_id: str, db: AsyncSession) -> dict:
                             BracketEntries.id.in_(entry_ids - {None})
                         )
                     )
-                ).all()
+                )
+                .tuples()
+                .all()
             )
         )
     return {
@@ -239,7 +278,7 @@ async def queue(user_id: str, public_id: str, db: AsyncSession) -> dict:
     }
 
 
-async def acting_profile(user_id: str, event: BracketEvents, db: AsyncSession):
+async def acting_profile(user_id: str, event: BracketEvents, db: AsyncSession) -> uuid.UUID | None:
     """
     The profile an admin action is logged under: the host profile, or the account's accepted
     admin profile for this event.
@@ -258,7 +297,7 @@ async def acting_profile(user_id: str, event: BracketEvents, db: AsyncSession):
     ).scalar()
 
 
-async def _refused(issue_id, db: AsyncSession):
+async def _refused(issue_id: uuid.UUID, db: AsyncSession) -> NoReturn:
     status = (
         await db.execute(select(EventIssues.status).where(EventIssues.id == issue_id))
     ).scalar()
@@ -269,7 +308,9 @@ async def _refused(issue_id, db: AsyncSession):
     raise HTTPException(status_code=409, detail="This notification has been resolved.")
 
 
-async def claim(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSession) -> dict:
+async def claim(
+    user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSession
+) -> IssueClaimView:
     """
     "Go to issue": takes the issue if it's still open. Returns where to go.
     """
@@ -301,7 +342,7 @@ async def claim(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSess
     return {"matchId": code}
 
 
-async def dismiss(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSession) -> dict:
+async def dismiss(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSession) -> QueueView:
     """
     Dismisses the issue whether it's open or claimed (dismissal wins over a claim). Dismissing a
     post-advancement dispute keeps the result and unlocks the match it froze.
@@ -329,7 +370,7 @@ async def dismiss(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSe
     return await queue(user_id, public_id, db)
 
 
-async def unlock_after(db: AsyncSession, match_id) -> None:
+async def unlock_after(db: AsyncSession, match_id: uuid.UUID) -> None:
     """
     Unlocks the matches a post-advancement dispute froze (where the disputed match's winner and
     loser went), unless another dispute on it is still open.
@@ -364,7 +405,7 @@ async def unlock_after(db: AsyncSession, match_id) -> None:
         )
 
 
-async def open_counts(event_ids, db: AsyncSession) -> dict:
+async def open_counts(event_ids: Collection[uuid.UUID], db: AsyncSession) -> dict[uuid.UUID, int]:
     """
     { event_id: number of open or claimed issues }, for the managers' event cards.
     """
@@ -379,5 +420,7 @@ async def open_counts(event_ids, db: AsyncSession) -> dict:
                 .where(EventIssues.status.in_(("open", "claimed")))
                 .group_by(EventIssues.event_id)
             )
-        ).all()
+        )
+        .tuples()
+        .all()
     )

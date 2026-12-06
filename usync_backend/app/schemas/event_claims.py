@@ -1,7 +1,7 @@
 import re
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
@@ -38,7 +38,7 @@ class EventClaimIn(BaseModel):
     contact: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)]
 
     @model_validator(mode="after")
-    def check_contact(self):
+    def check_contact(self) -> Self:
         if not CONTACT_PATTERNS[self.contact_method].match(self.contact):
             raise ValueError(f"That doesn't look like a valid {self.contact_method} contact.")
 

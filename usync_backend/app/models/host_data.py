@@ -126,7 +126,7 @@ class XpEvents(Base):
     )
     name: Mapped[str] = mapped_column()
     details: Mapped[list[str]] = mapped_column(ARRAY(String), default=[])
-    restrictions: Mapped[dict] = mapped_column(JSONB, default=dict)
+    restrictions: Mapped[dict[str, str | list[str]]] = mapped_column(JSONB, default=dict)
     fee_details: Mapped[list[str]] = mapped_column(ARRAY(String), default=[], server_default="'{}'")
     availability: Mapped[list[str]] = mapped_column(ARRAY(String), default=[])
     url: Mapped[str] = mapped_column()
@@ -156,7 +156,7 @@ class WagerEvents(Base):
     name: Mapped[str] = mapped_column()
     fee_details: Mapped[list[str]] = mapped_column(ARRAY(String), default=[])
     details: Mapped[list[str]] = mapped_column(ARRAY(String), default=[])
-    restrictions: Mapped[dict] = mapped_column(JSONB, default=dict)
+    restrictions: Mapped[dict[str, str | list[str]]] = mapped_column(JSONB, default=dict)
     availability: Mapped[list[str]] = mapped_column(ARRAY(String), default=[])
     url: Mapped[str] = mapped_column()
     header_img: Mapped[str] = mapped_column(default="pending")
@@ -169,3 +169,6 @@ class WagerEvents(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
     seo_title: Mapped[str | None] = mapped_column()
     seo_description: Mapped[str | None] = mapped_column()
+
+
+type ListedEvent = LanEvents | LeagueEvents | LeagueParentEvents | WagerEvents | XpEvents

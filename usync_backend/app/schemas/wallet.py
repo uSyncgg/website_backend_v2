@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
@@ -95,7 +95,7 @@ class WithdrawalIn(CamelModel):
     idempotency_key: str = Field(min_length=16, max_length=100, pattern=r"^[A-Za-z0-9-]+$")
 
     @model_validator(mode="after")
-    def _one_of(self):
+    def _one_of(self) -> Self:
         if self.all == (self.amount_cents is not None):
             raise ValueError("Send either amountCents or all, not both.")
         return self

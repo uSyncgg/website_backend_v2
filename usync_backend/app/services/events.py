@@ -1,16 +1,31 @@
 from collections import defaultdict
 from collections.abc import Sequence
+from typing import Literal, overload
 
-from cachetools import TTLCache
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.host_data import LanEvents, LeagueEvents, LeagueParentEvents, WagerEvents, XpEvents
+from app.core.dependencies import LoginClaims, VerifiedEventsCache
+from app.models.base import Base
+from app.models.host_data import (
+    LanEvents,
+    LeagueEvents,
+    LeagueParentEvents,
+    ListedEvent,
+    WagerEvents,
+    XpEvents,
+)
 from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
 from app.services import GAMES
 
-EVENT_TYPE_LOOKUP = {
+type EventUnion = LanEvents | LeagueEvents | WagerEvents | XpEvents
+type EventOut = LansOut | LeaguesOut | WagersOut | XpsOut
+type ListedEventView = ListedEvent | EventOut | LeagueParentsOut
+
+type EventTable = type[LanEvents | LeagueEvents | WagerEvents | XpEvents]
+
+EVENT_TYPE_LOOKUP: dict[str, EventTable] = {
     "leagues": LeagueEvents,
     "wagers": WagerEvents,
     "lans": LanEvents,
@@ -24,7 +39,7 @@ EVENT_TYPE_STRING_LOOKUP = {
     "head-to-head": "xp_events",
 }
 
-TABLE_NAME_LOOKUP = {
+TABLE_NAME_LOOKUP: dict[str, type[ListedEvent]] = {
     "league_parent_events": LeagueParentEvents,
     "league_events": LeagueEvents,
     "wager_events": WagerEvents,
@@ -32,9 +47,9 @@ TABLE_NAME_LOOKUP = {
     "xp_events": XpEvents,
 }
 
-type EventUnion = LanEvents | LeagueEvents | WagerEvents | XpEvents
-
-OUT_SCHEMA_LOOKUP = {
+OUT_SCHEMA_LOOKUP: dict[
+    type[Base], type[LansOut] | type[LeaguesOut] | type[WagersOut] | type[XpsOut]
+] = {
     LeagueEvents: LeaguesOut,
     LanEvents: LansOut,
     WagerEvents: WagersOut,
@@ -42,7 +57,7 @@ OUT_SCHEMA_LOOKUP = {
 }
 
 
-def _redact_event(event):
+def _redact_event(event: ListedEventView) -> ListedEventView:
     """
     Return a copy of a single event with its details emptied.
 
@@ -71,7 +86,10 @@ def _redact_event(event):
     return schema.model_validate(event).model_copy(update={"details": []})
 
 
-def withhold_details(payload, claims: dict | None):
+def withhold_details(
+    payload: ListedEventView | list[ListedEventView] | dict[str, Sequence[ListedEventView]],
+    claims: LoginClaims | None,
+) -> ListedEventView | list[ListedEventView] | dict[str, Sequence[ListedEventView]]:
     """
     Strip event details for anonymous viewers so they never leave the backend.
 
@@ -121,7 +139,7 @@ def league_nesting(
             verified=parent.verified,
             path=parent.path,
             game=parent.game,
-            leagues=grouped[parent.name],
+            leagues=[LeaguesOut.model_validate(league) for league in grouped[parent.name]],
             is_hs=parent.is_hs,
             is_college=parent.is_college,
             seo_title=parent.seo_title,
@@ -137,9 +155,21 @@ def league_nesting(
     return fin_list
 
 
+@overload
+async def get_league_information(
+    path: str, game: str, db: AsyncSession, parent: Literal[True] = True
+) -> LeagueParentEvents | None: ...
+
+
+@overload
+async def get_league_information(
+    path: str, game: str, db: AsyncSession, parent: Literal[False]
+) -> LeagueEvents: ...
+
+
 async def get_league_information(
     path: str, game: str, db: AsyncSession, parent: bool = True
-) -> LeagueEvents | LeagueParentEvents:
+) -> LeagueEvents | LeagueParentEvents | None:
     """
     Asynchronous function to get league or league parent information based on provided params.
 
@@ -148,15 +178,16 @@ async def get_league_information(
     ::param db the Asynchronous database Session
     ::param parent a bool indicating whther we are looking for the parent or child information
 
-    ::return either a league event or league parent event validated by either LeagueEvents or LeagueParentEvents
+    ::return the league parent or None if there is none, or the league (404 if there is none)
     """
 
     if parent is False:
         path = f"/{path}"
 
-    table = LeagueParentEvents if parent else LeagueEvents
+    table: type[LeagueEvents | LeagueParentEvents] = LeagueParentEvents if parent else LeagueEvents
 
-    stmt = select(table).where(table.path == path, table.game == game, table.status != "pending")
+    query: Select[tuple[LeagueEvents | LeagueParentEvents]] = select(table)
+    stmt = query.where(table.path == path, table.game == game, table.status != "pending")
 
     result = await db.execute(stmt)
     event = result.scalars().first()
@@ -208,7 +239,8 @@ async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSess
     if event_class is None:
         raise HTTPException(status_code=404, detail=f"Unknown event type: {event_type}")
 
-    stmt = select(event_class).where(event_class.path == path, event_class.game == game)
+    query: Select[tuple[EventUnion]] = select(event_class)
+    stmt = query.where(event_class.path == path, event_class.game == game)
 
     result = await db.execute(stmt)
     event = result.scalars().first()
@@ -364,7 +396,21 @@ async def get_xps(game: str, db: AsyncSession) -> Sequence[XpEvents]:
     return result.scalars().all()
 
 
-async def _build_verified_event(db: AsyncSession, game: str) -> dict[str, Sequence[EventUnion]]:
+def _without_parents(
+    events: Sequence[ListedEvent], parent_names: set[str]
+) -> Sequence[ListedEvent]:
+    """
+    Drop the leagues whose parent is already listed.
+    """
+
+    return [
+        event
+        for event in events
+        if not (isinstance(event, LeagueEvents) and event.group in parent_names)
+    ]
+
+
+async def _build_verified_event(db: AsyncSession, game: str) -> dict[str, Sequence[ListedEvent]]:
     """
     Asynchronous function to build all verified events based on the game.
 
@@ -374,7 +420,7 @@ async def _build_verified_event(db: AsyncSession, game: str) -> dict[str, Sequen
     ::return a dictionary where the key is the table name and the value are the verified events from that table
     """
 
-    verified_events: dict[str, list[EventUnion]] = {}
+    verified_events: dict[str, Sequence[ListedEvent]] = {}
     parent_names: set[str] = set()
 
     for table_name in [
@@ -386,9 +432,8 @@ async def _build_verified_event(db: AsyncSession, game: str) -> dict[str, Sequen
     ]:
         table = TABLE_NAME_LOOKUP[table_name]
 
-        stmt = select(table).where(
-            table.status != "pending", table.game == game, table.verified.is_(True)
-        )
+        query: Select[tuple[ListedEvent]] = select(table)
+        stmt = query.where(table.status != "pending", table.game == game, table.verified.is_(True))
 
         result = await db.execute(stmt)
         events = result.scalars().all()
@@ -396,14 +441,14 @@ async def _build_verified_event(db: AsyncSession, game: str) -> dict[str, Sequen
         if table_name == "league_parent_events":
             parent_names.update(event.name for event in events)
         elif table_name == "league_events":
-            events = [event for event in events if event.group not in parent_names]
+            events = _without_parents(events, parent_names)
 
         verified_events[table_name] = events
 
     return verified_events
 
 
-async def invalidate_verified_events_cache(cache: TTLCache, game: str) -> None:
+async def invalidate_verified_events_cache(cache: VerifiedEventsCache, game: str) -> None:
     """
     Asynchronous function to invalidate the verified games TTL cache.
 
@@ -415,8 +460,8 @@ async def invalidate_verified_events_cache(cache: TTLCache, game: str) -> None:
 
 
 async def get_verified_events(
-    game: str, db: AsyncSession, cache: TTLCache
-) -> dict[str, Sequence[EventUnion]]:
+    game: str, db: AsyncSession, cache: VerifiedEventsCache
+) -> dict[str, Sequence[ListedEvent]]:
     """
     Asynchronous function to get all verified events based on a game.
 
@@ -437,7 +482,7 @@ async def get_verified_events(
     return verified_events
 
 
-async def populate_verified_events_cache(db: AsyncSession, cache: TTLCache) -> None:
+async def populate_verified_events_cache(db: AsyncSession, cache: VerifiedEventsCache) -> None:
     """
     Asynchronous function to populate the verified events cache on startup of the backend.
 
@@ -449,10 +494,11 @@ async def populate_verified_events_cache(db: AsyncSession, cache: TTLCache) -> N
         await get_verified_events(game, db, cache)
 
 
-async def _query_table(db: AsyncSession, table_name: str) -> Sequence[EventUnion]:
+async def _query_table(db: AsyncSession, table_name: str) -> Sequence[ListedEvent]:
     table = TABLE_NAME_LOOKUP[table_name]
 
-    stmt = select(table).where(table.status != "pending", table.verified.is_(True))
+    query: Select[tuple[ListedEvent]] = select(table)
+    stmt = query.where(table.status != "pending", table.verified.is_(True))
 
     result = await db.execute(stmt)
     return result.scalars().all()
@@ -460,7 +506,7 @@ async def _query_table(db: AsyncSession, table_name: str) -> Sequence[EventUnion
 
 async def _build_verified_event_type(
     db: AsyncSession, table_name: str
-) -> dict[str, Sequence[EventUnion]]:
+) -> dict[str, Sequence[ListedEvent]]:
     """
     Asynchronous function to build all verified events based on the event type.
 
@@ -470,7 +516,7 @@ async def _build_verified_event_type(
     ::return a dictionary where the key is the table name and the value are the verified events from that table
     """
 
-    verified_events: dict[str, list[EventUnion]] = {}
+    verified_events: dict[str, Sequence[ListedEvent]] = {}
     parent_names: set[str] = set()
 
     if table_name == "league_events":
@@ -478,7 +524,7 @@ async def _build_verified_event_type(
         parent_names.update(event.name for event in parent_events)
 
         events = await _query_table(db, table_name)
-        events = [event for event in events if event.group not in parent_names]
+        events = _without_parents(events, parent_names)
     else:
         events = await _query_table(db, table_name)
 
@@ -487,7 +533,9 @@ async def _build_verified_event_type(
     return verified_events
 
 
-async def invalidate_verified_events_type_cache(cache: TTLCache, table_name: str) -> None:
+async def invalidate_verified_events_type_cache(
+    cache: VerifiedEventsCache, table_name: str
+) -> None:
     """
     Asynchronous function to invalidate the verified games TTL cache by event type.
 
@@ -499,8 +547,8 @@ async def invalidate_verified_events_type_cache(cache: TTLCache, table_name: str
 
 
 async def get_verified_events_type(
-    event_type: str, db: AsyncSession, cache: TTLCache
-) -> dict[str, Sequence[EventUnion]]:
+    event_type: str, db: AsyncSession, cache: VerifiedEventsCache
+) -> dict[str, Sequence[ListedEvent]]:
     """
     Asynchronous function to get all verified events based on event type.
 
@@ -522,7 +570,7 @@ async def get_verified_events_type(
     return verified_events
 
 
-async def populate_verified_events_type_cache(db: AsyncSession, cache: TTLCache) -> None:
+async def populate_verified_events_type_cache(db: AsyncSession, cache: VerifiedEventsCache) -> None:
     """
     Asynchronous function to populate the verified events cache on startup of the backend based on event type.
 

@@ -1,9 +1,10 @@
 import math
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import NotNullable, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.brackets import (
@@ -14,8 +15,9 @@ from app.models.brackets import (
     EventIssues,
     MatchDecisions,
     MatchReports,
+    NotificationData,
 )
-from app.models.users import Profiles
+from app.models.users import Profiles, ProfileType
 from app.schemas.brackets import MatchScore, Ruling
 from app.services import bracket_access as access
 from app.services import bracket_sync as bsync
@@ -50,6 +52,13 @@ REPORT_WINDOW_MINUTES = 5
 STALLED_MATCH_MINUTES = 60
 STALLED_LEAGUE_MATCH_MINUTES = 7 * 24 * 60
 DISPUTE_WINDOW_MINUTES = 5
+
+
+class ResultSnapshot(NamedTuple):
+    status: str
+    score_a: int | None
+    score_b: int | None
+    winner_entry_id: uuid.UUID | None
 
 
 def _now() -> datetime:
@@ -157,7 +166,7 @@ async def notify_ready(db: AsyncSession, event: BracketEvents, ready: list[Brack
                 )
 
 
-async def _sides(db: AsyncSession, match: BracketMatches) -> dict:
+async def _sides(db: AsyncSession, match: BracketMatches) -> dict[uuid.UUID, BracketEntries]:
     return {
         e.id: e
         for e in (
@@ -170,6 +179,13 @@ async def _sides(db: AsyncSession, match: BracketMatches) -> dict:
         .scalars()
         .all()
     }
+
+
+async def _opponent(db: AsyncSession, match: BracketMatches, me: BracketEntries) -> BracketEntries:
+    opponent_id = match.entry_b_id if me.id == match.entry_a_id else match.entry_a_id
+    return (
+        await db.execute(select(BracketEntries).where(BracketEntries.id == opponent_id))
+    ).scalar_one()
 
 
 def _set_result(
@@ -231,22 +247,24 @@ async def report(
             reported_by_profile_id=await _reporter_profile(user_id, db),
         )
         db.add(mine)
-    opponent_id = match.entry_b_id if me.id == match.entry_a_id else match.entry_a_id
-    theirs = reports.get(opponent_id)
-    sides = await _sides(db, match)
-    data = {"event_id": event.public_id, "event_name": event.name, "match_id": match.code}
+    opponent = await _opponent(db, match, me)
+    theirs = reports.get(opponent.id)
+    data: NotificationData = {
+        "event_id": event.public_id,
+        "event_name": event.name,
+        "match_id": match.code,
+    }
 
     if theirs and (theirs.score_a > theirs.score_b) == (body.score_a > body.score_b):
         _set_result(match, theirs.score_a, theirs.score_b, forfeit=False, ruled=False)
         await issues.resolve_for_match(db, match, None, ("one_sided_report",))
         await _settle(db, event, bracket, rows)
     elif theirs:
-        players = await access.entry_accounts(list(sides.values()), db)
-        for side, other in ((me.id, opponent_id), (opponent_id, me.id)):
-            notify(
-                db, players.get(side, ()), "score_disputed", {**data, "opponent": sides[other].name}
-            )
+        players = await access.entry_accounts([me, opponent], db)
+        for side, other in ((me, opponent), (opponent, me)):
+            notify(db, players.get(side.id, ()), "score_disputed", {**data, "opponent": other.name})
         await issues.resolve_for_match(db, match, None, ("one_sided_report",))
+        side_a, side_b = (me, opponent) if me.id == match.entry_a_id else (opponent, me)
         await issues.open_issue(
             db,
             event,
@@ -254,19 +272,19 @@ async def report(
             "dispute",
             None,
             {
-                "summary": f"{sides[match.entry_a_id].name} vs {sides[match.entry_b_id].name}: each side says it won.",
+                "summary": f"{side_a.name} vs {side_b.name}: each side says it won.",
                 "reports": {
                     str(e): {"scoreA": r.score_a, "scoreB": r.score_b}
-                    for e, r in ((me.id, mine), (opponent_id, theirs))
+                    for e, r in ((me.id, mine), (opponent.id, theirs))
                 },
             },
         )
     else:
         notify(
             db,
-            (await access.entry_accounts([sides[opponent_id]], db)).get(opponent_id, ()),
+            (await access.entry_accounts([opponent], db)).get(opponent.id, ()),
             "opponent_reported",
-            {**data, "opponent": sides[me.id].name},
+            {**data, "opponent": me.name},
         )
     await db.commit()
     return event
@@ -289,8 +307,7 @@ async def report_no_show(
     if _now() < unlocks:
         raise HTTPException(status_code=409, detail="No-shows can't be reported yet.")
 
-    sides = await _sides(db, match)
-    against = match.entry_b_id if me.id == match.entry_a_id else match.entry_a_id
+    against = await _opponent(db, match, me)
     issue = await issues.open_issue(
         db,
         event,
@@ -298,21 +315,21 @@ async def report_no_show(
         "no_show",
         me,
         {
-            "summary": f"{sides[me.id].name} says {sides[against].name} didn't show up.",
-            "against": str(against),
+            "summary": f"{me.name} says {against.name} didn't show up.",
+            "against": str(against.id),
         },
     )
     if issue is None:
         raise HTTPException(status_code=409, detail="A no-show is already reported for this match.")
     notify(
         db,
-        (await access.entry_accounts([sides[against]], db)).get(against, ()),
+        (await access.entry_accounts([against], db)).get(against.id, ()),
         "no_show_reported",
         {
             "event_id": event.public_id,
             "event_name": event.name,
             "match_id": match.code,
-            "opponent": sides[me.id].name,
+            "opponent": me.name,
         },
     )
     await db.commit()
@@ -370,7 +387,7 @@ async def dispute_after_advancing(
         raise HTTPException(status_code=409, detail="You've already disputed this match.")
 
     sides = await _sides(db, match)
-    winner = sides.get(match.winner_entry_id)
+    winner = sides.get(match.winner_entry_id) if match.winner_entry_id else None
     await issues.open_issue(
         db,
         event,
@@ -387,18 +404,16 @@ async def dispute_after_advancing(
     return event
 
 
-async def _reporter_profile(user_id: str, db: AsyncSession):
+async def _reporter_profile(user_id: str, db: AsyncSession) -> uuid.UUID | None:
     """
     The profile a report is logged under: the account's player profile, or for an org-owned
     team reported by its owner, the org profile.
     """
 
-    rows = dict(
-        (
-            await db.execute(
-                select(Profiles.type, Profiles.id).where(Profiles.account_id == user_id)
-            )
-        ).all()
+    rows: dict[ProfileType, uuid.UUID] = dict(
+        (await db.execute(select(Profiles.type, Profiles.id).where(Profiles.account_id == user_id)))
+        .tuples()
+        .all()
     )
     return rows.get("player") or rows.get("org") or next(iter(rows.values()), None)
 
@@ -415,7 +430,12 @@ def _guard_dependents(match: BracketMatches, rows: list[BracketMatches]) -> None
 
 
 def _decision(
-    match: BracketMatches, profile_id, action: str, before: tuple, issue_id=None, reverts=None
+    match: BracketMatches,
+    profile_id: uuid.UUID | None,
+    action: str,
+    before: ResultSnapshot,
+    issue_id: uuid.UUID | None = None,
+    reverts: uuid.UUID | None = None,
 ) -> MatchDecisions:
     return MatchDecisions(
         id=uuid.uuid4(),
@@ -424,10 +444,10 @@ def _decision(
         action=action,
         issue_id=issue_id,
         reverts_decision_id=reverts,
-        prev_status=before[0],
-        prev_score_a=before[1],
-        prev_score_b=before[2],
-        prev_winner_entry_id=before[3],
+        prev_status=before.status,
+        prev_score_a=before.score_a,
+        prev_score_b=before.score_b,
+        prev_winner_entry_id=before.winner_entry_id,
         new_status=match.status,
         new_score_a=match.score_a,
         new_score_b=match.score_b,
@@ -435,8 +455,8 @@ def _decision(
     )
 
 
-def _snapshot(match: BracketMatches) -> tuple:
-    return (match.status, match.score_a, match.score_b, match.winner_entry_id)
+def _snapshot(match: BracketMatches) -> ResultSnapshot:
+    return ResultSnapshot(match.status, match.score_a, match.score_b, match.winner_entry_id)
 
 
 async def rule(
@@ -546,6 +566,8 @@ async def revert(
     me = await issues.acting_profile(user_id, event, db)
     before = _snapshot(match)
     if decision.prev_status == "complete" and decision.prev_score_a is not None:
+        if decision.prev_score_b is None:
+            raise RuntimeError(f"Ruling {decision.id} has only one score to go back to.")
         _set_result(match, decision.prev_score_a, decision.prev_score_b, forfeit=False, ruled=True)
     else:
         match.status, match.score_a, match.score_b, match.winner_entry_id = (
@@ -574,15 +596,19 @@ async def flag_one_sided_reports(db: AsyncSession) -> int:
 
     cutoff = _now() - timedelta(minutes=REPORT_WINDOW_MINUTES)
     candidates = (
-        await db.execute(
-            select(MatchReports, BracketMatches, Brackets, BracketEvents)
-            .join(BracketMatches, BracketMatches.id == MatchReports.match_id)
-            .join(Brackets, Brackets.id == BracketMatches.bracket_id)
-            .join(BracketEvents, BracketEvents.id == Brackets.event_id)
-            .where(BracketMatches.status == "ready")
-            .where(MatchReports.created_at < cutoff)
+        (
+            await db.execute(
+                select(MatchReports, BracketMatches, Brackets, BracketEvents)
+                .join(BracketMatches, BracketMatches.id == MatchReports.match_id)
+                .join(Brackets, Brackets.id == BracketMatches.bracket_id)
+                .join(BracketEvents, BracketEvents.id == Brackets.event_id)
+                .where(BracketMatches.status == "ready")
+                .where(MatchReports.created_at < cutoff)
+            )
         )
-    ).all()
+        .tuples()
+        .all()
+    )
     raised = 0
     for report, match, _, event in candidates:
         count = len(
@@ -602,7 +628,7 @@ async def flag_one_sided_reports(db: AsyncSession) -> int:
         ).first()
         if since:
             continue
-        entry = await db.get(BracketEntries, report.entry_id)
+        entry = await db.get_one(BracketEntries, report.entry_id)
         if await issues.open_issue(
             db,
             event,
@@ -628,23 +654,27 @@ async def flag_stalled_matches(db: AsyncSession) -> int:
     reported = select(MatchReports.match_id)
     flagged = select(EventIssues.match_id).where(EventIssues.type == "stalled_match")
     candidates = (
-        await db.execute(
-            select(BracketMatches, BracketEvents)
-            .join(Brackets, Brackets.id == BracketMatches.bracket_id)
-            .join(BracketEvents, BracketEvents.id == Brackets.event_id)
-            .where(BracketMatches.status == "ready")
-            .where(BracketMatches.ready_at.is_not(None))
-            .where(BracketMatches.ready_at < now - timedelta(minutes=STALLED_MATCH_MINUTES))
-            .where(BracketMatches.id.not_in(reported))
-            .where(BracketMatches.id.not_in(flagged))
+        (
+            await db.execute(
+                select(BracketMatches, BracketEvents, NotNullable(BracketMatches.ready_at))
+                .join(Brackets, Brackets.id == BracketMatches.bracket_id)
+                .join(BracketEvents, BracketEvents.id == Brackets.event_id)
+                .where(BracketMatches.status == "ready")
+                .where(BracketMatches.ready_at.is_not(None))
+                .where(BracketMatches.ready_at < now - timedelta(minutes=STALLED_MATCH_MINUTES))
+                .where(BracketMatches.id.not_in(reported))
+                .where(BracketMatches.id.not_in(flagged))
+            )
         )
-    ).all()
+        .tuples()
+        .all()
+    )
     raised = 0
-    for match, event in candidates:
+    for match, event, ready_at in candidates:
         minutes = (
             STALLED_LEAGUE_MATCH_MINUTES if event.event_type == "league" else STALLED_MATCH_MINUTES
         )
-        if match.ready_at > now - timedelta(minutes=minutes):
+        if ready_at > now - timedelta(minutes=minutes):
             continue
         sides = await _sides(db, match)
         names = " vs ".join(

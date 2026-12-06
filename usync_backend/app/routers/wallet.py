@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
 
-from app.core.dependencies import get_db, get_stripe_client, verify_supabase_jwt
+from app.core.dependencies import LoginClaims, get_db, get_stripe_client, verify_supabase_jwt
 from app.core.limiter import MODERATE, STRICT_PAYMENT, limiter
 from app.schemas.wallet import (
     AutoPayIn,
@@ -24,9 +24,9 @@ router = APIRouter(prefix="/wallet", tags=["Wallet"])
 async def myWallet(
     request: Request,
     response: Response,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> svc.WalletView:
     return await svc.my_wallet(claims["sub"], db)
 
 
@@ -36,9 +36,9 @@ async def walletHistory(
     request: Request,
     response: Response,
     before: int | None = Query(default=None),
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> svc.WalletHistory:
     return await svc.history(claims["sub"], db, before)
 
 
@@ -48,10 +48,10 @@ async def startDeposit(
     request: Request,
     response: Response,
     body: DepositIn,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
     stripeClient: StripeClient = Depends(get_stripe_client),
-):
+) -> svc.StartedDeposit:
     """
     Starts a deposit: returns the PaymentIntent's client secret for the Payment Element. The
     wallet is credited by Stripe's webhook, not by this call.
@@ -68,9 +68,9 @@ async def setAutoPay(
     request: Request,
     response: Response,
     body: AutoPayIn,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> svc.WalletView:
     """
     Turns Auto-Pay on for 7, 30 or 90 days (team captains can then take this account's entry
     fees when they sign the team up), or off with 0.
@@ -86,9 +86,9 @@ async def requestWithdrawal(
     request: Request,
     response: Response,
     body: WithdrawalIn,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> svc.WalletView:
     """
     Asks to withdraw an amount of Earnings (at least $1), or all of them: the money moves to
     Pending Withdrawal until uSync staff send it or return it. One pending withdrawal at a time.

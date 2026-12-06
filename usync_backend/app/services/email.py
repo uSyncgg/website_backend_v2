@@ -1,6 +1,7 @@
 import html
 import os
 import uuid
+from typing import Any
 
 import resend
 
@@ -48,8 +49,8 @@ async def send_receipt_email(
 async def send_host_confirmation(
     to: str,
     event_name: str,
-    player_info: list[dict],
-    custom_fields: dict,
+    player_info: list[dict[str, Any]],
+    custom_fields: dict[str, Any],
     pass_snapshot_cents: int,
     display_name: str,
     pass_name: str,

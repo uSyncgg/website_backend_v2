@@ -1,7 +1,9 @@
 import html
 import logging
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from typing import TypedDict
 
 import resend
 import stripe
@@ -11,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
 
 from app.core.db import AsyncSessionLocal
+from app.core.dependencies import LoginClaims
+from app.core.results import affected_rows
 from app.models.admin import AdminAuditLog
 from app.models.brackets import BracketEvents
 from app.models.users import UsersParent
@@ -30,6 +34,7 @@ from app.services import (
 )
 from app.services.email import FROM_EMAIL
 from app.services.notifications import notify
+from app.services.stripe_events import StripeEventObject
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +51,69 @@ logger = logging.getLogger(__name__)
 
 # Deposit ids are derived from the browser's idempotency key (see start_deposit).
 DEPOSIT_ID_NAMESPACE = uuid.UUID("8f1c2b6e-3d4a-4e5f-9a7b-1c2d3e4f5a6b")
+
+
+# What alert emails and the audit log say about a money action. Each action has its own labels.
+type MoneyRecord = Mapping[str, str | int | None]
+
+
+class WalletView(TypedDict):
+    depositedCents: int
+    earningsCents: int
+    totalCents: int
+    pendingWithdrawalCents: int
+    frozen: bool
+    frozenAt: str | None
+    autoPayUntil: str | None
+
+
+class WalletLine(TypedDict):
+    id: int
+    kind: str
+    bucket: str
+    amountCents: int
+    createdAt: str
+    reason: str | None
+    eventId: str | None
+    eventName: str | None
+
+
+class WalletHistory(TypedDict):
+    items: list[WalletLine]
+    nextBefore: int | None
+
+
+class StartedDeposit(TypedDict):
+    depositId: str
+    clientSecret: str | None
+    amountCents: int
+    feeCents: int
+    totalCents: int
+    status: str
+
+
+class AdminDeposit(TypedDict):
+    id: str
+    amountCents: int
+    feeCents: int
+    status: str
+    createdAt: str
+    paymentIntent: str
+
+
+class AdminWallet(WalletView):
+    accountId: str
+    email: str
+    deposits: list[AdminDeposit]
+
+
+class NoWallet(TypedDict):
+    """What refunding a deposit returns once its account is gone (a bug: home-repository#87)."""
+
+
+class CancelledEvent(TypedDict):
+    id: str
+    cancelledAt: str | None
 
 
 def _now() -> datetime:
@@ -70,7 +138,7 @@ def _money(cents: int) -> str:
 # ---- reading ---------------------------------------------------------------------------
 
 
-async def _wallet_out(wallet: Wallets, db: AsyncSession) -> dict:
+async def _wallet_out(wallet: Wallets, db: AsyncSession) -> WalletView:
     accounts = await ledger.wallet_accounts(wallet.id, db)
     deposited = accounts[ledger.DEPOSITED].balance_cents
     earnings = accounts[ledger.EARNINGS].balance_cents
@@ -95,13 +163,13 @@ BUCKETS = {
 }
 
 
-async def my_wallet(user_id: str, db: AsyncSession) -> dict:
+async def my_wallet(user_id: str, db: AsyncSession) -> WalletView:
     return await _wallet_out(await ledger.wallet_of(user_id, db), db)
 
 
 async def history(
     user_id: str, db: AsyncSession, before: int | None = None, limit: int = 30
-) -> dict:
+) -> WalletHistory:
     """
     The wallet's ledger lines, newest first: one row per bucket a transaction touched. `before`
     is the last line id of the previous page. Pending Withdrawal lines are only shown for a
@@ -134,7 +202,7 @@ async def history(
     if before is not None:
         query = query.where(LedgerLines.id < before)
     rows = (await db.execute(query)).all()
-    items = [
+    items: list[WalletLine] = [
         {
             "id": line.id,
             "kind": txn.kind,
@@ -154,7 +222,7 @@ async def history(
 # ---- deposits ----------------------------------------------------------------------------
 
 
-def _deposit_out(deposit: Deposits, client_secret: str | None) -> dict:
+def _deposit_out(deposit: Deposits, client_secret: str | None) -> StartedDeposit:
     return {
         "depositId": str(deposit.id),
         "clientSecret": client_secret,
@@ -171,7 +239,7 @@ async def start_deposit(
     idempotency_key: str,
     db: AsyncSession,
     stripeClient: StripeClient,
-) -> dict:
+) -> StartedDeposit:
     """
     Makes a pending deposit and its PaymentIntent (amount + fee). Idempotent: the browser sends
     one key per deposit dialog, and the same key always returns the same deposit and
@@ -217,7 +285,7 @@ async def start_deposit(
             .where(Deposits.created_at >= since)
             .where(Deposits.status.in_(("pending", "succeeded")))
         )
-    ).scalar()
+    ).scalar_one()
     room = DEPOSIT_DAILY_LIMIT_CENTS - recent
     if amount_cents > room:
         raise HTTPException(
@@ -262,7 +330,9 @@ async def start_deposit(
     return _deposit_out(deposit, intent.client_secret)
 
 
-async def _deposit_lines(deposit: Deposits, accounts: dict, sign: int, db: AsyncSession) -> list:
+async def _deposit_lines(
+    deposit: Deposits, accounts: dict[str, LedgerAccounts], sign: int, db: AsyncSession
+) -> list[tuple[uuid.UUID, int]]:
     """external -total, Deposited Funds +amount, revenue +fee (or all reversed with sign = -1)."""
     external = await ledger.system_account("external", db)
     revenue = await ledger.system_account("platform_revenue", db)
@@ -293,7 +363,7 @@ async def _has(deposit: Deposits, kind: str, db: AsyncSession) -> bool:
 
 
 async def handle_deposit_event(
-    event_type: str, deposit: Deposits, db: AsyncSession, stripe_object: dict
+    event_type: str, deposit: Deposits, db: AsyncSession, stripe_object: StripeEventObject
 ) -> None:
     """
     Stripe webhook events for a wallet deposit. Each is safe to receive twice (or at the same
@@ -432,7 +502,7 @@ async def expire_stale_deposits(stripeClient: StripeClient) -> int:
                     .values(status="canceled")
                 )
                 await db.commit()
-                canceled += result.rowcount or 0
+                canceled += affected_rows(result)
             except Exception:
                 await db.rollback()
                 logger.exception("Failed to cancel stale deposit %s", deposit_id)
@@ -491,7 +561,7 @@ async def _account_by_email(email: str, db: AsyncSession) -> UsersParent:
     return user
 
 
-async def admin_wallet(email: str, db: AsyncSession) -> dict:
+async def admin_wallet(email: str, db: AsyncSession) -> AdminWallet:
     """
     A wallet for the staff tools: balances, plus the last 20 deposits (to pick one to refund).
     """
@@ -528,7 +598,7 @@ async def admin_wallet(email: str, db: AsyncSession) -> dict:
     }
 
 
-async def _alert(subject: str, rows: dict) -> None:
+async def _alert(subject: str, rows: MoneyRecord) -> None:
     """Emails uSync about a money action. A failed email never undoes the action."""
     body = "".join(
         f"<p><strong>{html.escape(k)}:</strong> {html.escape(str(v))}</p>" for k, v in rows.items()
@@ -541,7 +611,7 @@ async def _alert(subject: str, rows: dict) -> None:
         logger.exception("Failed to send money alert: %s", subject)
 
 
-def _audit(db: AsyncSession, admin: dict, action: str, details: dict) -> None:
+def _audit(db: AsyncSession, admin: LoginClaims, action: str, details: MoneyRecord) -> None:
     db.add(
         AdminAuditLog(
             admin_id=uuid.UUID(admin["sub"]),
@@ -552,7 +622,9 @@ def _audit(db: AsyncSession, admin: dict, action: str, details: dict) -> None:
     )
 
 
-async def admin_cancel_event(admin: dict, public_id: str, reason: str, db: AsyncSession) -> dict:
+async def admin_cancel_event(
+    admin: LoginClaims, public_id: str, reason: str, db: AsyncSession
+) -> CancelledEvent:
     """
     Staff cancel an event and refund everyone (finished or not, e.g. a broken event that can't
     pay out). Repeating it does nothing more. Audit logged.
@@ -577,7 +649,7 @@ async def admin_cancel_event(admin: dict, public_id: str, reason: str, db: Async
 
 
 async def manual_move(
-    admin: dict,
+    admin: LoginClaims,
     email: str,
     direction: str,
     amount_cents: int,
@@ -585,7 +657,7 @@ async def manual_move(
     reference: str,
     idempotency_key: str,
     db: AsyncSession,
-) -> dict:
+) -> AdminWallet:
     """
     Staff add money to (credit) or take it out of (debit) a wallet's Deposited Funds, e.g. a
     wired guaranteed prize. Never Earnings: wired money mustn't become withdrawable. Idempotent:
@@ -626,7 +698,7 @@ async def manual_move(
     )
     await db.flush()
     await ledger.unfreeze_if_clear(wallet, db)
-    details = {
+    details: MoneyRecord = {
         "account": str(user.id),
         "email": user.email,
         "amount_cents": amount_cents,
@@ -703,7 +775,7 @@ async def _refund_failed(deposit: Deposits, wallet: Wallets, db: AsyncSession, w
     )
 
 
-async def _stripe_refund(deposit: Deposits, stripeClient: StripeClient):
+async def _stripe_refund(deposit: Deposits, stripeClient: StripeClient) -> stripe.Refund:
     """The refund Stripe already has for this deposit, or a new one (with a fixed key)."""
     existing = await stripeClient.v1.refunds.list_async(
         {"payment_intent": deposit.stripe_payment_intent_id, "limit": 100}
@@ -726,7 +798,7 @@ async def _stripe_refund(deposit: Deposits, stripeClient: StripeClient):
     )
 
 
-async def settle_refund(deposit_id, db: AsyncSession, stripeClient: StripeClient) -> str:
+async def settle_refund(deposit_id: uuid.UUID, db: AsyncSession, stripeClient: StripeClient) -> str:
     """
     Gets Stripe to refund a 'refund_pending' deposit. Returns 'refunded', 'failed', 'retry'
     (left pending for the sweeper) or 'noop' (nothing pending). Commits.
@@ -776,8 +848,12 @@ async def settle_refund(deposit_id, db: AsyncSession, stripeClient: StripeClient
 
 
 async def refund_deposit(
-    admin: dict, deposit_id: uuid.UUID, reason: str, db: AsyncSession, stripeClient: StripeClient
-) -> dict:
+    admin: LoginClaims,
+    deposit_id: uuid.UUID,
+    reason: str,
+    db: AsyncSession,
+    stripeClient: StripeClient,
+) -> AdminWallet | NoWallet:
     """
     Staff refund a deposit to its card: the whole charge (amount + fee), only while that much is
     still in Deposited Funds. Pressing it again (or retrying) never refunds twice: a refund that's
@@ -829,7 +905,7 @@ async def refund_deposit(
         reason=reason.strip() or None,
     )
     deposit.status = "refund_pending"
-    details = {
+    details: MoneyRecord = {
         "deposit": str(deposit.id),
         "wallet": str(wallet.id),
         "amount_cents": deposit.amount_cents,
