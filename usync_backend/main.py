@@ -31,7 +31,15 @@ from app.routers import (
     wallet,
     webhooks,
 )
-from app.services import EVENT_TYPES, GAMES, STRIPE_SECRET_KEY
+from app.services import (
+    EVENT_TYPES,
+    GAMES,
+    STRIPE_LIVE_MODE,
+    STRIPE_SECRET_KEY,
+    STRIPE_SECRET_KEY_VARIABLE,
+    STRIPE_WEBHOOK_SECRET,
+    STRIPE_WEBHOOK_SECRET_VARIABLE,
+)
 from app.services.events import populate_verified_events_cache, populate_verified_events_type_cache
 from app.services.registration_holds import run_hold_sweeper
 from app.services.sitemap import get_sitemap_xml
@@ -43,6 +51,18 @@ logging.basicConfig(
 )
 
 
+def require_stripe_settings() -> None:
+    stripe_settings = {
+        STRIPE_SECRET_KEY_VARIABLE: STRIPE_SECRET_KEY,
+        STRIPE_WEBHOOK_SECRET_VARIABLE: STRIPE_WEBHOOK_SECRET,
+    }
+    missing = [name for name, value in stripe_settings.items() if not value or not value.strip()]
+    if missing:
+        raise RuntimeError(
+            f"Missing Stripe settings: {', '.join(missing)} (STRIPE_LIVE_MODE={STRIPE_LIVE_MODE})"
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -51,6 +71,8 @@ async def lifespan(app: FastAPI):
 
     ::param app the FastAPI application.
     """
+
+    require_stripe_settings()
 
     app.state.stripe = StripeClient(STRIPE_SECRET_KEY)
     app.state.sitemap_cache = TTLCache(maxsize=1, ttl=3600)
