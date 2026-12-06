@@ -174,14 +174,17 @@ def validate_form_fields(form_fields: list[PassField], custom_fields: dict[str, 
 
     for field in form_fields:
         key = field["key"]
-        if field.get("required") and key not in custom_fields.get(key):
-            raise HTTPException(status_code=400, detail=f"Missing required field: {key}")
-        if (
-            key in custom_fields
-            and field.get("field_type") == "email"
-            and "@" not in custom_fields[key]
-        ):
+        answer = custom_fields.get(key)
+        if _is_blank(answer):
+            if field.get("required"):
+                raise HTTPException(status_code=400, detail=f"Missing required field: {key}")
+        elif field.get("type") == "email" and not (isinstance(answer, str) and "@" in answer):
             raise HTTPException(status_code=400, detail=f"Invalid email for field: {key}")
+
+
+def _is_blank(answer: object) -> bool:
+    # False is an unticked checkbox.
+    return answer is None or answer is False or (isinstance(answer, str) and not answer.strip())
 
 
 async def deposit_form_data(payload: EventSubmissionIn, db: AsyncSession) -> EventSubmissionOut:
