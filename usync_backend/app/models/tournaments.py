@@ -5,15 +5,17 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy import ForeignKey, DateTime, text
 from datetime import datetime
 
+
 class TournamentParent(Base):
     """
     SQL Alchemy model describing the tournaments_parent table.
     """
-    
+
     __tablename__ = "tournaments_parent"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key = True, unique = True)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, unique=True)
     game: Mapped[str] = mapped_column()
+
 
 class CodTournament(Base):
     """
@@ -22,7 +24,9 @@ class CodTournament(Base):
 
     __tablename__ = "cod_tournaments"
 
-    site_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tournaments_parent.id"), primary_key = True, unique = True)
+    site_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tournaments_parent.id"), primary_key=True, unique=True
+    )
     event_id: Mapped[str] = mapped_column()
     date: Mapped[str] = mapped_column()
     time: Mapped[str] = mapped_column()
@@ -60,5 +64,5 @@ class CodTournament(Base):
     is_paid: Mapped[bool] = mapped_column()
     is_eco: Mapped[bool] = mapped_column()
     is_elite: Mapped[bool] = mapped_column()
-    drop_val: Mapped[bool] = mapped_column(server_default = text("true"))
-    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone = True))
+    drop_val: Mapped[bool] = mapped_column(server_default=text("true"))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

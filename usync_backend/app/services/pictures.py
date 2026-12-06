@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 PFP_SIZE = 512
 PFP_BUCKET = "profile_pictures"
 
+
 async def deposit_pfp(pfp: bytes, supabase: AsyncClient, user_id: str) -> tuple[str, str]:
     """
     Uploads an already processed picture and returns its (public url, storage path).
@@ -36,6 +37,7 @@ async def deposit_pfp(pfp: bytes, supabase: AsyncClient, user_id: str) -> tuple[
 
     return url, path
 
+
 async def moderate_pfp(file: bytes, openai: AsyncOpenAI) -> None:
     """
     Raises ValueError when OpenAI's moderation flags the image.
@@ -44,8 +46,8 @@ async def moderate_pfp(file: bytes, openai: AsyncOpenAI) -> None:
     b64 = base64.b64encode(file).decode("ascii")
 
     response = await openai.moderations.create(
-        model = "omni-moderation-latest",
-        input = [
+        model="omni-moderation-latest",
+        input=[
             {"type": "image_url", "image_url": {"url": f"data:image/webp;base64,{b64}"}},
         ],
     )
@@ -55,12 +57,15 @@ async def moderate_pfp(file: bytes, openai: AsyncOpenAI) -> None:
 
     return None
 
-async def process_pfp(file: UploadFile, supabase: AsyncClient, user_id: str, openai: AsyncOpenAI) -> tuple[str, str]:
+
+async def process_pfp(
+    file: UploadFile, supabase: AsyncClient, user_id: str, openai: AsyncOpenAI
+) -> tuple[str, str]:
     """
     Reads, moderates and uploads a picture. Returns its (public url, storage path).
     """
 
-    pfp = await read_image_upload(file, square = PFP_SIZE)
+    pfp = await read_image_upload(file, square=PFP_SIZE)
 
     try:
         await moderate_pfp(pfp, openai)
@@ -68,6 +73,7 @@ async def process_pfp(file: UploadFile, supabase: AsyncClient, user_id: str, ope
         raise HTTPException(status_code=422, detail=str(e))
 
     return await deposit_pfp(pfp, supabase, user_id)
+
 
 async def copy_pfp(source_path: str, supabase: AsyncClient, user_id: str) -> tuple[str, str]:
     """
@@ -88,6 +94,7 @@ async def copy_pfp(source_path: str, supabase: AsyncClient, user_id: str) -> tup
 
     return url, path
 
+
 async def remove_pfps(paths: list[str], supabase: AsyncClient) -> None:
     """
     Best-effort cleanup of pictures uploaded for a request that then failed.
@@ -102,6 +109,7 @@ async def remove_pfps(paths: list[str], supabase: AsyncClient) -> None:
         logger.exception("Failed to clean up profile pictures %s", paths)
 
     return None
+
 
 def storage_path(pfp_url: str) -> str | None:
     """

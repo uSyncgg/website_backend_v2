@@ -32,30 +32,49 @@ from app.models.brackets import Notifications
 NOTIFICATION_LIMIT = 50
 RETENTION_DAYS = 90
 
+
 def notify(db: AsyncSession, account_ids, type_: str, data: dict) -> None:
     for account_id in {str(a) for a in account_ids if a}:
-        db.add(Notifications(id = uuid.uuid4(), account_id = account_id, type = type_, data = data))
+        db.add(Notifications(id=uuid.uuid4(), account_id=account_id, type=type_, data=data))
+
 
 async def list_notifications(user_id: str, db: AsyncSession) -> list[dict]:
-    rows = (await db.execute(
-        select(Notifications)
-        .where(Notifications.account_id == user_id)
-        .order_by(Notifications.created_at.desc())
-        .limit(NOTIFICATION_LIMIT)
-    )).scalars().all()
+    rows = (
+        (
+            await db.execute(
+                select(Notifications)
+                .where(Notifications.account_id == user_id)
+                .order_by(Notifications.created_at.desc())
+                .limit(NOTIFICATION_LIMIT)
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     return [
-        {"id": str(n.id), "type": n.type, "data": n.data, "read": n.read, "created_at": n.created_at}
+        {
+            "id": str(n.id),
+            "type": n.type,
+            "data": n.data,
+            "read": n.read,
+            "created_at": n.created_at,
+        }
         for n in rows
     ]
+
 
 async def mark_read(user_id: str, ids: list[uuid.UUID] | None, db: AsyncSession) -> list[dict]:
     """
     Marks the given notifications (or all of them when `ids` is None) as read.
     """
 
-    query = update(Notifications).where(Notifications.account_id == user_id).where(Notifications.read.is_(False)) \
-        .values(read = True, read_at = datetime.now(timezone.utc))
+    query = (
+        update(Notifications)
+        .where(Notifications.account_id == user_id)
+        .where(Notifications.read.is_(False))
+        .values(read=True, read_at=datetime.now(timezone.utc))
+    )
 
     if ids is not None:
         query = query.where(Notifications.id.in_(ids))
@@ -65,11 +84,16 @@ async def mark_read(user_id: str, ids: list[uuid.UUID] | None, db: AsyncSession)
 
     return await list_notifications(user_id, db)
 
+
 async def delete_old_read(db: AsyncSession) -> int:
     """
     Deletes notifications read more than 90 days ago (the background sweeper; the caller commits).
     """
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days = RETENTION_DAYS)
-    result = await db.execute(delete(Notifications).where(Notifications.read.is_(True)).where(Notifications.read_at < cutoff))
+    cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
+    result = await db.execute(
+        delete(Notifications)
+        .where(Notifications.read.is_(True))
+        .where(Notifications.read_at < cutoff)
+    )
     return result.rowcount or 0

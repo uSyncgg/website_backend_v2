@@ -9,6 +9,7 @@ from app.services.tournaments import get_tournaments
 
 router = APIRouter(prefix="/tournaments", tags=["Tournaments"])
 
+
 @router.get("/cod", response_model=list[CodTournamentOut])
 async def tournaments(db: AsyncSession = Depends(get_db)):
     """

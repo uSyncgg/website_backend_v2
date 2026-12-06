@@ -10,6 +10,7 @@ GAME_MODELS = {
     "cod": CodTournament,
 }
 
+
 async def get_tournaments(game: str, db: AsyncSession) -> Sequence[CodTournament]:
     """
     Asynchronous function to get all tournaments related to a specific game.
@@ -24,14 +25,10 @@ async def get_tournaments(game: str, db: AsyncSession) -> Sequence[CodTournament
 
     if model is None:
         return []
-    
-    now = datetime.now(tz = ZoneInfo("America/New_York"))
 
-    stmt = (
-        select(model)
-        .where(model.starts_at >= now)
-        .order_by(model.starts_at.asc())
-    )
-    
+    now = datetime.now(tz=ZoneInfo("America/New_York"))
+
+    stmt = select(model).where(model.starts_at >= now).order_by(model.starts_at.asc())
+
     result = await db.execute(stmt)
     return result.scalars().all()

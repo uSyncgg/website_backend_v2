@@ -4,7 +4,17 @@ from datetime import datetime
 from app.models.base import Base
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, DateTime, Index, SmallInteger, UniqueConstraint, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    ForeignKey,
+    DateTime,
+    Index,
+    SmallInteger,
+    UniqueConstraint,
+    text,
+)
+
 
 class BracketFormats(Base):
     """
@@ -17,13 +27,14 @@ class BracketFormats(Base):
 
     __tablename__ = "bracket_formats"
 
-    key: Mapped[str] = mapped_column(primary_key = True)
+    key: Mapped[str] = mapped_column(primary_key=True)
     label: Mapped[str] = mapped_column()
     description: Mapped[str] = mapped_column()
     has_final: Mapped[bool] = mapped_column()
-    min_entrants: Mapped[int] = mapped_column(SmallInteger, default = 2, server_default = "2")
-    enabled: Mapped[bool] = mapped_column(default = True, server_default = text("true"))
-    sort_order: Mapped[int] = mapped_column(SmallInteger, default = 0, server_default = "0")
+    min_entrants: Mapped[int] = mapped_column(SmallInteger, default=2, server_default="2")
+    enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    sort_order: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
+
 
 class BracketEvents(Base):
     """
@@ -44,77 +55,122 @@ class BracketEvents(Base):
 
     __tablename__ = "bracket_events"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key = True, default = uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     public_id: Mapped[str] = mapped_column()
-    host_profile_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("profiles.id", ondelete = "SET NULL"), nullable = True, index = True)
+    host_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     name: Mapped[str] = mapped_column()
     event_type: Mapped[str] = mapped_column()
     # A title only exists for some games. The mode becomes required once modes are seeded.
-    game_id: Mapped[int] = mapped_column(SmallInteger, ForeignKey("games.id", ondelete = "RESTRICT"), index = True)
-    game_title_id: Mapped[int | None] = mapped_column(ForeignKey("game_titles.id", ondelete = "RESTRICT"), nullable = True)
-    game_mode_id: Mapped[int | None] = mapped_column(ForeignKey("game_modes.id", ondelete = "RESTRICT"), nullable = True)
+    game_id: Mapped[int] = mapped_column(
+        SmallInteger, ForeignKey("games.id", ondelete="RESTRICT"), index=True
+    )
+    game_title_id: Mapped[int | None] = mapped_column(
+        ForeignKey("game_titles.id", ondelete="RESTRICT"), nullable=True
+    )
+    game_mode_id: Mapped[int | None] = mapped_column(
+        ForeignKey("game_modes.id", ondelete="RESTRICT"), nullable=True
+    )
     # Required (by the API) once the game has rulesets; null for games without any.
-    ruleset_id: Mapped[int | None] = mapped_column(ForeignKey("rulesets.id", ondelete = "RESTRICT"), nullable = True)
-    format: Mapped[str] = mapped_column(ForeignKey("bracket_formats.key", ondelete = "RESTRICT"))
+    ruleset_id: Mapped[int | None] = mapped_column(
+        ForeignKey("rulesets.id", ondelete="RESTRICT"), nullable=True
+    )
+    format: Mapped[str] = mapped_column(ForeignKey("bracket_formats.key", ondelete="RESTRICT"))
     team_size: Mapped[int] = mapped_column()
     best_of: Mapped[int] = mapped_column()
-    final_best_of: Mapped[int | None] = mapped_column(nullable = True)
-    max_entrants: Mapped[int | None] = mapped_column(nullable = True)
-    min_entrants: Mapped[int | None] = mapped_column(nullable = True)
-    platform: Mapped[str] = mapped_column(default = "pc_allowed", server_default = text("'pc_allowed'"))
-    restrictions: Mapped[list] = mapped_column(JSONB, default = list, server_default = text("'[]'::jsonb"))
-    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone = True))
-    location_type: Mapped[str] = mapped_column(default = "online", server_default = text("'online'"))
-    venue: Mapped[str] = mapped_column(default = "", server_default = text("''"))
-    entry_fee: Mapped[str] = mapped_column(default = "Free", server_default = text("'Free'"))
-    prize: Mapped[str] = mapped_column(default = "", server_default = text("''"))
-    description: Mapped[str] = mapped_column(default = "", server_default = text("''"))
+    final_best_of: Mapped[int | None] = mapped_column(nullable=True)
+    max_entrants: Mapped[int | None] = mapped_column(nullable=True)
+    min_entrants: Mapped[int | None] = mapped_column(nullable=True)
+    platform: Mapped[str] = mapped_column(default="pc_allowed", server_default=text("'pc_allowed'"))
+    restrictions: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    location_type: Mapped[str] = mapped_column(default="online", server_default=text("'online'"))
+    venue: Mapped[str] = mapped_column(default="", server_default=text("''"))
+    entry_fee: Mapped[str] = mapped_column(default="Free", server_default=text("'Free'"))
+    prize: Mapped[str] = mapped_column(default="", server_default=text("''"))
+    description: Mapped[str] = mapped_column(default="", server_default=text("''"))
     # Free-text rules from before rulesets. No longer written or shown; kept until a cleanup drops it.
-    rules: Mapped[str] = mapped_column(default = "", server_default = text("''"))
-    registration_open: Mapped[bool] = mapped_column(default = True, server_default = text("true"))
-    no_show_minutes: Mapped[int | None] = mapped_column(nullable = True)
-    payments: Mapped[dict] = mapped_column(JSONB, default = dict, server_default = text("'{}'::jsonb"))
-    signup_form: Mapped[dict] = mapped_column(JSONB, default = dict, server_default = text("'{}'::jsonb"))
-    delays: Mapped[list] = mapped_column(JSONB, default = list, server_default = text("'[]'::jsonb"))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
-    entry_fee_cents: Mapped[int | None] = mapped_column(nullable = True)
-    prize_funding: Mapped[str | None] = mapped_column(nullable = True)
-    guarantee_cents: Mapped[int | None] = mapped_column(nullable = True)
-    host_cut_bps: Mapped[int | None] = mapped_column(SmallInteger, nullable = True)
+    rules: Mapped[str] = mapped_column(default="", server_default=text("''"))
+    registration_open: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    no_show_minutes: Mapped[int | None] = mapped_column(nullable=True)
+    payments: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    signup_form: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    delays: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    entry_fee_cents: Mapped[int | None] = mapped_column(nullable=True)
+    prize_funding: Mapped[str | None] = mapped_column(nullable=True)
+    guarantee_cents: Mapped[int | None] = mapped_column(nullable=True)
+    host_cut_bps: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     # none_as_null: Python None is SQL NULL here, not the JSON value null (a free event has none).
-    payout_structure: Mapped[list | None] = mapped_column(JSONB(none_as_null = True), nullable = True)
-    platform_fee_bps: Mapped[int] = mapped_column(SmallInteger, default = 500, server_default = text("500"))
-    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone = True), nullable = True)
-    cancel_reason: Mapped[str | None] = mapped_column(nullable = True)
+    payout_structure: Mapped[list | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    platform_fee_bps: Mapped[int] = mapped_column(
+        SmallInteger, default=500, server_default=text("500")
+    )
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_reason: Mapped[str | None] = mapped_column(nullable=True)
     # Payout: due 24 hours after the standings last changed; paid_out_at once it's done (only
     # events with money pay out). A paid-out event is read-only, like a cancelled one.
-    payout_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone = True), nullable = True)
-    paid_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone = True), nullable = True)
+    payout_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paid_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        UniqueConstraint("public_id", name = "uq_bracket_events_public_id"),
-        CheckConstraint("event_type IN ('league', 'lan', 'tournament')", name = "ck_bracket_events_type"),
-        CheckConstraint("platform IN ('pc_allowed', 'console_only')", name = "ck_bracket_events_platform"),
-        CheckConstraint("team_size BETWEEN 1 AND 10", name = "ck_bracket_events_team_size"),
-        CheckConstraint("entry_fee_cents IS NULL OR entry_fee_cents BETWEEN 100 AND 50000", name = "ck_bracket_events_entry_fee"),
-        CheckConstraint("guarantee_cents IS NULL OR (guarantee_cents > 0 AND guarantee_cents % 100 = 0)", name = "ck_bracket_events_guarantee"),
-        CheckConstraint("host_cut_bps IS NULL OR host_cut_bps BETWEEN 0 AND 5000", name = "ck_bracket_events_host_cut"),
-        CheckConstraint("platform_fee_bps BETWEEN 0 AND 10000", name = "ck_bracket_events_platform_fee"),
-        CheckConstraint("payout_structure_valid(payout_structure)", name = "ck_bracket_events_payout_structure"),
+        UniqueConstraint("public_id", name="uq_bracket_events_public_id"),
+        CheckConstraint(
+            "event_type IN ('league', 'lan', 'tournament')", name="ck_bracket_events_type"
+        ),
+        CheckConstraint(
+            "platform IN ('pc_allowed', 'console_only')", name="ck_bracket_events_platform"
+        ),
+        CheckConstraint("team_size BETWEEN 1 AND 10", name="ck_bracket_events_team_size"),
+        CheckConstraint(
+            "entry_fee_cents IS NULL OR entry_fee_cents BETWEEN 100 AND 50000",
+            name="ck_bracket_events_entry_fee",
+        ),
+        CheckConstraint(
+            "guarantee_cents IS NULL OR (guarantee_cents > 0 AND guarantee_cents % 100 = 0)",
+            name="ck_bracket_events_guarantee",
+        ),
+        CheckConstraint(
+            "host_cut_bps IS NULL OR host_cut_bps BETWEEN 0 AND 5000",
+            name="ck_bracket_events_host_cut",
+        ),
+        CheckConstraint(
+            "platform_fee_bps BETWEEN 0 AND 10000", name="ck_bracket_events_platform_fee"
+        ),
+        CheckConstraint(
+            "payout_structure_valid(payout_structure)", name="ck_bracket_events_payout_structure"
+        ),
         CheckConstraint(
             "(prize_funding IS NULL AND entry_fee_cents IS NULL AND guarantee_cents IS NULL AND host_cut_bps IS NULL AND payout_structure IS NULL)"
             " OR (prize_funding = 'entry_funded' AND entry_fee_cents IS NOT NULL AND guarantee_cents IS NULL AND host_cut_bps IS NOT NULL AND payout_structure IS NOT NULL)"
             " OR (prize_funding = 'guaranteed' AND guarantee_cents IS NOT NULL AND host_cut_bps IS NULL AND payout_structure IS NOT NULL)",
-            name = "ck_bracket_events_money",
+            name="ck_bracket_events_money",
         ),
-        CheckConstraint("entry_fee_cents IS NULL OR payments->'enabled' IS DISTINCT FROM 'true'::jsonb", name = "ck_bracket_events_no_passes_with_fee"),
+        CheckConstraint(
+            "entry_fee_cents IS NULL OR payments->'enabled' IS DISTINCT FROM 'true'::jsonb",
+            name="ck_bracket_events_no_passes_with_fee",
+        ),
         CheckConstraint(
             "(cancelled_at IS NULL) = (cancel_reason IS NULL) AND (cancel_reason IS NULL OR cancel_reason IN ('host', 'min_entrants', 'admin'))",
-            name = "ck_bracket_events_cancelled",
+            name="ck_bracket_events_cancelled",
         ),
-        CheckConstraint("paid_out_at IS NULL OR prize_funding IS NOT NULL", name = "ck_bracket_events_paid_out"),
-        Index("ix_bracket_events_payout_due", "payout_due_at", postgresql_where = text("payout_due_at IS NOT NULL AND paid_out_at IS NULL")),
+        CheckConstraint(
+            "paid_out_at IS NULL OR prize_funding IS NOT NULL", name="ck_bracket_events_paid_out"
+        ),
+        Index(
+            "ix_bracket_events_payout_due",
+            "payout_due_at",
+            postgresql_where=text("payout_due_at IS NOT NULL AND paid_out_at IS NULL"),
+        ),
     )
+
 
 class BracketEntries(Base):
     """
@@ -137,24 +193,38 @@ class BracketEntries(Base):
 
     __tablename__ = "bracket_entries"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key = True, default = uuid.uuid4)
-    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bracket_events.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"), index = True)
-    profile_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("profiles.id", ondelete = "SET NULL"), nullable = True, index = True)
-    team_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("teams.id", ondelete = "SET NULL"), nullable = True, index = True)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_events.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        index=True,
+    )
+    profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    team_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("teams.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     name: Mapped[str] = mapped_column()
-    status: Mapped[str] = mapped_column(default = "signed_up", server_default = text("'signed_up'"))
-    email: Mapped[str] = mapped_column(default = "", server_default = text("''"))
-    answers: Mapped[dict] = mapped_column(JSONB, default = dict, server_default = text("'{}'::jsonb"))
-    pass_name: Mapped[str | None] = mapped_column(nullable = True)
-    registered_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
+    status: Mapped[str] = mapped_column(default="signed_up", server_default=text("'signed_up'"))
+    email: Mapped[str] = mapped_column(default="", server_default=text("''"))
+    answers: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    pass_name: Mapped[str | None] = mapped_column(nullable=True)
+    registered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
     # How its entry fees are paid: 'team' (the captain, one payment) or 'each' (every picked
     # player, one payment each). Null in free events.
-    pay_mode: Mapped[str | None] = mapped_column(nullable = True)
+    pay_mode: Mapped[str | None] = mapped_column(nullable=True)
 
     __table_args__ = (
-        CheckConstraint("status IN ('signed_up', 'needs_players')", name = "ck_bracket_entries_status"),
-        CheckConstraint("pay_mode IS NULL OR pay_mode IN ('team', 'each')", name = "ck_bracket_entries_pay_mode"),
+        CheckConstraint(
+            "status IN ('signed_up', 'needs_players')", name="ck_bracket_entries_status"
+        ),
+        CheckConstraint(
+            "pay_mode IS NULL OR pay_mode IN ('team', 'each')", name="ck_bracket_entries_pay_mode"
+        ),
     )
+
 
 class EventStandings(Base):
     """
@@ -166,18 +236,27 @@ class EventStandings(Base):
 
     __tablename__ = "event_standings"
 
-    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bracket_events.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"), primary_key = True)
-    entry_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bracket_entries.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"), primary_key = True)
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_events.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        primary_key=True,
+    )
+    entry_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_entries.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        primary_key=True,
+    )
     placement: Mapped[int] = mapped_column(SmallInteger)
-    prize_cents: Mapped[int | None] = mapped_column(BigInteger, nullable = True)
-    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
+    prize_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
 
     __table_args__ = (
-        CheckConstraint("placement >= 1", name = "ck_event_standings_placement"),
-        CheckConstraint("prize_cents IS NULL OR prize_cents >= 0", name = "ck_event_standings_prize"),
+        CheckConstraint("placement >= 1", name="ck_event_standings_placement"),
+        CheckConstraint("prize_cents IS NULL OR prize_cents >= 0", name="ck_event_standings_prize"),
         Index("ix_event_standings_event_placement", "event_id", "placement"),
         Index("ix_event_standings_entry", "entry_id"),
     )
+
 
 class BracketEntryPlayers(Base):
     """
@@ -193,16 +272,28 @@ class BracketEntryPlayers(Base):
 
     __tablename__ = "bracket_entry_players"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key = True, default = uuid.uuid4)
-    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bracket_events.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"))
-    entry_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bracket_entries.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"), index = True)
-    team_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("teams.id", ondelete = "SET NULL"), nullable = True)
-    profile_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("profiles.id", ondelete = "SET NULL"), nullable = True, index = True)
-    added_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_events.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED")
+    )
+    entry_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_entries.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        index=True,
+    )
+    team_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("teams.id", ondelete="SET NULL"), nullable=True
+    )
+    profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
 
     __table_args__ = (
-        UniqueConstraint("event_id", "profile_id", name = "uq_bracket_entry_players_event_profile"),
+        UniqueConstraint("event_id", "profile_id", name="uq_bracket_entry_players_event_profile"),
     )
+
 
 class Brackets(Base):
     """
@@ -215,18 +306,26 @@ class Brackets(Base):
 
     __tablename__ = "brackets"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key = True, default = uuid.uuid4)
-    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bracket_events.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"), unique = True)
-    format: Mapped[str] = mapped_column(ForeignKey("bracket_formats.key", ondelete = "RESTRICT"))
-    status: Mapped[str] = mapped_column(default = "draft", server_default = text("'draft'"))
-    created_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("profiles.id", ondelete = "SET NULL"), nullable = True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
-    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone = True), nullable = True)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone = True), nullable = True)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_events.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        unique=True,
+    )
+    format: Mapped[str] = mapped_column(ForeignKey("bracket_formats.key", ondelete="RESTRICT"))
+    status: Mapped[str] = mapped_column(default="draft", server_default=text("'draft'"))
+    created_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        CheckConstraint("status IN ('draft', 'published', 'complete')", name = "ck_brackets_status"),
+        CheckConstraint("status IN ('draft', 'published', 'complete')", name="ck_brackets_status"),
     )
+
 
 class BracketSeeds(Base):
     """
@@ -235,14 +334,21 @@ class BracketSeeds(Base):
 
     __tablename__ = "bracket_seeds"
 
-    bracket_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brackets.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"), primary_key = True)
-    entry_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bracket_entries.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"), primary_key = True)
+    bracket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("brackets.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        primary_key=True,
+    )
+    entry_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_entries.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        primary_key=True,
+    )
     seed: Mapped[int] = mapped_column(SmallInteger)
 
     __table_args__ = (
-        UniqueConstraint("bracket_id", "seed", name = "uq_bracket_seeds_bracket_seed"),
-        CheckConstraint("seed >= 1", name = "ck_bracket_seeds_seed"),
+        UniqueConstraint("bracket_id", "seed", name="uq_bracket_seeds_bracket_seed"),
+        CheckConstraint("seed >= 1", name="ck_bracket_seeds_seed"),
     )
+
 
 class BracketMatches(Base):
     """
@@ -270,41 +376,68 @@ class BracketMatches(Base):
 
     __tablename__ = "bracket_matches"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key = True, default = uuid.uuid4)
-    bracket_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brackets.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"), index = True)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    bracket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("brackets.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        index=True,
+    )
     code: Mapped[str] = mapped_column()
-    stage: Mapped[str] = mapped_column(default = "main", server_default = text("'main'"))
+    stage: Mapped[str] = mapped_column(default="main", server_default=text("'main'"))
     round: Mapped[int] = mapped_column(SmallInteger)
     slot: Mapped[int] = mapped_column(SmallInteger)
     best_of: Mapped[int] = mapped_column(SmallInteger)
-    entry_a_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bracket_entries.id", ondelete = "SET NULL"), nullable = True, index = True)
-    entry_b_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bracket_entries.id", ondelete = "SET NULL"), nullable = True, index = True)
-    status: Mapped[str] = mapped_column(default = "pending", server_default = text("'pending'"))
-    score_a: Mapped[int | None] = mapped_column(SmallInteger, nullable = True)
-    score_b: Mapped[int | None] = mapped_column(SmallInteger, nullable = True)
-    winner_entry_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bracket_entries.id", ondelete = "SET NULL"), nullable = True)
-    forfeit: Mapped[bool] = mapped_column(default = False, server_default = text("false"))
-    locked: Mapped[bool] = mapped_column(default = False, server_default = text("false"))
+    entry_a_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bracket_entries.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    entry_b_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bracket_entries.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(default="pending", server_default=text("'pending'"))
+    score_a: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    score_b: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    winner_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bracket_entries.id", ondelete="SET NULL"), nullable=True
+    )
+    forfeit: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    locked: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     # The current result came from a host / admin ruling. Rulings are final: no post-advancement dispute.
-    ruled: Mapped[bool] = mapped_column(default = False, server_default = text("false"))
-    next_match_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bracket_matches.id", ondelete = "SET NULL"), nullable = True)
-    next_slot: Mapped[str | None] = mapped_column(nullable = True)
-    loser_next_match_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bracket_matches.id", ondelete = "SET NULL"), nullable = True)
-    loser_next_slot: Mapped[str | None] = mapped_column(nullable = True)
-    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone = True), nullable = True)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone = True), nullable = True)
+    ruled: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    next_match_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bracket_matches.id", ondelete="SET NULL"), nullable=True
+    )
+    next_slot: Mapped[str | None] = mapped_column(nullable=True)
+    loser_next_match_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bracket_matches.id", ondelete="SET NULL"), nullable=True
+    )
+    loser_next_slot: Mapped[str | None] = mapped_column(nullable=True)
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        UniqueConstraint("bracket_id", "code", name = "uq_bracket_matches_bracket_code"),
-        CheckConstraint("stage IN ('main', 'winners', 'losers', 'grand')", name = "ck_bracket_matches_stage"),
-        CheckConstraint("status IN ('pending', 'ready', 'complete', 'bye', 'empty')", name = "ck_bracket_matches_status"),
+        UniqueConstraint("bracket_id", "code", name="uq_bracket_matches_bracket_code"),
+        CheckConstraint(
+            "stage IN ('main', 'winners', 'losers', 'grand')", name="ck_bracket_matches_stage"
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'ready', 'complete', 'bye', 'empty')",
+            name="ck_bracket_matches_status",
+        ),
         # A link to the next match always says which side of it ('a' or 'b') this match's winner /
         # loser fills, and a side is never given without a match.
-        CheckConstraint("(next_match_id IS NULL) = (next_slot IS NULL) AND (next_slot IS NULL OR next_slot IN ('a', 'b'))", name = "ck_bracket_matches_next_slot"),
-        CheckConstraint("(loser_next_match_id IS NULL) = (loser_next_slot IS NULL) AND (loser_next_slot IS NULL OR loser_next_slot IN ('a', 'b'))", name = "ck_bracket_matches_loser_next_slot"),
-        CheckConstraint("score_a >= 0 AND score_b >= 0", name = "ck_bracket_matches_scores"),
-        CheckConstraint("best_of BETWEEN 1 AND 9 AND best_of % 2 = 1", name = "ck_bracket_matches_best_of"),
+        CheckConstraint(
+            "(next_match_id IS NULL) = (next_slot IS NULL) AND (next_slot IS NULL OR next_slot IN ('a', 'b'))",
+            name="ck_bracket_matches_next_slot",
+        ),
+        CheckConstraint(
+            "(loser_next_match_id IS NULL) = (loser_next_slot IS NULL) AND (loser_next_slot IS NULL OR loser_next_slot IN ('a', 'b'))",
+            name="ck_bracket_matches_loser_next_slot",
+        ),
+        CheckConstraint("score_a >= 0 AND score_b >= 0", name="ck_bracket_matches_scores"),
+        CheckConstraint(
+            "best_of BETWEEN 1 AND 9 AND best_of % 2 = 1", name="ck_bracket_matches_best_of"
+        ),
     )
+
 
 class MatchReports(Base):
     """
@@ -315,18 +448,29 @@ class MatchReports(Base):
 
     __tablename__ = "match_reports"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key = True, default = uuid.uuid4)
-    match_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bracket_matches.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"))
-    entry_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bracket_entries.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"))
-    reported_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("profiles.id", ondelete = "SET NULL"), nullable = True)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    match_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_matches.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED")
+    )
+    entry_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_entries.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED")
+    )
+    reported_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
     score_a: Mapped[int] = mapped_column(SmallInteger)
     score_b: Mapped[int] = mapped_column(SmallInteger)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
 
     __table_args__ = (
-        UniqueConstraint("match_id", "entry_id", name = "uq_match_reports_match_entry"),
-        CheckConstraint("score_a >= 0 AND score_b >= 0 AND score_a <> score_b", name = "ck_match_reports_scores"),
+        UniqueConstraint("match_id", "entry_id", name="uq_match_reports_match_entry"),
+        CheckConstraint(
+            "score_a >= 0 AND score_b >= 0 AND score_a <> score_b", name="ck_match_reports_scores"
+        ),
     )
+
 
 class MatchDecisions(Base):
     """
@@ -342,25 +486,44 @@ class MatchDecisions(Base):
 
     __tablename__ = "match_decisions"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key = True, default = uuid.uuid4)
-    match_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bracket_matches.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"), index = True)
-    decided_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("profiles.id", ondelete = "SET NULL"), nullable = True)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    match_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_matches.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        index=True,
+    )
+    decided_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
     action: Mapped[str] = mapped_column()
-    issue_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("event_issues.id", ondelete = "SET NULL"), nullable = True)
-    reverts_decision_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("match_decisions.id", ondelete = "SET NULL"), nullable = True)
+    issue_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("event_issues.id", ondelete="SET NULL"), nullable=True
+    )
+    reverts_decision_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("match_decisions.id", ondelete="SET NULL"), nullable=True
+    )
     prev_status: Mapped[str] = mapped_column()
-    prev_score_a: Mapped[int | None] = mapped_column(SmallInteger, nullable = True)
-    prev_score_b: Mapped[int | None] = mapped_column(SmallInteger, nullable = True)
-    prev_winner_entry_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bracket_entries.id", ondelete = "SET NULL"), nullable = True)
+    prev_score_a: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    prev_score_b: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    prev_winner_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bracket_entries.id", ondelete="SET NULL"), nullable=True
+    )
     new_status: Mapped[str] = mapped_column()
-    new_score_a: Mapped[int | None] = mapped_column(SmallInteger, nullable = True)
-    new_score_b: Mapped[int | None] = mapped_column(SmallInteger, nullable = True)
-    new_winner_entry_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bracket_entries.id", ondelete = "SET NULL"), nullable = True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
+    new_score_a: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    new_score_b: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    new_winner_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bracket_entries.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
 
     __table_args__ = (
-        CheckConstraint("action IN ('award', 'forfeit', 'clear', 'uphold', 'revert')", name = "ck_match_decisions_action"),
+        CheckConstraint(
+            "action IN ('award', 'forfeit', 'clear', 'uphold', 'revert')",
+            name="ck_match_decisions_action",
+        ),
     )
+
 
 class EventIssues(Base):
     """
@@ -381,28 +544,60 @@ class EventIssues(Base):
 
     __tablename__ = "event_issues"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key = True, default = uuid.uuid4)
-    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bracket_events.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"))
-    match_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bracket_matches.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"), nullable = True, index = True)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_events.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED")
+    )
+    match_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bracket_matches.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        nullable=True,
+        index=True,
+    )
     type: Mapped[str] = mapped_column()
-    raised_by_entry_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bracket_entries.id", ondelete = "SET NULL"), nullable = True)
-    data: Mapped[dict] = mapped_column(JSONB, default = dict, server_default = text("'{}'::jsonb"))
-    status: Mapped[str] = mapped_column(default = "open", server_default = text("'open'"))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
-    claimed_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("profiles.id", ondelete = "SET NULL"), nullable = True)
-    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone = True), nullable = True)
-    closed_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("profiles.id", ondelete = "SET NULL"), nullable = True)
-    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone = True), nullable = True)
+    raised_by_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bracket_entries.id", ondelete="SET NULL"), nullable=True
+    )
+    data: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    status: Mapped[str] = mapped_column(default="open", server_default=text("'open'"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    claimed_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        CheckConstraint("type IN ('dispute', 'one_sided_report', 'no_show', 'post_advancement_dispute', 'stalled_match', 'admin_requested')", name = "ck_event_issues_type"),
-        CheckConstraint("status IN ('open', 'claimed', 'dismissed', 'resolved')", name = "ck_event_issues_status"),
+        CheckConstraint(
+            "type IN ('dispute', 'one_sided_report', 'no_show', 'post_advancement_dispute', 'stalled_match', 'admin_requested')",
+            name="ck_event_issues_type",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'claimed', 'dismissed', 'resolved')", name="ck_event_issues_status"
+        ),
         Index("ix_event_issues_queue", "event_id", "status", "created_at"),
-        Index("uq_event_issues_one_dispute_per_side", "match_id", "raised_by_entry_id", unique = True,
-              postgresql_where = text("type = 'post_advancement_dispute'")),
-        Index("uq_event_issues_open_per_match_type", "match_id", "type", unique = True,
-              postgresql_where = text("status IN ('open', 'claimed') AND type <> 'post_advancement_dispute'")),
+        Index(
+            "uq_event_issues_one_dispute_per_side",
+            "match_id",
+            "raised_by_entry_id",
+            unique=True,
+            postgresql_where=text("type = 'post_advancement_dispute'"),
+        ),
+        Index(
+            "uq_event_issues_open_per_match_type",
+            "match_id",
+            "type",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('open', 'claimed') AND type <> 'post_advancement_dispute'"
+            ),
+        ),
     )
+
 
 class EventIssueActions(Base):
     """
@@ -413,15 +608,26 @@ class EventIssueActions(Base):
 
     __tablename__ = "event_issue_actions"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key = True, default = uuid.uuid4)
-    issue_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("event_issues.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"), index = True)
-    profile_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("profiles.id", ondelete = "SET NULL"), nullable = True)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    issue_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("event_issues.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        index=True,
+    )
+    profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
     action: Mapped[str] = mapped_column()
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
 
     __table_args__ = (
-        CheckConstraint("action IN ('claim', 'release', 'dismiss', 'resolve', 'auto_resolve')", name = "ck_event_issue_actions_action"),
+        CheckConstraint(
+            "action IN ('claim', 'release', 'dismiss', 'resolve', 'auto_resolve')",
+            name="ck_event_issue_actions_action",
+        ),
     )
+
 
 class BracketEventAdmins(Base):
     """
@@ -432,16 +638,24 @@ class BracketEventAdmins(Base):
 
     __tablename__ = "bracket_event_admins"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key = True, default = uuid.uuid4)
-    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bracket_events.id", ondelete = "CASCADE", deferrable = True, initially = "DEFERRED"), index = True)
-    profile_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("profiles.id", ondelete = "CASCADE"), index = True)
-    status: Mapped[str] = mapped_column(default = "pending", server_default = text("'pending'"))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_events.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        index=True,
+    )
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), index=True
+    )
+    status: Mapped[str] = mapped_column(default="pending", server_default=text("'pending'"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
 
     __table_args__ = (
-        UniqueConstraint("event_id", "profile_id", name = "uq_bracket_event_admins"),
-        CheckConstraint("status IN ('pending', 'accepted')", name = "ck_bracket_event_admins_status"),
+        UniqueConstraint("event_id", "profile_id", name="uq_bracket_event_admins"),
+        CheckConstraint("status IN ('pending', 'accepted')", name="ck_bracket_event_admins_status"),
     )
+
 
 class Notifications(Base):
     """
@@ -452,15 +666,15 @@ class Notifications(Base):
 
     __tablename__ = "notifications"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key = True, default = uuid.uuid4)
-    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete = "CASCADE"))
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     type: Mapped[str] = mapped_column()
-    data: Mapped[dict] = mapped_column(JSONB, default = dict, server_default = text("'{}'::jsonb"))
-    read: Mapped[bool] = mapped_column(default = False, server_default = text("false"))
+    data: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    read: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     # When it was read (or dismissed). Read notifications are deleted 90 days after this.
-    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone = True), nullable = True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
-
-    __table_args__ = (
-        Index("ix_notifications_account_created", "account_id", "created_at"),
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
     )
+
+    __table_args__ = (Index("ix_notifications_account_created", "account_id", "created_at"),)

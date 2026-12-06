@@ -2,6 +2,7 @@ import uuid
 
 from pydantic import BaseModel
 
+
 class EventPassesOut(BaseModel):
     """
     Validation class for EventPasses being sent to the frontend.
@@ -21,6 +22,7 @@ class EventPassesOut(BaseModel):
     player_fields: list[dict]
     team_size: int
 
+
 class EventSubmissionIn(BaseModel):
     """
     Validation class for the EventSubmission payload from the frontend.
@@ -34,6 +36,7 @@ class EventSubmissionIn(BaseModel):
     custom_fields: dict
     org_twitter: str | None
 
+
 class EventSubmissionOut(BaseModel):
     """
     Validation class for the EventSubmission information being sent to the frontend.
@@ -43,6 +46,7 @@ class EventSubmissionOut(BaseModel):
     status: str = "pending"
     total_snapshot_cents: int
 
+
 class PaymentIntentOut(BaseModel):
     """
     Validation class for the PaymentIntent information being sent to the frontend.
@@ -50,6 +54,7 @@ class PaymentIntentOut(BaseModel):
 
     client_secret: str
     total_snapshot_cents: int
+
 
 class ReceiptOut(BaseModel):
     """

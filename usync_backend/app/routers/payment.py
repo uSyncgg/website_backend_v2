@@ -6,8 +6,11 @@ from stripe import StripeClient
 
 router = APIRouter(prefix="/payment", tags=["Payment"])
 
+
 @router.post("/event", response_model=PaymentFormOut)
-async def eventPayment(payload: PaymentFormIn, stripeClient: StripeClient = Depends(get_stripe_client)):
+async def eventPayment(
+    payload: PaymentFormIn, stripeClient: StripeClient = Depends(get_stripe_client)
+):
     """
     Calls the functionality to create a payment intent and send it to stripe with the necessary information.
 

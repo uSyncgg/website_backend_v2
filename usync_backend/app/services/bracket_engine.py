@@ -57,8 +57,13 @@ def _decide(match: dict, results: dict) -> dict:
         return {**match, "status": "ready", "winner": None, "loser": None}
     a_won = r["scoreA"] > r["scoreB"]
     return {
-        **match, "status": "complete", "scoreA": r["scoreA"], "scoreB": r["scoreB"], "forfeit": bool(r.get("forfeit")),
-        "winner": a if a_won else b, "loser": b if a_won else a,
+        **match,
+        "status": "complete",
+        "scoreA": r["scoreA"],
+        "scoreB": r["scoreB"],
+        "forfeit": bool(r.get("forfeit")),
+        "winner": a if a_won else b,
+        "loser": b if a_won else a,
     }
 
 
@@ -74,15 +79,40 @@ def build_single_elim(seeds: list, results: dict) -> dict:
     def make(mid, rnd, slot, a, b):
         return _decide({"id": mid, "round": rnd, "slot": slot, "a": a, "b": b}, results)
 
-    rounds = [[make(f"r0m{slot}", 0, slot, seed_at(placement[slot * 2]), seed_at(placement[slot * 2 + 1])) for slot in range(size // 2)]]
+    rounds = [
+        [
+            make(
+                f"r0m{slot}",
+                0,
+                slot,
+                seed_at(placement[slot * 2]),
+                seed_at(placement[slot * 2 + 1]),
+            )
+            for slot in range(size // 2)
+        ]
+    ]
     rnd = 1
     while size // (2 ** (rnd + 1)) >= 1:
         prev = rounds[rnd - 1]
-        rounds.append([make(f"r{rnd}m{slot}", rnd, slot, prev[slot * 2]["winner"], prev[slot * 2 + 1]["winner"]) for slot in range(len(prev) // 2)])
+        rounds.append(
+            [
+                make(
+                    f"r{rnd}m{slot}",
+                    rnd,
+                    slot,
+                    prev[slot * 2]["winner"],
+                    prev[slot * 2 + 1]["winner"],
+                )
+                for slot in range(len(prev) // 2)
+            ]
+        )
         rnd += 1
 
     final = rounds[-1][0]
-    return {"rounds": rounds, "champion": final["winner"] if final["status"] == "complete" else None}
+    return {
+        "rounds": rounds,
+        "champion": final["winner"] if final["status"] == "complete" else None,
+    }
 
 
 def build_double_elim(seeds: list, results: dict) -> dict:
@@ -91,23 +121,47 @@ def build_double_elim(seeds: list, results: dict) -> dict:
         return {"rounds": [], "losersRounds": [], "grandFinal": [], "champion": None}
 
     def make(mid, rnd, slot, a, b, bracket):
-        return _decide({"id": mid, "round": rnd, "slot": slot, "a": a, "b": b, "bracket": bracket}, results)
+        return _decide(
+            {"id": mid, "round": rnd, "slot": slot, "a": a, "b": b, "bracket": bracket}, results
+        )
 
     k = len(wb["rounds"])
     lr = []
     if k >= 2:
         first = wb["rounds"][0]
-        lr.append([make(f"l0m{i}", 0, i, first[i * 2]["loser"], first[i * 2 + 1]["loser"], "losers") for i in range(len(first) // 2)])
+        lr.append(
+            [
+                make(f"l0m{i}", 0, i, first[i * 2]["loser"], first[i * 2 + 1]["loser"], "losers")
+                for i in range(len(first) // 2)
+            ]
+        )
         for j in range(1, k):
             prev = lr[-1]
             dropped = [m["loser"] for m in wb["rounds"][j]]
             ordered = list(reversed(dropped)) if j % 2 else dropped
             major = len(lr)
-            lr.append([make(f"l{major}m{i}", major, i, ordered[i], m["winner"], "losers") for i, m in enumerate(prev)])
+            lr.append(
+                [
+                    make(f"l{major}m{i}", major, i, ordered[i], m["winner"], "losers")
+                    for i, m in enumerate(prev)
+                ]
+            )
             if j < k - 1:
                 p = lr[-1]
                 minor = len(lr)
-                lr.append([make(f"l{minor}m{i}", minor, i, p[i * 2]["winner"], p[i * 2 + 1]["winner"], "losers") for i in range(len(p) // 2)])
+                lr.append(
+                    [
+                        make(
+                            f"l{minor}m{i}",
+                            minor,
+                            i,
+                            p[i * 2]["winner"],
+                            p[i * 2 + 1]["winner"],
+                            "losers",
+                        )
+                        for i in range(len(p) // 2)
+                    ]
+                )
 
     wb_final = wb["rounds"][k - 1][0]
     wb_champ = wb_final["winner"] if wb_final["status"] == "complete" else None
@@ -144,14 +198,19 @@ def build_round_robin(seeds: list, results: dict) -> dict:
             a, b = lineup[i], lineup[n - 1 - i]
             if not a or not b:
                 continue
-            matches.append(_decide({"id": f"rr{rnd}m{i}", "round": rnd, "slot": i, "a": a, "b": b}, results))
+            matches.append(
+                _decide({"id": f"rr{rnd}m{i}", "round": rnd, "slot": i, "a": a, "b": b}, results)
+            )
         rounds.append(matches)
         rotating.insert(0, rotating.pop())
     return {"rounds": rounds}
 
 
 def standings_of(seeds: list, matches: list[dict]) -> list[dict]:
-    table = {sid: {"id": sid, "seed": i, "played": 0, "wins": 0, "losses": 0, "diff": 0} for i, sid in enumerate(seeds)}
+    table = {
+        sid: {"id": sid, "seed": i, "played": 0, "wins": 0, "losses": 0, "diff": 0}
+        for i, sid in enumerate(seeds)
+    }
     for m in matches:
         if m["status"] == "bye" and m["winner"] in table:
             table[m["winner"]]["wins"] += 1
@@ -165,7 +224,7 @@ def standings_of(seeds: list, matches: list[dict]) -> list[dict]:
         table[m["loser"]]["diff"] -= margin
         table[m["a"]]["played"] += 1
         table[m["b"]]["played"] += 1
-    return sorted(table.values(), key = lambda r: (-r["wins"], -r["diff"], r["seed"]))
+    return sorted(table.values(), key=lambda r: (-r["wins"], -r["diff"], r["seed"]))
 
 
 PAIRING_BUDGET = 20000
@@ -190,7 +249,7 @@ def _pair_up(pool: list, played) -> list[tuple]:
         for j, b in enumerate(others):
             if played(a, b):
                 continue
-            tail = search(others[:j] + others[j + 1:])
+            tail = search(others[:j] + others[j + 1 :])
             if tail is not None:
                 return [(a, b), *tail]
         return None
@@ -226,8 +285,21 @@ def build_swiss(seeds: list, results: dict, fixed: dict | None = None) -> dict:
     for rnd in range(total):
         prev = rounds[rnd - 1] if rnd else None
         if prev and any(m["status"] not in ("complete", "bye") for m in prev):
-            rounds.append([{"id": f"sw{rnd}m{i}", "round": rnd, "slot": i, "a": None, "b": None, "status": "pending", "winner": None, "loser": None}
-                           for i in range(per_round)])
+            rounds.append(
+                [
+                    {
+                        "id": f"sw{rnd}m{i}",
+                        "round": rnd,
+                        "slot": i,
+                        "a": None,
+                        "b": None,
+                        "status": "pending",
+                        "winner": None,
+                        "loser": None,
+                    }
+                    for i in range(per_round)
+                ]
+            )
             continue
         if rnd in fixed:
             matches = []
@@ -236,10 +308,18 @@ def build_swiss(seeds: list, results: dict, fixed: dict | None = None) -> dict:
                     met.add(key(a, b) if b != BYE else f"{a}|bye")
                 if b == BYE:
                     byes.add(a)
-                matches.append(_decide({"id": code, "round": rnd, "slot": len(matches), "a": a, "b": b}, results))
+                matches.append(
+                    _decide(
+                        {"id": code, "round": rnd, "slot": len(matches), "a": a, "b": b}, results
+                    )
+                )
             rounds.append(matches)
             continue
-        pool = list(seeds) if rnd == 0 else [r["id"] for r in standings_of(seeds, [m for r in rounds for m in r])]
+        pool = (
+            list(seeds)
+            if rnd == 0
+            else [r["id"] for r in standings_of(seeds, [m for r in rounds for m in r])]
+        )
         bye = None
         if len(pool) % 2:
             i = len(pool) - 1
@@ -256,9 +336,16 @@ def build_swiss(seeds: list, results: dict, fixed: dict | None = None) -> dict:
         matches = []
         for i, (a, b) in enumerate(pairs):
             met.add(key(a, b))
-            matches.append(_decide({"id": f"sw{rnd}m{i}", "round": rnd, "slot": i, "a": a, "b": b}, results))
+            matches.append(
+                _decide({"id": f"sw{rnd}m{i}", "round": rnd, "slot": i, "a": a, "b": b}, results)
+            )
         if bye:
-            matches.append(_decide({"id": f"sw{rnd}bye", "round": rnd, "slot": len(pairs), "a": bye, "b": BYE}, results))
+            matches.append(
+                _decide(
+                    {"id": f"sw{rnd}bye", "round": rnd, "slot": len(pairs), "a": bye, "b": BYE},
+                    results,
+                )
+            )
         rounds.append(matches)
     return {"rounds": rounds, "standings": standings_of(seeds, [m for r in rounds for m in r])}
 
@@ -283,7 +370,11 @@ def build_bracket(fmt: str, seeds: list, results: dict, fixed: dict | None = Non
 
 
 def all_matches(built: dict) -> list[dict]:
-    return [m for r in built["rounds"] for m in r] + [m for r in built.get("losersRounds", []) for m in r] + list(built.get("grandFinal", []))
+    return (
+        [m for r in built["rounds"] for m in r]
+        + [m for r in built.get("losersRounds", []) for m in r]
+        + list(built.get("grandFinal", []))
+    )
 
 
 def find_match(built: dict, match_id: str) -> dict | None:
@@ -324,7 +415,14 @@ def match_links(fmt: str, seed_count: int) -> dict:
         a, b = match["a"], match["b"]
         if a == BYE or b == BYE:
             return real(match, {})
-        return {**match, "status": "complete", "winner": f"W:{match['id']}", "loser": f"L:{match['id']}", "scoreA": 1, "scoreB": 0}
+        return {
+            **match,
+            "status": "complete",
+            "winner": f"W:{match['id']}",
+            "loser": f"L:{match['id']}",
+            "scoreA": 1,
+            "scoreB": 0,
+        }
 
     _decide = symbolic
     try:
@@ -351,7 +449,7 @@ def _rank(keys: dict) -> list[tuple[str, int]]:
     entrants have a strictly higher key, so equal keys share a placement (two 5ths, then 7th).
     """
 
-    ordered = sorted(keys.items(), key = lambda kv: -kv[1])
+    ordered = sorted(keys.items(), key=lambda kv: -kv[1])
     return [(eid, 1 + sum(1 for other in keys.values() if other > key)) for eid, key in ordered]
 
 
@@ -385,7 +483,13 @@ def final_standings(fmt: str, seeds: list, built: dict) -> list[tuple[str, int]]
         if not total or done < total:
             return None
         rows = built["standings"]
-        return [(row["id"], 1 + sum(1 for o in rows if (o["wins"], o["diff"]) > (row["wins"], row["diff"]))) for row in rows]
+        return [
+            (
+                row["id"],
+                1 + sum(1 for o in rows if (o["wins"], o["diff"]) > (row["wins"], row["diff"])),
+            )
+            for row in rows
+        ]
     champion = built.get("champion")
     if not champion:
         return None

@@ -5,6 +5,7 @@ from app.schemas.host_forms import HostFormIn, HostFormOut
 
 router = APIRouter(prefix="/hostForms", tags=["Host Forms"])
 
+
 @router.post("/hostform", response_model=HostFormOut)
 async def submitHostForm(payload: HostFormIn, db: AsyncSession = Depends(get_db)):
     """

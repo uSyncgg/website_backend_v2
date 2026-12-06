@@ -3,7 +3,14 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.brackets import BracketEvents, Brackets, BracketSeeds, BracketMatches, MatchReports, EventStandings
+from app.models.brackets import (
+    BracketEvents,
+    Brackets,
+    BracketSeeds,
+    BracketMatches,
+    MatchReports,
+    EventStandings,
+)
 from app.services import bracket_engine as engine
 
 # Keeps an event's bracket_matches rows in step with the bracket engine.
@@ -22,34 +29,62 @@ from app.services import bracket_engine as engine
 # bracket removes them. For an event with money, each change starts the 24-hour payout clock again
 # (payout_due_at); the sweeper pays out once it runs out (app.services.payouts).
 
-PAYOUT_DELAY = timedelta(hours = 24)
+PAYOUT_DELAY = timedelta(hours=24)
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
+
 def _uuid(value) -> uuid.UUID | None:
     return uuid.UUID(value) if engine.is_entrant(value) else None
+
 
 def _sid(value) -> str | None:
     return str(value) if value else None
 
+
 async def seeds_of(bracket: Brackets, db: AsyncSession) -> list[str]:
-    rows = (await db.execute(
-        select(BracketSeeds.entry_id).where(BracketSeeds.bracket_id == bracket.id).order_by(BracketSeeds.seed)
-    )).scalars().all()
+    rows = (
+        (
+            await db.execute(
+                select(BracketSeeds.entry_id)
+                .where(BracketSeeds.bracket_id == bracket.id)
+                .order_by(BracketSeeds.seed)
+            )
+        )
+        .scalars()
+        .all()
+    )
     return [str(r) for r in rows]
 
-async def match_rows(bracket: Brackets, db: AsyncSession, lock: bool = False) -> list[BracketMatches]:
-    query = select(BracketMatches).where(BracketMatches.bracket_id == bracket.id).order_by(BracketMatches.round, BracketMatches.slot)
+
+async def match_rows(
+    bracket: Brackets, db: AsyncSession, lock: bool = False
+) -> list[BracketMatches]:
+    query = (
+        select(BracketMatches)
+        .where(BracketMatches.bracket_id == bracket.id)
+        .order_by(BracketMatches.round, BracketMatches.slot)
+    )
     if lock:
         query = query.with_for_update()
     return list((await db.execute(query)).scalars().all())
 
+
 def _results(rows: list[BracketMatches]) -> dict:
     return {
-        r.code: {"a": str(r.entry_a_id), "b": str(r.entry_b_id), "scoreA": r.score_a, "scoreB": r.score_b, "forfeit": r.forfeit}
-        for r in rows if r.status == "complete" and r.entry_a_id and r.entry_b_id and r.score_a is not None
+        r.code: {
+            "a": str(r.entry_a_id),
+            "b": str(r.entry_b_id),
+            "scoreA": r.score_a,
+            "scoreB": r.score_b,
+            "forfeit": r.forfeit,
+        }
+        for r in rows
+        if r.status == "complete" and r.entry_a_id and r.entry_b_id and r.score_a is not None
     }
+
 
 def _fixed_swiss(rows: list[BracketMatches]) -> dict:
     fixed: dict = {}
@@ -59,20 +94,28 @@ def _fixed_swiss(rows: list[BracketMatches]) -> dict:
         fixed.setdefault(r.round, []).append((r.code, a, b))
     return fixed
 
+
 def build(fmt: str, seeds: list[str], rows: list[BracketMatches] | None = None) -> dict:
     rows = rows or []
-    return engine.build_bracket(fmt, seeds, _results(rows), _fixed_swiss(rows) if fmt == "swiss" else None)
+    return engine.build_bracket(
+        fmt, seeds, _results(rows), _fixed_swiss(rows) if fmt == "swiss" else None
+    )
+
 
 def _best_of(event: BracketEvents, fmt: str, built: dict, m: dict) -> int:
     if event.final_best_of and engine.is_final_match(fmt, built, m):
         return event.final_best_of
     return event.best_of
 
+
 def _is_placeholder(fmt: str, m: dict) -> bool:
     # Swiss rounds not paired yet: no rows until they are.
     return fmt == "swiss" and m["a"] is None and m["b"] is None and m["status"] == "pending"
 
-async def create_matches(event: BracketEvents, bracket: Brackets, db: AsyncSession) -> list[BracketMatches]:
+
+async def create_matches(
+    event: BracketEvents, bracket: Brackets, db: AsyncSession
+) -> list[BracketMatches]:
     """
     Publishing: one row per match the engine lays out, linked to where its winner and loser go.
     Returns the matches that are ready to play straight away.
@@ -87,9 +130,16 @@ async def create_matches(event: BracketEvents, bracket: Brackets, db: AsyncSessi
             continue
         # Sides are filled in now, so a Swiss round reads back as already paired.
         rows[m["id"]] = BracketMatches(
-            id = uuid.uuid4(), bracket_id = bracket.id, code = m["id"], stage = engine.match_stage(bracket.format, m),
-            round = m["round"], slot = m["slot"], best_of = _best_of(event, bracket.format, built, m), status = "pending",
-            entry_a_id = _uuid(m["a"]), entry_b_id = _uuid(m["b"]),
+            id=uuid.uuid4(),
+            bracket_id=bracket.id,
+            code=m["id"],
+            stage=engine.match_stage(bracket.format, m),
+            round=m["round"],
+            slot=m["slot"],
+            best_of=_best_of(event, bracket.format, built, m),
+            status="pending",
+            entry_a_id=_uuid(m["a"]),
+            entry_b_id=_uuid(m["b"]),
         )
     db.add_all(rows.values())
     await db.flush()
@@ -98,11 +148,20 @@ async def create_matches(event: BracketEvents, bracket: Brackets, db: AsyncSessi
         if link.get("next") and link["next"][0] in rows:
             row.next_match_id, row.next_slot = rows[link["next"][0]].id, link["next"][1]
         if link.get("loser_next") and link["loser_next"][0] in rows:
-            row.loser_next_match_id, row.loser_next_slot = rows[link["loser_next"][0]].id, link["loser_next"][1]
+            row.loser_next_match_id, row.loser_next_slot = (
+                rows[link["loser_next"][0]].id,
+                link["loser_next"][1],
+            )
     await db.flush()
     return await sync(event, bracket, db)
 
-async def sync(event: BracketEvents, bracket: Brackets, db: AsyncSession, rows: list[BracketMatches] | None = None) -> list[BracketMatches]:
+
+async def sync(
+    event: BracketEvents,
+    bracket: Brackets,
+    db: AsyncSession,
+    rows: list[BracketMatches] | None = None,
+) -> list[BracketMatches]:
     """
     Rebuilds the bracket from its rows and writes back who plays where. A match whose sides
     changed loses its stale result and reports; a match that just became playable gets ready_at
@@ -126,8 +185,14 @@ async def sync(event: BracketEvents, bracket: Brackets, db: AsyncSession, rows: 
         row = by_code.get(m["id"])
         if row is None:
             row = BracketMatches(
-                id = uuid.uuid4(), bracket_id = bracket.id, code = m["id"], stage = engine.match_stage(bracket.format, m),
-                round = m["round"], slot = m["slot"], best_of = _best_of(event, bracket.format, built, m), status = "pending",
+                id=uuid.uuid4(),
+                bracket_id=bracket.id,
+                code=m["id"],
+                stage=engine.match_stage(bracket.format, m),
+                round=m["round"],
+                slot=m["slot"],
+                best_of=_best_of(event, bracket.format, built, m),
+                status="pending",
             )
             db.add(row)
             rows.append(row)
@@ -165,12 +230,19 @@ async def sync(event: BracketEvents, bracket: Brackets, db: AsyncSession, rows: 
             bracket.status, bracket.completed_at = "complete", now
     elif bracket.status == "complete":
         bracket.status, bracket.completed_at = "published", None
-    final = engine.final_standings(bracket.format, seeds, built) if bracket.status == "complete" else None
+    final = (
+        engine.final_standings(bracket.format, seeds, built)
+        if bracket.status == "complete"
+        else None
+    )
     await record_standings(event, final, db)
     await db.flush()
     return newly_ready
 
-async def record_standings(event: BracketEvents, final: list[tuple[str, int]] | None, db: AsyncSession) -> bool:
+
+async def record_standings(
+    event: BracketEvents, final: list[tuple[str, int]] | None, db: AsyncSession
+) -> bool:
     """
     Stores the final placements (None = not decided: removes them). Does nothing if they haven't
     changed. When they change on an event with money, the payout is due 24 hours from now (or
@@ -178,33 +250,56 @@ async def record_standings(event: BracketEvents, final: list[tuple[str, int]] | 
     """
 
     wanted = {uuid.UUID(eid): placement for eid, placement in (final or [])}
-    stored = dict((await db.execute(
-        select(EventStandings.entry_id, EventStandings.placement).where(EventStandings.event_id == event.id)
-    )).all())
+    stored = dict(
+        (
+            await db.execute(
+                select(EventStandings.entry_id, EventStandings.placement).where(
+                    EventStandings.event_id == event.id
+                )
+            )
+        ).all()
+    )
     if wanted == stored:
         return False
     await db.execute(delete(EventStandings).where(EventStandings.event_id == event.id))
-    db.add_all([EventStandings(event_id = event.id, entry_id = entry_id, placement = placement) for entry_id, placement in wanted.items()])
+    db.add_all(
+        [
+            EventStandings(event_id=event.id, entry_id=entry_id, placement=placement)
+            for entry_id, placement in wanted.items()
+        ]
+    )
     if event.prize_funding:
         event.payout_due_at = _now() + PAYOUT_DELAY if wanted else None
     await db.flush()
     return True
 
-async def standings_of_event(event: BracketEvents, bracket: Brackets | None, db: AsyncSession) -> list[tuple[uuid.UUID, int, int | None]]:
+
+async def standings_of_event(
+    event: BracketEvents, bracket: Brackets | None, db: AsyncSession
+) -> list[tuple[uuid.UUID, int, int | None]]:
     """
     [(entry id, placement, prize cents)] best first, from event_standings. Brackets finished
     before standings were stored have no rows; theirs are worked out from the matches instead.
     """
 
-    rows = (await db.execute(
-        select(EventStandings.entry_id, EventStandings.placement, EventStandings.prize_cents)
-        .where(EventStandings.event_id == event.id).order_by(EventStandings.placement, EventStandings.entry_id)
-    )).all()
+    rows = (
+        await db.execute(
+            select(EventStandings.entry_id, EventStandings.placement, EventStandings.prize_cents)
+            .where(EventStandings.event_id == event.id)
+            .order_by(EventStandings.placement, EventStandings.entry_id)
+        )
+    ).all()
     if rows or bracket is None or bracket.status != "complete":
         return [tuple(r) for r in rows]
     seeds = await seeds_of(bracket, db)
-    final = engine.final_standings(bracket.format, seeds, build(bracket.format, seeds, await match_rows(bracket, db))) or []
+    final = (
+        engine.final_standings(
+            bracket.format, seeds, build(bracket.format, seeds, await match_rows(bracket, db))
+        )
+        or []
+    )
     return [(uuid.UUID(eid), placement, None) for eid, placement in final]
+
 
 def dependents(row: BracketMatches, rows: list[BracketMatches]) -> list[BracketMatches]:
     """
@@ -217,6 +312,7 @@ def dependents(row: BracketMatches, rows: list[BracketMatches]) -> list[BracketM
     if row.code == "gf1":
         out += [r for r in rows if r.code == "gf2" and r.bracket_id == row.bracket_id]
     return out
+
 
 def built_with_rows(fmt: str, seeds: list[str], rows: list[BracketMatches]) -> dict:
     """
@@ -235,4 +331,8 @@ def built_with_rows(fmt: str, seeds: list[str], rows: list[BracketMatches]) -> d
         m["locked"] = bool(row and row.locked)
         m["ruled"] = bool(row and row.ruled)
     done, total = engine.progress(built)
-    return {**built, "placements": engine.placements(fmt, built, seeds), "progress": {"done": done, "total": total}}
+    return {
+        **built,
+        "placements": engine.placements(fmt, built, seeds),
+        "progress": {"done": done, "total": total},
+    }
