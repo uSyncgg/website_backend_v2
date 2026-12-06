@@ -7,6 +7,7 @@ import pytest
 from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, create_staff
 from tests.support.completed_events import (
+    add_final,
     complete_event,
     let_time_pass,
     open_event_issue,
@@ -49,6 +50,7 @@ async def create_completed_event(
     )
     winner, runner_up = await enter_teams(event, 2)
     await complete_event(event, [winner, runner_up], standings_age=standings_age)
+    await add_final(event, winner, runner_up)
     return event, winner.team, runner_up.team
 
 

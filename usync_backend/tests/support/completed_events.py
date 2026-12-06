@@ -27,9 +27,8 @@ async def complete_event(
 ) -> None:
     """
     Completes the event with its entries placed 1st, 2nd, 3rd... in the order given, unless
-    `placements` says otherwise. By default, the standings are just old enough for payout.
-
-    With two entries it has its final, won 2-0 by the first, and the host can still rule on it.
+    `placements` says otherwise. By default, the standings are just old enough for payout. It has no
+    matches.
     """
 
     await go_live(event, entries)
@@ -52,25 +51,32 @@ async def complete_event(
                 entries, placements or range(1, len(entries) + 1), strict=True
             )
         )
-        if len(entries) == 2:
-            first, second = entries
-            db.add(
-                BracketMatches(
-                    bracket_id=bracket.id,
-                    code="r0m0",
-                    round=0,
-                    slot=0,
-                    best_of=3,
-                    entry_a_id=first.id,
-                    entry_b_id=second.id,
-                    status="complete",
-                    score_a=2,
-                    score_b=0,
-                    winner_entry_id=first.id,
-                    ready_at=completed_at,
-                    completed_at=completed_at,
-                )
+
+
+async def add_final(event: HostedEvent, winner: Entry, runner_up: Entry) -> None:
+    """Gives a completed event its final, won 2-0, which the host can still rule on."""
+
+    async with AsyncSessionLocal.begin() as db:
+        bracket = (
+            await db.execute(select(Brackets).where(Brackets.event_id == event.id))
+        ).scalar_one()
+        db.add(
+            BracketMatches(
+                bracket_id=bracket.id,
+                code="r0m0",
+                round=0,
+                slot=0,
+                best_of=3,
+                entry_a_id=winner.id,
+                entry_b_id=runner_up.id,
+                status="complete",
+                score_a=2,
+                score_b=0,
+                winner_entry_id=winner.id,
+                ready_at=bracket.completed_at,
+                completed_at=bracket.completed_at,
             )
+        )
 
 
 async def let_time_pass(event: HostedEvent, time: timedelta) -> None:
