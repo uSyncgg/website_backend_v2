@@ -10,7 +10,7 @@ from app.models.event_registration import EventPassTiers
 from app.services.registration_holds import expire_stale_holds
 from main import app
 from tests.support.fake_resend import FakeResend
-from tests.support.fake_stripe import FakeStripe, send_webhook
+from tests.support.fake_stripe import FakeStripe, send_chargeback, send_webhook
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.passes import (
     Pass,
@@ -78,21 +78,6 @@ async def refund(
         "metadata": {},
     }
     webhook = await send_webhook(client, "charge.refunded", charge)
-    assert webhook.status_code == 200
-
-
-async def chargeback(client: httpx.AsyncClient, order: Order, *, won: bool = False) -> None:
-    dispute = {
-        "id": "dp_test1",
-        "object": "dispute",
-        "charge": "ch_test1",
-        "payment_intent": order.payment_intent["id"],
-        "amount": order.payment_intent["amount"],
-        "status": "won" if won else "needs_response",
-        "metadata": {},
-    }
-    event = "funds_reinstated" if won else "funds_withdrawn"
-    webhook = await send_webhook(client, f"charge.dispute.{event}", dispute)
     assert webhook.status_code == 200
 
 
@@ -305,7 +290,7 @@ async def test_chargeback_gives_the_slot_back_once(
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=2, shared=2)
 
     for _ in range(2):
-        await chargeback(client, order)
+        await send_chargeback(client, order.payment_intent)
 
         assert await order_status(client, order.id) == "refunded"
         assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
@@ -316,10 +301,10 @@ async def test_winning_a_pass_chargeback_alerts_usync_and_does_not_restore_the_s
 ):
     lan_pass = await create_pass(shared_capacity=20)
     order = await buy_pass(client, fake_stripe, lan_pass)
-    await chargeback(client, order)
+    await send_chargeback(client, order.payment_intent)
     assert sent_to(fake_resend, "money-alerts@example.com") == []
 
-    await chargeback(client, order, won=True)
+    await send_chargeback(client, order.payment_intent, won=True)
 
     [alert] = sent_to(fake_resend, "money-alerts@example.com")
     assert alert["subject"] == "uSync won a pass chargeback"

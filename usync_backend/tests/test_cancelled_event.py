@@ -1,46 +1,28 @@
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import httpx
 import pytest
 
 from app.services.sweeper import sweep_once
-from tests.support.accounts import Account, create_staff
+from tests.support.accounts import create_staff
 from tests.support.hosted_events import (
     HostedEvent,
     add_entry,
+    assert_holds_no_money,
+    cancel_as_host,
+    cancel_as_staff,
     create_event,
     create_team,
     event_balance,
+    event_page,
     go_live,
 )
 from tests.support.money import usync_balance
 from tests.support.wallets import WalletBalances, wallet_balances
 
 
-async def cancel_as_host(client: httpx.AsyncClient, event: HostedEvent) -> httpx.Response:
-    return await client.post(f"/brackets/{event.public_id}/cancel", headers=event.host.headers)
-
-
-async def cancel_as_staff(
-    client: httpx.AsyncClient, event: HostedEvent, account: Account
-) -> httpx.Response:
-    return await client.post(
-        f"/admin/events/{event.public_id}/cancel",
-        json={"reason": "The host disappeared"},
-        headers=account.headers,
-    )
-
-
-async def event_page(client: httpx.AsyncClient, event: HostedEvent) -> dict[str, Any]:
-    response = await client.get(f"/brackets/{event.public_id}")
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-async def assert_holds_no_money(event: HostedEvent) -> None:
-    assert await event_balance(event, "event_pool") == 0
-    assert await event_balance(event, "event_guarantee") == 0
+async def assert_all_money_refunded(event: HostedEvent) -> None:
+    await assert_holds_no_money(event)
     assert await usync_balance("platform_revenue") == 0
 
 
@@ -74,7 +56,7 @@ async def test_host_cancelling_refunds_every_entry_fee_to_whoever_paid_it(
     assert await wallet_balances(client, mixed) == WalletBalances(deposited=850, earnings=400)
     assert await wallet_balances(client, earner) == WalletBalances(earnings=1250)
     assert await wallet_balances(client, event.host) == WalletBalances()
-    await assert_holds_no_money(event)
+    await assert_all_money_refunded(event)
     await assert_kept_as_cancelled(client, event, "host")
 
 
@@ -101,7 +83,7 @@ async def test_host_cancelling_gets_their_guaranteed_prize_back(
     )
     refunded = WalletBalances(deposited=2500 if entry_fee_cents else 0)
     assert await wallet_balances(client, team.captain) == refunded
-    await assert_holds_no_money(event)
+    await assert_all_money_refunded(event)
     await assert_kept_as_cancelled(client, event, "host")
 
 
@@ -117,7 +99,7 @@ async def test_cancelled_event_that_held_money_cant_be_deleted(client: httpx.Asy
     assert response.status_code == 409
     assert await wallet_balances(client, team.captain) == WalletBalances(deposited=2500)
     assert await wallet_balances(client, event.host) == WalletBalances()
-    await assert_holds_no_money(event)
+    await assert_all_money_refunded(event)
     await assert_kept_as_cancelled(client, event, "host")
 
 
@@ -143,7 +125,7 @@ async def test_sweeper_cancels_and_refunds_an_event_with_too_few_entrants(
     assert await wallet_balances(client, first) == WalletBalances(deposited=1250)
     assert await wallet_balances(client, second) == WalletBalances(earnings=1250)
     assert await wallet_balances(client, event.host) == WalletBalances(deposited=20_000)
-    await assert_holds_no_money(event)
+    await assert_all_money_refunded(event)
     await assert_kept_as_cancelled(client, event, "min_entrants")
 
 
@@ -192,7 +174,7 @@ async def test_staff_can_cancel_a_live_event_and_repeating_it_changes_nothing(
         assert await wallet_balances(client, event.host) == WalletBalances(
             deposited=12_500, earnings=7_500
         )
-        await assert_holds_no_money(event)
+        await assert_all_money_refunded(event)
         await assert_kept_as_cancelled(client, event, "admin")
 
     first = await cancel_as_staff(client, event, staff)

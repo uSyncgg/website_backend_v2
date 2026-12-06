@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, get_args
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -238,6 +239,31 @@ async def event_balance(event: HostedEvent, ledger_account: EventAccount = "even
             .where(LedgerAccounts.type == ledger_account)
         )
         return balance.scalar_one_or_none() or 0
+
+
+async def assert_holds_no_money(event: HostedEvent) -> None:
+    assert await event_balance(event, "event_pool") == 0
+    assert await event_balance(event, "event_guarantee") == 0
+
+
+async def event_page(client: httpx.AsyncClient, event: HostedEvent) -> dict[str, Any]:
+    response = await client.get(f"/brackets/{event.public_id}")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def cancel_as_host(client: httpx.AsyncClient, event: HostedEvent) -> httpx.Response:
+    return await client.post(f"/brackets/{event.public_id}/cancel", headers=event.host.headers)
+
+
+async def cancel_as_staff(
+    client: httpx.AsyncClient, event: HostedEvent, account: Account
+) -> httpx.Response:
+    return await client.post(
+        f"/admin/events/{event.public_id}/cancel",
+        json={"reason": "The host disappeared"},
+        headers=account.headers,
+    )
 
 
 async def _call_of_duty(db: AsyncSession) -> int:

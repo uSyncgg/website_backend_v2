@@ -12,7 +12,7 @@ from app.models.wallet import Deposits
 from app.services.wallet import expire_stale_deposits
 from main import app
 from tests.support.accounts import Account, create_account
-from tests.support.fake_stripe import FakeStripe, send_webhook
+from tests.support.fake_stripe import FakeStripe, send_chargeback, send_webhook
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.money import fund_wallet, usync_balance
 from tests.support.wallets import WalletBalances, wallet_balances, wallet_is_frozen
@@ -48,30 +48,6 @@ async def make_paid_deposit(
 
 async def spend_deposited_funds(account: Account, cents: int) -> None:
     await fund_wallet(account, deposited_cents=-cents)
-
-
-async def charge_back(client: httpx.AsyncClient, payment_intent: dict[str, Any]) -> None:
-    await _send_chargeback(client, payment_intent, "funds_withdrawn", "needs_response")
-
-
-async def win_chargeback(client: httpx.AsyncClient, payment_intent: dict[str, Any]) -> None:
-    await _send_chargeback(client, payment_intent, "funds_reinstated", "won")
-
-
-async def _send_chargeback(
-    client: httpx.AsyncClient, payment_intent: dict[str, Any], what_happened: str, status: str
-) -> None:
-    dispute = {
-        "id": f"dp_{payment_intent['id']}",
-        "object": "dispute",
-        "amount": payment_intent["amount"],
-        "payment_intent": payment_intent["id"],
-        "status": status,
-        "metadata": {},
-    }
-    webhook = await send_webhook(client, f"charge.dispute.{what_happened}", dispute)
-    assert webhook.status_code == 200
-    assert webhook.json() == {"status": "ok"}
 
 
 async def make_older(deposit_id: str, age: timedelta) -> None:
@@ -283,10 +259,10 @@ async def test_chargeback_takes_the_deposit_out_of_the_wallet_once(
     charged_back = await make_paid_deposit(client, fake_stripe, player, 1000)
     await check_money(client, player, deposited=3000, revenue=160, external=-3160)
 
-    await charge_back(client, charged_back)
+    await send_chargeback(client, charged_back)
     await check_money(client, player, deposited=2000, revenue=100, external=-2100)
 
-    await charge_back(client, charged_back)
+    await send_chargeback(client, charged_back)
     await check_money(client, player, deposited=2000, revenue=100, external=-2100)
 
 
@@ -298,7 +274,7 @@ async def test_chargeback_takes_earnings_once_deposited_funds_run_out(
     await spend_deposited_funds(player, 600)
     await fund_wallet(player, earnings_cents=1000)
 
-    await charge_back(client, payment_intent)
+    await send_chargeback(client, payment_intent)
 
     await check_money(client, player, deposited=0, earnings=400, revenue=0, external=-400)
 
@@ -310,7 +286,7 @@ async def test_chargeback_that_takes_the_wallet_below_zero_freezes_it(
     payment_intent = await make_paid_deposit(client, fake_stripe, player, 1000)
     await spend_deposited_funds(player, 600)
 
-    await charge_back(client, payment_intent)
+    await send_chargeback(client, payment_intent)
 
     await check_money(client, player, deposited=-600, revenue=0, external=600, frozen=True)
 
@@ -320,13 +296,13 @@ async def test_won_chargeback_restores_the_deposit_once(
 ):
     player = await create_account()
     payment_intent = await make_paid_deposit(client, fake_stripe, player, 1000)
-    await charge_back(client, payment_intent)
+    await send_chargeback(client, payment_intent)
     await check_money(client, player, deposited=0, revenue=0, external=0)
 
-    await win_chargeback(client, payment_intent)
+    await send_chargeback(client, payment_intent, won=True)
     await check_money(client, player, deposited=1000, revenue=60, external=-1060)
 
-    await win_chargeback(client, payment_intent)
+    await send_chargeback(client, payment_intent, won=True)
     await check_money(client, player, deposited=1000, revenue=60, external=-1060)
 
 
@@ -337,14 +313,14 @@ async def test_won_chargebacks_unfreeze_the_wallet_once_it_is_back_to_zero(
     first = await make_paid_deposit(client, fake_stripe, player, 1000)
     second = await make_paid_deposit(client, fake_stripe, player, 2000)
     await spend_deposited_funds(player, 3000)
-    await charge_back(client, first)
-    await charge_back(client, second)
+    await send_chargeback(client, first)
+    await send_chargeback(client, second)
     await check_money(client, player, deposited=-3000, revenue=0, external=3000, frozen=True)
 
-    await win_chargeback(client, first)
+    await send_chargeback(client, first, won=True)
     await check_money(client, player, deposited=-2000, revenue=60, external=1940, frozen=True)
 
-    await win_chargeback(client, second)
+    await send_chargeback(client, second, won=True)
     await check_money(client, player, deposited=0, revenue=160, external=-160)
 
 

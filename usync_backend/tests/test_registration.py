@@ -16,6 +16,7 @@ from tests.support.hosted_events import (
     create_event,
     create_team,
     event_balance,
+    event_page,
     go_live,
 )
 from tests.support.locks import requests_waiting, rows_held
@@ -51,9 +52,8 @@ async def pull_out(
 
 
 async def entered_teams(client: httpx.AsyncClient, event: HostedEvent) -> list[str]:
-    response = await client.get(f"/brackets/{event.public_id}")
-    assert response.status_code == 200, response.text
-    return [entrant["teamId"] for entrant in response.json()["entrants"]]
+    page = await event_page(client, event)
+    return [entrant["teamId"] for entrant in page["entrants"]]
 
 
 async def test_pay_for_team_takes_every_entry_fee_from_the_captain(client: httpx.AsyncClient):

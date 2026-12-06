@@ -111,3 +111,23 @@ async def send_webhook(
             "Stripe-Signature": f"t={timestamp},v1={signature}",
         },
     )
+
+
+async def send_chargeback(
+    client: httpx.AsyncClient, payment_intent: dict[str, Any], *, won: bool = False
+) -> None:
+    """Tells the app a payment was charged back or, if `won`, that uSync got the money back."""
+
+    dispute = {
+        "id": f"dp_{payment_intent['id']}",
+        "object": "dispute",
+        "amount": payment_intent["amount"],
+        "charge": f"ch_{payment_intent['id']}",
+        "payment_intent": payment_intent["id"],
+        "status": "won" if won else "needs_response",
+        "metadata": {},
+    }
+    what_happened = "funds_reinstated" if won else "funds_withdrawn"
+    webhook = await send_webhook(client, f"charge.dispute.{what_happened}", dispute)
+    assert webhook.status_code == 200
+    assert webhook.json() == {"status": "ok"}

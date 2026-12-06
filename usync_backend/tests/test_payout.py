@@ -4,10 +4,8 @@ from typing import Literal
 import httpx
 import pytest
 
-from app.core.db import AsyncSessionLocal
-from app.models.admin import Admins
 from app.services.sweeper import sweep_once
-from tests.support.accounts import Account, create_account
+from tests.support.accounts import Account, create_staff
 from tests.support.completed_events import (
     complete_event,
     let_time_pass,
@@ -20,9 +18,13 @@ from tests.support.hosted_events import (
     HostedEvent,
     Team,
     add_entry,
+    assert_holds_no_money,
+    cancel_as_host,
+    cancel_as_staff,
     create_event,
     create_team,
     event_balance,
+    event_page,
 )
 from tests.support.money import usync_balance
 from tests.support.wallets import WalletBalances, wallet_balances
@@ -67,11 +69,6 @@ async def check_paid(
     assert await wallet_balances(client, runner_up.captain) == WalletBalances(earnings=513)
     assert await event_balance(event) == 0
     assert await usync_balance("platform_revenue") == 100
-
-
-async def check_emptied(event: HostedEvent) -> None:
-    assert await event_balance(event, "event_pool") == 0
-    assert await event_balance(event, "event_guarantee") == 0
 
 
 async def team_earnings(client: httpx.AsyncClient, team: Team) -> list[int]:
@@ -119,7 +116,7 @@ async def test_entry_funded_event_pays_usync_the_host_and_the_placing_players(
         [0, 0],
         [0, 0],
     ]
-    await check_emptied(event)
+    await assert_holds_no_money(event)
 
 
 @pytest.mark.parametrize(
@@ -148,7 +145,7 @@ async def test_guaranteed_event_pays_the_whole_guarantee_and_the_host_the_event_
     assert await wallet_balances(client, event.host) == WalletBalances(earnings=host_cents)
     assert await team_earnings(client, winner.team) == [15000, 15000]
     assert await team_earnings(client, runner_up.team) == [10000, 10000]
-    await check_emptied(event)
+    await assert_holds_no_money(event)
 
 
 async def test_usync_can_set_another_platform_fee_for_an_event(client: httpx.AsyncClient):
@@ -163,7 +160,7 @@ async def test_usync_can_set_another_platform_fee_for_an_event(client: httpx.Asy
     assert await usync_balance("platform_revenue") == 50
     assert await wallet_balances(client, event.host) == WalletBalances(earnings=195)
     assert await team_earnings(client, winner.team) == [1755]
-    await check_emptied(event)
+    await assert_holds_no_money(event)
 
 
 async def test_entry_funded_payout_that_does_not_divide_evenly_leaves_nothing(
@@ -185,7 +182,7 @@ async def test_entry_funded_payout_that_does_not_divide_evenly_leaves_nothing(
         [249, 249, 249],
         [166, 166, 166],
     ]
-    await check_emptied(event)
+    await assert_holds_no_money(event)
 
 
 async def test_guaranteed_payout_that_does_not_divide_evenly_leaves_nothing(
@@ -202,7 +199,7 @@ async def test_guaranteed_payout_that_does_not_divide_evenly_leaves_nothing(
     assert await wallet_balances(client, event.host) == WalletBalances(earnings=1898)
     assert await team_earnings(client, winner.team) == [3334, 3333, 3333]
     assert await team_earnings(client, runner_up.team) == [0, 0, 0]
-    await check_emptied(event)
+    await assert_holds_no_money(event)
 
 
 async def test_places_nobody_reached_go_to_the_entrants_who_placed(client: httpx.AsyncClient):
@@ -218,7 +215,7 @@ async def test_places_nobody_reached_go_to_the_entrants_who_placed(client: httpx
     assert await wallet_balances(client, event.host) == NOTHING
     assert await team_earnings(client, winner.team) == [594]
     assert await team_earnings(client, runner_up.team) == [356]
-    await check_emptied(event)
+    await assert_holds_no_money(event)
 
 
 @pytest.mark.parametrize(
@@ -245,7 +242,7 @@ async def test_entrants_sharing_a_placement_split_the_places_they_cover(
     assert await usync_balance("platform_revenue") == 200
     for entry, cents in zip(entries, earnings, strict=True):
         assert await team_earnings(client, entry.team) == [cents]
-    await check_emptied(event)
+    await assert_holds_no_money(event)
 
 
 async def test_nothing_is_paid_until_the_standings_are_24_hours_old(client: httpx.AsyncClient):
@@ -336,20 +333,10 @@ async def test_paid_out_event_cannot_be_cancelled(
     await sweep_once()
 
     if canceller == "host":
-        response = await client.post(
-            f"/brackets/{event.public_id}/cancel", headers=event.host.headers
-        )
+        response = await cancel_as_host(client, event)
     else:
-        staff = await create_account()
-        async with AsyncSessionLocal.begin() as db:
-            db.add(Admins(user_id=staff.id, can_manage_money=True))
-        response = await client.post(
-            f"/admin/events/{event.public_id}/cancel",
-            json={"reason": "Broken event"},
-            headers=staff.headers,
-        )
+        response = await cancel_as_staff(client, event, await create_staff())
 
     assert response.status_code == 409
     await check_paid(client, event, winner, runner_up)
-    shown = await client.get(f"/brackets/{event.public_id}")
-    assert shown.json()["money"]["cancelledAt"] is None
+    assert (await event_page(client, event))["money"]["cancelledAt"] is None
