@@ -95,5 +95,19 @@ async def handle_stripe_webhook(payload: bytes, signature: str, db: AsyncSession
             await release_registration(registration.id, "refunded", db, from_statuses=("paid",))
         else:
             logger.info("Partial refund on registration %s; slot kept", registration.id)
+    elif event["type"] == "charge.dispute.funds_withdrawn":
+        # "refunded" because the unique indexes only free a team name for statuses they list.
+        await release_registration(registration.id, "refunded", db, from_statuses=("paid",))
+    elif event["type"] == "charge.dispute.funds_reinstated":
+        # Not restored automatically: the slot may have been resold.
+        await wallet._alert(
+            "uSync won a pass chargeback",
+            {
+                "event": event_name or "unknown",
+                "pass order": str(registration.id),
+                "PaymentIntent": payment_intent_id,
+                "what happened": "the money is back with uSync, but the buyer's slot was NOT restored",
+            },
+        )
 
     return {"status": "ok"}
