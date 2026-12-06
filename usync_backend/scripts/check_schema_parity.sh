@@ -31,7 +31,7 @@ realtime_policies|SELECT policyname, cmd, roles::text, qual, with_check FROM pg_
 realtime_publication|SELECT schemaname, tablename FROM pg_publication_tables WHERE pubname = 'supabase_realtime' ORDER BY 1, 2
 games|SELECT row_to_json(t)::text FROM games t ORDER BY 1
 game_titles|SELECT row_to_json(t)::text FROM game_titles t ORDER BY 1
-formats|SELECT row_to_json(t)::text FROM formats t ORDER BY 1
+bracket_formats|SELECT row_to_json(t)::text FROM bracket_formats t ORDER BY 1
 game_modes|SELECT row_to_json(t)::text FROM game_modes t ORDER BY 1
 game_title_modes|SELECT row_to_json(t)::text FROM game_title_modes t ORDER BY 1
 rulesets|SELECT row_to_json(t)::text FROM rulesets t ORDER BY 1
@@ -47,13 +47,10 @@ with psycopg2.connect(url) as conn:
     conn.set_session(readonly=True)
     for line in os.environ["QUERIES"].splitlines():
         name, sql = line.split("|", 1)
+        # A failing query aborts the check: identical errors on both sides must not pass.
         with conn.cursor() as cur:
-            try:
-                cur.execute(sql)
-                rows = [" | ".join(map(str, r)) for r in cur.fetchall()]
-            except psycopg2.Error as e:
-                conn.rollback()
-                rows = [f"ERROR: {e.pgerror or e}".strip()]
+            cur.execute(sql)
+            rows = [" | ".join(map(str, r)) for r in cur.fetchall()]
         with open(f"{prefix}-{name}.txt", "w") as f:
             f.write("\n".join(rows) + "\n")
 PY
@@ -65,10 +62,34 @@ supabase db dump --local -f "$OUT/local-schema.sql" 2>/dev/null
 query_all "$REF_URL" "$OUT/ref"
 query_all "$LOCAL_URL" "$OUT/local"
 
+# Postgres prints `(ARRAY['a'::character varying])::"text"[]` back as
+# `ARRAY[('a'::character varying)::"text"]` once that SQL is re-run. Same meaning;
+# rewrite the first form to the second in both dumps so only real differences show.
+uv run python - "$OUT/ref-schema.sql" "$OUT/local-schema.sql" <<'PY'
+import re, sys
+item = r"'(?:[^']|'')*'::character varying"
+pattern = re.compile(rf'\(ARRAY\[((?:{item})(?:, {item})*)\]\)::"text"\[\]')
+def rewrite(m):
+    items = re.findall(item, m.group(1))
+    return "ARRAY[" + ", ".join(f'({i})::"text"' for i in items) + "]"
+# Exact one-offs Postgres reprints the same way: nested ANDs come back flattened.
+reprinted = {
+    '((("best_of" >= 1) AND ("best_of" <= 9)) AND ((("best_of")::integer % 2) = 1))':
+    '(("best_of" >= 1) AND ("best_of" <= 9) AND ((("best_of")::integer % 2) = 1))',
+}
+for path in sys.argv[1:]:
+    with open(path) as f:
+        sql = pattern.sub(rewrite, f.read())
+    for before, after in reprinted.items():
+        sql = sql.replace(before, after)
+    with open(path, "w") as f:
+        f.write(sql)
+PY
+
 FAILED=0
 for ref in "$OUT"/ref-*; do
   name=${ref#"$OUT"/ref-}
-  if diff -u "$ref" "$OUT/local-$name" >"$OUT/diff-$name.diff"; then
+  if diff -u -B "$ref" "$OUT/local-$name" >"$OUT/diff-$name.diff"; then
     echo "PASS $name"
   else
     echo "FAIL $name (see $OUT/diff-$name.diff)"
