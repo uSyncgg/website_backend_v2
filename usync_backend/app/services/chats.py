@@ -1,7 +1,9 @@
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
+from typing import TypedDict
 
-from better_profanity import profanity
+from better_profanity import profanity  # type: ignore[import-untyped]  # ships no types
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +29,36 @@ RATE_LIMITS = ((10, 5), (60, 20))  # (seconds, messages) per member per chat
 profanity.load_censor_words()
 
 
+class ChatMessageView(TypedDict):
+    id: int
+    senderProfileId: str | None
+    senderName: str | None
+    senderRole: str
+    body: str
+    createdAt: str
+
+
+class ChatView(TypedDict):
+    id: str
+    kind: str
+    role: str
+    title: str
+    subtitle: str | None
+    eventPublicId: str | None
+    matchCode: str | None
+    hasUnread: bool
+    lastMessageAt: str | None
+    closesAt: str | None
+    openedAt: str
+
+
+class MatchTitle(TypedDict):
+    title: str
+    subtitle: str
+    eventPublicId: str
+    matchCode: str
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -40,22 +72,22 @@ def mask(text: str) -> tuple[str, str | None]:
     (what members see, what was typed if masking changed it).
     """
 
-    masked = profanity.censor(text, "*")[:MAX_LENGTH]
+    masked: str = profanity.censor(text, "*")[:MAX_LENGTH]
     return masked, (text if masked != text else None)
 
 
-def message_out(message: ChatMessages, sender: Profiles | None) -> dict:
+def message_out(message: ChatMessages, sender: Profiles | None) -> ChatMessageView:
     return {
         "id": message.id,
         "senderProfileId": str(message.sender_profile_id) if message.sender_profile_id else None,
         "senderName": sender.username if sender else None,
         "senderRole": message.sender_role,
         "body": message.body,
-        "createdAt": _iso(message.created_at),
+        "createdAt": message.created_at.isoformat(),
     }
 
 
-async def member_of(user_id: str, chat_id, db: AsyncSession) -> ChatMembers:
+async def member_of(user_id: str, chat_id: uuid.UUID, db: AsyncSession) -> ChatMembers:
     """
     The signed-in account's membership of the chat (its player one, if it has several), or a 403.
     """
@@ -76,7 +108,7 @@ async def member_of(user_id: str, chat_id, db: AsyncSession) -> ChatMembers:
     return min(rows, key=lambda m: m.role != "player")
 
 
-async def open_chat(chat_id, db: AsyncSession, lock: bool = False) -> Chats:
+async def open_chat(chat_id: uuid.UUID, db: AsyncSession, lock: bool = False) -> Chats:
     chat = await db.get(Chats, chat_id, with_for_update=lock)
     if chat is None or chat.closed_at is not None:
         raise HTTPException(status_code=410, detail="This chat has closed.")
@@ -85,11 +117,11 @@ async def open_chat(chat_id, db: AsyncSession, lock: bool = False) -> Chats:
 
 async def post(
     db: AsyncSession,
-    chat_id,
+    chat_id: uuid.UUID,
     body: str,
     sender: ChatMembers | None = None,
     sender_profile: Profiles | None = None,
-) -> dict:
+) -> ChatMessageView:
     """
     Adds a message (a system one when there's no sender) and queues its broadcast for after the
     commit. The caller checks the chat is open and commits.
@@ -125,7 +157,7 @@ def close(db: AsyncSession, chat: Chats) -> None:
 # ---- members -------------------------------------------------------------------
 
 
-async def send(user_id: str, chat_id: uuid.UUID, body: str, db: AsyncSession) -> dict:
+async def send(user_id: str, chat_id: uuid.UUID, body: str, db: AsyncSession) -> ChatMessageView:
     me = await member_of(user_id, chat_id, db)
     await open_chat(chat_id, db, lock=True)
     text = body.strip()
@@ -142,7 +174,7 @@ async def send(user_id: str, chat_id: uuid.UUID, body: str, db: AsyncSession) ->
                 .where(ChatMessages.sender_profile_id == me.profile_id)
                 .where(ChatMessages.created_at > now - timedelta(seconds=seconds))
             )
-        ).scalar()
+        ).scalar_one()
         if recent >= limit:
             raise HTTPException(
                 status_code=429,
@@ -153,7 +185,7 @@ async def send(user_id: str, chat_id: uuid.UUID, body: str, db: AsyncSession) ->
         await db.execute(
             select(func.count()).select_from(ChatMessages).where(ChatMessages.chat_id == chat_id)
         )
-    ).scalar()
+    ).scalar_one()
     if total >= MAX_MESSAGES_PER_CHAT:
         raise HTTPException(status_code=409, detail="This chat has reached its message limit.")
 
@@ -162,7 +194,9 @@ async def send(user_id: str, chat_id: uuid.UUID, body: str, db: AsyncSession) ->
     return out
 
 
-async def messages(user_id: str, chat_id: uuid.UUID, after: int, db: AsyncSession) -> list[dict]:
+async def messages(
+    user_id: str, chat_id: uuid.UUID, after: int, db: AsyncSession
+) -> list[ChatMessageView]:
     """
     The chat's messages after the given id (0 = from the start), oldest first.
     """
@@ -170,15 +204,19 @@ async def messages(user_id: str, chat_id: uuid.UUID, after: int, db: AsyncSessio
     await member_of(user_id, chat_id, db)
     await open_chat(chat_id, db)
     rows = (
-        await db.execute(
-            select(ChatMessages, Profiles)
-            .outerjoin(Profiles, Profiles.id == ChatMessages.sender_profile_id)
-            .where(ChatMessages.chat_id == chat_id)
-            .where(ChatMessages.id > after)
-            .order_by(ChatMessages.id)
-            .limit(MAX_MESSAGES_PER_CHAT)
+        (
+            await db.execute(
+                select(ChatMessages, Profiles)
+                .outerjoin(Profiles, Profiles.id == ChatMessages.sender_profile_id)
+                .where(ChatMessages.chat_id == chat_id)
+                .where(ChatMessages.id > after)
+                .order_by(ChatMessages.id)
+                .limit(MAX_MESSAGES_PER_CHAT)
+            )
         )
-    ).all()
+        .tuples()
+        .all()
+    )
     return [message_out(m, p) for m, p in rows]
 
 
@@ -199,7 +237,9 @@ async def mark_read(
     await db.commit()
 
 
-async def my_chats(user_id: str, db: AsyncSession, chat_ids: list | None = None) -> list[dict]:
+async def my_chats(
+    user_id: str, db: AsyncSession, chat_ids: Collection[uuid.UUID] | None = None
+) -> list[ChatView]:
     """
     The signed-in account's open chats, the most recently active first, each with its title and
     whether it has messages they haven't read.
@@ -213,8 +253,8 @@ async def my_chats(user_id: str, db: AsyncSession, chat_ids: list | None = None)
     )
     if chat_ids is not None:
         query = query.where(Chats.id.in_(chat_ids))
-    mine: dict = {}
-    for chat, member in (await db.execute(query)).all():
+    mine: dict[uuid.UUID, tuple[Chats, ChatMembers]] = {}
+    for chat, member in (await db.execute(query)).tuples().all():
         if chat.id not in mine or member.role == "player":
             mine[chat.id] = (chat, member)
     if not mine:
@@ -227,7 +267,9 @@ async def my_chats(user_id: str, db: AsyncSession, chat_ids: list | None = None)
                 .where(ChatMessages.chat_id.in_(mine))
                 .group_by(ChatMessages.chat_id)
             )
-        ).all()
+        )
+        .tuples()
+        .all()
     )
     last_at = (
         dict(
@@ -237,48 +279,54 @@ async def my_chats(user_id: str, db: AsyncSession, chat_ids: list | None = None)
                         ChatMessages.id.in_(list(last.values()))
                     )
                 )
-            ).all()
+            )
+            .tuples()
+            .all()
         )
         if last
         else {}
     )
     titles = await _match_titles(list(mine), db)
 
-    out = []
+    out: list[ChatView] = []
     for chat_id, (chat, member) in mine.items():
-        title = titles.get(chat_id, {})
+        title = titles.get(chat_id)
         out.append(
             {
                 "id": str(chat_id),
                 "kind": chat.kind,
                 "role": member.role,
-                "title": title.get("title", "Chat"),
-                "subtitle": title.get("subtitle"),
-                "eventPublicId": title.get("eventPublicId"),
-                "matchCode": title.get("matchCode"),
+                "title": title["title"] if title else "Chat",
+                "subtitle": title["subtitle"] if title else None,
+                "eventPublicId": title["eventPublicId"] if title else None,
+                "matchCode": title["matchCode"] if title else None,
                 "hasUnread": (last.get(chat_id) or 0) > (member.last_read_message_id or 0),
                 "lastMessageAt": _iso(last_at.get(chat_id)),
                 "closesAt": _iso(chat.closes_at),
-                "openedAt": _iso(chat.opened_at),
+                "openedAt": chat.opened_at.isoformat(),
             }
         )
     out.sort(key=lambda c: c["lastMessageAt"] or c["openedAt"], reverse=True)
     return out
 
 
-async def _match_titles(chat_ids: list, db: AsyncSession) -> dict:
+async def _match_titles(chat_ids: list[uuid.UUID], db: AsyncSession) -> dict[uuid.UUID, MatchTitle]:
     """
     { chat id: title parts } for the match chats among them: "Alpha vs Bravo", "Winter Cup · r1m2".
     """
 
     rows = (
-        await db.execute(
-            select(MatchChats.chat_id, BracketMatches, BracketEvents)
-            .join(BracketMatches, BracketMatches.id == MatchChats.match_id)
-            .join(BracketEvents, BracketEvents.id == MatchChats.event_id)
-            .where(MatchChats.chat_id.in_(chat_ids))
+        (
+            await db.execute(
+                select(MatchChats.chat_id, BracketMatches, BracketEvents)
+                .join(BracketMatches, BracketMatches.id == MatchChats.match_id)
+                .join(BracketEvents, BracketEvents.id == MatchChats.event_id)
+                .where(MatchChats.chat_id.in_(chat_ids))
+            )
         )
-    ).all()
+        .tuples()
+        .all()
+    )
     entry_ids = {x for _, m, _ in rows for x in (m.entry_a_id, m.entry_b_id) if x}
     names = (
         dict(
@@ -288,14 +336,20 @@ async def _match_titles(chat_ids: list, db: AsyncSession) -> dict:
                         BracketEntries.id.in_(entry_ids)
                     )
                 )
-            ).all()
+            )
+            .tuples()
+            .all()
         )
         if entry_ids
         else {}
     )
+
+    def name(entry_id: uuid.UUID | None) -> str:
+        return names.get(entry_id, "TBD") if entry_id else "TBD"
+
     return {
         chat_id: {
-            "title": f"{names.get(m.entry_a_id, 'TBD')} vs {names.get(m.entry_b_id, 'TBD')}",
+            "title": f"{name(m.entry_a_id)} vs {name(m.entry_b_id)}",
             "subtitle": f"{e.name} · {m.code.upper()}",
             "eventPublicId": e.public_id,
             "matchCode": m.code,

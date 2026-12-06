@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import get_db, verify_supabase_jwt
+from app.core.dependencies import LoginClaims, get_db, verify_supabase_jwt
 from app.schemas.chats import ChatMessageIn, ChatMessageOut, ChatOut, ChatReadIn
 from app.services import chats as svc
 
@@ -15,8 +15,8 @@ router = APIRouter(prefix="/chats", tags=["Chats"])
 
 @router.get("", response_model=list[ChatOut])
 async def getMyChats(
-    claims: dict = Depends(verify_supabase_jwt), db: AsyncSession = Depends(get_db)
-):
+    claims: LoginClaims = Depends(verify_supabase_jwt), db: AsyncSession = Depends(get_db)
+) -> list[svc.ChatView]:
     return await svc.my_chats(claims["sub"], db)
 
 
@@ -24,9 +24,9 @@ async def getMyChats(
 async def getMessages(
     chat_id: uuid.UUID,
     after: int = Query(0, ge=0),
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> list[svc.ChatMessageView]:
     return await svc.messages(claims["sub"], chat_id, after, db)
 
 
@@ -34,9 +34,9 @@ async def getMessages(
 async def sendMessage(
     chat_id: uuid.UUID,
     body: ChatMessageIn,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> svc.ChatMessageView:
     return await svc.send(claims["sub"], chat_id, body.body, db)
 
 
@@ -44,7 +44,7 @@ async def sendMessage(
 async def markRead(
     chat_id: uuid.UUID,
     body: ChatReadIn,
-    claims: dict = Depends(verify_supabase_jwt),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-):
+) -> None:
     await svc.mark_read(claims["sub"], chat_id, body.last_message_id, db)
