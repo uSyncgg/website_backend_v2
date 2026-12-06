@@ -57,8 +57,9 @@ explicit_package_bases = true
 enable_error_code = ["ignore-without-code"]
 
 [tool.pydantic-mypy]
-# Without this the plugin accepts misspelled field names that plain mypy rejects.
+# Without these the plugin accepts wrong field names and types that plain mypy rejects.
 init_forbid_extra = true
+init_typed = true
 
 # Modules with type errors left to fix. This list may only shrink.
 [[tool.mypy.overrides]]
