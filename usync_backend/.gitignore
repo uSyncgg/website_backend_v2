@@ -19,5 +19,5 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
-# Schema parity check output (scripts/check_schema_parity.sh)
+# Schema parity check output (scripts/check_schema_parity.py)
 .schema-parity/
