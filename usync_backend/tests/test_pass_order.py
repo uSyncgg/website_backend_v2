@@ -745,11 +745,19 @@ async def test_money_taken_back_on_a_released_order_changes_nothing(
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
 
 
-@pytest.mark.parametrize("stripe_says", [stripe_confirms_payment, stripe_rejects_payment])
+@pytest.mark.parametrize(
+    ("stripe_says", "emailed"),
+    [
+        (stripe_confirms_payment, [["money-alerts@example.com"]]),
+        (stripe_rejects_payment, []),
+    ],
+)
 async def test_webhook_arriving_while_the_sweeper_expires_the_order_does_not_undo_it(
     client: httpx.AsyncClient,
     fake_stripe: FakeStripe,
+    fake_resend: FakeResend,
     stripe_says: Callable[[httpx.AsyncClient, Order], Awaitable[None]],
+    emailed: list[list[str]],
 ):
     lan_pass = await create_pass(shared_capacity=20)
     order = await order_up_to_payment(client, fake_stripe, lan_pass)
@@ -765,5 +773,6 @@ async def test_webhook_arriving_while_the_sweeper_expires_the_order_does_not_und
         await requests_waiting(2)
     await asyncio.gather(sweep, webhook)
 
+    assert [email["to"] for email in fake_resend.emails] == emailed
     assert await order_status(client, order.id) == "expired"
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
