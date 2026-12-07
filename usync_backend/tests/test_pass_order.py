@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Unpack
 
@@ -673,3 +674,77 @@ async def test_late_successful_payment_on_a_released_order_asks_staff_to_refund_
     assert alert["subject"] == "Refund a pass payment in Stripe"
     for detail in [order.id, order.payment_intent["id"], "buyer@example.com", "$26.25", status]:
         assert detail in alert["html"]
+
+
+async def take_money_back(client: httpx.AsyncClient, order: Order, how: str) -> None:
+    if how == "refund":
+        await refund_in_full(client, order)
+    else:
+        await send_chargeback(client, order.payment_intent)
+
+
+@pytest.mark.parametrize("how", ["refund", "chargeback"])
+@pytest.mark.parametrize("status", ["pending", "payment_failed", "paid"])
+async def test_money_taken_back_before_or_after_the_success_webhook_frees_the_slot_once(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    fake_resend: FakeResend,
+    status: str,
+    how: str,
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    # The slot of a second buyer, which freeing a slot twice would give away.
+    await buy_pass(client, fake_stripe, lan_pass)
+    order = await order_with_status(client, fake_stripe, lan_pass, status)
+    fake_resend.emails.clear()
+
+    await take_money_back(client, order, how)
+
+    assert await order_status(client, order.id) == "refunded"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+    await stripe_confirms_payment(client, order)
+    await take_money_back(client, order, how)
+
+    assert await order_status(client, order.id) == "refunded"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+    assert fake_resend.emails == []
+
+
+@pytest.mark.parametrize("how", ["refund", "chargeback"])
+@pytest.mark.parametrize("status", ["expired", "canceled", "refunded"])
+async def test_money_taken_back_on_a_released_order_changes_nothing(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, status: str, how: str
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    await buy_pass(client, fake_stripe, lan_pass)
+    order = await order_with_status(client, fake_stripe, lan_pass, status)
+
+    await take_money_back(client, order, how)
+
+    assert await order_status(client, order.id) == status
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+@pytest.mark.parametrize("stripe_says", [stripe_confirms_payment, stripe_rejects_payment])
+async def test_webhook_arriving_while_the_sweeper_expires_the_order_does_not_undo_it(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    stripe_says: Callable[[httpx.AsyncClient, Order], Awaitable[None]],
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    order = await order_up_to_payment(client, fake_stripe, lan_pass)
+    await age_order(order.id, minutes=31)
+
+    # The webhook reads the order as pending, but the sweeper is ahead of it to change it.
+    async with rows_held(
+        select(EventRegistrations).where(EventRegistrations.id == uuid.UUID(order.id))
+    ):
+        sweep = asyncio.create_task(expire_stale_holds(app.state.stripe))
+        await requests_waiting(1)
+        webhook = asyncio.create_task(stripe_says(client, order))
+        await requests_waiting(2)
+    await asyncio.gather(sweep, webhook)
+
+    assert await order_status(client, order.id) == "expired"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)

@@ -61,7 +61,7 @@ async def release_registration(
     ::param expected_payment_intent_id the PaymentIntent the caller saw (and canceled) before releasing
     ::param check_payment_intent when True, skip the release if the registration's PaymentIntent changed
         since the caller looked, because the new one hasn't been canceled
-    ::param from_statuses the statuses allowed to be released (unpaid by default; ("paid",) for refunds)
+    ::param from_statuses the statuses allowed to be released (unpaid by default; refunds add "paid")
 
     ::return True if this call released the slot
     """

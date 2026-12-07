@@ -17,6 +17,9 @@ from app.services.stripe_events import read_stripe_event
 
 logger = logging.getLogger(__name__)
 
+# Unpaid ones too: the refund's webhook can arrive before the payment's.
+REFUNDABLE_STATUSES = (*UNPAID_HOLD_STATUSES, "paid")
+
 
 class WebhookResult(TypedDict):
     """
@@ -114,12 +117,16 @@ async def handle_stripe_webhook(
     elif event["type"] == "charge.refunded":
         if stripe_object["refunded"]:
             # Fully refunded: the team is out, give the slot back. Duplicate webhooks are no-ops.
-            await release_registration(registration.id, "refunded", db, from_statuses=("paid",))
+            await release_registration(
+                registration.id, "refunded", db, from_statuses=REFUNDABLE_STATUSES
+            )
         else:
             logger.info("Partial refund on registration %s; slot kept", registration.id)
     elif event["type"] == "charge.dispute.funds_withdrawn":
         # "refunded" because the unique indexes only free a team name for statuses they list.
-        await release_registration(registration.id, "refunded", db, from_statuses=("paid",))
+        await release_registration(
+            registration.id, "refunded", db, from_statuses=REFUNDABLE_STATUSES
+        )
     elif event["type"] == "charge.dispute.funds_reinstated":
         # Not restored automatically: the slot may have been resold.
         await wallet._alert(
