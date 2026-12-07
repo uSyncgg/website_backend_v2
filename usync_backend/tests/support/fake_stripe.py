@@ -23,6 +23,8 @@ class FakeStripe:
 
     def __init__(self) -> None:
         self.payment_intents: dict[str, dict[str, Any]] = {}
+        # Refuses this many creates, as Stripe does while another with the same key is unfinished.
+        self.creates_to_refuse = 0
         self._created_by_key: dict[str, dict[str, Any]] = {}
 
     def respond(self, request: OutsideRequest) -> OutsideResponse | None:
@@ -39,6 +41,9 @@ class FakeStripe:
         return None
 
     def _create(self, request: OutsideRequest) -> OutsideResponse:
+        if self.creates_to_refuse > 0:
+            self.creates_to_refuse -= 1
+            return _refused(409, "idempotency_key_in_use", "idempotency_error")
         # Like Stripe: a repeated idempotency key gets the first PaymentIntent back.
         key = request.headers["idempotency-key"]
         if key not in self._created_by_key:
@@ -70,10 +75,8 @@ def _cancel(intent: dict[str, Any]) -> OutsideResponse:
     return OutsideResponse(200, intent)
 
 
-def _refused(status: int, code: str) -> OutsideResponse:
-    return OutsideResponse(
-        status, {"error": {"type": "invalid_request_error", "code": code, "message": code}}
-    )
+def _refused(status: int, code: str, error_type: str = "invalid_request_error") -> OutsideResponse:
+    return OutsideResponse(status, {"error": {"type": error_type, "code": code, "message": code}})
 
 
 async def send_webhook(

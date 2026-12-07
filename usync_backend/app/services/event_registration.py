@@ -302,7 +302,8 @@ async def get_or_create_payment_intent(
                 "event_id": str(registration.event_id),
             },
         },
-        {"idempotency_key": idempotency_key},
+        # Stripe refuses a create while another with the same key is unfinished; retrying gets its result.
+        {"idempotency_key": idempotency_key, "max_network_retries": 2},
     )
 
     registration.stripe_payment_intent_id = intent.id

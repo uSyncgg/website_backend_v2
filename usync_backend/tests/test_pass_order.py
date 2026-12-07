@@ -425,6 +425,19 @@ async def test_opening_payment_in_two_tabs_at_once_gets_one_payment_intent(
     assert len(fake_stripe.payment_intents) == 1
 
 
+async def test_opening_payment_while_another_tab_is_still_creating_it_succeeds(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    order_id = await place_order(client, await create_pass())
+    fake_stripe.creates_to_refuse = 1
+
+    started = await start_payment(client, order_id)
+
+    assert started.status_code == 200
+    [payment_intent] = fake_stripe.payment_intents.values()
+    assert started.json()["client_secret"] == payment_intent["client_secret"]
+
+
 async def test_canceled_payment_intent_is_replaced_while_the_hold_lasts(
     client: httpx.AsyncClient, fake_stripe: FakeStripe
 ):
