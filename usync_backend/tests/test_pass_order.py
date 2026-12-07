@@ -676,6 +676,25 @@ async def test_late_successful_payment_on_a_released_order_asks_staff_to_refund_
         assert detail in alert["html"]
 
 
+async def test_stripe_resends_a_late_successful_payment_until_staff_are_emailed(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    order = await order_with_status(client, fake_stripe, await create_pass(), "expired")
+    fake_resend.down = True
+
+    webhook = await send_webhook(client, "payment_intent.succeeded", order.payment_intent)
+
+    # Stripe resends a webhook that gets an error.
+    assert webhook.status_code == 500
+    assert await order_status(client, order.id) == "expired"
+
+    fake_resend.down = False
+    await stripe_confirms_payment(client, order)
+
+    [alert] = fake_resend.emails
+    assert alert["to"] == ["money-alerts@example.com"]
+
+
 async def take_money_back(client: httpx.AsyncClient, order: Order, how: str) -> None:
     if how == "refund":
         await refund_in_full(client, order)

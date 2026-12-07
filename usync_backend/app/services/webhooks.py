@@ -3,6 +3,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Literal, TypedDict
 
+from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -96,7 +97,7 @@ async def handle_stripe_webhook(
                 registration.id,
                 registration.payment_status,
             )
-            await wallet._alert(
+            alerted = await wallet._alert(
                 "Refund a pass payment in Stripe",
                 {
                     "event": event_name or "unknown",
@@ -108,6 +109,9 @@ async def handle_stripe_webhook(
                     "what to do": "refund the payment in Stripe, unless it already has been",
                 },
             )
+            if not alerted:
+                # Nothing else tells staff the buyer is owed money, so have Stripe send this again.
+                raise HTTPException(status_code=500, detail="Failed to alert staff")
 
     elif event["type"] == "payment_intent.payment_failed":
         await _mark_payment_failed(registration.id, db)
