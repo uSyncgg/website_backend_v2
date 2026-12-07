@@ -15,9 +15,6 @@ uv run --locked ruff format --check
 uv run --locked mypy
 ```
 
-Modules that aren't clean yet are listed in the mypy overrides in `pyproject.toml`.
-That list may only shrink.
-
 ## Tests
 
 **Running the tests deletes everything in your local database's `public` schema**, except the
