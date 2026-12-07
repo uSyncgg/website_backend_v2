@@ -1,11 +1,16 @@
 import uuid
-
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
-from app.models.base import Base
-from sqlalchemy.orm import Mapped, mapped_column
+
 from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, text
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
+
+# What alert emails and the audit log say about a money action. Each action has its own labels.
+type MoneyRecord = Mapping[str, str | int | None]
+
 
 class Admins(Base):
     """
@@ -15,10 +20,15 @@ class Admins(Base):
 
     __tablename__ = "admins"
 
-    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete = "CASCADE"), primary_key = True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
     # Allowed to move money by hand (manual credits/debits, deposit refunds). Set by hand too.
-    can_manage_money: Mapped[bool] = mapped_column(default = False, server_default = text("false"))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
+    can_manage_money: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+
 
 class AdminAuditLog(Base):
     """
@@ -29,9 +39,13 @@ class AdminAuditLog(Base):
 
     __tablename__ = "admin_audit_log"
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(always = True), primary_key = True)
-    admin_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete = "SET NULL"), nullable = True)
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    admin_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     admin_email: Mapped[str] = mapped_column()
     action: Mapped[str] = mapped_column()
-    details: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable = True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone = True), server_default = text("now()"))
+    details: Mapped[MoneyRecord | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )

@@ -1,52 +1,65 @@
-import os
-import stripe
 import logging
+from datetime import UTC, datetime
+from typing import Literal, TypedDict
 
-from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from fastapi import HTTPException
-from app.models.host_data import LanEvents
-from app.models.event_registration import EventRegistrations, EventPassTiers
-from app.services.event_registration import check_and_send, host_confirmation, get_pass_event_helper
-from app.services import STRIPE_WEBHOOK_SECRET
+
+from app.models.event_registration import EventRegistrations
 from app.services import wallet
-from app.services.registration_holds import release_registration, RELEASED_STATUSES
+from app.services.event_registration import check_and_send, get_pass_event_helper, host_confirmation
+from app.services.registration_holds import RELEASED_STATUSES, release_registration
+from app.services.stripe_events import read_stripe_event
 
 logger = logging.getLogger(__name__)
 
-async def handle_stripe_webhook(payload: bytes, signature: str, db: AsyncSession) -> dict:
+
+class WebhookResult(TypedDict):
+    """
+    Our reply to Stripe. "ignored" means the event isn't about one of our payments.
+    """
+
+    status: Literal["ok", "ignored"]
+
+
+async def handle_stripe_webhook(
+    payload: bytes, signature: str | None, db: AsyncSession
+) -> WebhookResult:
     """
     Asynchronous function to interact with and handle the response of Stripe via webhooks.
 
-    ::param payload the bytes to send to Stripe
-    ::param signature the signature to sent to Stripe
+    ::param payload the request body Stripe sent
+    ::param signature the stripe-signature header, or None if it wasn't sent
     ::param db the Asynchronous database Session
 
-    ::return a dict containing the response from Stripe
+    ::return our reply to Stripe
     """
 
-    try:
-        event = stripe.Webhook.construct_event(payload, signature, STRIPE_WEBHOOK_SECRET)
-    except stripe.error.SignatureVerificationError:
-        raise HTTPException(status_code=400, detail="Invalid signature")
-
-    stripe_object = event["data"]["object"]
+    event = read_stripe_event(payload, signature)
+    stripe_object = event["object"]
     # payment_intent.* events carry the PaymentIntent itself; charge.* events (including
     # charge.dispute.*) and refund.* carry a Charge, Dispute or Refund that points at its PaymentIntent.
     payment_intent_id = (
-        stripe_object.get("payment_intent") if event["type"].startswith(("charge.", "refund.")) else stripe_object["id"]
+        stripe_object.get("payment_intent")
+        if event["type"].startswith(("charge.", "refund."))
+        else stripe_object["id"]
     )
 
+    # Not one of ours. Looking it up anyway would match registrations that have no PaymentIntent.
+    if not payment_intent_id:
+        return {"status": "ignored"}
+
     # Wallet deposits are their own PaymentIntents; everything else here is a LAN pass.
-    deposit = await wallet.deposit_for_payment_intent(payment_intent_id, db, lock = True) if payment_intent_id else None
+    deposit = await wallet.deposit_for_payment_intent(payment_intent_id, db, lock=True)
     if deposit is not None:
         await wallet.handle_deposit_event(event["type"], deposit, db, stripe_object)
         return {"status": "ok"}
 
-    stmt = select(EventRegistrations).where(EventRegistrations.stripe_payment_intent_id == payment_intent_id)
+    stmt = select(EventRegistrations).where(
+        EventRegistrations.stripe_payment_intent_id == payment_intent_id
+    )
     result = await db.execute(stmt)
-    registration = result.scalars().first()        
+    registration = result.scalars().first()
 
     if registration is None:
         return {"status": "ignored"}
@@ -56,23 +69,24 @@ async def handle_stripe_webhook(payload: bytes, signature: str, db: AsyncSession
     if event["type"] == "payment_intent.succeeded":
         if registration.payment_status in RELEASED_STATUSES:
             # Shouldn't happen: slots are only released after Stripe confirms the cancel.
-            logger.error("Registration %s paid after its slot was released; check pass counts", registration.id)
+            logger.error(
+                "Registration %s paid after its slot was released; check pass counts",
+                registration.id,
+            )
         registration.payment_status = "paid"
-        registration.paid_at = datetime.now(timezone.utc)
+        registration.paid_at = datetime.now(UTC)
         await db.commit()
 
         try:
             await check_and_send(registration, db, event_name)
         except Exception:
             logger.exception("Failed to send receipt email for registration %s", registration.id)
-            pass
 
         try:
             await host_confirmation(event_pass, event_name, registration, db)
         except Exception:
             logger.exception(f"REGISTRATION: {registration}")
             logger.exception(f"Failed to send host confirmation email {event_pass.id}")
-            pass
 
     elif event["type"] == "payment_intent.payment_failed":
         registration.payment_status = "payment_failed"
@@ -86,5 +100,19 @@ async def handle_stripe_webhook(payload: bytes, signature: str, db: AsyncSession
             await release_registration(registration.id, "refunded", db, from_statuses=("paid",))
         else:
             logger.info("Partial refund on registration %s; slot kept", registration.id)
+    elif event["type"] == "charge.dispute.funds_withdrawn":
+        # "refunded" because the unique indexes only free a team name for statuses they list.
+        await release_registration(registration.id, "refunded", db, from_statuses=("paid",))
+    elif event["type"] == "charge.dispute.funds_reinstated":
+        # Not restored automatically: the slot may have been resold.
+        await wallet._alert(
+            "uSync won a pass chargeback",
+            {
+                "event": event_name or "unknown",
+                "pass order": str(registration.id),
+                "PaymentIntent": payment_intent_id,
+                "what happened": "the money is back with uSync, but the buyer's slot was NOT restored",
+            },
+        )
 
     return {"status": "ok"}

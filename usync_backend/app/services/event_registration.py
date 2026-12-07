@@ -1,41 +1,50 @@
-import uuid
 import logging
-
-from sqlalchemy import select, update
-from sqlalchemy.orm import selectinload
-from sqlalchemy.ext.asyncio import AsyncSession
-from stripe import StripeClient
-from app.models.event_registration import EventRegistrations, EventPassTiers, PassPools
-from app.models.host_data import LanEvents
-from app.schemas.event_registration import EventPassesOut, EventSubmissionIn, EventSubmissionOut, PaymentIntentOut, ReceiptOut
+import uuid
 from collections.abc import Sequence
-from collections import defaultdict
+from datetime import UTC, datetime
+from typing import Any
+
 from fastapi import HTTPException
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
-from cachetools import TTLCache
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+from stripe import PaymentIntent, StripeClient
+
+from app.core.results import affected_rows
+from app.models.event_registration import (
+    EventPassTiers,
+    EventRegistrations,
+    PassField,
+    PassPools,
+)
+from app.models.host_data import LanEvents
+from app.schemas.event_registration import (
+    EventSubmissionIn,
+    EventSubmissionOut,
+    PaymentIntentOut,
+    ReceiptOut,
+)
 from app.services import PLATFORM_FEE_PERCENT, STRIPE_CURRENCY, STRIPE_PAYMENT_METHOD_TYPES
-from app.services.email import send_receipt_email, send_host_confirmation
+from app.services.email import send_host_confirmation, send_receipt_email
 from app.services.registration_holds import hold_expired
-from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
-async def get_event_passes(path: str, db: AsyncSession) -> Sequence[EventPassesOut]:
+
+async def get_event_passes(path: str, db: AsyncSession) -> Sequence[EventPassTiers]:
     """
     Asynchronous function to get the event passes based on the input path.
 
     ::param path the string containing the path to lookup
     ::param db the Asynchronous database Session
 
-    ::return a sequence containing event passes validated by the EventPassesOut schema
+    ::return the event's active passes
     """
 
     path = f"/{path}"
 
-    lan_stmt = (
-        select(LanEvents)
-        .where(LanEvents.status != "pending", LanEvents.path == path)
-    )
+    lan_stmt = select(LanEvents).where(LanEvents.status != "pending", LanEvents.path == path)
     lan_result = await db.execute(lan_stmt)
     lan = lan_result.scalars().first()
 
@@ -51,6 +60,7 @@ async def get_event_passes(path: str, db: AsyncSession) -> Sequence[EventPassesO
 
     return pass_results.scalars().all()
 
+
 def craft_registration(payload: EventSubmissionIn, lan_pass: EventPassTiers) -> EventRegistrations:
     """
     Craft the registration object to be deposited.
@@ -65,23 +75,26 @@ def craft_registration(payload: EventSubmissionIn, lan_pass: EventPassTiers) -> 
     total = fee + lan_pass.price_cents
 
     registration = EventRegistrations(
-        event_id = lan_pass.event_id,
-        pass_tier_id = payload.pass_tier_id,
-        team_name = payload.team_name,
-        team_name_normalized = payload.team_name.strip().lower() if payload.team_name else None,
-        contact_username = payload.contact_username,
-        contact_email = payload.contact_email,
-        player_info = payload.player_info,
-        price_snapshot_cents = lan_pass.price_cents,
-        fee_snapshot_cents = fee,
-        total_snapshot_cents = total,
-        custom_fields = payload.custom_fields,
-        org_twitter = payload.org_twitter
+        event_id=lan_pass.event_id,
+        pass_tier_id=payload.pass_tier_id,
+        team_name=payload.team_name,
+        team_name_normalized=payload.team_name.strip().lower() if payload.team_name else None,
+        contact_username=payload.contact_username,
+        contact_email=payload.contact_email,
+        player_info=payload.player_info,
+        price_snapshot_cents=lan_pass.price_cents,
+        fee_snapshot_cents=fee,
+        total_snapshot_cents=total,
+        custom_fields=payload.custom_fields,
+        org_twitter=payload.org_twitter,
     )
 
     return registration
 
-async def deposit_registration(registration: EventRegistrations, db: AsyncSession) -> EventRegistrations:
+
+async def deposit_registration(
+    registration: EventRegistrations, db: AsyncSession
+) -> EventRegistrations:
     """
     Asynchronous function to deposit the registration into the database.
 
@@ -107,6 +120,7 @@ async def deposit_registration(registration: EventRegistrations, db: AsyncSessio
 
     return registration
 
+
 async def check_and_claim(registration: EventRegistrations, db: AsyncSession) -> None:
     """
     Asynchronous function to check if any passes are left and claim one if so.
@@ -119,7 +133,8 @@ async def check_and_claim(registration: EventRegistrations, db: AsyncSession) ->
         update(EventPassTiers)
         .where(
             EventPassTiers.id == registration.pass_tier_id,
-            (EventPassTiers.capacity.is_(None)) | (EventPassTiers.sold_count < EventPassTiers.capacity),
+            (EventPassTiers.capacity.is_(None))
+            | (EventPassTiers.sold_count < EventPassTiers.capacity),
         )
         .values(sold_count=EventPassTiers.sold_count + 1)
         .returning(EventPassTiers.pool_id)
@@ -131,7 +146,7 @@ async def check_and_claim(registration: EventRegistrations, db: AsyncSession) ->
 
     pool_id = claimed_tier.pool_id
     if pool_id is None:
-        return None
+        return
 
     # Same atomic pattern on the shared pool row. Always tier first, then pool, so concurrent
     # claims lock rows in the same order and can't deadlock. If the pool is full we raise and the
@@ -146,9 +161,10 @@ async def check_and_claim(registration: EventRegistrations, db: AsyncSession) ->
         await db.rollback()
         raise HTTPException(status_code=409, detail="This pass is sold out")
 
-    return None
+    return
 
-def validate_form_fields(form_fields: list[dict], custom_fields: dict) -> None:
+
+def validate_form_fields(form_fields: list[PassField], custom_fields: dict[str, Any]) -> None:
     """
     Form field validation function ensuring all form fields are provided.
 
@@ -158,12 +174,18 @@ def validate_form_fields(form_fields: list[dict], custom_fields: dict) -> None:
 
     for field in form_fields:
         key = field["key"]
-        if field.get("required") and key not in custom_fields.get(key):
-            raise HTTPException(status_code=400, detail=f"Missing required field: {key}")
-        if key in custom_fields and field.get("field_type") == "email" and "@" not in custom_fields[key]:
+        answer = custom_fields.get(key)
+        if _is_blank(answer):
+            if field.get("required"):
+                raise HTTPException(status_code=400, detail=f"Missing required field: {key}")
+        elif field.get("type") == "email" and not (isinstance(answer, str) and "@" in answer):
             raise HTTPException(status_code=400, detail=f"Invalid email for field: {key}")
 
-    return None
+
+def _is_blank(answer: object) -> bool:
+    # False is an unticked checkbox.
+    return answer is None or answer is False or (isinstance(answer, str) and not answer.strip())
+
 
 async def deposit_form_data(payload: EventSubmissionIn, db: AsyncSession) -> EventSubmissionOut:
     """
@@ -175,9 +197,8 @@ async def deposit_form_data(payload: EventSubmissionIn, db: AsyncSession) -> Eve
     ::return the event submission out object validated by the EventSubmissionOut schema
     """
 
-    pass_stmt = (
-        select(EventPassTiers)
-        .where(EventPassTiers.id == payload.pass_tier_id, EventPassTiers.is_active.is_(True))
+    pass_stmt = select(EventPassTiers).where(
+        EventPassTiers.id == payload.pass_tier_id, EventPassTiers.is_active.is_(True)
     )
 
     pass_result = await db.execute(pass_stmt)
@@ -187,10 +208,10 @@ async def deposit_form_data(payload: EventSubmissionIn, db: AsyncSession) -> Eve
         raise HTTPException(status_code=404, detail=f"Event ID Not Found: {payload.pass_tier_id}")
 
     validate_form_fields(lan_pass.form_fields, payload.custom_fields)
-    
+
     if lan_pass.requires_team and not payload.team_name:
         raise HTTPException(status_code=400, detail="This pass requires a team name")
-    
+
     if not lan_pass.requires_team and payload.team_name:
         raise HTTPException(status_code=400, detail="This pass does not support a team name")
 
@@ -200,9 +221,26 @@ async def deposit_form_data(payload: EventSubmissionIn, db: AsyncSession) -> Eve
 
     registration = await deposit_registration(registration, db)
 
-    return EventSubmissionOut(registration_id=registration.id, total_snapshot_cents=registration.total_snapshot_cents)
+    return EventSubmissionOut(
+        registration_id=registration.id, total_snapshot_cents=registration.total_snapshot_cents
+    )
 
-async def get_or_create_payment_intent(registration_id: uuid.UUID, db: AsyncSession, stripeClient: StripeClient) -> PaymentIntentOut:
+
+def _payment_intent_out(
+    intent: PaymentIntent, registration: EventRegistrations
+) -> PaymentIntentOut:
+    # Stripe types it as optional, but sends it on every request made with our secret key.
+    if intent.client_secret is None:
+        raise RuntimeError(f"Stripe sent no client secret for PaymentIntent {intent.id}")
+
+    return PaymentIntentOut(
+        client_secret=intent.client_secret, total_snapshot_cents=registration.total_snapshot_cents
+    )
+
+
+async def get_or_create_payment_intent(
+    registration_id: uuid.UUID, db: AsyncSession, stripeClient: StripeClient
+) -> PaymentIntentOut:
     """
     Asynchronous function to get or create the Stripe Payment Intent object.
 
@@ -224,30 +262,39 @@ async def get_or_create_payment_intent(registration_id: uuid.UUID, db: AsyncSess
         raise HTTPException(status_code=409, detail="Registration already paid")
 
     if hold_expired(registration):
-        raise HTTPException(status_code=410, detail="Your reservation expired. Please register again.")
+        raise HTTPException(
+            status_code=410, detail="Your reservation expired. Please register again."
+        )
 
     if registration.stripe_payment_intent_id is not None:
-        existing = await stripeClient.v1.payment_intents.retrieve_async(registration.stripe_payment_intent_id)
+        existing = await stripeClient.v1.payment_intents.retrieve_async(
+            registration.stripe_payment_intent_id
+        )
         if existing.status not in ("canceled", "succeeded"):
-            return PaymentIntentOut(client_secret=existing.client_secret, total_snapshot_cents=registration.total_snapshot_cents)
+            return _payment_intent_out(existing, registration)
 
-    intent = await stripeClient.v1.payment_intents.create_async({
-          "amount": registration.total_snapshot_cents,
-          "currency": STRIPE_CURRENCY,
-          "payment_method_types": STRIPE_PAYMENT_METHOD_TYPES,
-          "description": f"Payment for {registration.contact_email}",
-          "metadata": {
-              "registration_id": str(registration.id),
-              "event_id": str(registration.event_id),
-          },  
-      })
-      
+    intent = await stripeClient.v1.payment_intents.create_async(
+        {
+            "amount": registration.total_snapshot_cents,
+            "currency": STRIPE_CURRENCY,
+            "payment_method_types": STRIPE_PAYMENT_METHOD_TYPES,
+            "description": f"Payment for {registration.contact_email}",
+            "metadata": {
+                "registration_id": str(registration.id),
+                "event_id": str(registration.event_id),
+            },
+        }
+    )
+
     registration.stripe_payment_intent_id = intent.id
     await db.commit()
-    
-    return PaymentIntentOut(client_secret=intent.client_secret, total_snapshot_cents=registration.total_snapshot_cents)
 
-async def check_and_send(registration: EventRegistrations, db: AsyncSession, event_name: str) -> None:
+    return _payment_intent_out(intent, registration)
+
+
+async def check_and_send(
+    registration: EventRegistrations, db: AsyncSession, event_name: str | None
+) -> None:
     """
     Asynchronous function to check if a payment was paid and that no email has been sent and then send the receipt email.
 
@@ -257,12 +304,15 @@ async def check_and_send(registration: EventRegistrations, db: AsyncSession, eve
     """
 
     if registration.payment_status != "paid":
-        return None
+        return
 
     claim_stmt = (
         update(EventRegistrations)
-        .where(EventRegistrations.id == registration.id, EventRegistrations.receipt_email_sent_at.is_(None))
-        .values(receipt_email_sent_at=datetime.now(timezone.utc))
+        .where(
+            EventRegistrations.id == registration.id,
+            EventRegistrations.receipt_email_sent_at.is_(None),
+        )
+        .values(receipt_email_sent_at=datetime.now(UTC))
     )
 
     try:
@@ -271,24 +321,29 @@ async def check_and_send(registration: EventRegistrations, db: AsyncSession, eve
     except Exception:
         await db.rollback()
         logger.exception("Error claiming receipt email send")
-        return None
+        return
 
-    if result.rowcount == 0:
-        return None
+    if affected_rows(result) == 0:
+        return
 
-    registration.receipt_email_sent_at = datetime.now(timezone.utc)
+    registration.receipt_email_sent_at = datetime.now(UTC)
 
     await send_receipt_email(
-        to = registration.contact_email,
-        display_name = registration.contact_username or "there",
-        total_snapshot_cents = registration.total_snapshot_cents,
-        event_name = event_name,
-        id = registration.id
+        to=registration.contact_email,
+        total_snapshot_cents=registration.total_snapshot_cents,
+        event_name=event_name,
+        id=registration.id,
     )
 
-    return None
+    return
 
-async def host_confirmation(event_pass: EventPassTiers, event_name: str, registration: EventRegistrations, db: AsyncSession) -> None:
+
+async def host_confirmation(
+    event_pass: EventPassTiers,
+    event_name: str | None,
+    registration: EventRegistrations,
+    db: AsyncSession,
+) -> None:
     """
     Asynchronous function to check if a buyer paid and if a confirmation hasn't been sent and send a confirmation email to the host.
 
@@ -299,12 +354,15 @@ async def host_confirmation(event_pass: EventPassTiers, event_name: str, registr
     """
 
     if registration.payment_status != "paid":
-        return None
+        return
 
     claim_stmt = (
         update(EventRegistrations)
-        .where(EventRegistrations.id == registration.id, EventRegistrations.host_confirmation_sent_at.is_(None))
-        .values(host_confirmation_sent_at=datetime.now(timezone.utc))
+        .where(
+            EventRegistrations.id == registration.id,
+            EventRegistrations.host_confirmation_sent_at.is_(None),
+        )
+        .values(host_confirmation_sent_at=datetime.now(UTC))
     )
 
     try:
@@ -313,26 +371,29 @@ async def host_confirmation(event_pass: EventPassTiers, event_name: str, registr
     except Exception:
         await db.rollback()
         logger.exception("Error claiming host confirmation email send")
-        return None
+        return
 
-    if result.rowcount == 0:
-        return None
+    if affected_rows(result) == 0:
+        return
 
-    registration.host_confirmation_sent_at = datetime.now(timezone.utc)
+    registration.host_confirmation_sent_at = datetime.now(UTC)
 
     await send_host_confirmation(
-        to = event_pass.host_email,
-        event_name = event_name,
-        player_info = registration.player_info,
-        custom_fields = registration.custom_fields,
-        pass_snapshot_cents = registration.price_snapshot_cents,
-        display_name = registration.contact_username,
-        pass_name = event_pass.tier_name
+        to=event_pass.host_email,
+        event_name=event_name,
+        player_info=registration.player_info,
+        custom_fields=registration.custom_fields,
+        pass_snapshot_cents=registration.price_snapshot_cents,
+        display_name=(registration.contact_username or "").strip() or registration.contact_email,
+        pass_name=event_pass.tier_name,
     )
 
-    return None
+    return
 
-async def get_pass_event_helper(registration: EventRegistrations, db: AsyncSession) -> tuple[EventPassTiers, str | None]:
+
+async def get_pass_event_helper(
+    registration: EventRegistrations, db: AsyncSession
+) -> tuple[EventPassTiers, str | None]:
     """
     Asynchronous function to fetch the event pass and event name based on the registration.
 
@@ -350,10 +411,10 @@ async def get_pass_event_helper(registration: EventRegistrations, db: AsyncSessi
         raise HTTPException(status_code=404, detail="Event Pass not found")
 
     event_stmt = select(LanEvents.name).where(LanEvents.event_id == registration.event_id)
-    result = await db.execute(event_stmt)
-    event_name = result.scalars().first()
+    event_name = (await db.execute(event_stmt)).scalars().first()
 
     return event_pass, event_name
+
 
 async def get_receipt(registration_id: uuid.UUID, db: AsyncSession) -> ReceiptOut:
     """
@@ -373,28 +434,26 @@ async def get_receipt(registration_id: uuid.UUID, db: AsyncSession) -> ReceiptOu
         raise HTTPException(status_code=404, detail="Registration not found")
 
     event_pass, event_name = await get_pass_event_helper(registration, db)
-    
+
     try:
         await check_and_send(registration, db, event_name)
     except Exception:
         logger.exception("Failed to send receipt email for registration %s", registration.id)
-        pass
 
     try:
         await host_confirmation(event_pass, event_name, registration, db)
     except Exception:
         logger.exception(f"Failed to send host confirmation email {event_pass.id}")
-        pass
-    
+
     return ReceiptOut(
-        payment_status = registration.payment_status,
-        price_snapshot_cents = registration.price_snapshot_cents,
-        fee_snapshot_cents = registration.fee_snapshot_cents,
-        total_snapshot_cents = registration.total_snapshot_cents,
-        team_name = registration.team_name,
-        contact_username = registration.contact_username,
-        contact_email = registration.contact_email,
-        org_twitter = registration.org_twitter or "N/A",
-        player_info = registration.player_info,
-        custom_fields = registration.custom_fields
+        payment_status=registration.payment_status,
+        price_snapshot_cents=registration.price_snapshot_cents,
+        fee_snapshot_cents=registration.fee_snapshot_cents,
+        total_snapshot_cents=registration.total_snapshot_cents,
+        team_name=registration.team_name,
+        contact_username=registration.contact_username,
+        contact_email=registration.contact_email,
+        org_twitter=registration.org_twitter or "N/A",
+        player_info=registration.player_info,
+        custom_fields=registration.custom_fields,
     )

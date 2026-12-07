@@ -6,6 +6,7 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
+.pytest_cache/
 
 # Environment variables
 .env
@@ -19,3 +20,5 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+# Schema parity check output (scripts/check_schema_parity.py)
+.schema-parity/

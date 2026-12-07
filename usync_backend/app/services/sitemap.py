@@ -1,21 +1,51 @@
-from sqlalchemy.ext.asyncio import AsyncSession
-from cachetools import TTLCache
-from typing import Any
-from sqlalchemy import select
-from app.models.host_data import LanEvents, LeagueEvents, WagerEvents, XpEvents, LeagueParentEvents
+from datetime import datetime
+from typing import TypedDict
 from xml.etree.ElementTree import Element, SubElement, tostring
 
-EVENT_TYPE_LOOKUP = {
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.dependencies import SitemapCache
+from app.models.host_data import (
+    LanEvents,
+    LeagueEvents,
+    LeagueParentEvents,
+    ListedEvent,
+    WagerEvents,
+    XpEvents,
+)
+
+EVENT_TYPE_LOOKUP: dict[str, type[ListedEvent]] = {
     "leagues": LeagueEvents,
     "wagers": WagerEvents,
     "lans": LanEvents,
     "head-to-head": XpEvents,
-    "league-parents": LeagueParentEvents
+    "league-parents": LeagueParentEvents,
 }
 
 BASE_URL = "https://www.usync.gg"
 
-def _format_sitemap_entries(entries: dict[str, list[dict[str, Any]]]) -> list[dict]:
+
+class ListedPage(TypedDict):
+    """
+    A listed event's page, as stored.
+    """
+
+    path: str
+    updated_at: datetime
+    game: str
+
+
+class SitemapUrl(TypedDict):
+    """
+    One <url> in the sitemap.
+    """
+
+    loc: str
+    lastmod: str
+
+
+def _format_sitemap_entries(entries: dict[str, list[ListedPage]]) -> list[SitemapUrl]:
     """
     Helper function to format sitemap entires appropriately.
 
@@ -24,25 +54,21 @@ def _format_sitemap_entries(entries: dict[str, list[dict[str, Any]]]) -> list[di
     ::return an formatted list dictionaries
     """
 
-    sitemap_entries = []
+    sitemap_entries: list[SitemapUrl] = []
 
-    for table in entries:
-        for entry in entries[table]:
-            temp_dict = {}
-
+    for table, table_entries in entries.items():
+        for entry in table_entries:
             if table != "lans":
-                temp_dict["loc"] = f"{BASE_URL}/games/{entry['game']}{entry['path']}"
+                loc = f"{BASE_URL}/games/{entry['game']}{entry['path']}"
             else:
-                temp_dict["loc"] = f"{BASE_URL}/lans{entry['path']}"
+                loc = f"{BASE_URL}/lans{entry['path']}"
 
-            temp_dict["lastmod"] = entry["updated_at"].isoformat()
-
-            sitemap_entries.append(temp_dict)
+            sitemap_entries.append({"loc": loc, "lastmod": entry["updated_at"].isoformat()})
 
     return sitemap_entries
 
 
-async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[dict]:
+async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[ListedPage]:
     """
     Asynchronous helper function to fetch all sitemap entries based on event.
 
@@ -54,13 +80,13 @@ async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[dict]:
 
     table = EVENT_TYPE_LOOKUP[event]
 
-    stmt = (
-        select(table.path, table.updated_at, table.game)
-        .where(table.status != "pending")
-    )
+    stmt = select(table.path, table.updated_at, table.game).where(table.status != "pending")
 
     result = await db.execute(stmt)
-    return result.mappings().all()
+    return [
+        {"path": path, "updated_at": updated_at, "game": game}
+        for path, updated_at, game in result.tuples()
+    ]
 
 
 async def _to_sitemap_xml(db: AsyncSession) -> bytes:
@@ -72,7 +98,7 @@ async def _to_sitemap_xml(db: AsyncSession) -> bytes:
     ::return the bytes of the generated sitemap
     """
 
-    entries = {}
+    entries: dict[str, list[ListedPage]] = {}
 
     for event in ["leagues", "wagers", "lans", "head-to-head", "league-parents"]:
         entries[event] = await _fetch_sitemap_entries(db, event)
@@ -87,10 +113,11 @@ async def _to_sitemap_xml(db: AsyncSession) -> bytes:
         if lastmod := entry.get("lastmod"):
             SubElement(url_el, "lastmod").text = lastmod
 
-    return tostring(urlset, encoding="utf-8", xml_declaration=True)
+    xml: bytes = tostring(urlset, encoding="utf-8", xml_declaration=True)
+    return xml
 
 
-async def get_sitemap_xml(db: AsyncSession, cache: TTLCache) -> bytes:
+async def get_sitemap_xml(db: AsyncSession, cache: SitemapCache) -> bytes:
     """
     Asynchronous function to fetch the sitemap from the cache or regenerate it if invalidated.
 
@@ -107,7 +134,8 @@ async def get_sitemap_xml(db: AsyncSession, cache: TTLCache) -> bytes:
     cache["sitemap"] = xml
     return xml
 
-async def invalidate_sitemap_cache(cache: TTLCache) -> None:
+
+async def invalidate_sitemap_cache(cache: SitemapCache) -> None:
     """
     Asynchronous function to invalidate the sitemap from the cache by popping it.
 
@@ -115,5 +143,3 @@ async def invalidate_sitemap_cache(cache: TTLCache) -> None:
     """
 
     cache.pop("sitemap", None)
-
-    return None

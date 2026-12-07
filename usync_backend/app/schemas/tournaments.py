@@ -1,11 +1,11 @@
 from pydantic import BaseModel
-from typing import Any
+
 
 class CodTournamentOut(BaseModel):
     """
     Validation class for the response payload information related to the /tournaments/{game} endpoint.
     """
-    
+
     date: str
     time: str
     entry: str
@@ -18,7 +18,7 @@ class CodTournamentOut(BaseModel):
     series: str
     url: str
     site: str
-    is_1v1: bool 
+    is_1v1: bool
     is_2v2: bool
     is_3v3: bool
     is_4v4: bool
@@ -42,4 +42,3 @@ class CodTournamentOut(BaseModel):
     is_paid: bool
     is_eco: bool
     is_elite: bool
-    

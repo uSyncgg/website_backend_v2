@@ -26,3 +26,46 @@ dependencies = [
     "supabase>=2.31.0",
     "uvicorn>=0.48.0",
 ]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+# One event loop for the whole run: the app's database connections can't be shared between loops.
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["alembic"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI reads these calls from argument defaults, so B008 doesn't apply to them.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.File"]
+
+[tool.ruff.lint.isort]
+# Our folder shares this library's name; without this it sorts as our own code.
+known-third-party = ["supabase"]
+
+[tool.ruff.lint.per-file-ignores]
+# Imported so every model registers on Base.metadata.
+"app/models/__init__.py" = ["F401"]
+
+[tool.mypy]
+files = ["app", "main.py"]
+strict = true
+plugins = ["pydantic.mypy"]
+explicit_package_bases = true
+enable_error_code = ["ignore-without-code"]
+
+[tool.pydantic-mypy]
+# Without these the plugin accepts wrong field names and types that plain mypy rejects.
+init_forbid_extra = true
+init_typed = true

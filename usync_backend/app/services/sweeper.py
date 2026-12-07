@@ -1,15 +1,13 @@
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 
-from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, select, text
+
 from app.core.db import AsyncSessionLocal
+from app.core.results import affected_rows
 from app.models.teams import TeamInvites
-from app.services import event_issues
-from app.services import event_money
-from app.services import match_chats
-from app.services import matches
-from app.services import payouts
+from app.services import event_issues, event_money, match_chats, matches, payouts
 from app.services.notifications import delete_old_read
 
 logger = logging.getLogger(__name__)
@@ -37,9 +35,12 @@ SWEEP_INTERVAL_SECONDS = 60
 INVITE_RETENTION_DAYS = 90
 LOCK_KEY = 74_512_001  # any fixed number unique to this job
 
+
 async def sweep_once() -> None:
     async with AsyncSessionLocal() as db:
-        got_lock = (await db.execute(select(text(f"pg_try_advisory_xact_lock({LOCK_KEY})")))).scalar()
+        got_lock = (
+            await db.execute(select(text(f"pg_try_advisory_xact_lock({LOCK_KEY})")))
+        ).scalar()
         if not got_lock:
             return
         raised = await matches.flag_one_sided_reports(db)
@@ -49,17 +50,30 @@ async def sweep_once() -> None:
         await event_issues.housekeep(db)
         chats_closed = await match_chats.sweep(db)
         removed = await delete_old_read(db)
-        cutoff = datetime.now(timezone.utc) - timedelta(days = INVITE_RETENTION_DAYS)
-        invites = (await db.execute(
-            delete(TeamInvites).where(TeamInvites.status != "pending").where(TeamInvites.responded_at < cutoff)
-        )).rowcount or 0
+        cutoff = datetime.now(UTC) - timedelta(days=INVITE_RETENTION_DAYS)
+        invites = affected_rows(
+            await db.execute(
+                delete(TeamInvites)
+                .where(TeamInvites.status != "pending")
+                .where(TeamInvites.responded_at < cutoff)
+            )
+        )
         await db.commit()
         await payouts.alert_held(held)
         if chats_closed:
             logger.info("Bracket sweep: %s match chats closed.", chats_closed)
         if raised or stalled or removed or invites or cancelled or paid:
-            logger.info("Bracket sweep: %s one-sided reports and %s stalled matches queued, %s notifications and %s invites deleted, "
-                        "%s events cancelled below their minimum, %s paid out.", raised, stalled, removed, invites, cancelled, paid)
+            logger.info(
+                "Bracket sweep: %s one-sided reports and %s stalled matches queued, %s notifications and %s invites deleted, "
+                "%s events cancelled below their minimum, %s paid out.",
+                raised,
+                stalled,
+                removed,
+                invites,
+                cancelled,
+                paid,
+            )
+
 
 async def run_bracket_sweeper() -> None:
     while True:

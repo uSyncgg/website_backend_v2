@@ -1,6 +1,19 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Literal, TypedDict
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.schemas.admin import (
+    AdminAccount,
+    AdminAccountsOut,
+    AdminAnalyticsOut,
+    AdminEvent,
+    AdminEventsOut,
+    GameInterest,
+    RoleTotals,
+    SignupDay,
+)
 
 # Read-only queries behind the admin dashboard. Every function here only SELECTs and runs
 # on get_readonly_db, whose transaction Postgres keeps READ ONLY.
@@ -135,49 +148,66 @@ EVENTS_SQL = text("""
     ORDER BY c.updated_at DESC
 """)
 
-async def get_admin_analytics(db: AsyncSession) -> dict:
+
+async def get_admin_analytics(db: AsyncSession) -> AdminAnalyticsOut:
     """
     Account totals, sign-ups per day, and the games listed on profiles.
 
     ::param db the read-only database session
 
-    ::return a dict matching AdminAnalyticsOut
+    ::return the analytics
     """
 
     signups = [dict(row) for row in (await db.execute(SIGNUPS_SQL)).mappings()]
-    totals = {key: sum(day[key] for day in signups) for key in ("total", "unfinished", "players", "hosts", "venues")}
+    totals: dict[str, int] = {
+        key: sum(day[key] for day in signups)
+        for key in ("total", "unfinished", "players", "hosts", "venues")
+    }
 
-    games = {"players": {}, "hosts": {}}
+    games: dict[str, dict[str, int]] = {"players": {}, "hosts": {}}
     for row in (await db.execute(GAMES_SQL)).mappings():
         games[row["audience"]][row["game"]] = row["n"]
 
-    return {"generated_at": datetime.now(timezone.utc), "totals": totals, "signups": signups, "games": games}
+    return AdminAnalyticsOut(
+        generated_at=datetime.now(UTC),
+        totals=RoleTotals(**totals),
+        signups=[SignupDay.model_validate(day) for day in signups],
+        games=GameInterest(**games),
+    )
 
-async def get_admin_events(db: AsyncSession) -> dict:
+
+async def get_admin_events(db: AsyncSession) -> AdminEventsOut:
     """
     Every event listing with when it was last updated.
 
     ::param db the read-only database session
 
-    ::return a dict matching AdminEventsOut
+    ::return the events
     """
 
-    events = [dict(row) for row in (await db.execute(EVENTS_SQL)).mappings()]
+    events = [
+        AdminEvent.model_validate(dict(row)) for row in (await db.execute(EVENTS_SQL)).mappings()
+    ]
 
-    return {"generated_at": datetime.now(timezone.utc), "events": events}
+    return AdminEventsOut(generated_at=datetime.now(UTC), events=events)
 
-async def get_admin_accounts(db: AsyncSession) -> dict:
+
+async def get_admin_accounts(db: AsyncSession) -> AdminAccountsOut:
     """
     Every account with its roles, profile status, games and linked platforms.
 
     ::param db the read-only database session
 
-    ::return a dict matching AdminAccountsOut
+    ::return the accounts
     """
 
-    accounts = [dict(row) for row in (await db.execute(ACCOUNTS_SQL)).mappings()]
+    accounts = [
+        AdminAccount.model_validate(dict(row))
+        for row in (await db.execute(ACCOUNTS_SQL)).mappings()
+    ]
 
-    return {"generated_at": datetime.now(timezone.utc), "accounts": accounts}
+    return AdminAccountsOut(generated_at=datetime.now(UTC), accounts=accounts)
+
 
 # Every wallet with its three balances, for the Finance tab's Wallets table and the Accounts
 # tab's money columns (money admins only). One grouped read of ledger_accounts, whose
@@ -204,9 +234,38 @@ WALLETS_SQL = text("""
     ORDER BY b.earnings_cents DESC, b.deposited_cents DESC
 """)
 
-MONEY_FIELDS = ("depositedCents", "earningsCents", "pendingWithdrawalCents")
+MONEY_FIELDS: tuple[Literal["depositedCents", "earningsCents", "pendingWithdrawalCents"], ...] = (
+    "depositedCents",
+    "earningsCents",
+    "pendingWithdrawalCents",
+)
 
-async def get_admin_wallets(db: AsyncSession) -> dict:
+
+class WalletMoney(TypedDict):
+    depositedCents: int
+    earningsCents: int
+    pendingWithdrawalCents: int
+
+
+class AccountWallet(WalletMoney):
+    accountId: str
+    username: str | None
+    email: str | None
+    frozen: bool
+
+
+class DeletedWallets(WalletMoney):
+    walletCount: int
+
+
+class WalletSummary(TypedDict):
+    generatedAt: str
+    items: list[AccountWallet]
+    totals: WalletMoney
+    deletedAccounts: DeletedWallets
+
+
+async def get_admin_wallets(db: AsyncSession) -> WalletSummary:
     """
     Every account's wallet, and totals over every wallet. Wallets of deleted accounts aren't
     listed but are counted in the totals, and reported on their own when they hold anything:
@@ -217,19 +276,40 @@ async def get_admin_wallets(db: AsyncSession) -> dict:
     ::return a dict matching AdminWalletSummaryOut
     """
 
-    items, totals = [], dict.fromkeys(MONEY_FIELDS, 0)
-    deleted = {"walletCount": 0, **dict.fromkeys(MONEY_FIELDS, 0)}
+    items: list[AccountWallet] = []
+    totals: WalletMoney = {"depositedCents": 0, "earningsCents": 0, "pendingWithdrawalCents": 0}
+    deleted: DeletedWallets = {
+        "walletCount": 0,
+        "depositedCents": 0,
+        "earningsCents": 0,
+        "pendingWithdrawalCents": 0,
+    }
     for row in (await db.execute(WALLETS_SQL)).mappings():
-        money = {"depositedCents": row["deposited_cents"], "earningsCents": row["earnings_cents"],
-                 "pendingWithdrawalCents": row["pending_cents"]}
+        money: WalletMoney = {
+            "depositedCents": row["deposited_cents"],
+            "earningsCents": row["earnings_cents"],
+            "pendingWithdrawalCents": row["pending_cents"],
+        }
         for key in MONEY_FIELDS:
             totals[key] += money[key]
         if row["account_id"] is not None:
-            items.append({"accountId": str(row["account_id"]), "username": row["username"], "email": row["email"],
-                          **money, "frozen": row["frozen_at"] is not None})
+            items.append(
+                {
+                    "accountId": str(row["account_id"]),
+                    "username": row["username"],
+                    "email": row["email"],
+                    **money,
+                    "frozen": row["frozen_at"] is not None,
+                }
+            )
         elif any(money.values()):
             deleted["walletCount"] += 1
             for key in MONEY_FIELDS:
                 deleted[key] += money[key]
 
-    return {"generatedAt": datetime.now(timezone.utc).isoformat(), "items": items, "totals": totals, "deletedAccounts": deleted}
+    return {
+        "generatedAt": datetime.now(UTC).isoformat(),
+        "items": items,
+        "totals": totals,
+        "deletedAccounts": deleted,
+    }

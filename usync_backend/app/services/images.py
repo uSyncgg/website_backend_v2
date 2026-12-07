@@ -10,6 +10,7 @@ MAX_IMAGE_SIZE = 5 * 1024 * 1024
 ACCEPTED_IMAGE_TYPES = {"JPEG", "WEBP", "PNG"}
 MAX_PIXELS = 25_000_000
 
+
 def sanitize_image(raw: bytes, *, square: int | None = None, max_side: int | None = None) -> bytes:
     """
     Checks the bytes really are an accepted image and re-encodes them as WebP, which drops any
@@ -26,19 +27,22 @@ def sanitize_image(raw: bytes, *, square: int | None = None, max_side: int | Non
         if img.width * img.height > MAX_PIXELS:
             raise ValueError("image is too large")
 
-        img = ImageOps.exif_transpose(img).convert("RGBA")
+        image = ImageOps.exif_transpose(img).convert("RGBA")
 
         if square:
-            img = ImageOps.fit(img, (square, square), Image.Resampling.LANCZOS)
+            image = ImageOps.fit(image, (square, square), Image.Resampling.LANCZOS)
         elif max_side:
-            img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
 
         out = io.BytesIO()
-        img.save(out, "WEBP", quality = 85)
+        image.save(out, "WEBP", quality=85)
 
         return out.getvalue()
 
-async def read_image_upload(file: UploadFile, **sanitize_options) -> bytes:
+
+async def read_image_upload(
+    file: UploadFile, *, square: int | None = None, max_side: int | None = None
+) -> bytes:
     """
     Reads an upload (refusing anything over MAX_IMAGE_SIZE without reading the rest) and
     sanitizes it off the event loop. 413 if too big, 422 if it isn't a valid image.
@@ -47,9 +51,9 @@ async def read_image_upload(file: UploadFile, **sanitize_options) -> bytes:
     raw = await file.read(MAX_IMAGE_SIZE + 1)
 
     if len(raw) > MAX_IMAGE_SIZE:
-        raise HTTPException(status_code = 413, detail = "Image size is too large")
+        raise HTTPException(status_code=413, detail="Image size is too large")
 
     try:
-        return await run_in_threadpool(sanitize_image, raw, **sanitize_options)
+        return await run_in_threadpool(sanitize_image, raw, square=square, max_side=max_side)
     except (ValueError, UnidentifiedImageError, Image.DecompressionBombError, OSError):
         raise HTTPException(422, "Invalid image")

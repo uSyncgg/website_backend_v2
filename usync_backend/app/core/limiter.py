@@ -1,7 +1,6 @@
-from fastapi import Request
+from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from slowapi import Limiter
-from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 ### Strict tier: routes that cost money, send email, write data, or are abuse targets.
@@ -17,6 +16,7 @@ MODERATE = "60/minute"
 
 ### Loose tier: public reads. Applied by default to every route without its own limit.
 LOOSE = "200/minute"
+
 
 def user_or_ip(request: Request) -> str:
     """
@@ -34,16 +34,18 @@ def user_or_ip(request: Request) -> str:
 
     return f"ip:{get_remote_address(request)}"
 
+
 limiter = Limiter(
-    key_func = user_or_ip,
-    default_limits = [LOOSE],
-    strategy = "moving-window",
-    key_style = "endpoint",
-    headers_enabled = True,
-    storage_uri = "memory://"
+    key_func=user_or_ip,
+    default_limits=[LOOSE],
+    strategy="moving-window",
+    key_style="endpoint",
+    headers_enabled=True,
+    storage_uri="memory://",
 )
 
-def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
+
+def rate_limit_exceeded_handler(request: Request, exc: Exception) -> Response:
     """
     Exception handler returning a 429 in the same detail format as the rest of the API.
 
@@ -54,8 +56,7 @@ def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSO
     """
 
     response = JSONResponse(
-        status_code = 429,
-        content = {"detail": "Too many requests. Please try again later."}
+        status_code=429, content={"detail": "Too many requests. Please try again later."}
     )
 
-    return request.app.state.limiter._inject_headers(response, request.state.view_rate_limit)
+    return limiter._inject_headers(response, request.state.view_rate_limit)

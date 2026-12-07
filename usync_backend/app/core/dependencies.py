@@ -1,26 +1,45 @@
-import os
-import jwt
 import logging
 import secrets
 import uuid
+from collections.abc import AsyncGenerator, Sequence
+from typing import NotRequired, TypedDict
 
-from collections.abc import AsyncGenerator
+import jwt
+from cachetools import TTLCache
+from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from openai import AsyncOpenAI
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
-from fastapi import Request, Header, HTTPException, status, Depends
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy import select, text
-from .db import AsyncSessionLocal
-from app.models.admin import Admins, AdminAuditLog
-from app.models.users import UsersParent
-from cachetools import TTLCache
 from supabase import AsyncClient
-from openai import AsyncOpenAI
+
+from app.core.settings import required_setting
+from app.models.admin import AdminAuditLog, Admins
+from app.models.host_data import ListedEvent
+from app.models.users import UsersParent
+
+from .db import AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
 
 bearer_scheme = HTTPBearer()
-optional_bearer_scheme = HTTPBearer(auto_error = False)
+optional_bearer_scheme = HTTPBearer(auto_error=False)
+
+
+class LoginClaims(TypedDict):
+    """
+    The claims uSync uses from a verified Supabase login token.
+    """
+
+    sub: str
+    email: NotRequired[str]
+
+
+type SitemapCache = TTLCache[str, bytes]
+# { game or table name: { table name: its verified events } }
+type VerifiedEventsCache = TTLCache[str, dict[str, Sequence[ListedEvent]]]
+
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """
@@ -29,6 +48,7 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
     async with AsyncSessionLocal() as session:
         yield session
+
 
 async def get_readonly_db() -> AsyncGenerator[AsyncSession, None]:
     """
@@ -43,18 +63,21 @@ async def get_readonly_db() -> AsyncGenerator[AsyncSession, None]:
         finally:
             await session.rollback()
 
+
 def get_stripe_client(request: Request) -> StripeClient:
     """
     Getter function to get the stripe client via a request.
 
     ::param request the Request object to access the stripe client
 
-    ::return the Stripe Client 
+    ::return the Stripe Client
     """
 
-    return request.app.state.stripe
+    client: StripeClient = request.app.state.stripe
+    return client
 
-def get_sitemap_cache(request: Request) -> TTLCache:
+
+def get_sitemap_cache(request: Request) -> SitemapCache:
     """
     Getter function to get the TTL sitemap cache via a request.
 
@@ -63,9 +86,11 @@ def get_sitemap_cache(request: Request) -> TTLCache:
     ::return the TTL sitemap cache
     """
 
-    return request.app.state.sitemap_cache
+    cache: SitemapCache = request.app.state.sitemap_cache
+    return cache
 
-def get_verified_cache(request: Request) -> TTLCache:
+
+def get_verified_cache(request: Request) -> VerifiedEventsCache:
     """
     Getter function to get the TTL verified events cache via a request.
 
@@ -74,7 +99,9 @@ def get_verified_cache(request: Request) -> TTLCache:
     ::return the TTL verified events cache
     """
 
-    return request.app.state.verified_cache
+    cache: VerifiedEventsCache = request.app.state.verified_cache
+    return cache
+
 
 def verify_sitemap_token(x_sitemap_token: str = Header(...)) -> None:
     """
@@ -83,34 +110,35 @@ def verify_sitemap_token(x_sitemap_token: str = Header(...)) -> None:
     ::param x_sitemap_token the sitemap token to use in comparison with the current sitemap token
     """
 
-    if not secrets.compare_digest(x_sitemap_token, os.getenv("SITEMAP_INVALIDATION_TOKEN")):
+    if not secrets.compare_digest(x_sitemap_token, required_setting("SITEMAP_INVALIDATION_TOKEN")):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
 
-    return None
 
-def verify_supabase_jwt(request: Request, creds: HTTPAuthorizationCredentials = Depends(bearer_scheme)) -> dict:
-    """
-    
-    """
-
+def verify_supabase_jwt(
+    request: Request, creds: HTTPAuthorizationCredentials = Depends(bearer_scheme)
+) -> LoginClaims:
     try:
         signing_key = request.app.state.jwk_client.get_signing_key_from_jwt(creds.credentials)
 
-        claims = jwt.decode(
-            creds.credentials,
-            signing_key.key,
-            algorithms = ["ES256"],
-            audience = "authenticated"
+        token = jwt.decode(
+            creds.credentials, signing_key.key, algorithms=["ES256"], audience="authenticated"
         )
+
+        claims: LoginClaims = {"sub": token["sub"]}
+        if "email" in token:
+            claims["email"] = token["email"]
 
         request.state.user_id = claims["sub"]
 
         return claims
 
     except jwt.PyJWTError:
-        raise HTTPException(status_code = 401, detail = "Invalid or expired token")
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
-def optional_supabase_jwt(request: Request, creds: HTTPAuthorizationCredentials | None = Depends(optional_bearer_scheme)) -> dict | None:
+
+def optional_supabase_jwt(
+    request: Request, creds: HTTPAuthorizationCredentials | None = Depends(optional_bearer_scheme)
+) -> LoginClaims | None:
     """
     Soft version of verify_supabase_jwt for public routes that show more to signed-in users.
 
@@ -128,26 +156,22 @@ def optional_supabase_jwt(request: Request, creds: HTTPAuthorizationCredentials 
     except HTTPException:
         return None
 
-def get_supabase(request: Request) -> AsyncClient:
-    """
-    
-    """
 
-    return request.app.state.supabase
+def get_supabase(request: Request) -> AsyncClient:
+    client: AsyncClient = request.app.state.supabase
+    return client
 
 
 def get_openai(request: Request) -> AsyncOpenAI:
-    """
-    
-    """
+    client: AsyncOpenAI = request.app.state.openai
+    return client
 
-    return request.app.state.openai
 
 async def require_admin(
     request: Request,
-    claims: dict = Depends(verify_supabase_jwt),
-    db: AsyncSession = Depends(get_db)
-) -> dict:
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> LoginClaims:
     """
     Allow only accounts listed in the admins table, and record each allowed request in
     admin_audit_log. Runs on its own read/write session because the admin read routes use
@@ -172,17 +196,17 @@ async def require_admin(
 
     if email is None:
         logger.warning("Denied admin access: user=%s path=%s", user_id, request.url.path)
-        raise HTTPException(status_code = status.HTTP_403_FORBIDDEN, detail = "Admins only")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admins only")
 
-    db.add(AdminAuditLog(admin_id = user_id, admin_email = email, action = f"view:{request.url.path}"))
+    db.add(AdminAuditLog(admin_id=user_id, admin_email=email, action=f"view:{request.url.path}"))
     await db.commit()
 
     return claims
 
+
 async def require_money_admin(
-    claims: dict = Depends(require_admin),
-    db: AsyncSession = Depends(get_db)
-) -> dict:
+    claims: LoginClaims = Depends(require_admin), db: AsyncSession = Depends(get_db)
+) -> LoginClaims:
     """
     Admins with can_manage_money only: manual wallet credits and debits, and deposit refunds.
     require_admin runs first (and logs the request); being an admin alone isn't enough.
@@ -193,8 +217,13 @@ async def require_money_admin(
     ::return the token claims
     """
 
-    allowed = await db.scalar(select(Admins.can_manage_money).where(Admins.user_id == uuid.UUID(claims["sub"])))
+    allowed = await db.scalar(
+        select(Admins.can_manage_money).where(Admins.user_id == uuid.UUID(claims["sub"]))
+    )
     if not allowed:
         logger.warning("Denied money admin access: user=%s", claims["sub"])
-        raise HTTPException(status_code = status.HTTP_403_FORBIDDEN, detail = "Only admins allowed to manage money can do this.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admins allowed to manage money can do this.",
+        )
     return claims

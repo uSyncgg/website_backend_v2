@@ -1,6 +1,8 @@
 import uuid
+from typing import Any
 
 from pydantic import BaseModel
+
 
 class EventPassesOut(BaseModel):
     """
@@ -17,9 +19,10 @@ class EventPassesOut(BaseModel):
     pool_capacity: int | None = None
     pool_sold_count: int | None = None
     requires_team: bool
-    form_fields: list[dict]
-    player_fields: list[dict]
+    form_fields: list[dict[str, Any]]
+    player_fields: list[dict[str, Any]]
     team_size: int
+
 
 class EventSubmissionIn(BaseModel):
     """
@@ -30,9 +33,10 @@ class EventSubmissionIn(BaseModel):
     team_name: str | None
     contact_username: str | None
     contact_email: str
-    player_info: list[dict]
-    custom_fields: dict
+    player_info: list[dict[str, Any]]
+    custom_fields: dict[str, Any]
     org_twitter: str | None
+
 
 class EventSubmissionOut(BaseModel):
     """
@@ -43,6 +47,7 @@ class EventSubmissionOut(BaseModel):
     status: str = "pending"
     total_snapshot_cents: int
 
+
 class PaymentIntentOut(BaseModel):
     """
     Validation class for the PaymentIntent information being sent to the frontend.
@@ -50,6 +55,7 @@ class PaymentIntentOut(BaseModel):
 
     client_secret: str
     total_snapshot_cents: int
+
 
 class ReceiptOut(BaseModel):
     """
@@ -63,6 +69,6 @@ class ReceiptOut(BaseModel):
     team_name: str | None
     contact_username: str | None
     contact_email: str
-    player_info: list[dict]
-    custom_fields: dict
+    player_info: list[dict[str, Any]]
+    custom_fields: dict[str, Any]
     org_twitter: str | None
