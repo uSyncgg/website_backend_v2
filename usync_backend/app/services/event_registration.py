@@ -27,7 +27,7 @@ from app.schemas.event_registration import (
 )
 from app.services import PLATFORM_FEE_PERCENT, STRIPE_CURRENCY, STRIPE_PAYMENT_METHOD_TYPES
 from app.services.email import send_host_confirmation, send_receipt_email
-from app.services.registration_holds import hold_expired
+from app.services.registration_holds import RELEASED_STATUSES, hold_expired
 
 logger = logging.getLogger(__name__)
 
@@ -238,6 +238,65 @@ def _payment_intent_out(
     )
 
 
+async def _existing_payment_intent(
+    registration: EventRegistrations, stripeClient: StripeClient
+) -> PaymentIntent | None:
+    if registration.stripe_payment_intent_id is None:
+        return None
+
+    # Refused whatever Stripe says, so don't ask.
+    if registration.payment_status == "paid" or registration.payment_status in RELEASED_STATUSES:
+        return None
+
+    return await stripeClient.v1.payment_intents.retrieve_async(
+        registration.stripe_payment_intent_id
+    )
+
+
+def _refuse_if_not_payable(
+    registration: EventRegistrations, existing: PaymentIntent | None
+) -> None:
+    if registration.payment_status == "paid":
+        raise HTTPException(status_code=409, detail="Registration already paid")
+
+    # Before the hold's age: a buyer whose webhook is late has paid, so must not be told to register again.
+    if existing is not None and existing.status in ("succeeded", "processing"):
+        raise HTTPException(
+            status_code=409,
+            detail="We're already processing your payment. Your receipt will be emailed to you.",
+        )
+
+    if hold_expired(registration):
+        raise HTTPException(
+            status_code=410, detail="Your reservation expired. Please register again."
+        )
+
+
+async def _create_payment_intent(
+    registration: EventRegistrations, canceled: PaymentIntent | None, stripeClient: StripeClient
+) -> PaymentIntent:
+    # Overlapping requests send the same key, so Stripe gives them the same PaymentIntent. A replacement
+    # needs its own, or Stripe would give back the canceled one.
+    idempotency_key = f"pass-order-{registration.id}"
+    if canceled is not None:
+        idempotency_key += f"-replaces-{canceled.id}"
+
+    return await stripeClient.v1.payment_intents.create_async(
+        {
+            "amount": registration.total_snapshot_cents,
+            "currency": STRIPE_CURRENCY,
+            "payment_method_types": STRIPE_PAYMENT_METHOD_TYPES,
+            "description": f"Payment for {registration.contact_email}",
+            "metadata": {
+                "registration_id": str(registration.id),
+                "event_id": str(registration.event_id),
+            },
+        },
+        # Stripe refuses a create while another with the same key is unfinished; retrying gets its result.
+        {"idempotency_key": idempotency_key, "max_network_retries": 2},
+    )
+
+
 async def get_or_create_payment_intent(
     registration_id: uuid.UUID, db: AsyncSession, stripeClient: StripeClient
 ) -> PaymentIntentOut:
@@ -258,34 +317,13 @@ async def get_or_create_payment_intent(
     if registration is None:
         raise HTTPException(status_code=404, detail="Registration not found")
 
-    if registration.payment_status == "paid":
-        raise HTTPException(status_code=409, detail="Registration already paid")
+    existing = await _existing_payment_intent(registration, stripeClient)
+    _refuse_if_not_payable(registration, existing)
 
-    if hold_expired(registration):
-        raise HTTPException(
-            status_code=410, detail="Your reservation expired. Please register again."
-        )
+    if existing is not None and existing.status != "canceled":
+        return _payment_intent_out(existing, registration)
 
-    if registration.stripe_payment_intent_id is not None:
-        existing = await stripeClient.v1.payment_intents.retrieve_async(
-            registration.stripe_payment_intent_id
-        )
-        if existing.status not in ("canceled", "succeeded"):
-            return _payment_intent_out(existing, registration)
-
-    intent = await stripeClient.v1.payment_intents.create_async(
-        {
-            "amount": registration.total_snapshot_cents,
-            "currency": STRIPE_CURRENCY,
-            "payment_method_types": STRIPE_PAYMENT_METHOD_TYPES,
-            "description": f"Payment for {registration.contact_email}",
-            "metadata": {
-                "registration_id": str(registration.id),
-                "event_id": str(registration.event_id),
-            },
-        }
-    )
-
+    intent = await _create_payment_intent(registration, existing, stripeClient)
     registration.stripe_payment_intent_id = intent.id
     await db.commit()
 
