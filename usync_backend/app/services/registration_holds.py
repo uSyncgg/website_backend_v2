@@ -17,8 +17,11 @@ logger = logging.getLogger(__name__)
 # Statuses that still hold a slot but have not paid. "payment_failed" is included because Stripe
 # lets the buyer retry on the same PaymentIntent, so a failed attempt is not final on its own.
 UNPAID_HOLD_STATUSES = ("pending", "payment_failed")
+SLOT_HOLDING_STATUSES = (*UNPAID_HOLD_STATUSES, "paid")
+# Statuses whose slot was given back because the buyer didn't pay in time.
+RELEASED_UNPAID_STATUSES = ("expired", "canceled")
 # Statuses whose slot has been given back. Must match the unique indexes on event_registrations.
-RELEASED_STATUSES = ("expired", "canceled", "refunded")
+RELEASED_STATUSES = (*RELEASED_UNPAID_STATUSES, "refunded")
 SWEEP_BATCH_SIZE = 50
 
 
