@@ -1,14 +1,19 @@
 import logging
+import uuid
 from datetime import UTC, datetime
 from typing import Literal, TypedDict
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.event_registration import EventRegistrations
 from app.services import wallet
 from app.services.event_registration import check_and_send, get_pass_event_helper, host_confirmation
-from app.services.registration_holds import RELEASED_STATUSES, release_registration
+from app.services.registration_holds import (
+    RELEASED_STATUSES,
+    UNPAID_HOLD_STATUSES,
+    release_registration,
+)
 from app.services.stripe_events import read_stripe_event
 
 logger = logging.getLogger(__name__)
@@ -89,8 +94,7 @@ async def handle_stripe_webhook(
             logger.exception(f"Failed to send host confirmation email {event_pass.id}")
 
     elif event["type"] == "payment_intent.payment_failed":
-        registration.payment_status = "payment_failed"
-        await db.commit()
+        await _mark_payment_failed(registration.id, db)
     elif event["type"] == "payment_intent.canceled":
         # Final: give the slot back. No-op if the sweeper already released it as "expired".
         await release_registration(registration.id, "canceled", db)
@@ -116,3 +120,22 @@ async def handle_stripe_webhook(
         )
 
     return {"status": "ok"}
+
+
+async def _mark_payment_failed(registration_id: uuid.UUID, db: AsyncSession) -> None:
+    """
+    Asynchronous function to record a failed payment, unless the order is already paid or released.
+
+    ::param registration_id the registration whose payment failed
+    ::param db the Asynchronous database Session
+    """
+
+    await db.execute(
+        update(EventRegistrations)
+        .where(
+            EventRegistrations.id == registration_id,
+            EventRegistrations.payment_status.in_(UNPAID_HOLD_STATUSES),
+        )
+        .values(payment_status="payment_failed")
+    )
+    await db.commit()

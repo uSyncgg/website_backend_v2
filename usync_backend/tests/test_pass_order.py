@@ -94,9 +94,44 @@ async def refund(
     assert webhook.status_code == 200
 
 
+async def refund_in_full(client: httpx.AsyncClient, order: Order) -> None:
+    await refund(client, order, amount_refunded=order.payment_intent["amount"], refunded=True)
+
+
 async def order_status(client: httpx.AsyncClient, order_id: str) -> str:
     receipt = await client.get(f"/event-registration/{order_id}/receipt")
     return receipt.json()["payment_status"]
+
+
+async def stripe_rejects_payment(client: httpx.AsyncClient, order: Order) -> None:
+    webhook = await send_webhook(client, "payment_intent.payment_failed", order.payment_intent)
+    assert webhook.status_code == 200
+
+
+async def order_with_status(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    lan_pass: Pass,
+    status: str,
+    **details: Unpack[OrderDetails],
+) -> Order:
+    order = await order_up_to_payment(client, fake_stripe, lan_pass, **details)
+    match status:
+        case "payment_failed":
+            await stripe_rejects_payment(client, order)
+        case "paid":
+            await stripe_confirms_payment(client, order)
+        case "refunded":
+            await stripe_confirms_payment(client, order)
+            await refund_in_full(client, order)
+        case "expired":
+            await age_order(order.id, minutes=31)
+            await expire_stale_holds(app.state.stripe)
+        case "canceled":
+            order.payment_intent["status"] = "canceled"
+            await send_webhook(client, "payment_intent.canceled", order.payment_intent)
+    assert await order_status(client, order.id) == status
+    return order
 
 
 def sent_to(fake_resend: FakeResend, address: str) -> list[dict[str, Any]]:
@@ -513,3 +548,34 @@ async def test_winning_a_pass_chargeback_alerts_usync_and_does_not_restore_the_s
     assert order.id in alert["html"]
     assert await order_status(client, order.id) == "refunded"
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
+
+
+@pytest.mark.parametrize("status", ["pending", "payment_failed"])
+async def test_failed_payment_on_an_unpaid_order_keeps_its_slot(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, status: str
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    order = await order_with_status(client, fake_stripe, lan_pass, status)
+
+    await stripe_rejects_payment(client, order)
+
+    assert await order_status(client, order.id) == "payment_failed"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+@pytest.mark.parametrize("status", ["paid", "refunded", "expired", "canceled"])
+async def test_late_failed_payment_changes_nothing(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, status: str
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    # The slot of a second buyer, which releasing the late order's slot again would give away.
+    await buy_pass(client, fake_stripe, lan_pass)
+    order = await order_with_status(client, fake_stripe, lan_pass, status)
+    slots_before = await slots_taken(client, lan_pass)
+
+    await stripe_rejects_payment(client, order)
+    await age_order(order.id, minutes=31)
+    await expire_stale_holds(app.state.stripe)
+
+    assert await order_status(client, order.id) == status
+    assert await slots_taken(client, lan_pass) == slots_before
