@@ -1,6 +1,6 @@
 # uSync Backend
 
-Run these from `usync_backend/`. CI runs all but the tests on every PR.
+Run these from `usync_backend/`. CI runs all of them on every PR.
 
 ## Linting and formatting
 

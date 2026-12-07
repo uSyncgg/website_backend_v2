@@ -3,7 +3,6 @@ name: Database tests
 # No path filter: a required check that never runs blocks the PR.
 on:
   pull_request:
-    branches: [staging, main]
 
 permissions:
   contents: read
@@ -28,6 +27,10 @@ jobs:
         with:
           version: ${{ steps.supabase-cli.outputs.version }}
 
+      # Otherwise an outgoing connection, like an image download, can take Postgres's port first.
+      - name: Reserve the database port
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54322
+
       # Realtime stays: it creates realtime.messages, which the baseline migration needs.
       - name: Start local Supabase
         run: supabase start -x gotrue,storage-api,kong,postgrest,postgres-meta,studio,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor
@@ -39,3 +42,34 @@ jobs:
 
       - name: Run pgTAP tests
         run: supabase test db
+
+  pytest:
+    name: pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: usync_backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Read Supabase CLI version
+        id: supabase-cli
+        run: echo "version=$(cat .supabase-cli-version)" >> "$GITHUB_OUTPUT"
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: ${{ steps.supabase-cli.outputs.version }}
+
+      # Otherwise an outgoing connection, like an image download, can take Postgres's port first.
+      - name: Reserve the database port
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54322
+
+      # Realtime stays: it creates realtime.messages, which the baseline migration needs.
+      - name: Start local Supabase
+        run: supabase start -x gotrue,storage-api,kong,postgrest,postgres-meta,studio,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor
+
+      # Runs the migrations itself.
+      - name: Run pytest
+        run: uv run --locked pytest
