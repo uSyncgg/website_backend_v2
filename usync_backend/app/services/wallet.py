@@ -3,7 +3,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TypedDict
 
-import resend
 import stripe
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select, update
@@ -25,12 +24,11 @@ from app.services import (
     DEPOSIT_FEE_SMALL_PERCENT,
     DEPOSIT_HOLD_MINUTES,
     DEPOSIT_MIN_CENTS,
-    MONEY_ALERT_EMAIL,
     STRIPE_CURRENCY,
     STRIPE_PAYMENT_METHOD_TYPES,
     ledger,
 )
-from app.services.email import FROM_EMAIL, escape_html
+from app.services.money_alerts import format_money, send_money_alert
 from app.services.notifications import notify
 from app.services.stripe_events import StripeEventObject
 
@@ -122,11 +120,6 @@ def deposit_fee(amount_cents: int) -> int:
     if amount_cents <= DEPOSIT_FEE_SMALL_MAX_CENTS:
         return (amount_cents * DEPOSIT_FEE_SMALL_PERCENT + 50) // 100 + DEPOSIT_FEE_SMALL_FLAT_CENTS
     return (amount_cents * DEPOSIT_FEE_PERCENT + 50) // 100
-
-
-def _money(cents: int) -> str:
-    sign = "-" if cents < 0 else ""
-    return f"{sign}${abs(cents) / 100:,.2f}"
 
 
 # ---- reading ---------------------------------------------------------------------------
@@ -245,7 +238,7 @@ async def start_deposit(
 
     if amount_cents < DEPOSIT_MIN_CENTS:
         raise HTTPException(
-            status_code=422, detail=f"The minimum deposit is {_money(DEPOSIT_MIN_CENTS)}."
+            status_code=422, detail=f"The minimum deposit is {format_money(DEPOSIT_MIN_CENTS)}."
         )
     wallet = await ledger.wallet_of(user_id, db, lock=True)
 
@@ -285,9 +278,9 @@ async def start_deposit(
         raise HTTPException(
             status_code=409,
             detail=(
-                f"You can deposit up to {_money(DEPOSIT_DAILY_LIMIT_CENTS)} in 24 hours. "
+                f"You can deposit up to {format_money(DEPOSIT_DAILY_LIMIT_CENTS)} in 24 hours. "
                 + (
-                    f"You can add {_money(room)} more right now."
+                    f"You can add {format_money(room)} more right now."
                     if room >= DEPOSIT_MIN_CENTS
                     else "Try again tomorrow."
                 )
@@ -301,7 +294,7 @@ async def start_deposit(
             "amount": amount_cents + fee,
             "currency": STRIPE_CURRENCY,
             "payment_method_types": STRIPE_PAYMENT_METHOD_TYPES,
-            "description": f"uSync wallet deposit {_money(amount_cents)} + {_money(fee)} fee",
+            "description": f"uSync wallet deposit {format_money(amount_cents)} + {format_money(fee)} fee",
             "metadata": {
                 "kind": "wallet_deposit",
                 "deposit_id": str(deposit_id),
@@ -421,7 +414,7 @@ async def handle_deposit_event(
             "Chargeback on deposit %s (wallet %s, %s)",
             deposit.id,
             wallet.id,
-            _money(deposit.amount_cents),
+            format_money(deposit.amount_cents),
         )
     elif event_type == "charge.dispute.funds_reinstated":
         if not await _has(deposit, "chargeback", db) or await _has(
@@ -445,8 +438,8 @@ async def handle_deposit_event(
         elif deposit.status != "refunded":
             # Refunded in the Stripe dashboard, which skips our check that the money is unspent.
             refunded_cents = stripe_object["amount_refunded"]
-            await _alert(
-                f"uSync deposit refunded in the Stripe dashboard: {_money(refunded_cents)}",
+            await send_money_alert(
+                f"uSync deposit refunded in the Stripe dashboard: {format_money(refunded_cents)}",
                 {
                     "deposit": str(deposit.id),
                     "wallet": str(wallet.id),
@@ -592,23 +585,6 @@ async def admin_wallet(email: str, db: AsyncSession) -> AdminWallet:
     }
 
 
-async def _alert(subject: str, rows: MoneyRecord) -> bool:
-    """
-    Emails uSync about a money action. A failed email never undoes the action. Returns whether it sent.
-    """
-    body = "".join(
-        f"<p><strong>{escape_html(k)}:</strong> {escape_html(v)}</p>" for k, v in rows.items()
-    )
-    try:
-        await resend.Emails.send_async(
-            {"from": FROM_EMAIL, "to": [MONEY_ALERT_EMAIL], "subject": subject, "html": body}
-        )
-    except Exception:
-        logger.exception("Failed to send money alert: %s", subject)
-        return False
-    return True
-
-
 def _audit(db: AsyncSession, admin: LoginClaims, action: str, details: MoneyRecord) -> None:
     db.add(
         AdminAuditLog(
@@ -680,7 +656,8 @@ async def manual_move(
     deposited = accounts[ledger.DEPOSITED]
     if direction == "debit" and deposited.balance_cents < amount_cents and wallet.frozen_at is None:
         raise HTTPException(
-            status_code=409, detail=f"Deposited Funds only has {_money(deposited.balance_cents)}."
+            status_code=409,
+            detail=f"Deposited Funds only has {format_money(deposited.balance_cents)}.",
         )
     external = await ledger.system_account("external", db)
     sign = 1 if direction == "credit" else -1
@@ -711,8 +688,8 @@ async def manual_move(
         {"amount_cents": sign * amount_cents, "reason": reason.strip()},
     )
     await db.commit()
-    await _alert(
-        f"uSync {kind.replace('_', ' ')}: {_money(amount_cents)} for {user.email}",
+    await send_money_alert(
+        f"uSync {kind.replace('_', ' ')}: {format_money(amount_cents)} for {user.email}",
         {**details, "by": admin.get("email")},
     )
     return await admin_wallet(user.email, db)
@@ -762,8 +739,8 @@ async def _refund_failed(deposit: Deposits, wallet: Wallets, db: AsyncSession, w
         why,
         wallet.id,
     )
-    await _alert(
-        f"uSync deposit refund FAILED: {_money(deposit.amount_cents + deposit.fee_cents)}",
+    await send_money_alert(
+        f"uSync deposit refund FAILED: {format_money(deposit.amount_cents + deposit.fee_cents)}",
         {
             "deposit": str(deposit.id),
             "wallet": str(wallet.id),
@@ -889,7 +866,7 @@ async def refund_deposit(
         raise HTTPException(
             status_code=409,
             detail=(
-                f"Deposited Funds only has {_money(accounts[ledger.DEPOSITED].balance_cents)}, so this {_money(deposit.amount_cents)} deposit can't be refunded."
+                f"Deposited Funds only has {format_money(accounts[ledger.DEPOSITED].balance_cents)}, so this {format_money(deposit.amount_cents)} deposit can't be refunded."
             ),
         )
 
@@ -915,8 +892,9 @@ async def refund_deposit(
 
     # 2. Ask Stripe. A temporary failure stays pending for the sweeper.
     outcome = await settle_refund(deposit_id, db, stripeClient)
-    await _alert(
-        f"uSync deposit refund ({outcome}): {_money(total)}", {**details, "by": admin.get("email")}
+    await send_money_alert(
+        f"uSync deposit refund ({outcome}): {format_money(total)}",
+        {**details, "by": admin.get("email")},
     )
     if outcome == "failed":
         raise HTTPException(
