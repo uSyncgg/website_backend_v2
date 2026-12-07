@@ -384,7 +384,7 @@ async def host_confirmation(
         player_info=registration.player_info,
         custom_fields=registration.custom_fields,
         pass_snapshot_cents=registration.price_snapshot_cents,
-        display_name=registration.contact_username,
+        display_name=(registration.contact_username or "").strip() or registration.contact_email,
         pass_name=event_pass.tier_name,
     )
 
