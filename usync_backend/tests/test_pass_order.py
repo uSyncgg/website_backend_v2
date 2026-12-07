@@ -351,17 +351,47 @@ async def test_paying_on_an_expired_hold_is_refused(
     assert fake_stripe.payment_intents == {}
 
 
+@pytest.mark.parametrize("swept", [True, False])
+async def test_reopening_payment_on_an_expired_hold_is_refused(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, swept: bool
+):
+    order = await order_up_to_payment(client, fake_stripe, await create_pass())
+    await age_order(order.id, minutes=31)
+    if swept:
+        await expire_stale_holds(app.state.stripe)
+
+    refused = await start_payment(client, order.id)
+
+    assert refused.status_code == 410
+    assert len(fake_stripe.payment_intents) == 1
+
+
+async def test_reopening_payment_on_a_refunded_order_is_refused(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    order = await buy_pass(client, fake_stripe, await create_pass(price_cents=2500))
+    await refund(client, order, amount_refunded=2625, refunded=True)
+
+    refused = await start_payment(client, order.id)
+
+    assert refused.status_code == 410
+    assert len(fake_stripe.payment_intents) == 1
+
+
+@pytest.mark.parametrize("minutes_ago", [0, 31])
 @pytest.mark.parametrize("stripe_status", ["succeeded", "processing"])
 async def test_reopening_payment_before_the_webhook_arrives_does_not_charge_again(
     client: httpx.AsyncClient,
     fake_stripe: FakeStripe,
     fake_resend: FakeResend,
     stripe_status: str,
+    minutes_ago: int,
 ):
     order = await order_up_to_payment(
         client, fake_stripe, await create_pass(), email="buyer@example.com"
     )
     order.payment_intent["status"] = stripe_status
+    await age_order(order.id, minutes=minutes_ago)
 
     reopened = await start_payment(client, order.id)
 

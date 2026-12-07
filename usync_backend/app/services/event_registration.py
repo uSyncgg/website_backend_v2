@@ -27,7 +27,7 @@ from app.schemas.event_registration import (
 )
 from app.services import PLATFORM_FEE_PERCENT, STRIPE_CURRENCY, STRIPE_PAYMENT_METHOD_TYPES
 from app.services.email import send_host_confirmation, send_receipt_email
-from app.services.registration_holds import hold_expired
+from app.services.registration_holds import RELEASED_STATUSES, hold_expired
 
 logger = logging.getLogger(__name__)
 
@@ -261,22 +261,29 @@ async def get_or_create_payment_intent(
     if registration.payment_status == "paid":
         raise HTTPException(status_code=409, detail="Registration already paid")
 
+    existing = None
+    if (
+        registration.stripe_payment_intent_id is not None
+        and registration.payment_status not in RELEASED_STATUSES
+    ):
+        existing = await stripeClient.v1.payment_intents.retrieve_async(
+            registration.stripe_payment_intent_id
+        )
+
+    # Before the hold's age: a buyer whose webhook is late has paid, so must not be told to register again.
+    if existing is not None and existing.status in ("succeeded", "processing"):
+        raise HTTPException(
+            status_code=409,
+            detail="We're already processing your payment. Your receipt will be emailed to you.",
+        )
+
     if hold_expired(registration):
         raise HTTPException(
             status_code=410, detail="Your reservation expired. Please register again."
         )
 
-    if registration.stripe_payment_intent_id is not None:
-        existing = await stripeClient.v1.payment_intents.retrieve_async(
-            registration.stripe_payment_intent_id
-        )
-        if existing.status in ("succeeded", "processing"):
-            raise HTTPException(
-                status_code=409,
-                detail="We're already processing your payment. Your receipt will be emailed to you.",
-            )
-        if existing.status != "canceled":
-            return _payment_intent_out(existing, registration)
+    if existing is not None and existing.status != "canceled":
+        return _payment_intent_out(existing, registration)
 
     intent = await stripeClient.v1.payment_intents.create_async(
         {
