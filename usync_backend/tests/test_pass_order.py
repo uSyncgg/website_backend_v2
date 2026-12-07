@@ -351,6 +351,31 @@ async def test_paying_on_an_expired_hold_is_refused(
     assert fake_stripe.payment_intents == {}
 
 
+@pytest.mark.parametrize("stripe_status", ["succeeded", "processing"])
+async def test_reopening_payment_before_the_webhook_arrives_does_not_charge_again(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    fake_resend: FakeResend,
+    stripe_status: str,
+):
+    order = await order_up_to_payment(
+        client, fake_stripe, await create_pass(), email="buyer@example.com"
+    )
+    order.payment_intent["status"] = stripe_status
+
+    reopened = await start_payment(client, order.id)
+
+    assert reopened.status_code == 409
+    assert len(fake_stripe.payment_intents) == 1
+    assert await order_status(client, order.id) == "pending"
+
+    await stripe_confirms_payment(client, order)
+
+    # Emails first: reading the order's status would send any that are missing.
+    assert len(sent_to(fake_resend, "buyer@example.com")) == 1
+    assert await order_status(client, order.id) == "paid"
+
+
 async def test_full_refund_gives_the_slot_back_once(
     client: httpx.AsyncClient, fake_stripe: FakeStripe
 ):

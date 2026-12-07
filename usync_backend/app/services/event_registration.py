@@ -270,7 +270,12 @@ async def get_or_create_payment_intent(
         existing = await stripeClient.v1.payment_intents.retrieve_async(
             registration.stripe_payment_intent_id
         )
-        if existing.status not in ("canceled", "succeeded"):
+        if existing.status in ("succeeded", "processing"):
+            raise HTTPException(
+                status_code=409,
+                detail="We're already processing your payment. Your receipt will be emailed to you.",
+            )
+        if existing.status != "canceled":
             return _payment_intent_out(existing, registration)
 
     intent = await stripeClient.v1.payment_intents.create_async(
