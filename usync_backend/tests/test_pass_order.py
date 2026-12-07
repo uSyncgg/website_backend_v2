@@ -1,7 +1,7 @@
 import asyncio
 import uuid
 from dataclasses import dataclass
-from typing import Any, Unpack
+from typing import Any, Literal, Unpack
 
 import httpx
 import pytest
@@ -20,6 +20,8 @@ from tests.support.passes import (
     age_order,
     create_pass,
     delete_lan,
+    mark_email_unsent,
+    order_paid_at,
     order_pass,
     slots_taken,
 )
@@ -579,3 +581,95 @@ async def test_late_failed_payment_changes_nothing(
 
     assert await order_status(client, order.id) == status
     assert await slots_taken(client, lan_pass) == slots_before
+
+
+@pytest.mark.parametrize("status", ["pending", "payment_failed"])
+async def test_successful_payment_on_an_unpaid_order_marks_it_paid_and_sends_the_emails(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend, status: str
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    order = await order_with_status(
+        client, fake_stripe, lan_pass, status, email="buyer@example.com"
+    )
+
+    await stripe_confirms_payment(client, order)
+
+    # Emails first: reading the order's status would send any that are missing.
+    assert len(sent_to(fake_resend, "buyer@example.com")) == 1
+    assert len(sent_to(fake_resend, "host@example.com")) == 1
+    assert await order_status(client, order.id) == "paid"
+    assert await order_paid_at(order.id) is not None
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+async def test_repeated_successful_payment_keeps_when_the_order_was_paid(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    order = await order_with_status(client, fake_stripe, await create_pass(), "paid")
+    first_paid_at = await order_paid_at(order.id)
+    assert first_paid_at is not None
+
+    await stripe_confirms_payment(client, order)
+
+    assert await order_paid_at(order.id) == first_paid_at
+    assert await order_status(client, order.id) == "paid"
+
+
+@pytest.mark.parametrize("unsent_to", ["buyer", "host"])
+async def test_repeated_successful_payment_sends_only_the_email_not_yet_sent(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    fake_resend: FakeResend,
+    unsent_to: Literal["buyer", "host"],
+):
+    order = await order_with_status(
+        client, fake_stripe, await create_pass(), "paid", email="buyer@example.com"
+    )
+    await mark_email_unsent(order.id, unsent_to)
+    fake_resend.emails.clear()
+
+    await stripe_confirms_payment(client, order)
+
+    assert [email["to"] for email in fake_resend.emails] == [[f"{unsent_to}@example.com"]]
+
+
+async def test_late_successful_payment_on_a_refunded_order_changes_nothing_and_emails_no_one(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    order = await order_with_status(client, fake_stripe, lan_pass, "refunded")
+    await mark_email_unsent(order.id, "buyer")
+    await mark_email_unsent(order.id, "host")
+    first_paid_at = await order_paid_at(order.id)
+    fake_resend.emails.clear()
+
+    await stripe_confirms_payment(client, order)
+
+    assert await order_status(client, order.id) == "refunded"
+    assert await order_paid_at(order.id) == first_paid_at
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
+    assert fake_resend.emails == []
+
+
+@pytest.mark.parametrize("status", ["expired", "canceled"])
+async def test_late_successful_payment_on_a_released_order_asks_staff_to_refund_it(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend, status: str
+):
+    lan_pass = await create_pass(price_cents=2500, shared_capacity=20)
+    order = await order_with_status(
+        client, fake_stripe, lan_pass, status, email="buyer@example.com"
+    )
+    # A paid order would clash with this one: a buyer can have one live order per pass.
+    reordered_id = await place_order(client, lan_pass, email="buyer@example.com")
+
+    await stripe_confirms_payment(client, order)
+
+    assert await order_status(client, order.id) == status
+    assert await order_paid_at(order.id) is None
+    assert await order_status(client, reordered_id) == "pending"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+    [alert] = fake_resend.emails
+    assert alert["to"] == ["money-alerts@example.com"]
+    assert alert["subject"] == "Refund a pass payment in Stripe"
+    for detail in [order.id, order.payment_intent["id"], "buyer@example.com", "$26.25", status]:
+        assert detail in alert["html"]

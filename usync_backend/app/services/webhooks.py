@@ -10,7 +10,6 @@ from app.models.event_registration import EventRegistrations
 from app.services import wallet
 from app.services.event_registration import check_and_send, get_pass_event_helper, host_confirmation
 from app.services.registration_holds import (
-    RELEASED_STATUSES,
     UNPAID_HOLD_STATUSES,
     release_registration,
 )
@@ -72,26 +71,40 @@ async def handle_stripe_webhook(
     event_pass, event_name = await get_pass_event_helper(registration, db)
 
     if event["type"] == "payment_intent.succeeded":
-        if registration.payment_status in RELEASED_STATUSES:
-            # Shouldn't happen: slots are only released after Stripe confirms the cancel.
+        await _mark_paid(registration, db)
+
+        if registration.payment_status == "paid":
+            try:
+                await check_and_send(registration, db, event_name)
+            except Exception:
+                logger.exception(
+                    "Failed to send receipt email for registration %s", registration.id
+                )
+
+            try:
+                await host_confirmation(event_pass, event_name, registration, db)
+            except Exception:
+                logger.exception(f"REGISTRATION: {registration}")
+                logger.exception(f"Failed to send host confirmation email {event_pass.id}")
+        elif registration.payment_status in ("expired", "canceled"):
+            # Its slot may have been resold, so the buyer can't have it back.
             logger.error(
-                "Registration %s paid after its slot was released; check pass counts",
+                "Registration %s paid while %s; staff must refund it",
                 registration.id,
+                registration.payment_status,
             )
-        registration.payment_status = "paid"
-        registration.paid_at = datetime.now(UTC)
-        await db.commit()
-
-        try:
-            await check_and_send(registration, db, event_name)
-        except Exception:
-            logger.exception("Failed to send receipt email for registration %s", registration.id)
-
-        try:
-            await host_confirmation(event_pass, event_name, registration, db)
-        except Exception:
-            logger.exception(f"REGISTRATION: {registration}")
-            logger.exception(f"Failed to send host confirmation email {event_pass.id}")
+            await wallet._alert(
+                "Refund a pass payment in Stripe",
+                {
+                    "event": event_name or "unknown",
+                    "pass order": str(registration.id),
+                    "buyer": registration.contact_email,
+                    "amount": wallet._money(registration.total_snapshot_cents),
+                    "PaymentIntent": payment_intent_id,
+                    "what happened": f"the buyer paid, but the order is {registration.payment_status}, so they have no pass",
+                    "what to do": "refund the payment in Stripe, unless it already has been",
+                },
+            )
 
     elif event["type"] == "payment_intent.payment_failed":
         await _mark_payment_failed(registration.id, db)
@@ -120,6 +133,26 @@ async def handle_stripe_webhook(
         )
 
     return {"status": "ok"}
+
+
+async def _mark_paid(registration: EventRegistrations, db: AsyncSession) -> None:
+    """
+    Asynchronous function to record a payment, unless the order is already paid or released.
+
+    ::param registration the registration that was paid for, reloaded with the status it ends up with
+    ::param db the Asynchronous database Session
+    """
+
+    await db.execute(
+        update(EventRegistrations)
+        .where(
+            EventRegistrations.id == registration.id,
+            EventRegistrations.payment_status.in_(UNPAID_HOLD_STATUSES),
+        )
+        .values(payment_status="paid", paid_at=datetime.now(UTC))
+    )
+    await db.commit()
+    await db.refresh(registration)
 
 
 async def _mark_payment_failed(registration_id: uuid.UUID, db: AsyncSession) -> None:
