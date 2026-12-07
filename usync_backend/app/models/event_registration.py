@@ -67,8 +67,8 @@ class EventPassTiers(Base):
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), index=True, default=None
     )
-    host_email: Mapped[str | None] = mapped_column(
-        nullable=True, default="contact@usync.gg", server_default=text("'contact@usync.gg'")
+    host_email: Mapped[str] = mapped_column(
+        default="contact@usync.gg", server_default=text("'contact@usync.gg'")
     )
     tier_name: Mapped[str] = mapped_column()
     price_cents: Mapped[int] = mapped_column()
