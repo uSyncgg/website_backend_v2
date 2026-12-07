@@ -18,6 +18,7 @@ from tests.support.passes import (
     SlotsTaken,
     age_order,
     create_pass,
+    delete_lan,
     order_pass,
     slots_taken,
 )
@@ -195,15 +196,54 @@ async def test_html_the_buyer_types_is_escaped_for_the_host_and_left_out_of_the_
     assert "evil.example" not in receipt["html"]
 
 
-async def test_pass_bought_without_a_name_still_emails_the_host_and_buyer(
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(None, id="null"),
+        pytest.param("", id="empty"),
+        pytest.param("   ", id="spaces"),
+    ],
+)
+async def test_pass_bought_without_a_name_emails_the_buyer_and_gives_the_host_their_email(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend, name: str | None
+):
+    lan_pass = await create_pass()
+
+    await buy_pass(client, fake_stripe, lan_pass, email="buyer@example.com", name=name)
+
+    [host_email] = sent_to(fake_resend, "host@example.com")
+    assert "<p>buyer@example.com signed up for the Spectator" in host_email["html"]
+    assert len(sent_to(fake_resend, "buyer@example.com")) == 1
+
+
+async def test_pass_bought_with_a_name_gives_the_host_that_name(
     client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
 ):
     lan_pass = await create_pass()
 
-    await buy_pass(client, fake_stripe, lan_pass, email="buyer@example.com", name=None)
+    await buy_pass(client, fake_stripe, lan_pass, name="Alex")
 
-    assert len(sent_to(fake_resend, "host@example.com")) == 1
-    assert len(sent_to(fake_resend, "buyer@example.com")) == 1
+    [host_email] = sent_to(fake_resend, "host@example.com")
+    assert host_email["subject"] == "New sign-up for Test LAN"
+    assert "<p>Alex signed up for the Spectator" in host_email["html"]
+
+
+async def test_pass_bought_after_its_lan_was_deleted_is_paid_and_emailed_without_a_lan_name(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    lan_pass = await create_pass()
+    order = await order_up_to_payment(client, fake_stripe, lan_pass, email="buyer@example.com")
+    await delete_lan(lan_pass)
+
+    await stripe_confirms_payment(client, order)
+
+    # Emails first: reading the order's status would send any that are missing.
+    [receipt] = sent_to(fake_resend, "buyer@example.com")
+    assert "your registration is confirmed.</p>" in receipt["html"]
+    [host_email] = sent_to(fake_resend, "host@example.com")
+    assert host_email["subject"] == "New sign-up for Spectator"
+    assert "<h2>New sign-up for Spectator</h2>" in host_email["html"]
+    assert await order_status(client, order.id) == "paid"
 
 
 async def test_receipt_email_that_fails_to_send_does_not_undo_the_order(

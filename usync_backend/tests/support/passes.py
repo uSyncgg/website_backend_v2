@@ -4,7 +4,7 @@ from datetime import timedelta
 from typing import Any, TypedDict, Unpack
 
 import httpx
-from sqlalchemy import func, update
+from sqlalchemy import delete, func, update
 
 from app.core.db import AsyncSessionLocal
 from app.models.event_registration import (
@@ -114,6 +114,13 @@ async def slots_taken(client: httpx.AsyncClient, lan_pass: Pass) -> SlotsTaken:
     response = await client.get(f"/event-registration/event/{lan_pass.lan_slug}/passes")
     [tier] = response.json()
     return SlotsTaken(tier["sold_count"], tier["pool_sold_count"])
+
+
+async def delete_lan(lan_pass: Pass) -> None:
+    """Deletes the LAN but not its parent event, as db-tools can."""
+
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(delete(LanEvents).where(LanEvents.path == f"/{lan_pass.lan_slug}"))
 
 
 async def age_order(order_id: str, minutes: int) -> None:
