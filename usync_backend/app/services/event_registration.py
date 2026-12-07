@@ -285,6 +285,12 @@ async def get_or_create_payment_intent(
     if existing is not None and existing.status != "canceled":
         return _payment_intent_out(existing, registration)
 
+    # Overlapping requests send the same key, so Stripe gives them the same PaymentIntent. A replacement
+    # needs its own, or Stripe would give back the canceled one.
+    idempotency_key = f"pass-order-{registration.id}"
+    if existing is not None:
+        idempotency_key += f"-replaces-{existing.id}"
+
     intent = await stripeClient.v1.payment_intents.create_async(
         {
             "amount": registration.total_snapshot_cents,
@@ -295,7 +301,8 @@ async def get_or_create_payment_intent(
                 "registration_id": str(registration.id),
                 "event_id": str(registration.event_id),
             },
-        }
+        },
+        {"idempotency_key": idempotency_key},
     )
 
     registration.stripe_payment_intent_id = intent.id

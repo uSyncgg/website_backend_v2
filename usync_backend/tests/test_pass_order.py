@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 from dataclasses import dataclass
 from typing import Any, Unpack
 
@@ -6,7 +7,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.models.event_registration import EventPassTiers
+from app.models.event_registration import EventPassTiers, EventRegistrations
 from app.services.registration_holds import expire_stale_holds
 from main import app
 from tests.support.fake_resend import FakeResend
@@ -404,6 +405,43 @@ async def test_reopening_payment_before_the_webhook_arrives_does_not_charge_agai
     # Emails first: reading the order's status would send any that are missing.
     assert len(sent_to(fake_resend, "buyer@example.com")) == 1
     assert await order_status(client, order.id) == "paid"
+
+
+async def test_opening_payment_in_two_tabs_at_once_gets_one_payment_intent(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    order_id = await place_order(client, await create_pass())
+
+    # Both have their PaymentIntent by the time they wait to save it.
+    async with rows_held(
+        select(EventRegistrations).where(EventRegistrations.id == uuid.UUID(order_id))
+    ):
+        tabs = [asyncio.create_task(start_payment(client, order_id)) for _ in range(2)]
+        await requests_waiting(2)
+    first, second = await asyncio.gather(*tabs)
+
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert first.json()["client_secret"] == second.json()["client_secret"]
+    assert len(fake_stripe.payment_intents) == 1
+
+
+async def test_canceled_payment_intent_is_replaced_while_the_hold_lasts(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    order_id = await place_order(client, await create_pass())
+
+    for created in range(1, 4):
+        started = await start_payment(client, order_id)
+
+        assert started.status_code == 200
+        assert len(fake_stripe.payment_intents) == created
+        *_, payment_intent = fake_stripe.payment_intents.values()
+        assert started.json()["client_secret"] == payment_intent["client_secret"]
+        if created < 3:
+            payment_intent["status"] = "canceled"
+
+    await stripe_confirms_payment(client, Order(order_id, payment_intent))
+    assert await order_status(client, order_id) == "paid"
 
 
 async def test_full_refund_gives_the_slot_back_once(
