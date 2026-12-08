@@ -72,3 +72,4 @@ class ReceiptOut(BaseModel):
     player_info: list[dict[str, Any]]
     custom_fields: dict[str, Any]
     org_twitter: str | None
+    event_path: str | None
