@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,3 +16,5 @@ class OutsideRequest:
 class OutsideResponse:
     status: int
     body: dict[str, Any]
+    # Runs before the app gets this response. Async calls only.
+    before_response: Callable[[], Awaitable[None]] | None = None

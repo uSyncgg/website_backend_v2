@@ -47,7 +47,7 @@ class OutsideServices:
             pytest.fail(f"Unexpected outside calls: {', '.join(self.unexpected_calls)}")
 
     def _replace_transports(self, library, monkeypatch: pytest.MonkeyPatch) -> None:
-        def respond(request, body: bytes):
+        def respond(request, body: bytes) -> OutsideResponse:
             outside_request = OutsideRequest(
                 request.method, request.url.host, request.url.path, dict(request.headers), body
             )
@@ -58,13 +58,29 @@ class OutsideServices:
                     f"{outside_request.method} {outside_request.host}{outside_request.path}"
                 )
                 raise library.ConnectError("Blocked: tests can't make outside calls")
-            return library.Response(response.status, json=response.body)
+            return response
 
         def handle_request(transport, request):
-            return respond(request, request.read())
+            response = respond(request, request.read())
+            if response.before_response is not None:
+                problem = (
+                    f"before_response set on a sync call to {request.url.host}{request.url.path}"
+                )
+                self.unexpected_calls.append(problem)
+                raise RuntimeError(problem)
+            return library.Response(response.status, json=response.body)
 
         async def handle_async_request(transport, request):
-            return respond(request, await request.aread())
+            response = respond(request, await request.aread())
+            sent = library.Response(response.status, json=response.body)
+            if response.before_response is not None:
+                try:
+                    await response.before_response()
+                except Exception as error:
+                    # Otherwise the app's client could take it for a network error and retry.
+                    self.unexpected_calls.append(f"before_response failed: {error!r}")
+                    raise
+            return sent
 
         monkeypatch.setattr(library.HTTPTransport, "handle_request", handle_request)
         monkeypatch.setattr(
