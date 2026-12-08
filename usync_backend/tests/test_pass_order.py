@@ -1,7 +1,8 @@
 import asyncio
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Unpack
+from typing import Any, Literal, Unpack
 
 import httpx
 import pytest
@@ -20,6 +21,8 @@ from tests.support.passes import (
     age_order,
     create_pass,
     delete_lan,
+    mark_email_unsent,
+    order_paid_at,
     order_pass,
     slots_taken,
 )
@@ -94,9 +97,44 @@ async def refund(
     assert webhook.status_code == 200
 
 
+async def refund_in_full(client: httpx.AsyncClient, order: Order) -> None:
+    await refund(client, order, amount_refunded=order.payment_intent["amount"], refunded=True)
+
+
 async def order_status(client: httpx.AsyncClient, order_id: str) -> str:
     receipt = await client.get(f"/event-registration/{order_id}/receipt")
     return receipt.json()["payment_status"]
+
+
+async def stripe_rejects_payment(client: httpx.AsyncClient, order: Order) -> None:
+    webhook = await send_webhook(client, "payment_intent.payment_failed", order.payment_intent)
+    assert webhook.status_code == 200
+
+
+async def order_with_status(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    lan_pass: Pass,
+    status: str,
+    **details: Unpack[OrderDetails],
+) -> Order:
+    order = await order_up_to_payment(client, fake_stripe, lan_pass, **details)
+    match status:
+        case "payment_failed":
+            await stripe_rejects_payment(client, order)
+        case "paid":
+            await stripe_confirms_payment(client, order)
+        case "refunded":
+            await stripe_confirms_payment(client, order)
+            await refund_in_full(client, order)
+        case "expired":
+            await age_order(order.id, minutes=31)
+            await expire_stale_holds(app.state.stripe)
+        case "canceled":
+            order.payment_intent["status"] = "canceled"
+            await send_webhook(client, "payment_intent.canceled", order.payment_intent)
+    assert await order_status(client, order.id) == status
+    return order
 
 
 def sent_to(fake_resend: FakeResend, address: str) -> list[dict[str, Any]]:
@@ -512,4 +550,229 @@ async def test_winning_a_pass_chargeback_alerts_usync_and_does_not_restore_the_s
     assert alert["subject"] == "uSync won a pass chargeback"
     assert order.id in alert["html"]
     assert await order_status(client, order.id) == "refunded"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
+
+
+@pytest.mark.parametrize("status", ["pending", "payment_failed"])
+async def test_failed_payment_on_an_unpaid_order_keeps_its_slot(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, status: str
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    order = await order_with_status(client, fake_stripe, lan_pass, status)
+
+    await stripe_rejects_payment(client, order)
+
+    assert await order_status(client, order.id) == "payment_failed"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+@pytest.mark.parametrize("status", ["paid", "refunded", "expired", "canceled"])
+async def test_late_failed_payment_changes_nothing(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, status: str
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    # The slot of a second buyer, which releasing the late order's slot again would give away.
+    await buy_pass(client, fake_stripe, lan_pass)
+    order = await order_with_status(client, fake_stripe, lan_pass, status)
+    slots_before = await slots_taken(client, lan_pass)
+
+    await stripe_rejects_payment(client, order)
+    await age_order(order.id, minutes=31)
+    await expire_stale_holds(app.state.stripe)
+
+    assert await order_status(client, order.id) == status
+    assert await slots_taken(client, lan_pass) == slots_before
+
+
+@pytest.mark.parametrize("status", ["pending", "payment_failed"])
+async def test_successful_payment_on_an_unpaid_order_marks_it_paid_and_sends_the_emails(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend, status: str
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    order = await order_with_status(
+        client, fake_stripe, lan_pass, status, email="buyer@example.com"
+    )
+
+    await stripe_confirms_payment(client, order)
+
+    # Emails first: reading the order's status would send any that are missing.
+    assert len(sent_to(fake_resend, "buyer@example.com")) == 1
+    assert len(sent_to(fake_resend, "host@example.com")) == 1
+    assert await order_status(client, order.id) == "paid"
+    assert await order_paid_at(order.id) is not None
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+async def test_repeated_successful_payment_keeps_when_the_order_was_paid(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    order = await order_with_status(client, fake_stripe, await create_pass(), "paid")
+    first_paid_at = await order_paid_at(order.id)
+    assert first_paid_at is not None
+
+    await stripe_confirms_payment(client, order)
+
+    assert await order_paid_at(order.id) == first_paid_at
+    assert await order_status(client, order.id) == "paid"
+
+
+@pytest.mark.parametrize("unsent_to", ["buyer", "host"])
+async def test_repeated_successful_payment_sends_only_the_email_not_yet_sent(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    fake_resend: FakeResend,
+    unsent_to: Literal["buyer", "host"],
+):
+    order = await order_with_status(
+        client, fake_stripe, await create_pass(), "paid", email="buyer@example.com"
+    )
+    await mark_email_unsent(order.id, unsent_to)
+    fake_resend.emails.clear()
+
+    await stripe_confirms_payment(client, order)
+
+    assert [email["to"] for email in fake_resend.emails] == [[f"{unsent_to}@example.com"]]
+
+
+async def test_late_successful_payment_on_a_refunded_order_changes_nothing_and_emails_no_one(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    order = await order_with_status(client, fake_stripe, lan_pass, "refunded")
+    await mark_email_unsent(order.id, "buyer")
+    await mark_email_unsent(order.id, "host")
+    first_paid_at = await order_paid_at(order.id)
+    fake_resend.emails.clear()
+
+    await stripe_confirms_payment(client, order)
+
+    assert await order_status(client, order.id) == "refunded"
+    assert await order_paid_at(order.id) == first_paid_at
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
+    assert fake_resend.emails == []
+
+
+@pytest.mark.parametrize("status", ["expired", "canceled"])
+async def test_late_successful_payment_on_a_released_order_asks_staff_to_refund_it(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend, status: str
+):
+    lan_pass = await create_pass(price_cents=2500, shared_capacity=20)
+    order = await order_with_status(
+        client, fake_stripe, lan_pass, status, email="buyer@example.com"
+    )
+    # A paid order would clash with this one: a buyer can have one live order per pass.
+    reordered_id = await place_order(client, lan_pass, email="buyer@example.com")
+
+    await stripe_confirms_payment(client, order)
+
+    assert await order_status(client, order.id) == status
+    assert await order_paid_at(order.id) is None
+    assert await order_status(client, reordered_id) == "pending"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+    [alert] = fake_resend.emails
+    assert alert["to"] == ["money-alerts@example.com"]
+    assert alert["subject"] == "Refund a pass payment in Stripe"
+    for detail in [order.id, order.payment_intent["id"], "buyer@example.com", "$26.25", status]:
+        assert detail in alert["html"]
+
+
+async def test_stripe_resends_a_late_successful_payment_until_staff_are_emailed(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    order = await order_with_status(client, fake_stripe, await create_pass(), "expired")
+    fake_resend.down = True
+
+    webhook = await send_webhook(client, "payment_intent.succeeded", order.payment_intent)
+
+    # Stripe resends a webhook that gets an error.
+    assert webhook.status_code == 500
+    assert await order_status(client, order.id) == "expired"
+
+    fake_resend.down = False
+    await stripe_confirms_payment(client, order)
+
+    [alert] = fake_resend.emails
+    assert alert["to"] == ["money-alerts@example.com"]
+
+
+async def take_money_back(client: httpx.AsyncClient, order: Order, how: str) -> None:
+    if how == "refund":
+        await refund_in_full(client, order)
+    else:
+        await send_chargeback(client, order.payment_intent)
+
+
+@pytest.mark.parametrize("how", ["refund", "chargeback"])
+@pytest.mark.parametrize("status", ["pending", "payment_failed", "paid"])
+async def test_money_taken_back_before_or_after_the_success_webhook_frees_the_slot_once(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    fake_resend: FakeResend,
+    status: str,
+    how: str,
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    # The slot of a second buyer, which freeing a slot twice would give away.
+    await buy_pass(client, fake_stripe, lan_pass)
+    order = await order_with_status(client, fake_stripe, lan_pass, status)
+    fake_resend.emails.clear()
+
+    await take_money_back(client, order, how)
+
+    assert await order_status(client, order.id) == "refunded"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+    await stripe_confirms_payment(client, order)
+    await take_money_back(client, order, how)
+
+    assert await order_status(client, order.id) == "refunded"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+    assert fake_resend.emails == []
+
+
+@pytest.mark.parametrize("how", ["refund", "chargeback"])
+@pytest.mark.parametrize("status", ["expired", "canceled", "refunded"])
+async def test_money_taken_back_on_a_released_order_changes_nothing(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, status: str, how: str
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    await buy_pass(client, fake_stripe, lan_pass)
+    order = await order_with_status(client, fake_stripe, lan_pass, status)
+
+    await take_money_back(client, order, how)
+
+    assert await order_status(client, order.id) == status
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
+@pytest.mark.parametrize(
+    ("stripe_says", "emailed"),
+    [
+        (stripe_confirms_payment, [["money-alerts@example.com"]]),
+        (stripe_rejects_payment, []),
+    ],
+)
+async def test_webhook_arriving_while_the_sweeper_expires_the_order_does_not_undo_it(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    fake_resend: FakeResend,
+    stripe_says: Callable[[httpx.AsyncClient, Order], Awaitable[None]],
+    emailed: list[list[str]],
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    order = await order_up_to_payment(client, fake_stripe, lan_pass)
+    await age_order(order.id, minutes=31)
+
+    # The webhook reads the order as pending, but the sweeper is ahead of it to change it.
+    async with rows_held(
+        select(EventRegistrations).where(EventRegistrations.id == uuid.UUID(order.id))
+    ):
+        sweep = asyncio.create_task(expire_stale_holds(app.state.stripe))
+        await requests_waiting(1)
+        webhook = asyncio.create_task(stripe_says(client, order))
+        await requests_waiting(2)
+    await asyncio.gather(sweep, webhook)
+
+    assert [email["to"] for email in fake_resend.emails] == emailed
+    assert await order_status(client, order.id) == "expired"
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)

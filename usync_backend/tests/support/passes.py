@@ -1,10 +1,10 @@
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
-from typing import Any, TypedDict, Unpack
+from datetime import datetime, timedelta
+from typing import Any, Literal, TypedDict, Unpack
 
 import httpx
-from sqlalchemy import delete, func, update
+from sqlalchemy import delete, func, select, update
 
 from app.core.db import AsyncSessionLocal
 from app.models.event_registration import (
@@ -131,4 +131,24 @@ async def age_order(order_id: str, minutes: int) -> None:
             update(EventRegistrations)
             .where(EventRegistrations.id == uuid.UUID(order_id))
             .values(created_at=func.timezone("utc", func.now()) - timedelta(minutes=minutes))
+        )
+
+
+async def order_paid_at(order_id: str) -> datetime | None:
+    async with AsyncSessionLocal() as db:
+        paid_at = await db.execute(
+            select(EventRegistrations.paid_at).where(EventRegistrations.id == uuid.UUID(order_id))
+        )
+        return paid_at.scalar_one()
+
+
+async def mark_email_unsent(order_id: str, recipient: Literal["buyer", "host"]) -> None:
+    """Makes an order look like the app stopped before sending this email."""
+
+    sent_at = "receipt_email_sent_at" if recipient == "buyer" else "host_confirmation_sent_at"
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(
+            update(EventRegistrations)
+            .where(EventRegistrations.id == uuid.UUID(order_id))
+            .values({sent_at: None})
         )

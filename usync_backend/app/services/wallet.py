@@ -592,8 +592,10 @@ async def admin_wallet(email: str, db: AsyncSession) -> AdminWallet:
     }
 
 
-async def _alert(subject: str, rows: MoneyRecord) -> None:
-    """Emails uSync about a money action. A failed email never undoes the action."""
+async def _alert(subject: str, rows: MoneyRecord) -> bool:
+    """
+    Emails uSync about a money action. A failed email never undoes the action. Returns whether it sent.
+    """
     body = "".join(
         f"<p><strong>{escape_html(k)}:</strong> {escape_html(v)}</p>" for k, v in rows.items()
     )
@@ -603,6 +605,8 @@ async def _alert(subject: str, rows: MoneyRecord) -> None:
         )
     except Exception:
         logger.exception("Failed to send money alert: %s", subject)
+        return False
+    return True
 
 
 def _audit(db: AsyncSession, admin: LoginClaims, action: str, details: MoneyRecord) -> None:
