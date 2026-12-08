@@ -5,7 +5,6 @@ import os
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import parse_qsl
 
@@ -26,8 +25,6 @@ class FakeStripe:
         self.payment_intents: dict[str, dict[str, Any]] = {}
         # Refuses this many creates, as Stripe does while another with the same key is unfinished.
         self.creates_to_refuse = 0
-        # Runs once, after the next PaymentIntent is created but before the app hears back.
-        self.during_next_create: Callable[[], Awaitable[None]] | None = None
         self._created_by_key: dict[str, dict[str, Any]] = {}
 
     def respond(self, request: OutsideRequest) -> OutsideResponse | None:
@@ -68,8 +65,7 @@ class FakeStripe:
             }
             self.payment_intents[intent["id"]] = intent
             self._created_by_key[key] = intent
-        meanwhile, self.during_next_create = self.during_next_create, None
-        return OutsideResponse(200, self._created_by_key[key], meanwhile)
+        return OutsideResponse(200, self._created_by_key[key])
 
 
 def _cancel(intent: dict[str, Any]) -> OutsideResponse:
