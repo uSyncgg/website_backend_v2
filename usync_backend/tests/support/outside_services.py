@@ -62,13 +62,19 @@ class OutsideServices:
 
         def handle_request(transport, request):
             response = respond(request, request.read())
+            if response.before_response is not None:
+                problem = (
+                    f"before_response set on a sync call to {request.url.host}{request.url.path}"
+                )
+                self.unexpected_calls.append(problem)
+                raise RuntimeError(problem)
             return library.Response(response.status, json=response.body)
 
         async def handle_async_request(transport, request):
             response = respond(request, await request.aread())
             sent = library.Response(response.status, json=response.body)
-            if response.meanwhile is not None:
-                await response.meanwhile()
+            if response.before_response is not None:
+                await response.before_response()
             return sent
 
         monkeypatch.setattr(library.HTTPTransport, "handle_request", handle_request)

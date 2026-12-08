@@ -68,8 +68,8 @@ class FakeStripe:
             }
             self.payment_intents[intent["id"]] = intent
             self._created_by_key[key] = intent
-        meanwhile, self.during_next_create = self.during_next_create, None
-        return OutsideResponse(200, self._created_by_key[key], meanwhile)
+        before_response, self.during_next_create = self.during_next_create, None
+        return OutsideResponse(200, self._created_by_key[key], before_response)
 
 
 def _cancel(intent: dict[str, Any]) -> OutsideResponse:

@@ -17,4 +17,4 @@ class OutsideResponse:
     status: int
     body: dict[str, Any]
     # Runs before the app gets this response. Async calls only.
-    meanwhile: Callable[[], Awaitable[None]] | None = None
+    before_response: Callable[[], Awaitable[None]] | None = None
