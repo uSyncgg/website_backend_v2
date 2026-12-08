@@ -505,23 +505,16 @@ async def test_opening_payment_while_another_tab_is_still_creating_it_succeeds(
     assert started.json()["client_secret"] == payment_intent["client_secret"]
 
 
-async def test_canceled_payment_intent_is_replaced_while_the_hold_lasts(
+async def test_reopening_payment_on_a_canceled_payment_intent_is_refused(
     client: httpx.AsyncClient, fake_stripe: FakeStripe
 ):
-    order_id = await place_order(client, await create_pass())
+    order = await order_up_to_payment(client, fake_stripe, await create_pass())
+    order.payment_intent["status"] = "canceled"
 
-    for created in range(1, 4):
-        started = await start_payment(client, order_id)
+    refused = await start_payment(client, order.id)
 
-        assert started.status_code == 200
-        assert len(fake_stripe.payment_intents) == created
-        *_, payment_intent = fake_stripe.payment_intents.values()
-        assert started.json()["client_secret"] == payment_intent["client_secret"]
-        if created < 3:
-            payment_intent["status"] = "canceled"
-
-    await stripe_confirms_payment(client, Order(order_id, payment_intent))
-    assert await order_status(client, order_id) == "paid"
+    assert refused.status_code == 410
+    assert len(fake_stripe.payment_intents) == 1
 
 
 async def test_full_refund_gives_the_slot_back_once(
