@@ -74,7 +74,12 @@ class OutsideServices:
             response = respond(request, await request.aread())
             sent = library.Response(response.status, json=response.body)
             if response.before_response is not None:
-                await response.before_response()
+                try:
+                    await response.before_response()
+                except Exception as error:
+                    # Otherwise the app's client could take it for a network error and retry.
+                    self.unexpected_calls.append(f"before_response failed: {error!r}")
+                    raise
             return sent
 
         monkeypatch.setattr(library.HTTPTransport, "handle_request", handle_request)
