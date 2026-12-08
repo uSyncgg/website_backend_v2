@@ -21,6 +21,7 @@ from tests.support.passes import (
     age_order,
     create_pass,
     delete_lan,
+    make_lan_pending,
     mark_email_unsent,
     order_paid_at,
     order_pass,
@@ -104,6 +105,11 @@ async def refund_in_full(client: httpx.AsyncClient, order: Order) -> None:
 async def order_status(client: httpx.AsyncClient, order_id: str) -> str:
     receipt = await client.get(f"/event-registration/{order_id}/receipt")
     return receipt.json()["payment_status"]
+
+
+async def receipt_event_path(client: httpx.AsyncClient, order_id: str) -> str | None:
+    receipt = await client.get(f"/event-registration/{order_id}/receipt")
+    return receipt.json()["event_path"]
 
 
 async def stripe_rejects_payment(client: httpx.AsyncClient, order: Order) -> None:
@@ -283,6 +289,29 @@ async def test_pass_bought_after_its_lan_was_deleted_is_paid_and_emailed_without
     assert host_email["subject"] == "New sign-up for Spectator"
     assert "<h2>New sign-up for Spectator</h2>" in host_email["html"]
     assert await order_status(client, order.id) == "paid"
+
+
+async def test_receipt_gives_the_path_of_its_lan(client: httpx.AsyncClient):
+    lan_pass = await create_pass()
+    order_id = await place_order(client, lan_pass)
+
+    assert await receipt_event_path(client, order_id) == f"/{lan_pass.lan_slug}"
+
+
+async def test_receipt_gives_no_path_once_its_lan_is_deleted(client: httpx.AsyncClient):
+    lan_pass = await create_pass()
+    order_id = await place_order(client, lan_pass)
+    await delete_lan(lan_pass)
+
+    assert await receipt_event_path(client, order_id) is None
+
+
+async def test_receipt_gives_no_path_while_its_lan_is_pending(client: httpx.AsyncClient):
+    lan_pass = await create_pass()
+    order_id = await place_order(client, lan_pass)
+    await make_lan_pending(lan_pass)
+
+    assert await receipt_event_path(client, order_id) is None
 
 
 async def test_receipt_email_that_fails_to_send_does_not_undo_the_order(

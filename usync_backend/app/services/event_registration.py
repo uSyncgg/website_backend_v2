@@ -454,6 +454,14 @@ async def get_pass_event_helper(
     return event_pass, event_name
 
 
+async def _event_path(registration: EventRegistrations, db: AsyncSession) -> str | None:
+    # A pending LAN has no public passes page to link to.
+    stmt = select(LanEvents.path).where(
+        LanEvents.event_id == registration.event_id, LanEvents.status != "pending"
+    )
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
 async def get_receipt(registration_id: uuid.UUID, db: AsyncSession) -> ReceiptOut:
     """
     Asynchronous function to get the receipt information and call the automatic email functions.
@@ -472,6 +480,7 @@ async def get_receipt(registration_id: uuid.UUID, db: AsyncSession) -> ReceiptOu
         raise HTTPException(status_code=404, detail="Registration not found")
 
     event_pass, event_name = await get_pass_event_helper(registration, db)
+    event_path = await _event_path(registration, db)
 
     try:
         await check_and_send(registration, db, event_name)
@@ -494,4 +503,5 @@ async def get_receipt(registration_id: uuid.UUID, db: AsyncSession) -> ReceiptOu
         org_twitter=registration.org_twitter or "N/A",
         player_info=registration.player_info,
         custom_fields=registration.custom_fields,
+        event_path=event_path,
     )
