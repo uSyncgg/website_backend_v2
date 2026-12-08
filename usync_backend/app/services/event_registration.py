@@ -27,7 +27,7 @@ from app.schemas.event_registration import (
 )
 from app.services import PLATFORM_FEE_PERCENT, STRIPE_CURRENCY, STRIPE_PAYMENT_METHOD_TYPES
 from app.services.email import send_host_confirmation, send_receipt_email
-from app.services.registration_holds import RELEASED_STATUSES, hold_expired
+from app.services.registration_holds import RELEASED_STATUSES, UNPAID_HOLD_STATUSES, hold_expired
 
 logger = logging.getLogger(__name__)
 
@@ -266,21 +266,16 @@ def _refuse_if_not_payable(
             detail="We're already processing your payment. Your receipt will be emailed to you.",
         )
 
-    if hold_expired(registration):
+    canceled = existing is not None and existing.status == "canceled"
+    if canceled or hold_expired(registration):
         raise HTTPException(
             status_code=410, detail="Your reservation expired. Please register again."
         )
 
 
 async def _create_payment_intent(
-    registration: EventRegistrations, canceled: PaymentIntent | None, stripeClient: StripeClient
+    registration: EventRegistrations, stripeClient: StripeClient
 ) -> PaymentIntent:
-    # Overlapping requests send the same key, so Stripe gives them the same PaymentIntent. A replacement
-    # needs its own, or Stripe would give back the canceled one.
-    idempotency_key = f"pass-order-{registration.id}"
-    if canceled is not None:
-        idempotency_key += f"-replaces-{canceled.id}"
-
     return await stripeClient.v1.payment_intents.create_async(
         {
             "amount": registration.total_snapshot_cents,
@@ -292,9 +287,27 @@ async def _create_payment_intent(
                 "event_id": str(registration.event_id),
             },
         },
-        # Stripe refuses a create while another with the same key is unfinished; retrying gets its result.
-        {"idempotency_key": idempotency_key, "max_network_retries": 2},
+        # Overlapping requests send the same key, so Stripe gives them the same PaymentIntent. It refuses
+        # a create while another with the same key is unfinished; retrying gets its result.
+        {"idempotency_key": f"pass-order-{registration.id}", "max_network_retries": 2},
     )
+
+
+async def _save_payment_intent(
+    registration: EventRegistrations, intent: PaymentIntent, db: AsyncSession
+) -> bool:
+    # Conditional because the order can be released or paid while Stripe creates the PaymentIntent.
+    stmt = (
+        update(EventRegistrations)
+        .where(
+            EventRegistrations.id == registration.id,
+            EventRegistrations.payment_status.in_(UNPAID_HOLD_STATUSES),
+        )
+        .values(stripe_payment_intent_id=intent.id)
+    )
+    result = await db.execute(stmt)
+    await db.commit()
+    return affected_rows(result) == 1
 
 
 async def get_or_create_payment_intent(
@@ -320,12 +333,14 @@ async def get_or_create_payment_intent(
     existing = await _existing_payment_intent(registration, stripeClient)
     _refuse_if_not_payable(registration, existing)
 
-    if existing is not None and existing.status != "canceled":
+    if existing is not None:
         return _payment_intent_out(existing, registration)
 
-    intent = await _create_payment_intent(registration, existing, stripeClient)
-    registration.stripe_payment_intent_id = intent.id
-    await db.commit()
+    intent = await _create_payment_intent(registration, stripeClient)
+    if not await _save_payment_intent(registration, intent, db):
+        await db.refresh(registration)
+        _refuse_if_not_payable(registration, None)
+        raise RuntimeError(f"Couldn't save PaymentIntent {intent.id} on {registration.id}")
 
     return _payment_intent_out(intent, registration)
 
