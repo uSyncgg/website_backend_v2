@@ -19,8 +19,8 @@ from app.models.users import Profiles
 from app.models.wallet import LedgerTransactions
 from app.services import event_money, ledger
 from app.services.bracket_sync import PAYOUT_DELAY
+from app.services.money_alerts import send_money_alert
 from app.services.notifications import notify
-from app.services.wallet import _alert
 
 logger = logging.getLogger(__name__)
 
@@ -325,6 +325,6 @@ async def alert_held(held: list[tuple[str, str, str]]) -> None:
     """Emails uSync about each held payout (after the sweep has committed)."""
     for public_id, name, why in held:
         logger.error("Payout held for event %s: %s", public_id, why)
-        await _alert(
+        await send_money_alert(
             f"Payout held: {name}", {"Event": public_id, "Why": why, "Retry": "in 24 hours"}
         )

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.event_registration import EventRegistrations
 from app.services import wallet
 from app.services.event_registration import check_and_send, get_pass_event_helper, host_confirmation
+from app.services.money_alerts import format_money, send_money_alert
 from app.services.registration_holds import (
     RELEASED_UNPAID_STATUSES,
     SLOT_HOLDING_STATUSES,
@@ -112,7 +113,7 @@ async def handle_stripe_webhook(
         )
     elif event["type"] == "charge.dispute.funds_reinstated":
         # Not restored automatically: the slot may have been resold.
-        await wallet._alert(
+        await send_money_alert(
             "uSync won a pass chargeback",
             {
                 "event": event_name or "unknown",
@@ -169,13 +170,13 @@ async def _ask_staff_to_refund(
         pass_order.id,
         pass_order.payment_status,
     )
-    alerted = await wallet._alert(
+    alerted = await send_money_alert(
         "Refund a pass payment in Stripe",
         {
             "event": event_name or "unknown",
             "pass order": str(pass_order.id),
             "buyer": pass_order.contact_email,
-            "amount": wallet._money(pass_order.total_snapshot_cents),
+            "amount": format_money(pass_order.total_snapshot_cents),
             "PaymentIntent": payment_intent_id,
             "what happened": f"the buyer paid, but the order is {pass_order.payment_status}, so they have no pass",
             "what to do": "refund the payment in Stripe, unless it already has been",

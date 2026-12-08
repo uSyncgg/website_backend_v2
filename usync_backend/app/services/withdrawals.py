@@ -11,8 +11,9 @@ from app.core.dependencies import LoginClaims
 from app.models.users import Profiles, UsersParent
 from app.models.wallet import Wallets, Withdrawals
 from app.services import WITHDRAWAL_MIN_CENTS, ledger
+from app.services.money_alerts import format_money, send_money_alert
 from app.services.notifications import notify
-from app.services.wallet import WalletView, _alert, _audit, _money, my_wallet
+from app.services.wallet import WalletView, _audit, my_wallet
 
 # Withdrawals (GLOSSARY.md): a user asks to withdraw some or all of their Earnings, never
 # Deposited Funds. Asking moves the money from Earnings to the wallet's Pending Withdrawal
@@ -115,12 +116,12 @@ async def request_withdrawal(
         if amount_cents < WITHDRAWAL_MIN_CENTS:
             raise HTTPException(
                 status_code=422,
-                detail=f"The minimum withdrawal is {_money(WITHDRAWAL_MIN_CENTS)}. To withdraw less, withdraw all of your Earnings.",
+                detail=f"The minimum withdrawal is {format_money(WITHDRAWAL_MIN_CENTS)}. To withdraw less, withdraw all of your Earnings.",
             )
         if amount_cents > earnings.balance_cents:
             raise HTTPException(
                 status_code=409,
-                detail=f"You only have {_money(max(earnings.balance_cents, 0))} in Earnings.",
+                detail=f"You only have {format_money(max(earnings.balance_cents, 0))} in Earnings.",
             )
 
     withdrawal = Withdrawals(
@@ -153,8 +154,8 @@ async def request_withdrawal(
     email = (
         await db.execute(select(UsersParent.email).where(UsersParent.id == wallet.account_id))
     ).scalar()
-    await _alert(
-        f"uSync withdrawal requested: {_money(amount_cents)} for {email}",
+    await send_money_alert(
+        f"uSync withdrawal requested: {format_money(amount_cents)} for {email}",
         {
             "withdrawal": str(withdrawal.id),
             "account": user_id,
