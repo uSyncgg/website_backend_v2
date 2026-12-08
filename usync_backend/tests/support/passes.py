@@ -123,6 +123,15 @@ async def delete_lan(lan_pass: Pass) -> None:
         await db.execute(delete(LanEvents).where(LanEvents.path == f"/{lan_pass.lan_slug}"))
 
 
+async def make_lan_pending(lan_pass: Pass) -> None:
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(
+            update(LanEvents)
+            .where(LanEvents.path == f"/{lan_pass.lan_slug}")
+            .values(status="pending")
+        )
+
+
 async def age_order(order_id: str, minutes: int) -> None:
     """Makes an order look like it was placed this long ago."""
 
