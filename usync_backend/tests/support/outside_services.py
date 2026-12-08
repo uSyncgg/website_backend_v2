@@ -47,7 +47,7 @@ class OutsideServices:
             pytest.fail(f"Unexpected outside calls: {', '.join(self.unexpected_calls)}")
 
     def _replace_transports(self, library, monkeypatch: pytest.MonkeyPatch) -> None:
-        def respond(request, body: bytes):
+        def respond(request, body: bytes) -> OutsideResponse:
             outside_request = OutsideRequest(
                 request.method, request.url.host, request.url.path, dict(request.headers), body
             )
@@ -58,13 +58,18 @@ class OutsideServices:
                     f"{outside_request.method} {outside_request.host}{outside_request.path}"
                 )
                 raise library.ConnectError("Blocked: tests can't make outside calls")
-            return library.Response(response.status, json=response.body)
+            return response
 
         def handle_request(transport, request):
-            return respond(request, request.read())
+            response = respond(request, request.read())
+            return library.Response(response.status, json=response.body)
 
         async def handle_async_request(transport, request):
-            return respond(request, await request.aread())
+            response = respond(request, await request.aread())
+            sent = library.Response(response.status, json=response.body)
+            if response.meanwhile is not None:
+                await response.meanwhile()
+            return sent
 
         monkeypatch.setattr(library.HTTPTransport, "handle_request", handle_request)
         monkeypatch.setattr(

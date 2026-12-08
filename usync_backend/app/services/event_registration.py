@@ -27,7 +27,7 @@ from app.schemas.event_registration import (
 )
 from app.services import PLATFORM_FEE_PERCENT, STRIPE_CURRENCY, STRIPE_PAYMENT_METHOD_TYPES
 from app.services.email import send_host_confirmation, send_receipt_email
-from app.services.registration_holds import RELEASED_STATUSES, hold_expired
+from app.services.registration_holds import RELEASED_STATUSES, UNPAID_HOLD_STATUSES, hold_expired
 
 logger = logging.getLogger(__name__)
 
@@ -293,6 +293,23 @@ async def _create_payment_intent(
     )
 
 
+async def _save_payment_intent(
+    registration: EventRegistrations, intent: PaymentIntent, db: AsyncSession
+) -> bool:
+    # Conditional because the order can be released or paid while Stripe creates the PaymentIntent.
+    stmt = (
+        update(EventRegistrations)
+        .where(
+            EventRegistrations.id == registration.id,
+            EventRegistrations.payment_status.in_(UNPAID_HOLD_STATUSES),
+        )
+        .values(stripe_payment_intent_id=intent.id)
+    )
+    result = await db.execute(stmt)
+    await db.commit()
+    return affected_rows(result) == 1
+
+
 async def get_or_create_payment_intent(
     registration_id: uuid.UUID, db: AsyncSession, stripeClient: StripeClient
 ) -> PaymentIntentOut:
@@ -320,8 +337,10 @@ async def get_or_create_payment_intent(
         return _payment_intent_out(existing, registration)
 
     intent = await _create_payment_intent(registration, stripeClient)
-    registration.stripe_payment_intent_id = intent.id
-    await db.commit()
+    if not await _save_payment_intent(registration, intent, db):
+        await db.refresh(registration)
+        _refuse_if_not_payable(registration, None)
+        raise RuntimeError(f"Couldn't save PaymentIntent {intent.id} on {registration.id}")
 
     return _payment_intent_out(intent, registration)
 

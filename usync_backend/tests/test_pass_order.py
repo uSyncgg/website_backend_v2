@@ -505,6 +505,27 @@ async def test_opening_payment_while_another_tab_is_still_creating_it_succeeds(
     assert started.json()["client_secret"] == payment_intent["client_secret"]
 
 
+async def test_order_released_while_its_payment_intent_is_created_is_refused(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    order_id = await place_order(client, lan_pass)
+
+    async def hold_expires() -> None:
+        await age_order(order_id, minutes=31)
+        await expire_stale_holds(app.state.stripe)
+
+    fake_stripe.during_next_create = hold_expires
+
+    refused = await start_payment(client, order_id)
+
+    assert len(fake_stripe.payment_intents) == 1
+    assert refused.status_code == 410
+    assert "client_secret" not in refused.json()
+    assert await order_status(client, order_id) == "expired"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
+
+
 async def test_reopening_payment_on_a_canceled_payment_intent_is_refused(
     client: httpx.AsyncClient, fake_stripe: FakeStripe
 ):
