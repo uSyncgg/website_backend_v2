@@ -526,6 +526,28 @@ async def test_order_released_while_its_payment_intent_is_created_is_refused(
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
 
 
+async def test_order_paid_in_another_tab_while_its_payment_intent_is_created_is_refused(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    lan_pass = await create_pass(shared_capacity=20)
+    order_id = await place_order(client, lan_pass)
+
+    async def other_tab_pays() -> None:
+        assert (await start_payment(client, order_id)).status_code == 200
+        [payment_intent] = fake_stripe.payment_intents.values()
+        await stripe_confirms_payment(client, Order(order_id, payment_intent))
+
+    fake_stripe.during_next_create = other_tab_pays
+
+    refused = await start_payment(client, order_id)
+
+    assert len(fake_stripe.payment_intents) == 1
+    assert refused.status_code == 409
+    assert "client_secret" not in refused.json()
+    assert await order_status(client, order_id) == "paid"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
+
+
 async def test_reopening_payment_on_a_canceled_payment_intent_is_refused(
     client: httpx.AsyncClient, fake_stripe: FakeStripe
 ):
