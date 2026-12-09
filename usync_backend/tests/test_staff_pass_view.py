@@ -4,7 +4,7 @@ from typing import Any
 import httpx
 
 from tests.support.accounts import Account, create_account, create_staff
-from tests.support.fake_stripe import FakeStripe
+from tests.support.fake_stripe import FakeStripe, send_chargeback
 from tests.support.passes import (
     add_shared_capacity,
     add_tier,
@@ -242,3 +242,113 @@ async def test_passes_tab_still_lists_sold_out_events_marked_sold_out(
         ("B: shared capacity sold out", True),
         ("C: still selling", False),
     ]
+
+
+async def test_pass_page_caps_a_tier_by_its_shared_pass_capacity_and_says_so(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    staff = await create_staff(can_manage_money=False)
+    lan = await create_lan()
+    shared_capacity = await add_shared_capacity(lan, 5, name="Team slots")
+    team = await add_tier(
+        lan, tier_name="Team", price_cents=5000, capacity=4, shared_capacity_id=shared_capacity
+    )
+    vip = await add_tier(
+        lan, tier_name="Team VIP", price_cents=9000, capacity=4, shared_capacity_id=shared_capacity
+    )
+    await buy_pass(client, fake_stripe, team)
+    await buy_pass(client, fake_stripe, team)
+    await place_order(client, vip)
+
+    page = await pass_page(client, staff.headers, lan.event_id)
+
+    assert page.json()["shared_pass_capacities"] == [
+        {
+            "id": str(shared_capacity),
+            "name": "Team slots",
+            "paid": 2,
+            "held": 1,
+            "remaining": 2,
+            "capacity": 5,
+        }
+    ]
+    assert page.json()["pass_tiers"] == [
+        {
+            "id": str(team.tier_id),
+            "name": "Team",
+            "price_cents": 5000,
+            "team_size": 1,
+            "is_active": True,
+            "paid": 2,
+            "held": 0,
+            "remaining": 2,
+            "capacity": 4,
+            "limited_by_shared_capacity": False,
+            "shared_pass_capacity_id": str(shared_capacity),
+        },
+        {
+            "id": str(vip.tier_id),
+            "name": "Team VIP",
+            "price_cents": 9000,
+            "team_size": 1,
+            "is_active": True,
+            "paid": 0,
+            "held": 1,
+            "remaining": 2,
+            "capacity": 4,
+            "limited_by_shared_capacity": True,
+            "shared_pass_capacity_id": str(shared_capacity),
+        },
+    ]
+
+
+async def test_pass_page_shows_unlimited_tiers_with_no_capacity_or_remaining(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    staff = await create_staff(can_manage_money=False)
+    lan = await create_lan()
+    shared_capacity = await add_shared_capacity(lan, 3)
+    await buy_pass(client, fake_stripe, await add_tier(lan, tier_name="Spectator"))
+    await add_tier(lan, tier_name="Team", shared_capacity_id=shared_capacity)
+
+    tiers = await pass_tiers(client, staff, lan.event_id)
+
+    assert tiers["Spectator"]["capacity"] is None
+    assert tiers["Spectator"]["remaining"] is None
+    assert tiers["Spectator"]["limited_by_shared_capacity"] is False
+    assert tiers["Team"]["capacity"] is None
+    assert tiers["Team"]["remaining"] == 3
+    assert tiers["Team"]["limited_by_shared_capacity"] is True
+
+
+async def test_pass_page_keeps_inactive_tiers_and_the_passes_sold_on_them(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    staff = await create_staff(can_manage_money=False)
+    lan = await create_lan()
+    early_bird = await add_tier(lan, tier_name="Early bird", capacity=10)
+    await add_tier(lan, tier_name="Regular")
+    await buy_pass(client, fake_stripe, early_bird)
+    await deactivate_tier(early_bird)
+
+    tiers = await pass_tiers(client, staff, lan.event_id)
+
+    assert tiers["Early bird"]["is_active"] is False
+    assert tiers["Early bird"]["paid"] == 1
+    assert tiers["Regular"]["is_active"] is True
+
+
+async def test_a_charged_back_pass_order_no_longer_counts_as_paid(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    staff = await create_staff(can_manage_money=False)
+    lan = await create_lan()
+    lan_pass = await add_tier(lan, capacity=5)
+    charged_back = await buy_pass(client, fake_stripe, lan_pass)
+    await buy_pass(client, fake_stripe, lan_pass)
+    await send_chargeback(client, charged_back.payment_intent)
+
+    [tier] = (await pass_tiers(client, staff, lan.event_id)).values()
+
+    assert tier["paid"] == 1
+    assert tier["remaining"] == 4
