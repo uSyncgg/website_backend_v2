@@ -26,8 +26,8 @@ WITHDRAWAL_MIN_CENTS = 100
 MONEY_ALERT_EMAIL = os.getenv("MONEY_ALERT_EMAIL", "contact@usync.gg")
 # Pass order statuses. The column has no database constraint, so the API enforces this set. A
 # chargeback is "refunded".
-RegistrationStatus = Literal["pending", "paid", "payment_failed", "canceled", "expired", "refunded"]
-REGISTRATION_STATUSES: tuple[RegistrationStatus, ...] = get_args(RegistrationStatus)
+PassOrderStatus = Literal["pending", "paid", "payment_failed", "canceled", "expired", "refunded"]
+PASS_ORDER_STATUSES: tuple[PassOrderStatus, ...] = get_args(PassOrderStatus)
 
 # Unpaid registrations hold their pass slot for this long, then the background sweeper releases it.
 REGISTRATION_HOLD_MINUTES = 30

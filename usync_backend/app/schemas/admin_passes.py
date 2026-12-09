@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from app.models.event_registration import PassAnswers, PassPlayer
+from app.services import PassOrderStatus
 
 # Staff Pass View: listed LANs that sell passes through uSync's checkout. Read-only.
 
@@ -87,7 +88,7 @@ class AdminPassOrder(BaseModel):
     price_cents: int
     platform_fee_cents: int
     total_cents: int
-    status: str
+    status: PassOrderStatus
     stripe_payment_intent_id: str | None
 
 

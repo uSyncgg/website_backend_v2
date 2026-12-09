@@ -27,7 +27,7 @@ from app.schemas.wallet import (
     WithdrawalCompleteIn,
     WithdrawalReturnIn,
 )
-from app.services import RegistrationStatus
+from app.services import PassOrderStatus
 from app.services import wallet as wallet_svc
 from app.services import withdrawals as withdrawals_svc
 from app.services.admin import (
@@ -121,7 +121,7 @@ async def adminPassEvent(
     request: Request,
     response: Response,
     event_id: uuid.UUID,
-    status_: Annotated[RegistrationStatus, Query(alias="status")] = "paid",
+    status_: Annotated[PassOrderStatus, Query(alias="status")] = "paid",
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_readonly_db),
 ) -> AdminPassEventOut:

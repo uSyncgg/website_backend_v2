@@ -24,7 +24,7 @@ from app.schemas.admin_passes import (
     AdminPassTier,
     AdminSharedPassCapacity,
 )
-from app.services import REGISTRATION_HOLD_MINUTES, RegistrationStatus
+from app.services import REGISTRATION_HOLD_MINUTES, PassOrderStatus
 from app.services.registration_holds import UNPAID_HOLD_STATUSES
 
 # Read-only queries behind the Staff Pass View. Pass tiers only ever belong to listed LANs, so
@@ -69,7 +69,7 @@ async def get_pass_events(db: AsyncSession) -> AdminPassEventsOut:
 
 
 async def get_pass_event(
-    event_id: uuid.UUID, status: RegistrationStatus, db: AsyncSession
+    event_id: uuid.UUID, status: PassOrderStatus, db: AsyncSession
 ) -> AdminPassEventOut:
     """
     One listed LAN's pass page. Unlike the Passes tab, archived and unpublished LANs are shown,
@@ -269,7 +269,7 @@ def event_totals(capacity: EventPassCapacity) -> EventTotals:
 
 
 async def get_pass_orders(
-    event_id: uuid.UUID, status: RegistrationStatus, db: AsyncSession
+    event_id: uuid.UUID, status: PassOrderStatus, db: AsyncSession
 ) -> list[AdminPassOrder]:
     """
     The listed LAN's pass orders with this status, newest paid first. Only paid and refunded
