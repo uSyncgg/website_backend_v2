@@ -51,6 +51,9 @@ class AdminPassTier(AdminPassCounts):
     # True when the shared pass capacity, not the tier's own capacity, sets remaining.
     limited_by_shared_capacity: bool
     shared_pass_capacity_id: UUID | None
+    # Only fields the host gave a label; show the key for the rest.
+    custom_field_labels: dict[str, str]
+    player_field_labels: dict[str, str]
 
 
 class AdminSharedPassCapacity(AdminPassCounts):

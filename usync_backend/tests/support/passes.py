@@ -103,6 +103,7 @@ async def add_tier(
     shared_capacity_id: uuid.UUID | None = None,
     is_active: bool = True,
     custom_fields: list[PassField] | None = None,
+    player_fields: list[PassField] | None = None,
     requires_team: bool = False,
 ) -> Pass:
     """A pass tier on the LAN. Tier names must differ within a LAN."""
@@ -121,6 +122,7 @@ async def add_tier(
                 requires_team=requires_team,
                 is_active=is_active,
                 form_fields=custom_fields or [],
+                player_fields=player_fields or [],
                 team_size=1,
             )
         )

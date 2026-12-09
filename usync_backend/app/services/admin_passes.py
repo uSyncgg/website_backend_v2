@@ -8,7 +8,12 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.event_registration import EventPassTiers, EventRegistrations, PassPools
+from app.models.event_registration import (
+    EventPassTiers,
+    EventRegistrations,
+    PassField,
+    PassPools,
+)
 from app.models.host_data import LanEvents
 from app.schemas.admin_passes import (
     AdminPassEventHeader,
@@ -209,9 +214,15 @@ async def get_pass_capacities(
                 remaining=remaining,
                 limited_by_shared_capacity=limited_by_shared_capacity,
                 shared_pass_capacity_id=tier.pool_id,
+                custom_field_labels=labels_by_key(tier.form_fields),
+                player_field_labels=labels_by_key(tier.player_fields),
             )
         )
     return capacities
+
+
+def labels_by_key(fields: list[PassField]) -> dict[str, str]:
+    return {field["key"]: field["label"] for field in fields if "label" in field}
 
 
 class EventTotals(TypedDict):

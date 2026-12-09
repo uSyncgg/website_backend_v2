@@ -285,6 +285,8 @@ async def test_pass_page_caps_a_tier_by_its_shared_pass_capacity_and_says_so(
             "capacity": 4,
             "limited_by_shared_capacity": False,
             "shared_pass_capacity_id": str(shared_capacity),
+            "custom_field_labels": {},
+            "player_field_labels": {},
         },
         {
             "id": str(vip.tier_id),
@@ -298,6 +300,8 @@ async def test_pass_page_caps_a_tier_by_its_shared_pass_capacity_and_says_so(
             "capacity": 4,
             "limited_by_shared_capacity": True,
             "shared_pass_capacity_id": str(shared_capacity),
+            "custom_field_labels": {},
+            "player_field_labels": {},
         },
     ]
 
@@ -352,3 +356,31 @@ async def test_a_charged_back_pass_order_no_longer_counts_as_paid(
 
     assert tier["paid"] == 1
     assert tier["remaining"] == 4
+
+
+async def test_pass_page_gives_each_tiers_question_and_player_field_labels_by_key(
+    client: httpx.AsyncClient,
+):
+    staff = await create_staff(can_manage_money=False)
+    lan = await create_lan()
+    await add_tier(
+        lan,
+        tier_name="Team",
+        custom_fields=[
+            {"key": "region", "label": "Your region", "type": "text"},
+            {"key": "unlabelled", "type": "text"},
+        ],
+        player_fields=[
+            {"key": "gamertag", "label": "Gamertag"},
+            {"key": "twitter", "label": "Twitter / X"},
+            {"key": "discord"},
+        ],
+    )
+
+    tiers = await pass_tiers(client, staff, lan.event_id)
+
+    assert tiers["Team"]["custom_field_labels"] == {"region": "Your region"}
+    assert tiers["Team"]["player_field_labels"] == {
+        "gamertag": "Gamertag",
+        "twitter": "Twitter / X",
+    }
