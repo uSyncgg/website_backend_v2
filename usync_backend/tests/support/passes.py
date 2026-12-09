@@ -15,6 +15,9 @@ from app.models.event_registration import (
     PassPools,
 )
 from app.models.host_data import EventFormParent, LanEvents
+from app.services.registration_holds import expire_stale_holds
+from main import app
+from tests.support.fake_stripe import FakeStripe, send_webhook
 
 
 @dataclass(frozen=True)
@@ -161,3 +164,112 @@ async def mark_email_unsent(order_id: str, recipient: Literal["buyer", "host"]) 
             .where(EventRegistrations.id == uuid.UUID(order_id))
             .values({sent_at: None})
         )
+
+
+@dataclass(frozen=True)
+class Order:
+    id: str
+    payment_intent: dict[str, Any]
+
+
+async def start_payment(client: httpx.AsyncClient, order_id: str) -> httpx.Response:
+    return await client.post(f"/event-registration/{order_id}/payment-intent")
+
+
+async def place_order(
+    client: httpx.AsyncClient, lan_pass: Pass, **details: Unpack[OrderDetails]
+) -> str:
+    ordered = await order_pass(client, lan_pass, **details)
+    assert ordered.status_code == 200
+    return ordered.json()["registration_id"]
+
+
+async def order_up_to_payment(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    lan_pass: Pass,
+    **details: Unpack[OrderDetails],
+) -> Order:
+    order_id = await place_order(client, lan_pass, **details)
+    started = await start_payment(client, order_id)
+    assert started.status_code == 200
+    [payment_intent] = [
+        intent
+        for intent in fake_stripe.payment_intents.values()
+        if intent["client_secret"] == started.json()["client_secret"]
+    ]
+    return Order(order_id, payment_intent)
+
+
+async def stripe_confirms_payment(client: httpx.AsyncClient, order: Order) -> None:
+    order.payment_intent["status"] = "succeeded"
+    webhook = await send_webhook(client, "payment_intent.succeeded", order.payment_intent)
+    assert webhook.status_code == 200
+
+
+async def buy_pass(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    lan_pass: Pass,
+    **details: Unpack[OrderDetails],
+) -> Order:
+    order = await order_up_to_payment(client, fake_stripe, lan_pass, **details)
+    await stripe_confirms_payment(client, order)
+    return order
+
+
+async def refund(
+    client: httpx.AsyncClient, order: Order, *, amount_refunded: int, refunded: bool
+) -> None:
+    charge = {
+        "id": "ch_test1",
+        "object": "charge",
+        "payment_intent": order.payment_intent["id"],
+        "amount": order.payment_intent["amount"],
+        "amount_refunded": amount_refunded,
+        "refunded": refunded,
+        "status": "succeeded",
+        "metadata": {},
+    }
+    webhook = await send_webhook(client, "charge.refunded", charge)
+    assert webhook.status_code == 200
+
+
+async def refund_in_full(client: httpx.AsyncClient, order: Order) -> None:
+    await refund(client, order, amount_refunded=order.payment_intent["amount"], refunded=True)
+
+
+async def order_status(client: httpx.AsyncClient, order_id: str) -> str:
+    receipt = await client.get(f"/event-registration/{order_id}/receipt")
+    return receipt.json()["payment_status"]
+
+
+async def stripe_rejects_payment(client: httpx.AsyncClient, order: Order) -> None:
+    webhook = await send_webhook(client, "payment_intent.payment_failed", order.payment_intent)
+    assert webhook.status_code == 200
+
+
+async def order_with_status(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    lan_pass: Pass,
+    status: str,
+    **details: Unpack[OrderDetails],
+) -> Order:
+    order = await order_up_to_payment(client, fake_stripe, lan_pass, **details)
+    match status:
+        case "payment_failed":
+            await stripe_rejects_payment(client, order)
+        case "paid":
+            await stripe_confirms_payment(client, order)
+        case "refunded":
+            await stripe_confirms_payment(client, order)
+            await refund_in_full(client, order)
+        case "expired":
+            await age_order(order.id, minutes=31)
+            await expire_stale_holds(app.state.stripe)
+        case "canceled":
+            order.payment_intent["status"] = "canceled"
+            await send_webhook(client, "payment_intent.canceled", order.payment_intent)
+    assert await order_status(client, order.id) == status
+    return order
