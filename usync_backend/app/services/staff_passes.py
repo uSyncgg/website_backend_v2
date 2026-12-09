@@ -15,14 +15,14 @@ from app.models.event_registration import (
     PassPools,
 )
 from app.models.host_data import LanEvents
-from app.schemas.admin_passes import (
-    AdminPassEventHeader,
-    AdminPassEventOut,
-    AdminPassEventsOut,
-    AdminPassEventSummary,
-    AdminPassOrder,
-    AdminPassTier,
-    AdminSharedPassCapacity,
+from app.schemas.staff_passes import (
+    StaffPassEventHeader,
+    StaffPassEventOut,
+    StaffPassEventsOut,
+    StaffPassEventSummary,
+    StaffPassOrder,
+    StaffPassTier,
+    StaffSharedPassCapacity,
 )
 from app.services import REGISTRATION_HOLD_MINUTES, PassOrderStatus
 from app.services.registration_holds import UNPAID_HOLD_STATUSES
@@ -38,7 +38,7 @@ HEADER_COLUMNS = (
 )
 
 
-async def get_pass_events(db: AsyncSession) -> AdminPassEventsOut:
+async def get_pass_events(db: AsyncSession) -> StaffPassEventsOut:
     """
     Every published, non-archived listed LAN with at least one pass tier, by name.
 
@@ -61,16 +61,16 @@ async def get_pass_events(db: AsyncSession) -> AdminPassEventsOut:
     headers = [dict(row) for row in rows.mappings()]
     capacities = await get_pass_capacities([header["id"] for header in headers], db)
     events = [
-        AdminPassEventSummary.model_validate(header | event_totals(capacities[header["id"]]))
+        StaffPassEventSummary.model_validate(header | event_totals(capacities[header["id"]]))
         for header in headers
     ]
 
-    return AdminPassEventsOut(generated_at=datetime.now(UTC), events=events)
+    return StaffPassEventsOut(generated_at=datetime.now(UTC), events=events)
 
 
 async def get_pass_event(
     event_id: uuid.UUID, status: PassOrderStatus, db: AsyncSession
-) -> AdminPassEventOut:
+) -> StaffPassEventOut:
     """
     One listed LAN's pass page. Unlike the Passes tab, archived and unpublished LANs are shown,
     so a link to one keeps working.
@@ -96,9 +96,9 @@ async def get_pass_event(
         raise HTTPException(status_code=404, detail="No listed LAN with pass tiers has this id.")
 
     capacity = (await get_pass_capacities([event_id], db))[event_id]
-    return AdminPassEventOut(
+    return StaffPassEventOut(
         generated_at=datetime.now(UTC),
-        event=AdminPassEventHeader.model_validate(dict(row)),
+        event=StaffPassEventHeader.model_validate(dict(row)),
         pass_tiers=capacity.pass_tiers,
         shared_pass_capacities=capacity.shared_pass_capacities,
         pass_orders=await get_pass_orders(event_id, status, db),
@@ -109,8 +109,8 @@ async def get_pass_event(
 class EventPassCapacity:
     """One listed LAN's pass tiers and shared pass capacities with their counts."""
 
-    pass_tiers: list[AdminPassTier]
-    shared_pass_capacities: list[AdminSharedPassCapacity]
+    pass_tiers: list[StaffPassTier]
+    shared_pass_capacities: list[StaffSharedPassCapacity]
 
 
 def remaining_of(capacity: int | None, paid: int, held: int) -> int | None:
@@ -169,11 +169,11 @@ async def get_pass_capacities(
         )
     ).all()
 
-    shared_out: dict[uuid.UUID, AdminSharedPassCapacity] = {}
+    shared_out: dict[uuid.UUID, StaffSharedPassCapacity] = {}
     for shared_capacity in shared_capacities:
         paid = sum(tier_paid for tier, tier_paid, _ in tiers if tier.pool_id == shared_capacity.id)
         held = sum(tier_held for tier, _, tier_held in tiers if tier.pool_id == shared_capacity.id)
-        shared_out[shared_capacity.id] = AdminSharedPassCapacity(
+        shared_out[shared_capacity.id] = StaffSharedPassCapacity(
             id=shared_capacity.id,
             name=shared_capacity.name,
             paid=paid,
@@ -202,7 +202,7 @@ async def get_pass_capacities(
             ),
         )
         event.pass_tiers.append(
-            AdminPassTier(
+            StaffPassTier(
                 id=tier.id,
                 name=tier.tier_name,
                 price_cents=tier.price_cents,
@@ -270,7 +270,7 @@ def event_totals(capacity: EventPassCapacity) -> EventTotals:
 
 async def get_pass_orders(
     event_id: uuid.UUID, status: PassOrderStatus, db: AsyncSession
-) -> list[AdminPassOrder]:
+) -> list[StaffPassOrder]:
     """
     The listed LAN's pass orders with this status, newest paid first. Only paid and refunded
     pass orders have a paid_at; the rest come after, newest placed first.
@@ -308,4 +308,4 @@ async def get_pass_orders(
             EventRegistrations.id,
         )
     )
-    return [AdminPassOrder.model_validate(dict(row)) for row in rows.mappings()]
+    return [StaffPassOrder.model_validate(dict(row)) for row in rows.mappings()]

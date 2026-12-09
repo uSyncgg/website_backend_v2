@@ -15,7 +15,7 @@ from app.core.dependencies import (
 )
 from app.core.limiter import MODERATE, limiter
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
-from app.schemas.admin_passes import AdminPassEventOut, AdminPassEventsOut
+from app.schemas.staff_passes import StaffPassEventOut, StaffPassEventsOut
 from app.schemas.wallet import (
     AdminWalletOut,
     AdminWalletSummaryOut,
@@ -37,8 +37,8 @@ from app.services.admin import (
     get_admin_events,
     get_admin_wallets,
 )
-from app.services.admin_passes import get_pass_event, get_pass_events
 from app.services.brackets import admin_reset_bracket
+from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
 # Reads use a READ ONLY session; the few support actions use a normal one.
@@ -100,14 +100,14 @@ async def adminAccounts(
     return await get_admin_accounts(db)
 
 
-@router.get("/passes/events", response_model=AdminPassEventsOut)
+@router.get("/passes/events", response_model=StaffPassEventsOut)
 @limiter.limit(MODERATE)
-async def adminPassEvents(
+async def staffPassEvents(
     request: Request,
     response: Response,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_readonly_db),
-) -> AdminPassEventsOut:
+) -> StaffPassEventsOut:
     """
     Every published, non-archived listed LAN that has at least one pass tier.
     """
@@ -115,16 +115,16 @@ async def adminPassEvents(
     return await get_pass_events(db)
 
 
-@router.get("/passes/events/{event_id}", response_model=AdminPassEventOut)
+@router.get("/passes/events/{event_id}", response_model=StaffPassEventOut)
 @limiter.limit(MODERATE)
-async def adminPassEvent(
+async def staffPassEvent(
     request: Request,
     response: Response,
     event_id: uuid.UUID,
     status_: Annotated[PassOrderStatus, Query(alias="status")] = "paid",
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_readonly_db),
-) -> AdminPassEventOut:
+) -> StaffPassEventOut:
     """
     One listed LAN's pass page, its pass orders filtered by status (a chargeback is "refunded").
     404 for an unknown event or one with no pass tiers.

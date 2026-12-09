@@ -9,7 +9,7 @@ from app.services import PassOrderStatus
 # Staff Pass View: listed LANs that sell passes through uSync's checkout. Read-only.
 
 
-class AdminPassEventHeader(BaseModel):
+class StaffPassEventHeader(BaseModel):
     id: UUID
     name: str
     # Free text as the listing stores it; listed LANs have no real date column.
@@ -18,7 +18,7 @@ class AdminPassEventHeader(BaseModel):
     path: str
 
 
-class AdminPassEventSummary(AdminPassEventHeader):
+class StaffPassEventSummary(StaffPassEventHeader):
     """One row of the Passes tab."""
 
     tier_count: int
@@ -31,14 +31,14 @@ class AdminPassEventSummary(AdminPassEventHeader):
     sold_out: bool
 
 
-class AdminPassCounts(BaseModel):
+class StaffPassCounts(BaseModel):
     # Counted from pass orders, never from the stored sold counters (those include expired holds).
     paid: int
     # Unpaid pass orders still inside their 30-minute pass hold.
     held: int
 
 
-class AdminPassTier(AdminPassCounts):
+class StaffPassTier(StaffPassCounts):
     id: UUID
     name: str
     price_cents: int
@@ -57,19 +57,19 @@ class AdminPassTier(AdminPassCounts):
     player_field_labels: dict[str, str]
 
 
-class AdminSharedPassCapacity(AdminPassCounts):
+class StaffSharedPassCapacity(StaffPassCounts):
     id: UUID
     name: str
     capacity: int
     remaining: int
 
 
-class AdminPassEventsOut(BaseModel):
+class StaffPassEventsOut(BaseModel):
     generated_at: datetime
-    events: list[AdminPassEventSummary]
+    events: list[StaffPassEventSummary]
 
 
-class AdminPassOrder(BaseModel):
+class StaffPassOrder(BaseModel):
     """One pass order, with everything the buyer entered and paid."""
 
     id: UUID
@@ -92,12 +92,12 @@ class AdminPassOrder(BaseModel):
     stripe_payment_intent_id: str | None
 
 
-class AdminPassEventOut(BaseModel):
+class StaffPassEventOut(BaseModel):
     """One listed LAN's pass page."""
 
     generated_at: datetime
-    event: AdminPassEventHeader
-    pass_tiers: list[AdminPassTier]
-    shared_pass_capacities: list[AdminSharedPassCapacity]
+    event: StaffPassEventHeader
+    pass_tiers: list[StaffPassTier]
+    shared_pass_capacities: list[StaffSharedPassCapacity]
     # Newest paid first.
-    pass_orders: list[AdminPassOrder]
+    pass_orders: list[StaffPassOrder]
