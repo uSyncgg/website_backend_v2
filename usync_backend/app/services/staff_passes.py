@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import TypedDict
 
 from fastapi import HTTPException
@@ -24,8 +24,8 @@ from app.schemas.staff_passes import (
     StaffPassTier,
     StaffSharedPassCapacity,
 )
-from app.services import REGISTRATION_HOLD_MINUTES, PassOrderStatus
-from app.services.registration_holds import UNPAID_HOLD_STATUSES
+from app.services import PassOrderStatus
+from app.services.registration_holds import inside_pass_hold
 
 # Read-only queries behind the Staff Pass View. Pass tiers only ever belong to listed LANs, so
 # "events that sell passes" means lan_events rows with at least one pass tier.
@@ -133,18 +133,11 @@ async def get_pass_capacities(
     ::return each listed LAN's counts, by event id (LANs without pass tiers are left out)
     """
 
-    # Matches hold_expired: an unpaid pass order holds its slot for REGISTRATION_HOLD_MINUTES.
-    hold_start = func.timezone("utc", func.now()) - timedelta(minutes=REGISTRATION_HOLD_MINUTES)
     order_counts = (
         select(
             EventRegistrations.pass_tier_id,
             func.count().filter(EventRegistrations.payment_status == "paid").label("paid"),
-            func.count()
-            .filter(
-                EventRegistrations.payment_status.in_(UNPAID_HOLD_STATUSES),
-                EventRegistrations.created_at >= hold_start,
-            )
-            .label("held"),
+            func.count().filter(inside_pass_hold()).label("held"),
         )
         .where(EventRegistrations.event_id.in_(event_ids))
         .group_by(EventRegistrations.pass_tier_id)
