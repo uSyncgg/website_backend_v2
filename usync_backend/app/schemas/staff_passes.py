@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.models.event_registration import PassAnswers, PassPlayer
 from app.services import PassOrderStatus
@@ -12,30 +12,36 @@ from app.services import PassOrderStatus
 class StaffPassEventHeader(BaseModel):
     id: UUID
     name: str
-    # Free text as the listing stores it; listed LANs have no real date column.
-    date: str
-    # With its leading slash, e.g. "/basai-crown-series". The public pass page is /passes{path}.
-    path: str
+    date: str = Field(
+        description="Free text as the listing stores it; listed LANs have no real date column."
+    )
+    path: str = Field(
+        description='With its leading slash, e.g. "/basai-crown-series". '
+        "The public pass page is /passes{path}."
+    )
 
 
 class StaffPassEventSummary(StaffPassEventHeader):
     """One row of the Passes tab."""
 
     tier_count: int
-    # Paid pass orders on every pass tier, inactive ones included.
-    total_paid: int
-    # Each shared pass capacity once, plus each active pass tier outside one. None if any of those
-    # tiers is unlimited.
-    total_capacity: int | None
-    # Every active pass tier has nothing remaining, counting its shared pass capacity.
-    sold_out: bool
+    total_paid: int = Field(
+        description="Paid pass orders on every pass tier, inactive ones included."
+    )
+    total_capacity: int | None = Field(
+        description="Each shared pass capacity once, plus each active pass tier outside one. "
+        "Null if any of those tiers is unlimited."
+    )
+    sold_out: bool = Field(
+        description="Every active pass tier has nothing remaining, counting its shared pass capacity."
+    )
 
 
 class StaffPassCounts(BaseModel):
-    # Counted from pass orders, never from the stored sold counters (those include expired holds).
+    # Counted from pass orders, never from the stored sold counters: those include expired holds
+    # the sweeper hasn't released yet.
     paid: int
-    # Unpaid pass orders still inside their 30-minute pass hold.
-    held: int
+    held: int = Field(description="Unpaid pass orders still inside their 30-minute pass hold.")
 
 
 class StaffPassTier(StaffPassCounts):
@@ -44,17 +50,23 @@ class StaffPassTier(StaffPassCounts):
     price_cents: int
     team_size: int
     is_active: bool
-    # None means unlimited.
-    capacity: int | None
-    # The lower of capacity - paid - held and its shared pass capacity's remaining. None means
-    # unlimited.
-    remaining: int | None
-    # True when the shared pass capacity, not the tier's own capacity, sets remaining.
-    limited_by_shared_capacity: bool
+    capacity: int | None = Field(description="Null means unlimited.")
+    remaining: int | None = Field(
+        description="The lower of capacity - paid - held and its shared pass capacity's remaining. "
+        "Null means unlimited."
+    )
+    limited_by_shared_capacity: bool = Field(
+        description="True when the shared pass capacity, not the tier's own capacity, sets remaining."
+    )
     shared_pass_capacity_id: UUID | None
-    # Only fields the host gave a label; show the key for the rest.
-    custom_field_labels: dict[str, str]
-    player_field_labels: dict[str, str]
+    custom_field_labels: dict[str, str] = Field(
+        description="Custom question labels by key. Only questions the host labelled; "
+        "show the key for the rest."
+    )
+    player_field_labels: dict[str, str] = Field(
+        description="Player field labels (socials) by key. Only fields the host labelled; "
+        "show the key for the rest."
+    )
 
 
 class StaffSharedPassCapacity(StaffPassCounts):
@@ -75,16 +87,19 @@ class StaffPassOrder(BaseModel):
     id: UUID
     pass_tier_id: UUID
     pass_tier: str
-    # None when the pass tier doesn't need a team; show contact_username instead.
-    team_name: str | None
+    team_name: str | None = Field(
+        description="Null when the pass tier doesn't need a team; show contact_username instead."
+    )
     contact_username: str | None
     contact_email: str
     org_twitter: str | None
-    # As the buyer sent them: each player's "gamertag" and "socials".
-    players: list[PassPlayer]
+    players: list[PassPlayer] = Field(
+        description='As the buyer sent them: each player\'s "gamertag" and "socials".'
+    )
     custom_field_answers: PassAnswers
-    # None until paid. Refunded pass orders keep theirs.
-    paid_at: datetime | None
+    paid_at: datetime | None = Field(
+        description="Null until paid. Refunded pass orders keep theirs."
+    )
     price_cents: int
     platform_fee_cents: int
     total_cents: int
@@ -99,5 +114,6 @@ class StaffPassEventOut(BaseModel):
     event: StaffPassEventHeader
     pass_tiers: list[StaffPassTier]
     shared_pass_capacities: list[StaffSharedPassCapacity]
-    # Newest paid first.
-    pass_orders: list[StaffPassOrder]
+    pass_orders: list[StaffPassOrder] = Field(
+        description="Newest paid first; pass orders never paid come after, newest placed first."
+    )
