@@ -1,4 +1,5 @@
 import os
+from typing import Literal, get_args
 
 STRIPE_PAYMENT_METHOD_TYPES = ["card", "link", "cashapp"]
 STRIPE_CURRENCY = "usd"
@@ -23,7 +24,10 @@ DEPOSIT_HOLD_MINUTES = 30
 WITHDRAWAL_MIN_CENTS = 100
 # Where manual credits/debits, deposit refunds and withdrawal requests are reported (each one is also in the audit log).
 MONEY_ALERT_EMAIL = os.getenv("MONEY_ALERT_EMAIL", "contact@usync.gg")
-REGISTRATION_STATUSES = ["pending", "paid", "payment_failed", "canceled", "expired", "refunded"]
+# Pass order statuses. The column has no database constraint, so the API enforces this set. A
+# chargeback is "refunded".
+RegistrationStatus = Literal["pending", "paid", "payment_failed", "canceled", "expired", "refunded"]
+REGISTRATION_STATUSES: tuple[RegistrationStatus, ...] = get_args(RegistrationStatus)
 
 # Unpaid registrations hold their pass slot for this long, then the background sweeper releases it.
 REGISTRATION_HOLD_MINUTES = 30

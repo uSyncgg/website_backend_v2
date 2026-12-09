@@ -14,6 +14,7 @@ from app.schemas.admin_passes import (
     AdminPassEventSummary,
     AdminPassOrder,
 )
+from app.services import RegistrationStatus
 
 # Read-only queries behind the Staff Pass View. Pass tiers only ever belong to listed LANs, so
 # "events that sell passes" means lan_events rows with at least one pass tier.
@@ -51,12 +52,15 @@ async def get_pass_events(db: AsyncSession) -> AdminPassEventsOut:
     return AdminPassEventsOut(generated_at=datetime.now(UTC), events=events)
 
 
-async def get_pass_event(event_id: uuid.UUID, db: AsyncSession) -> AdminPassEventOut:
+async def get_pass_event(
+    event_id: uuid.UUID, status: RegistrationStatus, db: AsyncSession
+) -> AdminPassEventOut:
     """
     One listed LAN's pass page. Unlike the Passes tab, archived and unpublished LANs are shown,
     so a link to one keeps working.
 
     ::param event_id the listed LAN's event id
+    ::param status the pass order status to list (a chargeback is "refunded")
     ::param db the read-only database session
 
     ::return the pass page, or a 404 if the event is unknown or has no pass tiers
@@ -78,12 +82,12 @@ async def get_pass_event(event_id: uuid.UUID, db: AsyncSession) -> AdminPassEven
     return AdminPassEventOut(
         generated_at=datetime.now(UTC),
         event=AdminPassEventHeader.model_validate(dict(row)),
-        pass_orders=await get_pass_orders(event_id, "paid", db),
+        pass_orders=await get_pass_orders(event_id, status, db),
     )
 
 
 async def get_pass_orders(
-    event_id: uuid.UUID, status: str, db: AsyncSession
+    event_id: uuid.UUID, status: RegistrationStatus, db: AsyncSession
 ) -> list[AdminPassOrder]:
     """
     The listed LAN's pass orders with this status, newest paid first. Only paid and refunded

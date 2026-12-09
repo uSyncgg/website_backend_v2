@@ -149,3 +149,62 @@ async def test_pass_page_only_lists_its_own_events_pass_orders(
     pass_orders_listed = await pass_orders(client, lan)
 
     assert [pass_order["id"] for pass_order in pass_orders_listed] == [own.id]
+
+
+async def pass_orders_with_status(
+    client: httpx.AsyncClient, lan: Lan, status: str
+) -> list[dict[str, Any]]:
+    staff = await create_staff(can_manage_money=False)
+    page = await client.get(
+        f"/admin/passes/events/{lan.event_id}", params={"status": status}, headers=staff.headers
+    )
+    assert page.status_code == 200
+    return page.json()["pass_orders"]
+
+
+@pytest.mark.parametrize(
+    "status", ["pending", "paid", "payment_failed", "canceled", "expired", "refunded"]
+)
+async def test_staff_filter_the_pass_page_to_pass_orders_with_one_status(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, status: str
+):
+    lan = await create_lan()
+    spectator = await add_tier(lan)
+    orders = {
+        each_status: await order_with_status(client, fake_stripe, spectator, each_status)
+        for each_status in ["paid", "payment_failed", "canceled", "expired", "refunded"]
+    }
+    orders["pending"] = await order_up_to_payment(client, fake_stripe, spectator)
+
+    pass_orders_listed = await pass_orders_with_status(client, lan, status)
+
+    assert [(pass_order["id"], pass_order["status"]) for pass_order in pass_orders_listed] == [
+        (orders[status].id, status)
+    ]
+
+
+async def test_charged_back_pass_orders_are_listed_under_refunded(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    lan = await create_lan()
+    spectator = await add_tier(lan)
+    refunded = await order_with_status(client, fake_stripe, spectator, "refunded")
+    charged_back = await buy_pass(client, fake_stripe, spectator)
+    await send_chargeback(client, charged_back.payment_intent)
+
+    pass_orders_listed = await pass_orders_with_status(client, lan, "refunded")
+
+    assert [pass_order["id"] for pass_order in pass_orders_listed] == [charged_back.id, refunded.id]
+
+
+@pytest.mark.parametrize("status", ["charged_back", "PAID", ""])
+async def test_pass_page_rejects_an_unknown_status(client: httpx.AsyncClient, status: str):
+    lan = await create_lan()
+    await add_tier(lan)
+    staff = await create_staff(can_manage_money=False)
+
+    page = await client.get(
+        f"/admin/passes/events/{lan.event_id}", params={"status": status}, headers=staff.headers
+    )
+
+    assert page.status_code == 422

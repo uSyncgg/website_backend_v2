@@ -1,5 +1,5 @@
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +27,7 @@ from app.schemas.wallet import (
     WithdrawalCompleteIn,
     WithdrawalReturnIn,
 )
+from app.services import RegistrationStatus
 from app.services import wallet as wallet_svc
 from app.services import withdrawals as withdrawals_svc
 from app.services.admin import (
@@ -120,14 +121,16 @@ async def adminPassEvent(
     request: Request,
     response: Response,
     event_id: uuid.UUID,
+    status_: Annotated[RegistrationStatus, Query(alias="status")] = "paid",
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_readonly_db),
 ) -> AdminPassEventOut:
     """
-    One listed LAN's pass page. 404 for an unknown event or one with no pass tiers.
+    One listed LAN's pass page, its pass orders filtered by status (a chargeback is "refunded").
+    404 for an unknown event or one with no pass tiers.
     """
 
-    return await get_pass_event(event_id, db)
+    return await get_pass_event(event_id, status_, db)
 
 
 @router.delete("/events/{event_id}/bracket", status_code=status.HTTP_204_NO_CONTENT)
