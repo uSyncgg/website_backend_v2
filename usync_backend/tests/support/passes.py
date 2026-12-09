@@ -50,6 +50,8 @@ class OrderDetails(TypedDict, total=False):
     name: str | None
     players: list[PassPlayer]
     answers: dict[str, Any]
+    team_name: str | None
+    org_twitter: str | None
 
 
 async def create_lan(
@@ -101,6 +103,7 @@ async def add_tier(
     shared_capacity_id: uuid.UUID | None = None,
     is_active: bool = True,
     custom_fields: list[PassField] | None = None,
+    requires_team: bool = False,
 ) -> Pass:
     """A pass tier on the LAN. Tier names must differ within a LAN."""
 
@@ -115,7 +118,7 @@ async def add_tier(
                 price_cents=price_cents,
                 capacity=capacity,
                 pool_id=shared_capacity_id,
-                requires_team=False,
+                requires_team=requires_team,
                 is_active=is_active,
                 form_fields=custom_fields or [],
                 team_size=1,
@@ -157,12 +160,12 @@ async def order_pass(
         "/event-registration/event-form-submission",
         json={
             "pass_tier_id": str(lan_pass.tier_id),
-            "team_name": None,
+            "team_name": details.get("team_name"),
             "contact_username": details.get("name", "Buyer"),
             "contact_email": details.get("email", f"{uuid.uuid4().hex}@example.com"),
             "player_info": details.get("players", [{"gamertag": "Buyer", "socials": {}}]),
             "custom_fields": details.get("answers", {}),
-            "org_twitter": None,
+            "org_twitter": details.get("org_twitter"),
         },
     )
 
