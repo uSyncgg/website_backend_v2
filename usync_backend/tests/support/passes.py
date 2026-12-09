@@ -124,6 +124,17 @@ async def add_tier(
     return lan_pass
 
 
+async def deactivate_tier(lan_pass: Pass) -> None:
+    """Stops selling the pass tier, as a host does once its passes are sold."""
+
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(
+            update(EventPassTiers)
+            .where(EventPassTiers.id == lan_pass.tier_id)
+            .values(is_active=False)
+        )
+
+
 async def create_pass(
     *,
     price_cents: int = 2500,
