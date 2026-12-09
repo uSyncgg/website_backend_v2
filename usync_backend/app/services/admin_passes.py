@@ -15,6 +15,7 @@ from app.schemas.admin_passes import (
     AdminPassEventOut,
     AdminPassEventsOut,
     AdminPassEventSummary,
+    AdminPassOrder,
     AdminPassTier,
     AdminSharedPassCapacity,
 )
@@ -92,6 +93,7 @@ async def get_pass_event(event_id: uuid.UUID, db: AsyncSession) -> AdminPassEven
         event=AdminPassEventHeader.model_validate(dict(row)),
         pass_tiers=capacity.pass_tiers,
         shared_pass_capacities=capacity.shared_pass_capacities,
+        pass_orders=await get_pass_orders(event_id, "paid", db),
     )
 
 
@@ -250,3 +252,46 @@ def event_totals(capacity: EventPassCapacity) -> EventTotals:
         # An event whose tiers are all inactive isn't selling, but nothing was sold out either.
         sold_out=bool(active_tiers) and all(tier.remaining == 0 for tier in active_tiers),
     )
+
+
+async def get_pass_orders(
+    event_id: uuid.UUID, status: str, db: AsyncSession
+) -> list[AdminPassOrder]:
+    """
+    The listed LAN's pass orders with this status, newest paid first. Only paid and refunded
+    pass orders have a paid_at; the rest come after, newest placed first.
+
+    ::param event_id the listed LAN's event id
+    ::param status the pass order status to list (a chargeback is "refunded")
+    ::param db the read-only database session
+
+    ::return the pass orders
+    """
+
+    rows = await db.execute(
+        select(
+            EventRegistrations.id,
+            EventRegistrations.pass_tier_id,
+            EventPassTiers.tier_name.label("pass_tier"),
+            EventRegistrations.team_name,
+            EventRegistrations.contact_username,
+            EventRegistrations.contact_email,
+            EventRegistrations.org_twitter,
+            EventRegistrations.player_info.label("players"),
+            EventRegistrations.custom_fields.label("custom_field_answers"),
+            EventRegistrations.paid_at,
+            EventRegistrations.price_snapshot_cents.label("price_cents"),
+            EventRegistrations.fee_snapshot_cents.label("platform_fee_cents"),
+            EventRegistrations.total_snapshot_cents.label("total_cents"),
+            EventRegistrations.payment_status.label("status"),
+            EventRegistrations.stripe_payment_intent_id,
+        )
+        .join(EventPassTiers, EventPassTiers.id == EventRegistrations.pass_tier_id)
+        .where(EventRegistrations.event_id == event_id, EventRegistrations.payment_status == status)
+        .order_by(
+            EventRegistrations.paid_at.desc().nulls_last(),
+            EventRegistrations.created_at.desc(),
+            EventRegistrations.id,
+        )
+    )
+    return [AdminPassOrder.model_validate(dict(row)) for row in rows.mappings()]
