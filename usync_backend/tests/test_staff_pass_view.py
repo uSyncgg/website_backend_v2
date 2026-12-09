@@ -5,7 +5,16 @@ import httpx
 
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.fake_stripe import FakeStripe
-from tests.support.passes import add_tier, buy_pass, create_lan
+from tests.support.passes import (
+    add_shared_capacity,
+    add_tier,
+    age_order,
+    buy_pass,
+    create_lan,
+    deactivate_tier,
+    order_with_status,
+    place_order,
+)
 
 
 async def pass_events(client: httpx.AsyncClient, staff: Account) -> list[dict[str, Any]]:
@@ -31,6 +40,9 @@ async def test_passes_tab_lists_a_listed_lan_that_sells_passes_with_its_tier_cou
             "date": "Dec 12-14, 2026",
             "path": f"/{lan.slug}",
             "tier_count": 2,
+            "total_paid": 0,
+            "total_capacity": None,
+            "sold_out": False,
         }
     ]
 
@@ -137,3 +149,96 @@ async def test_only_usync_staff_can_see_the_passes_tab_and_pass_pages(
 
     assert logged_out_tab.status_code == 401
     assert (await pass_page(client, {}, lan.event_id)).status_code == 401
+
+
+async def pass_tiers(
+    client: httpx.AsyncClient, staff: Account, event_id: uuid.UUID
+) -> dict[str, dict[str, Any]]:
+    page = await pass_page(client, staff.headers, event_id)
+    assert page.status_code == 200
+    return {tier["name"]: tier for tier in page.json()["pass_tiers"]}
+
+
+async def test_pass_tier_counts_paid_and_held_pass_orders_but_not_expired_or_released_ones(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    staff = await create_staff(can_manage_money=False)
+    lan = await create_lan()
+    lan_pass = await add_tier(lan, tier_name="Spectator", capacity=10)
+    for status in ("paid", "paid", "payment_failed", "refunded", "expired", "canceled"):
+        await order_with_status(client, fake_stripe, lan_pass, status)
+    await place_order(client, lan_pass)
+    unswept_order = await place_order(client, lan_pass)
+    await age_order(unswept_order, minutes=31)
+
+    [tier] = (await pass_tiers(client, staff, lan.event_id)).values()
+
+    assert tier["paid"] == 2
+    assert tier["held"] == 2
+    assert tier["remaining"] == 6
+    assert tier["capacity"] == 10
+
+
+async def test_passes_tab_totals_count_each_shared_pass_capacity_once_and_skip_inactive_tiers(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    staff = await create_staff(can_manage_money=False)
+    lan = await create_lan()
+    shared_capacity = await add_shared_capacity(lan, 10)
+    team = await add_tier(lan, tier_name="Team", capacity=8, shared_capacity_id=shared_capacity)
+    await add_tier(lan, tier_name="Team VIP", shared_capacity_id=shared_capacity)
+    spectator = await add_tier(lan, tier_name="Spectator", capacity=5)
+    early_bird = await add_tier(lan, tier_name="Early bird")
+    await buy_pass(client, fake_stripe, team)
+    await buy_pass(client, fake_stripe, spectator)
+    await buy_pass(client, fake_stripe, spectator)
+    await buy_pass(client, fake_stripe, early_bird)
+    await deactivate_tier(early_bird)
+    await place_order(client, spectator)
+
+    [event] = await pass_events(client, staff)
+
+    assert event["total_paid"] == 4
+    assert event["total_capacity"] == 15
+    assert event["sold_out"] is False
+
+
+async def test_passes_tab_total_capacity_is_unlimited_when_an_active_tier_outside_shared_capacity_is(
+    client: httpx.AsyncClient,
+):
+    staff = await create_staff(can_manage_money=False)
+    lan = await create_lan()
+    await add_tier(lan, tier_name="Team", capacity=8)
+    await add_tier(lan, tier_name="Spectator")
+
+    [event] = await pass_events(client, staff)
+
+    assert event["total_capacity"] is None
+    assert event["sold_out"] is False
+
+
+async def test_passes_tab_still_lists_sold_out_events_marked_sold_out(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    staff = await create_staff(can_manage_money=False)
+    sold_out_by_tier = await create_lan(name="A: tier sold out, last pass held")
+    team = await add_tier(sold_out_by_tier, tier_name="Team", capacity=2)
+    await buy_pass(client, fake_stripe, team)
+    await place_order(client, team)
+    sold_out_by_shared = await create_lan(name="B: shared capacity sold out")
+    shared_capacity = await add_shared_capacity(sold_out_by_shared, 1)
+    spectator = await add_tier(
+        sold_out_by_shared, tier_name="Spectator", shared_capacity_id=shared_capacity
+    )
+    await add_tier(sold_out_by_shared, tier_name="Early bird", capacity=50, is_active=False)
+    await buy_pass(client, fake_stripe, spectator)
+    selling = await create_lan(name="C: still selling")
+    await add_tier(selling, capacity=2)
+
+    events = await pass_events(client, staff)
+
+    assert [(event["name"], event["sold_out"]) for event in events] == [
+        ("A: tier sold out, last pass held", True),
+        ("B: shared capacity sold out", True),
+        ("C: still selling", False),
+    ]
