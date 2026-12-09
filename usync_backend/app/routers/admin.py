@@ -15,6 +15,7 @@ from app.core.dependencies import (
 )
 from app.core.limiter import MODERATE, limiter
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
+from app.schemas.admin_passes import AdminPassEventOut, AdminPassEventsOut
 from app.schemas.wallet import (
     AdminWalletOut,
     AdminWalletSummaryOut,
@@ -35,6 +36,7 @@ from app.services.admin import (
     get_admin_events,
     get_admin_wallets,
 )
+from app.services.admin_passes import get_pass_event, get_pass_events
 from app.services.brackets import admin_reset_bracket
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
@@ -95,6 +97,37 @@ async def adminAccounts(
     """
 
     return await get_admin_accounts(db)
+
+
+@router.get("/passes/events", response_model=AdminPassEventsOut)
+@limiter.limit(MODERATE)
+async def adminPassEvents(
+    request: Request,
+    response: Response,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> AdminPassEventsOut:
+    """
+    Every published, non-archived listed LAN that has at least one pass tier.
+    """
+
+    return await get_pass_events(db)
+
+
+@router.get("/passes/events/{event_id}", response_model=AdminPassEventOut)
+@limiter.limit(MODERATE)
+async def adminPassEvent(
+    request: Request,
+    response: Response,
+    event_id: uuid.UUID,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> AdminPassEventOut:
+    """
+    One listed LAN's pass page. 404 for an unknown event or one with no pass tiers.
+    """
+
+    return await get_pass_event(event_id, db)
 
 
 @router.delete("/events/{event_id}/bracket", status_code=status.HTTP_204_NO_CONTENT)
