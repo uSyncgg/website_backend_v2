@@ -15,6 +15,17 @@ from app.models.event_registration import (
     PassPools,
 )
 from app.models.host_data import EventFormParent, LanEvents
+from app.services.registration_holds import expire_stale_holds
+from main import app
+from tests.support.fake_stripe import FakeStripe, send_webhook
+
+
+@dataclass(frozen=True)
+class Lan:
+    """A listed LAN."""
+
+    event_id: uuid.UUID
+    slug: str
 
 
 @dataclass(frozen=True)
@@ -23,6 +34,7 @@ class Pass:
 
     tier_id: uuid.UUID
     lan_slug: str
+    event_id: uuid.UUID
 
 
 @dataclass(frozen=True)
@@ -38,6 +50,94 @@ class OrderDetails(TypedDict, total=False):
     name: str | None
     players: list[PassPlayer]
     answers: dict[str, Any]
+    team_name: str | None
+    org_twitter: str | None
+
+
+async def create_lan(
+    *,
+    name: str = "Test LAN",
+    date: str = "01/01/2030",
+    status: str = "approved",
+    archived: bool = False,
+) -> Lan:
+    """A listed LAN with no pass tiers yet."""
+
+    lan = Lan(event_id=uuid.uuid4(), slug=f"lan-{uuid.uuid4().hex[:12]}")
+    async with AsyncSessionLocal.begin() as db:
+        db.add(EventFormParent(id=lan.event_id, event_type="lan_events"))
+        await db.flush()
+        db.add(
+            LanEvents(
+                event_id=lan.event_id,
+                name=name,
+                date=date,
+                location="Testville",
+                url="https://example.com",
+                status=status,
+                archived=archived,
+                game="Halo",
+                path=f"/{lan.slug}",
+            )
+        )
+    return lan
+
+
+async def add_shared_capacity(lan: Lan, capacity: int, *, name: str = "Shared") -> uuid.UUID:
+    """A shared pass capacity on the LAN, for add_tier to put tiers under."""
+
+    shared_capacity_id = uuid.uuid4()
+    async with AsyncSessionLocal.begin() as db:
+        db.add(
+            PassPools(id=shared_capacity_id, event_id=lan.event_id, name=name, capacity=capacity)
+        )
+    return shared_capacity_id
+
+
+async def add_tier(
+    lan: Lan,
+    *,
+    tier_name: str = "Spectator",
+    price_cents: int = 2500,
+    capacity: int | None = None,
+    shared_capacity_id: uuid.UUID | None = None,
+    is_active: bool = True,
+    custom_fields: list[PassField] | None = None,
+    player_fields: list[PassField] | None = None,
+    requires_team: bool = False,
+) -> Pass:
+    """A pass tier on the LAN. Tier names must differ within a LAN."""
+
+    lan_pass = Pass(tier_id=uuid.uuid4(), lan_slug=lan.slug, event_id=lan.event_id)
+    async with AsyncSessionLocal.begin() as db:
+        db.add(
+            EventPassTiers(
+                id=lan_pass.tier_id,
+                event_id=lan.event_id,
+                host_email="host@example.com",
+                tier_name=tier_name,
+                price_cents=price_cents,
+                capacity=capacity,
+                pool_id=shared_capacity_id,
+                requires_team=requires_team,
+                is_active=is_active,
+                form_fields=custom_fields or [],
+                player_fields=player_fields or [],
+                team_size=1,
+            )
+        )
+    return lan_pass
+
+
+async def deactivate_tier(lan_pass: Pass) -> None:
+    """Stops selling the pass tier, as a host does once its passes are sold."""
+
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(
+            update(EventPassTiers)
+            .where(EventPassTiers.id == lan_pass.tier_id)
+            .values(is_active=False)
+        )
 
 
 async def create_pass(
@@ -49,44 +149,17 @@ async def create_pass(
 ) -> Pass:
     """A spectator pass for its own new LAN."""
 
-    lan_pass = Pass(tier_id=uuid.uuid4(), lan_slug=f"lan-{uuid.uuid4().hex[:12]}")
-    event_id = uuid.uuid4()
-    pool_id = uuid.uuid4() if shared_capacity is not None else None
-    async with AsyncSessionLocal.begin() as db:
-        db.add(EventFormParent(id=event_id, event_type="lan_events"))
-        await db.flush()
-        db.add(
-            LanEvents(
-                event_id=event_id,
-                name="Test LAN",
-                date="01/01/2030",
-                location="Testville",
-                url="https://example.com",
-                status="approved",
-                game="Halo",
-                path=f"/{lan_pass.lan_slug}",
-            )
-        )
-        if shared_capacity is not None:
-            db.add(
-                PassPools(id=pool_id, event_id=event_id, name="Shared", capacity=shared_capacity)
-            )
-            await db.flush()
-        db.add(
-            EventPassTiers(
-                id=lan_pass.tier_id,
-                event_id=event_id,
-                host_email="host@example.com",
-                tier_name="Spectator",
-                price_cents=price_cents,
-                capacity=capacity,
-                pool_id=pool_id,
-                requires_team=False,
-                form_fields=custom_fields or [],
-                team_size=1,
-            )
-        )
-    return lan_pass
+    lan = await create_lan()
+    shared_capacity_id = (
+        await add_shared_capacity(lan, shared_capacity) if shared_capacity is not None else None
+    )
+    return await add_tier(
+        lan,
+        price_cents=price_cents,
+        capacity=capacity,
+        shared_capacity_id=shared_capacity_id,
+        custom_fields=custom_fields,
+    )
 
 
 async def order_pass(
@@ -100,12 +173,12 @@ async def order_pass(
         "/event-registration/event-form-submission",
         json={
             "pass_tier_id": str(lan_pass.tier_id),
-            "team_name": None,
+            "team_name": details.get("team_name"),
             "contact_username": details.get("name", "Buyer"),
             "contact_email": details.get("email", f"{uuid.uuid4().hex}@example.com"),
             "player_info": details.get("players", [{"gamertag": "Buyer", "socials": {}}]),
             "custom_fields": details.get("answers", {}),
-            "org_twitter": None,
+            "org_twitter": details.get("org_twitter"),
         },
     )
 
@@ -161,3 +234,112 @@ async def mark_email_unsent(order_id: str, recipient: Literal["buyer", "host"]) 
             .where(EventRegistrations.id == uuid.UUID(order_id))
             .values({sent_at: None})
         )
+
+
+@dataclass(frozen=True)
+class Order:
+    id: str
+    payment_intent: dict[str, Any]
+
+
+async def start_payment(client: httpx.AsyncClient, order_id: str) -> httpx.Response:
+    return await client.post(f"/event-registration/{order_id}/payment-intent")
+
+
+async def place_order(
+    client: httpx.AsyncClient, lan_pass: Pass, **details: Unpack[OrderDetails]
+) -> str:
+    ordered = await order_pass(client, lan_pass, **details)
+    assert ordered.status_code == 200
+    return ordered.json()["registration_id"]
+
+
+async def order_up_to_payment(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    lan_pass: Pass,
+    **details: Unpack[OrderDetails],
+) -> Order:
+    order_id = await place_order(client, lan_pass, **details)
+    started = await start_payment(client, order_id)
+    assert started.status_code == 200
+    [payment_intent] = [
+        intent
+        for intent in fake_stripe.payment_intents.values()
+        if intent["client_secret"] == started.json()["client_secret"]
+    ]
+    return Order(order_id, payment_intent)
+
+
+async def stripe_confirms_payment(client: httpx.AsyncClient, order: Order) -> None:
+    order.payment_intent["status"] = "succeeded"
+    webhook = await send_webhook(client, "payment_intent.succeeded", order.payment_intent)
+    assert webhook.status_code == 200
+
+
+async def buy_pass(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    lan_pass: Pass,
+    **details: Unpack[OrderDetails],
+) -> Order:
+    order = await order_up_to_payment(client, fake_stripe, lan_pass, **details)
+    await stripe_confirms_payment(client, order)
+    return order
+
+
+async def refund(
+    client: httpx.AsyncClient, order: Order, *, amount_refunded: int, refunded: bool
+) -> None:
+    charge = {
+        "id": "ch_test1",
+        "object": "charge",
+        "payment_intent": order.payment_intent["id"],
+        "amount": order.payment_intent["amount"],
+        "amount_refunded": amount_refunded,
+        "refunded": refunded,
+        "status": "succeeded",
+        "metadata": {},
+    }
+    webhook = await send_webhook(client, "charge.refunded", charge)
+    assert webhook.status_code == 200
+
+
+async def refund_in_full(client: httpx.AsyncClient, order: Order) -> None:
+    await refund(client, order, amount_refunded=order.payment_intent["amount"], refunded=True)
+
+
+async def order_status(client: httpx.AsyncClient, order_id: str) -> str:
+    receipt = await client.get(f"/event-registration/{order_id}/receipt")
+    return receipt.json()["payment_status"]
+
+
+async def stripe_rejects_payment(client: httpx.AsyncClient, order: Order) -> None:
+    webhook = await send_webhook(client, "payment_intent.payment_failed", order.payment_intent)
+    assert webhook.status_code == 200
+
+
+async def order_with_status(
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    lan_pass: Pass,
+    status: str,
+    **details: Unpack[OrderDetails],
+) -> Order:
+    order = await order_up_to_payment(client, fake_stripe, lan_pass, **details)
+    match status:
+        case "payment_failed":
+            await stripe_rejects_payment(client, order)
+        case "paid":
+            await stripe_confirms_payment(client, order)
+        case "refunded":
+            await stripe_confirms_payment(client, order)
+            await refund_in_full(client, order)
+        case "expired":
+            await age_order(order.id, minutes=31)
+            await expire_stale_holds(app.state.stripe)
+        case "canceled":
+            order.payment_intent["status"] = "canceled"
+            await send_webhook(client, "payment_intent.canceled", order.payment_intent)
+    assert await order_status(client, order.id) == status
+    return order

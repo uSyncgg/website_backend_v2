@@ -1,5 +1,5 @@
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +15,7 @@ from app.core.dependencies import (
 )
 from app.core.limiter import MODERATE, limiter
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
+from app.schemas.staff_passes import StaffPassEventOut, StaffPassEventsOut
 from app.schemas.wallet import (
     AdminWalletOut,
     AdminWalletSummaryOut,
@@ -26,6 +27,7 @@ from app.schemas.wallet import (
     WithdrawalCompleteIn,
     WithdrawalReturnIn,
 )
+from app.services import PassOrderStatus
 from app.services import wallet as wallet_svc
 from app.services import withdrawals as withdrawals_svc
 from app.services.admin import (
@@ -36,6 +38,7 @@ from app.services.admin import (
     get_admin_wallets,
 )
 from app.services.brackets import admin_reset_bracket
+from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
 # Reads use a READ ONLY session; the few support actions use a normal one.
@@ -95,6 +98,39 @@ async def adminAccounts(
     """
 
     return await get_admin_accounts(db)
+
+
+@router.get("/passes/events", response_model=StaffPassEventsOut)
+@limiter.limit(MODERATE)
+async def staffPassEvents(
+    request: Request,
+    response: Response,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> StaffPassEventsOut:
+    """
+    Every published, non-archived listed LAN that has at least one pass tier.
+    """
+
+    return await get_pass_events(db)
+
+
+@router.get("/passes/events/{event_id}", response_model=StaffPassEventOut)
+@limiter.limit(MODERATE)
+async def staffPassEvent(
+    request: Request,
+    response: Response,
+    event_id: uuid.UUID,
+    status_: Annotated[PassOrderStatus, Query(alias="status")] = "paid",
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> StaffPassEventOut:
+    """
+    One listed LAN's pass page, its pass orders filtered by status (a chargeback is "refunded").
+    404 for an unknown event or one with no pass tiers.
+    """
+
+    return await get_pass_event(event_id, status_, db)
 
 
 @router.delete("/events/{event_id}/bracket", status_code=status.HTTP_204_NO_CONTENT)
