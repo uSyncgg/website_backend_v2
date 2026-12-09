@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import stripe
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, and_, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
 
@@ -41,6 +41,26 @@ def hold_expired(registration: EventRegistrations) -> bool:
     age = datetime.now(UTC).replace(tzinfo=None) - registration.created_at
     return registration.payment_status in UNPAID_HOLD_STATUSES and age > timedelta(
         minutes=REGISTRATION_HOLD_MINUTES
+    )
+
+
+def pass_hold_start() -> ColumnElement[datetime]:
+    """
+    hold_expired's window in SQL: unpaid pass orders created before this have lost their slot.
+    """
+
+    return func.timezone("utc", func.now()) - timedelta(minutes=REGISTRATION_HOLD_MINUTES)
+
+
+def inside_pass_hold() -> ColumnElement[bool]:
+    """
+    SQL for "an unpaid pass order still holding its slot", the opposite of hold_expired for unpaid
+    pass orders.
+    """
+
+    return and_(
+        EventRegistrations.payment_status.in_(UNPAID_HOLD_STATUSES),
+        EventRegistrations.created_at >= pass_hold_start(),
     )
 
 
@@ -160,12 +180,11 @@ async def expire_stale_holds(stripeClient: StripeClient) -> int:
     """
 
     async with AsyncSessionLocal() as db:
-        cutoff = func.timezone("utc", func.now()) - timedelta(minutes=REGISTRATION_HOLD_MINUTES)
         stale_stmt = (
             select(EventRegistrations.id, EventRegistrations.stripe_payment_intent_id)
             .where(
                 EventRegistrations.payment_status.in_(UNPAID_HOLD_STATUSES),
-                EventRegistrations.created_at < cutoff,
+                EventRegistrations.created_at < pass_hold_start(),
             )
             .order_by(EventRegistrations.created_at)
             .limit(SWEEP_BATCH_SIZE)
