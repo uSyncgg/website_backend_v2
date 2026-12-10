@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.admin import Admins
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -19,6 +20,8 @@ from app.services.naming import account_profile_ids
 # module only reads; it imports no other bracket service, so they can all import it.
 #
 # - Managers: the host's account (any of its profiles) and accepted admins. They run the event.
+# - uSync staff (the admins table) also manage the bracket of a listed LAN's main event (events
+#   with listed_lan_id), and no other event.
 # - Staff: the host and every invited admin, accepted or not. Staff can't play in the event.
 # - An entrant can be acted for (reporting, unregistering, picking players) by its team's current
 #   owner or captain, or in a solo event also by the player - from the signed in account's own team role, never from
@@ -72,12 +75,31 @@ async def admin_event_ids(user_id: str | None, db: AsyncSession) -> set[uuid.UUI
     )
 
 
+async def is_usync_staff(user_id: str | None, db: AsyncSession) -> bool:
+    """Whether the signed in account is uSync staff (in the admins table)."""
+
+    if not user_id:
+        return False
+    staff = await db.scalar(select(Admins.user_id).where(Admins.user_id == uuid.UUID(user_id)))
+    return staff is not None
+
+
+async def manages_as_usync_staff(
+    user_id: str | None, event: BracketEvents, db: AsyncSession
+) -> bool:
+    """uSync staff manage a listed LAN's bracket, and only that kind of event."""
+
+    return event.listed_lan_id is not None and await is_usync_staff(user_id, db)
+
+
 async def is_manager(user_id: str | None, event: BracketEvents, db: AsyncSession) -> bool:
     if not user_id:
         return False
-    return event.host_profile_id in await my_profile_ids(
-        user_id, db
-    ) or event.id in await admin_event_ids(user_id, db)
+    return (
+        event.host_profile_id in await my_profile_ids(user_id, db)
+        or event.id in await admin_event_ids(user_id, db)
+        or await manages_as_usync_staff(user_id, event, db)
+    )
 
 
 async def managed_event(

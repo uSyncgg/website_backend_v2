@@ -36,3 +36,11 @@ async def create_bracket(
     return await client.post(
         f"/admin/passes/events/{lan.event_id}/bracket", json=body, headers=staff.headers
     )
+
+
+async def list_entrants(client: httpx.AsyncClient, staff: Account, lan: Lan) -> httpx.Response:
+    """Staff load the entrant list of the listed LAN's bracket, which reconciles it first."""
+
+    return await client.get(
+        f"/admin/passes/events/{lan.event_id}/bracket/entrants", headers=staff.headers
+    )
