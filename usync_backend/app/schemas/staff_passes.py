@@ -143,3 +143,30 @@ class StaffPassEventOut(BaseModel):
     bracket: StaffPassBracket | None = Field(
         description="The main event's bracket. Null until staff create one."
     )
+
+
+class StaffPassEntrant(BaseModel):
+    """One entrant of a listed LAN's bracket: from a paid competitor pass order, or hand-added."""
+
+    id: UUID = Field(description="The bracket entry's id, as in the hosted event's seeds.")
+    source: Literal["pass_order", "hand_added"]
+    pass_order_id: UUID | None = Field(
+        description="The paid pass order it came from. Null for hand-added entrants."
+    )
+    name: str = Field(description="The entrant's current team name.")
+    purchased_name: str | None = Field(
+        description="The team name on its pass order, as bought. Null for hand-added entrants."
+    )
+    gamertags: list[str]
+    excluded: bool = Field(description="Kept out of the bracket by staff, without a refund.")
+
+
+class StaffPassEntrantsOut(BaseModel):
+    """The entrant list of a listed LAN's bracket. Reconciled from paid orders while a draft."""
+
+    bracket: StaffPassBracket
+    team_size: int = Field(description="Players per team, from the competitor pass tiers.")
+    entrants: list[StaffPassEntrant] = Field(
+        description="In registration order: pass order entrants by payment time, hand-added "
+        "ones by when they were added."
+    )

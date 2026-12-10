@@ -44,7 +44,7 @@ from app.services import bracket_access as access
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
 from app.services import event_money as money
-from app.services import lookups, match_chats
+from app.services import listed_brackets, lookups, match_chats
 from app.services import matches as play
 from app.services.naming import moderate_name, new_public_id
 from app.services.notifications import notify
@@ -552,7 +552,11 @@ async def _event_out(
         .tuples()
         .all()
     )
-    can_manage = is_host or any(a.status == "accepted" and p.id in mine for a, p in admin_rows)
+    can_manage = (
+        is_host
+        or any(a.status == "accepted" and p.id in mine for a, p in admin_rows)
+        or await access.manages_as_usync_staff(user_id, event, db)
+    )
     solo = event.team_size == 1
     viewer = await access.viewer_entry(user_id, entries, db, roles, solo=solo)
     # In matches every picked player can report and dispute, not just the owner and captains.
@@ -696,7 +700,14 @@ async def _event_out(
 
 
 async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> HostedEventView:
-    return await _event_out(await access.event_by_public_id(public_id, db), user_id, db)
+    event = await access.event_by_public_id(public_id, db)
+    # Staff load a listed LAN bracket's seeding page through here, so its entrants are reconciled
+    # with paid pass orders first. Only for staff: everyone else polls this read without writing.
+    if await access.manages_as_usync_staff(user_id, event, db):
+        await db.refresh(event, with_for_update=True)
+        await listed_brackets.reconcile_entrants(event, db)
+        await db.commit()
+    return await _event_out(event, user_id, db)
 
 
 # ---- lists: summaries, a page at a time ------------------------------------------

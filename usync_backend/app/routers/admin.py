@@ -18,6 +18,7 @@ from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOu
 from app.schemas.staff_passes import (
     StaffPassBracket,
     StaffPassBracketCreate,
+    StaffPassEntrantsOut,
     StaffPassEventOut,
     StaffPassEventsOut,
 )
@@ -43,7 +44,7 @@ from app.services.admin import (
     get_admin_wallets,
 )
 from app.services.brackets import admin_reset_bracket
-from app.services.listed_brackets import create_listed_bracket
+from app.services.listed_brackets import create_listed_bracket, list_entrants
 from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
@@ -159,6 +160,24 @@ async def staffCreateListedBracket(
     """
 
     return await create_listed_bracket(event_id, body, db)
+
+
+@router.get("/passes/events/{event_id}/bracket/entrants", response_model=StaffPassEntrantsOut)
+@limiter.limit(MODERATE)
+async def staffListedBracketEntrants(
+    request: Request,
+    response: Response,
+    event_id: uuid.UUID,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> StaffPassEntrantsOut:
+    """
+    The entrants of a listed LAN's bracket. While it's a draft, they're first reconciled with the
+    LAN's paid competitor pass orders (a write, hence the writable session). 404 if the LAN has
+    no bracket.
+    """
+
+    return await list_entrants(event_id, db)
 
 
 @router.delete("/events/{event_id}/bracket", status_code=status.HTTP_204_NO_CONTENT)
