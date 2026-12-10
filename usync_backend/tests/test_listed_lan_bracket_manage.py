@@ -4,7 +4,8 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.support.accounts import Account, create_staff
+from tests.support.accounts import Account, create_account, create_staff
+from tests.support.hosted_events import add_entry, create_event, create_team
 from tests.support.listed_brackets import create_bracket, create_usync_host
 from tests.support.passes import Lan, add_tier, create_lan
 
@@ -124,3 +125,70 @@ async def test_staff_can_still_delay_the_start(client: httpx.AsyncClient):
 
     assert response.status_code == 200, response.text
     assert response.json()["startsAt"].startswith("2030-01-01T19:00:00")
+
+
+# ---- a draft's entrants stay with staff --------------------------------------------------
+
+
+async def add_entrants(client: httpx.AsyncClient, bracket: ListedBracket, *names: str) -> None:
+    for name in names:
+        added = await client.post(
+            bracket.entrants_url, json={"name": name, "gamertags": []}, headers=bracket.staff.headers
+        )
+        assert added.status_code == 201, added.text
+
+
+@pytest.mark.parametrize("who", ["logged_out", "player"])
+@pytest.mark.parametrize("seeded", [False, True])
+async def test_a_draft_bracket_shows_no_entrants_to_anyone_but_staff(
+    client: httpx.AsyncClient, who: str, seeded: bool
+):
+    bracket = await listed_bracket(client)
+    await add_entrants(client, bracket, "Alpha", "Bravo")
+    if seeded:
+        ids = [entrant["id"] for entrant in (await bracket_page(client, bracket))["entrants"]]
+        saved = await client.put(
+            f"/brackets/{bracket.public_id}/bracket",
+            json={"seeds": ids},
+            headers=bracket.staff.headers,
+        )
+        assert saved.status_code == 200, saved.text
+    viewer = await create_account() if who == "player" else None
+
+    response = await client.get(
+        f"/brackets/{bracket.public_id}", headers=viewer.headers if viewer else None
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["entrants"] == []
+    assert response.json()["bracket"] is None
+    for name in ("Alpha", "Bravo"):
+        assert name not in response.text
+    staff_view = await bracket_page(client, bracket)
+    assert [entrant["name"] for entrant in staff_view["entrants"]] == ["Alpha", "Bravo"]
+
+
+async def test_a_published_bracket_shows_its_entrants_to_everyone(client: httpx.AsyncClient):
+    bracket = await listed_bracket(client)
+    await add_entrants(client, bracket, "Alpha", "Bravo")
+    ids = [entrant["id"] for entrant in (await bracket_page(client, bracket))["entrants"]]
+    url = f"/brackets/{bracket.public_id}/bracket"
+    assert (
+        await client.put(url, json={"seeds": ids}, headers=bracket.staff.headers)
+    ).status_code == 200
+    assert (await client.post(f"{url}/publish", headers=bracket.staff.headers)).status_code == 200
+
+    response = await client.get(f"/brackets/{bracket.public_id}")
+
+    assert [entrant["name"] for entrant in response.json()["entrants"]] == ["Alpha", "Bravo"]
+
+
+async def test_a_hosted_event_still_shows_its_entrants_before_publishing(
+    client: httpx.AsyncClient,
+):
+    event = await create_event()
+    entry = await add_entry(event, await create_team())
+
+    response = await client.get(f"/brackets/{event.public_id}")
+
+    assert [entrant["id"] for entrant in response.json()["entrants"]] == [str(entry.id)]

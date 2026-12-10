@@ -560,6 +560,14 @@ async def _event_out(
         or any(a.status == "accepted" and p.id in mine for a, p in admin_rows)
         or await access.manages_as_usync_staff(user_id, event, db)
     )
+    bracket = await _bracket(event.id, db)
+    if (
+        access.is_listed_lan_bracket(event)
+        and not can_manage
+        and (bracket is None or bracket.status == "draft")
+    ):
+        # Staff are still building a listed LAN's bracket: its teams show once it's published.
+        entries = []
     solo = event.team_size == 1
     viewer = await access.viewer_entry(user_id, entries, db, roles, solo=solo)
     # In matches every picked player can report and dispute, not just the owner and captains.
@@ -614,7 +622,6 @@ async def _event_out(
             )
         entrants.append(entrant)
 
-    bracket = await _bracket(event.id, db)
     bracket_out: EventBracketView | None = None
     if bracket and (can_manage or bracket.status != "draft"):
         seeds = await bsync.seeds_of(bracket, db)
