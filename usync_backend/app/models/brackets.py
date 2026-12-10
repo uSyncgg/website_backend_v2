@@ -338,7 +338,9 @@ class BracketEntries(Base):
         CheckConstraint(
             "pass_order_id IS NULL OR source = 'pass_order'", name="ck_bracket_entries_pass_order"
         ),
-        CheckConstraint("NOT excluded OR source = 'pass_order'", name="ck_bracket_entries_excluded"),
+        CheckConstraint(
+            "NOT excluded OR source = 'pass_order'", name="ck_bracket_entries_excluded"
+        ),
         UniqueConstraint("pass_order_id", name="uq_bracket_entries_pass_order_id"),
         Index(
             "uq_bracket_entries_listed_name",
