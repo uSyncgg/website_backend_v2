@@ -9,6 +9,7 @@ from app.models.event_registration import EventPassTiers, EventRegistrations, Pa
 from app.models.games import Games
 from app.models.host_data import LanEvents
 from app.models.users import Profiles
+from app.schemas.events import LanBracketOut
 from app.schemas.staff_passes import (
     StaffPassBracket,
     StaffPassBracketCreate,
@@ -18,7 +19,7 @@ from app.schemas.staff_passes import (
     StaffPassEntrantsOut,
     StaffPassPossibleDuplicate,
 )
-from app.services import lookups
+from app.services import events, lookups
 from app.services.naming import canonical_username, new_public_id
 
 # The bracket uSync staff build for a listed LAN's main event (spec #148). It's a hosted event
@@ -51,6 +52,34 @@ async def linked_bracket(lan_id: uuid.UUID, db: AsyncSession) -> StaffPassBracke
         return None
     public_id, status = row
     return StaffPassBracket.model_validate({"public_id": public_id, "status": status or "draft"})
+
+
+async def published_bracket(lan_path: str, db: AsyncSession) -> LanBracketOut | None:
+    """
+    The listed LAN's bracket once staff have published it, for the LAN's own page. A draft stays
+    hidden there, as staff are still building it.
+
+    ::param lan_path the listed LAN's path, without its leading "/"
+    ::param db the database session
+
+    ::return the bracket, None if it has none published yet, or 404 for an unknown LAN
+    """
+
+    lan = await events.get_lan_information(lan_path, db)
+    row = (
+        await db.execute(
+            select(BracketEvents.public_id, Brackets.status)
+            .join(Brackets, Brackets.event_id == BracketEvents.id)
+            .where(
+                BracketEvents.listed_lan_id == lan.event_id,
+                Brackets.status.in_(("published", "complete")),
+            )
+        )
+    ).first()
+    if row is None:
+        return None
+    public_id, status = row
+    return LanBracketOut.model_validate({"public_id": public_id, "status": status})
 
 
 async def create_listed_bracket(
