@@ -1455,6 +1455,9 @@ async def _refresh_and_notify(
     that moved. The caller commits.
     """
 
+    # A listed LAN's entrants never pick players: they stay signed up until staff take them out.
+    if event.listed_lan_id is not None:
+        return
     bracket = await _bracket(event.id, db)
     if bracket and bracket.status != "draft":
         return
@@ -2032,6 +2035,9 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
     Posts the bracket: rechecks the field (dropping entries that still need players), closes
     sign-ups, locks the event's rosters, creates the matches and tells everyone with a match. If the field changed since the draft was seeded, the
     draft is rebuilt with the current entrants and sent back for review instead (409).
+
+    A listed LAN's bracket reconciles its entrants with paid pass orders first, drops nobody and
+    opens no match chats (its entrants have no accounts); publishing alone freezes its entrants.
     """
 
     event = await access.managed_event(user_id, public_id, db, lock=True)
@@ -2041,6 +2047,7 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
     if bracket.status != "draft":
         return await _event_out(event, user_id, db)
 
+    await listed_brackets.reconcile_entrants(event, db)
     entries = await access.entries_of(event.id, db, lock=True)
     await _refresh_and_notify(event, entries, db)
     short = [e for e in entries if e.status != "signed_up"]
@@ -2081,7 +2088,9 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
     bracket.status, bracket.published_at = "published", _now()
     event.registration_open = False
     await db.flush()
-    await play.notify_ready(db, event, await bsync.create_matches(event, bracket, db))
+    ready = await bsync.create_matches(event, bracket, db)
+    if event.listed_lan_id is None:
+        await play.notify_ready(db, event, ready)
     await db.commit()
     return await _event_out(event, user_id, db)
 
