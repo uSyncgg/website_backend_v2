@@ -1,12 +1,14 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from app.models.event_registration import PassAnswers, PassPlayer
 from app.services import PassOrderStatus
 
-# Staff Pass View: listed LANs that sell passes through uSync's checkout. Read-only.
+# Staff Pass View: listed LANs that sell passes through uSync's checkout. Read-only, apart from
+# the bracket of the LAN's main event.
 
 
 class StaffPassEventHeader(BaseModel):
@@ -107,6 +109,27 @@ class StaffPassOrder(BaseModel):
     stripe_payment_intent_id: str | None
 
 
+class StaffPassBracket(BaseModel):
+    """The bracket uSync staff build for a listed LAN's main event, on a hidden hosted event."""
+
+    public_id: str = Field(
+        description="The hosted event's public id: seeded at /host/events/{public_id}/seeding, "
+        "public at /brackets/{public_id}."
+    )
+    status: Literal["draft", "published", "complete"] = Field(
+        description='"draft" until published, including before any seeding is saved.'
+    )
+
+
+class StaffPassBracketCreate(BaseModel):
+    format: str = Field(min_length=1, max_length=40, description="A format key from /brackets/meta")
+    best_of: int = Field(ge=1, le=9)
+    final_best_of: int | None = Field(
+        default=None, ge=1, le=9, description="Elimination formats only; ignored for the others."
+    )
+    starts_at: AwareDatetime
+
+
 class StaffPassEventOut(BaseModel):
     """One listed LAN's pass page."""
 
@@ -116,4 +139,7 @@ class StaffPassEventOut(BaseModel):
     shared_pass_capacities: list[StaffSharedPassCapacity]
     pass_orders: list[StaffPassOrder] = Field(
         description="Newest paid first; pass orders never paid come after, newest placed first."
+    )
+    bracket: StaffPassBracket | None = Field(
+        description="The main event's bracket. Null until staff create one."
     )
