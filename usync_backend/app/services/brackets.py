@@ -126,6 +126,8 @@ EntrantView = TypedDict(
         "players": list[ProfileRefView],
         "roster": list[str],
         "rosterSize": int,
+        # A listed LAN bracket's entrants have no team or players, only these; [] otherwise.
+        "gamertags": list[str],
         # Only for the host, admins and whoever can act for the entrant.
         "email": NotRequired[str],
         "answers": NotRequired[dict[str, str]],
@@ -227,6 +229,7 @@ class HostedEventView(TypedDict):
     viewerCanAct: bool
     viewerActsFor: list[str]
     bracket: EventBracketView | None
+    listedLan: bool
 
 
 class ViewerMatchView(TypedDict):
@@ -590,6 +593,7 @@ async def _event_out(
             "players": [_profile_ref(p) for p in picked],
             "roster": [p.username for p in picked],
             "rosterSize": len(picked),
+            "gamertags": list(x.gamertags),
         }
         if can_manage or str(x.id) in acts_for:
             entrant.update(
@@ -696,6 +700,7 @@ async def _event_out(
         "viewerCanAct": bool(viewer and viewer[1]),
         "viewerActsFor": acts_for,
         "bracket": bracket_out,
+        "listedLan": event.listed_lan_id is not None,
     }
 
 

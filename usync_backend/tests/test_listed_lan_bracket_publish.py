@@ -142,3 +142,64 @@ async def test_hosted_publish_still_drops_short_entries_and_opens_match_chats(
     page = published.json()
     assert [entrant["id"] for entrant in page["entrants"]] == seeds[:2]
     assert page["bracket"]["matches"]["r0m0"]["chatId"] is not None
+
+
+async def test_the_public_bracket_shows_entrants_names_and_gamertags_only_without_logging_in(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    bracket = await listed_bracket(client)
+    private = {
+        "email": "buyer@example.com",
+        "name": "BuyerUsername",
+        "org_twitter": "@BuyerOrg",
+        "answers": {"Discord": "buyer#1234"},
+    }
+    order = await buy_pass(
+        client,
+        fake_stripe,
+        bracket.team_pass,
+        team_name="Alpha",
+        players=[
+            {"gamertag": "Ace", "socials": {"twitter": "@AceSocial"}},
+            {"gamertag": "Bolt", "socials": {}},
+        ],
+        **private,
+    )
+    await seeded(client, fake_stripe, bracket, "Bravo")
+    assert (await publish(client, bracket)).status_code == 200
+
+    response = await client.get(f"/brackets/{bracket.public_id}")
+
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["listedLan"] is True
+    assert page["registrationOpen"] is False
+    alpha = next(entrant for entrant in page["entrants"] if entrant["name"] == "Alpha")
+    assert {key: value for key, value in alpha.items() if key not in ("id", "registeredAt")} == {
+        "name": "Alpha",
+        "gamertags": ["Ace", "Bolt"],
+        "captain": "",
+        "status": "signed_up",
+        "teamId": None,
+        "teamName": None,
+        "players": [],
+        "roster": [],
+        "rosterSize": 0,
+        "payMode": None,
+        "paidPlayers": [],
+        "email": None,
+        "answers": None,
+        "pass": None,
+    }
+    for secret in ("buyer@example.com", "BuyerUsername", "@BuyerOrg", "buyer#1234", "@AceSocial"):
+        assert secret not in response.text
+    assert order.payment_intent["id"] not in response.text
+    assert all(not match["canAct"] for match in page["bracket"]["matches"].values())
+
+
+async def test_a_hosted_event_is_not_a_listed_lan_bracket(client: httpx.AsyncClient):
+    event = await create_event()
+
+    page = await bracket_page(client, event.public_id)
+
+    assert page["listedLan"] is False

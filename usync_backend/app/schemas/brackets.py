@@ -209,6 +209,8 @@ class EntrantOut(Out):
     players: list[ProfileRef]
     roster: list[str]
     rosterSize: int
+    # A listed LAN bracket's entrants have no uSync team or players: just a name and these.
+    gamertags: list[str] = []
     payMode: str | None = None
     paidPlayers: list[str] = []
     # Only for the host, admins and the entrant's own captain / player.
@@ -292,6 +294,8 @@ class EventOut(Out):
     viewerCanAct: bool
     viewerActsFor: list[str] = []
     bracket: BracketOut | None
+    # The bracket uSync staff run for a listed LAN's main event: no sign-ups, reports or chats.
+    listedLan: bool = False
 
 
 class EventSummary(Out):
