@@ -203,3 +203,40 @@ async def test_a_hosted_event_is_not_a_listed_lan_bracket(client: httpx.AsyncCli
     page = await bracket_page(client, event.public_id)
 
     assert page["listedLan"] is False
+
+
+async def lan_page_bracket(client: httpx.AsyncClient, lan: Lan) -> httpx.Response:
+    """What the listed LAN's own page asks, logged out, to show "View bracket"."""
+
+    return await client.get(f"/events/lans/{lan.slug}/bracket")
+
+
+async def test_the_listed_lan_page_gets_its_bracket_only_once_published(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    bracket = await listed_bracket(client)
+    await seeded(client, fake_stripe, bracket, "Alpha", "Bravo")
+    draft = await lan_page_bracket(client, bracket.lan)
+
+    assert (await publish(client, bracket)).status_code == 200
+    published = await lan_page_bracket(client, bracket.lan)
+
+    assert (draft.status_code, draft.json()) == (200, None)
+    assert (published.status_code, published.json()) == (
+        200,
+        {"public_id": bracket.public_id, "status": "published"},
+    )
+
+
+async def test_a_listed_lan_without_a_bracket_has_none_on_its_page(client: httpx.AsyncClient):
+    lan = await create_lan()
+
+    response = await lan_page_bracket(client, lan)
+
+    assert (response.status_code, response.json()) == (200, None)
+
+
+async def test_an_unknown_listed_lan_has_no_page_bracket(client: httpx.AsyncClient):
+    response = await client.get("/events/lans/no-such-lan/bracket")
+
+    assert response.status_code == 404
