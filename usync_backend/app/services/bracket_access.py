@@ -147,9 +147,15 @@ async def managed_event(
     """
 
     event = await event_by_public_id(public_id, db, lock)
+    await check_manager(user_id, event, db)
+    return event
+
+
+async def check_manager(user_id: str, event: BracketEvents, db: AsyncSession) -> None:
+    """managed_event's check, for an event already loaded: a 404 unless the account manages it."""
+
     if not await is_manager(user_id, event, db):
         raise HTTPException(status_code=404, detail="Event not found.")
-    return event
 
 
 async def owned_event(

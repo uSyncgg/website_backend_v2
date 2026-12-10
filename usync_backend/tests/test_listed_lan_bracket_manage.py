@@ -133,7 +133,9 @@ async def test_staff_can_still_delay_the_start(client: httpx.AsyncClient):
 async def add_entrants(client: httpx.AsyncClient, bracket: ListedBracket, *names: str) -> None:
     for name in names:
         added = await client.post(
-            bracket.entrants_url, json={"name": name, "gamertags": []}, headers=bracket.staff.headers
+            bracket.entrants_url,
+            json={"name": name, "gamertags": []},
+            headers=bracket.staff.headers,
         )
         assert added.status_code == 201, added.text
 

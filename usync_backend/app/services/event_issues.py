@@ -95,7 +95,7 @@ async def open_issue(
     (this covers the stalled-match and one-sided-report jobs).
     """
 
-    if event.listed_lan_id is not None:
+    if access.is_listed_lan_bracket(event):
         return None
 
     existing = (

@@ -707,7 +707,7 @@ async def _event_out(
         "viewerCanAct": bool(viewer and viewer[1]),
         "viewerActsFor": acts_for,
         "bracket": bracket_out,
-        "listedLan": event.listed_lan_id is not None,
+        "listedLan": access.is_listed_lan_bracket(event),
     }
 
 
@@ -986,7 +986,7 @@ async def profile_events(
     """
 
     host = select(Profiles.id).where(Profiles.public_id == public_id)
-    shown = BracketEvents.host_profile_id.in_(host) & BracketEvents.listed_lan_id.is_(None)
+    shown = BracketEvents.host_profile_id.in_(host) & ~access.listed_lan_bracket_clause()
     return await _page(shown, user_id, db, cursor, limit)
 
 
@@ -1035,7 +1035,7 @@ async def discover_events(
             BracketEvents.event_type == event_type,
             BracketEvents.cancelled_at.is_(None),
             # A listed LAN's bracket: the game page lists the listed LAN itself.
-            BracketEvents.listed_lan_id.is_(None),
+            ~access.listed_lan_bracket_clause(),
         )
         .where(
             or_(
@@ -1479,7 +1479,7 @@ async def _refresh_and_notify(
     """
 
     # A listed LAN's entrants never pick players: they stay signed up until staff take them out.
-    if event.listed_lan_id is not None:
+    if access.is_listed_lan_bracket(event):
         return
     bracket = await _bracket(event.id, db)
     if bracket and bracket.status != "draft":
@@ -2115,7 +2115,7 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
     event.registration_open = False
     await db.flush()
     ready = await bsync.create_matches(event, bracket, db)
-    if event.listed_lan_id is None:
+    if not access.is_listed_lan_bracket(event):
         await play.notify_ready(db, event, ready)
     await db.commit()
     return await _event_out(event, user_id, db)
