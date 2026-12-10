@@ -18,6 +18,8 @@ from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOu
 from app.schemas.staff_passes import (
     StaffPassBracket,
     StaffPassBracketCreate,
+    StaffPassEntrantAdd,
+    StaffPassEntrantChange,
     StaffPassEntrantsOut,
     StaffPassEventOut,
     StaffPassEventsOut,
@@ -44,7 +46,13 @@ from app.services.admin import (
     get_admin_wallets,
 )
 from app.services.brackets import admin_reset_bracket
-from app.services.listed_brackets import create_listed_bracket, list_entrants
+from app.services.listed_brackets import (
+    add_entrant,
+    change_entrant,
+    create_listed_bracket,
+    list_entrants,
+    remove_entrant,
+)
 from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
@@ -178,6 +186,71 @@ async def staffListedBracketEntrants(
     """
 
     return await list_entrants(event_id, db)
+
+
+@router.post(
+    "/passes/events/{event_id}/bracket/entrants",
+    response_model=StaffPassEntrantsOut,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit(MODERATE)
+async def staffAddListedBracketEntrant(
+    request: Request,
+    response: Response,
+    event_id: uuid.UUID,
+    body: StaffPassEntrantAdd,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> StaffPassEntrantsOut:
+    """
+    Adds a team by hand to a listed LAN's draft bracket. Returns the entrant list. 409 if the
+    name is taken (ignoring case) or the bracket is published.
+    """
+
+    return await add_entrant(event_id, body, db)
+
+
+@router.patch(
+    "/passes/events/{event_id}/bracket/entrants/{entrant_id}",
+    response_model=StaffPassEntrantsOut,
+)
+@limiter.limit(MODERATE)
+async def staffChangeListedBracketEntrant(
+    request: Request,
+    response: Response,
+    event_id: uuid.UUID,
+    entrant_id: uuid.UUID,
+    body: StaffPassEntrantChange,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> StaffPassEntrantsOut:
+    """
+    Edits an entrant's name or gamertags (never its pass order), or excludes or includes a pass
+    order entrant, while the bracket is a draft. Returns the entrant list.
+    """
+
+    return await change_entrant(event_id, entrant_id, body, db)
+
+
+@router.delete(
+    "/passes/events/{event_id}/bracket/entrants/{entrant_id}",
+    response_model=StaffPassEntrantsOut,
+)
+@limiter.limit(MODERATE)
+async def staffRemoveListedBracketEntrant(
+    request: Request,
+    response: Response,
+    event_id: uuid.UUID,
+    entrant_id: uuid.UUID,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> StaffPassEntrantsOut:
+    """
+    Removes a hand-added entrant while the bracket is a draft (pass order entrants are excluded
+    instead). Returns the entrant list.
+    """
+
+    return await remove_entrant(event_id, entrant_id, db)
 
 
 @router.delete("/events/{event_id}/bracket", status_code=status.HTTP_204_NO_CONTENT)
