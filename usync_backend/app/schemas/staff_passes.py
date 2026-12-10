@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
 
+from app.models.brackets import BracketEntrySource
 from app.models.event_registration import PassAnswers, PassPlayer
 from app.services import PassOrderStatus
 
@@ -149,7 +150,7 @@ class StaffPassEntrant(BaseModel):
     """One entrant of a listed LAN's bracket: from a paid competitor pass order, or hand-added."""
 
     id: UUID = Field(description="The bracket entry's id, as in the hosted event's seeds.")
-    source: Literal["pass_order", "hand_added"]
+    source: BracketEntrySource
     pass_order_id: UUID | None = Field(
         description="The paid pass order it came from. Null for hand-added entrants."
     )

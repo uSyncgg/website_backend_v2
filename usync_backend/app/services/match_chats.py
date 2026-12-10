@@ -76,7 +76,7 @@ async def open_for_ready(
     The caller commits. A listed LAN's bracket never has match chats: staff run it in person.
     """
 
-    if event.listed_lan_id is not None:
+    if access.is_listed_lan_bracket(event):
         return
     for match in ready:
         if not (match.entry_a_id and match.entry_b_id):
@@ -157,8 +157,9 @@ async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> cha
     The host or an accepted event admin joins a match chat, seeing its whole history.
     """
 
-    access.refuse_side_actions(await access.event_by_public_id(public_id, db))
-    event = await access.managed_event(user_id, public_id, db)
+    event = await access.event_by_public_id(public_id, db)
+    access.refuse_side_actions(event)
+    await access.check_manager(user_id, event, db)
     _, _, chat = await _match_and_chat(public_id, code, db, event)
     await chats.open_chat(chat.id, db, lock=True)
     profile_id = await issues.acting_profile(user_id, event, db)
@@ -186,8 +187,9 @@ async def call_admin(user_id: str, public_id: str, code: str, db: AsyncSession) 
     (one open call per match) and the chat is told.
     """
 
-    access.refuse_side_actions(await access.event_by_public_id(public_id, db))
-    event, match, chat = await _match_and_chat(public_id, code, db)
+    event = await access.event_by_public_id(public_id, db)
+    access.refuse_side_actions(event)
+    event, match, chat = await _match_and_chat(public_id, code, db, event)
     me = await chats.member_of(user_id, chat.id, db)
     if me.role != "player":
         raise HTTPException(

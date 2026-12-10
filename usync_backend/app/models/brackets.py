@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from sqlalchemy import (
     BigInteger,
@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     SmallInteger,
+    String,
     UniqueConstraint,
     text,
 )
@@ -262,6 +263,10 @@ class BracketEvents(Base):
     )
 
 
+# Where a listed LAN bracket's entrant came from (BracketEntries.source); hosted entries have none.
+BracketEntrySource = Literal["pass_order", "hand_added"]
+
+
 class BracketEntries(Base):
     """
     SQL Alchemy model describing the bracket_entries table: one entrant in an event. Every entry is
@@ -314,7 +319,7 @@ class BracketEntries(Base):
     # How its entry fees are paid: 'team' (the captain, one payment) or 'each' (every picked
     # player, one payment each). Null in free events.
     pay_mode: Mapped[str | None] = mapped_column(nullable=True)
-    source: Mapped[str | None] = mapped_column(nullable=True)
+    source: Mapped[BracketEntrySource | None] = mapped_column(String, nullable=True)
     gamertags: Mapped[list[str]] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb")
     )

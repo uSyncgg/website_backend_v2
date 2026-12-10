@@ -2,7 +2,7 @@ import uuid
 from collections.abc import Iterable
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.admin import Admins
@@ -75,6 +75,29 @@ async def admin_event_ids(user_id: str | None, db: AsyncSession) -> set[uuid.UUI
     )
 
 
+def is_listed_lan_bracket(event: BracketEvents) -> bool:
+    """
+    Whether the event only holds the bracket uSync staff build for a listed LAN's main event
+    (spec #148, temporary until listed and hosted events merge). Every special case for such
+    brackets goes through this or listed_lan_bracket_clause, so removing them is one grep.
+    """
+
+    return event.listed_lan_id is not None
+
+
+def listed_lan_bracket_clause() -> ColumnElement[bool]:
+    """is_listed_lan_bracket as a SQL condition on bracket_events, for queries."""
+
+    return BracketEvents.listed_lan_id.is_not(None)
+
+
+def refuse_for_listed_lan_bracket(event: BracketEvents, detail: str) -> None:
+    """409 with the detail for a manage endpoint a listed LAN's bracket doesn't use."""
+
+    if is_listed_lan_bracket(event):
+        raise HTTPException(status_code=409, detail=detail)
+
+
 async def is_usync_staff(user_id: str | None, db: AsyncSession) -> bool:
     """Whether the signed in account is uSync staff (in the admins table)."""
 
@@ -89,7 +112,7 @@ async def manages_as_usync_staff(
 ) -> bool:
     """uSync staff manage a listed LAN's bracket, and only that kind of event."""
 
-    return event.listed_lan_id is not None and await is_usync_staff(user_id, db)
+    return is_listed_lan_bracket(event) and await is_usync_staff(user_id, db)
 
 
 async def is_manager(user_id: str | None, event: BracketEvents, db: AsyncSession) -> bool:
@@ -108,7 +131,7 @@ def refuse_side_actions(event: BracketEvents) -> None:
     have no accounts, so reporting, no-shows, disputes and match chats don't apply.
     """
 
-    if event.listed_lan_id is not None:
+    if is_listed_lan_bracket(event):
         raise HTTPException(
             status_code=403,
             detail="uSync staff enter this bracket's results, so teams can't report, dispute or chat here.",
@@ -124,9 +147,15 @@ async def managed_event(
     """
 
     event = await event_by_public_id(public_id, db, lock)
+    await check_manager(user_id, event, db)
+    return event
+
+
+async def check_manager(user_id: str, event: BracketEvents, db: AsyncSession) -> None:
+    """managed_event's check, for an event already loaded: a 404 unless the account manages it."""
+
     if not await is_manager(user_id, event, db):
         raise HTTPException(status_code=404, detail="Event not found.")
-    return event
 
 
 async def owned_event(
