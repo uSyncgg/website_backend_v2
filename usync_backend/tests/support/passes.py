@@ -60,6 +60,7 @@ async def create_lan(
     date: str = "01/01/2030",
     status: str = "approved",
     archived: bool = False,
+    game: str = "Halo",
 ) -> Lan:
     """A listed LAN with no pass tiers yet."""
 
@@ -76,7 +77,7 @@ async def create_lan(
                 url="https://example.com",
                 status=status,
                 archived=archived,
-                game="Halo",
+                game=game,
                 path=f"/{lan.slug}",
             )
         )
@@ -105,6 +106,7 @@ async def add_tier(
     custom_fields: list[PassField] | None = None,
     player_fields: list[PassField] | None = None,
     requires_team: bool = False,
+    team_size: int = 1,
 ) -> Pass:
     """A pass tier on the LAN. Tier names must differ within a LAN."""
 
@@ -123,7 +125,7 @@ async def add_tier(
                 is_active=is_active,
                 form_fields=custom_fields or [],
                 player_fields=player_fields or [],
-                team_size=1,
+                team_size=team_size,
             )
         )
     return lan_pass

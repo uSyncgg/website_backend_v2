@@ -15,7 +15,12 @@ from app.core.dependencies import (
 )
 from app.core.limiter import MODERATE, limiter
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
-from app.schemas.staff_passes import StaffPassEventOut, StaffPassEventsOut
+from app.schemas.staff_passes import (
+    StaffPassBracket,
+    StaffPassBracketCreate,
+    StaffPassEventOut,
+    StaffPassEventsOut,
+)
 from app.schemas.wallet import (
     AdminWalletOut,
     AdminWalletSummaryOut,
@@ -38,6 +43,7 @@ from app.services.admin import (
     get_admin_wallets,
 )
 from app.services.brackets import admin_reset_bracket
+from app.services.listed_brackets import create_listed_bracket
 from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
@@ -131,6 +137,28 @@ async def staffPassEvent(
     """
 
     return await get_pass_event(event_id, status_, db)
+
+
+@router.post(
+    "/passes/events/{event_id}/bracket",
+    response_model=StaffPassBracket,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit(MODERATE)
+async def staffCreateListedBracket(
+    request: Request,
+    response: Response,
+    event_id: uuid.UUID,
+    body: StaffPassBracketCreate,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> StaffPassBracket:
+    """
+    Creates the bracket for a listed LAN's main event: a hidden hosted event, hosted by MattRando,
+    free and closed to sign-ups. 409 if the LAN already has one.
+    """
+
+    return await create_listed_bracket(event_id, body, db)
 
 
 @router.delete("/events/{event_id}/bracket", status_code=status.HTTP_204_NO_CONTENT)

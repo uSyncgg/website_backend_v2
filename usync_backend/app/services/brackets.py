@@ -958,11 +958,13 @@ async def profile_events(
     limit: int = PAGE_SIZE,
 ) -> EventSummaryListView:
     """
-    Events a host or venue profile runs, for its public profile page.
+    Events a host or venue profile runs, for its public profile page. Listed LAN brackets are
+    left out: they're uSync's, run on its MattRando profile.
     """
 
     host = select(Profiles.id).where(Profiles.public_id == public_id)
-    return await _page(BracketEvents.host_profile_id.in_(host), user_id, db, cursor, limit)
+    shown = BracketEvents.host_profile_id.in_(host) & BracketEvents.listed_lan_id.is_(None)
+    return await _page(shown, user_id, db, cursor, limit)
 
 
 # A Hosted Event whose start passed this long ago with no bracket published has been left
@@ -1009,6 +1011,8 @@ async def discover_events(
             BracketEvents.game_id == game.id,
             BracketEvents.event_type == event_type,
             BracketEvents.cancelled_at.is_(None),
+            # A listed LAN's bracket: the game page lists the listed LAN itself.
+            BracketEvents.listed_lan_id.is_(None),
         )
         .where(
             or_(
