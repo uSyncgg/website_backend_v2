@@ -1267,6 +1267,11 @@ async def create_event(
     return await _event_out(event, user_id, db)
 
 
+# What staff may change on a listed LAN's bracket (best of only while a draft, as for any event).
+# Sign-ups, money and entrants come from the listed LAN's passes, so the rest is refused.
+LISTED_LAN_BRACKET_EDITS = frozenset({"best_of", "final_best_of"})
+
+
 async def update_event(
     user_id: str,
     public_id: str,
@@ -1280,6 +1285,12 @@ async def update_event(
         # Before taking the row lock: the moderation call is slow.
         await moderate_name(values["name"], openai, "event name")
     event = await access.managed_event(user_id, public_id, db, lock=True)
+    if not LISTED_LAN_BRACKET_EDITS.issuperset(values):
+        access.refuse_for_listed_lan_bracket(
+            event,
+            "A listed LAN's bracket only lets uSync staff change its best of. Its sign-ups and "
+            "money are the listed LAN's passes.",
+        )
     bracket = await _bracket(event.id, db)
     entries = await access.entries_of(event.id, db, lock=True)
     if bracket and bracket.status != "draft":
@@ -1892,6 +1903,9 @@ async def remove_entrant(
     user_id: str, public_id: str, entrant_id: uuid.UUID, db: AsyncSession
 ) -> HostedEventView:
     event = await access.managed_event(user_id, public_id, db, lock=True)
+    access.refuse_for_listed_lan_bracket(
+        event, "Change a listed LAN bracket's entrants from its staff pass page."
+    )
     bracket = await _bracket(event.id, db)
     if bracket and bracket.status != "draft":
         raise HTTPException(
