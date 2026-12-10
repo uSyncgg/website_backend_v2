@@ -1,10 +1,10 @@
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.brackets import BracketEntries, BracketEvents, Brackets
+from app.models.brackets import BracketEntries, BracketEvents, Brackets, BracketSeeds
 from app.models.event_registration import EventPassTiers, EventRegistrations, PassPlayer
 from app.models.games import Games
 from app.models.host_data import LanEvents
@@ -13,7 +13,10 @@ from app.schemas.staff_passes import (
     StaffPassBracket,
     StaffPassBracketCreate,
     StaffPassEntrant,
+    StaffPassEntrantAdd,
+    StaffPassEntrantChange,
     StaffPassEntrantsOut,
+    StaffPassPossibleDuplicate,
 )
 from app.services import lookups
 from app.services.naming import canonical_username, new_public_id
@@ -24,6 +27,7 @@ from app.services.naming import canonical_username, new_public_id
 
 USYNC_HOST_USERNAME = "MattRando"
 PASS_ORDER = "pass_order"
+HAND_ADDED = "hand_added"
 # Stands in for a team name missing from a pass order (a competitor pass order always has one).
 UNNAMED_TEAM = "Unnamed team"
 
@@ -170,25 +174,190 @@ async def list_entrants(lan_id: uuid.UUID, db: AsyncSession) -> StaffPassEntrant
     ::return the entrants, or 404 if the LAN has no bracket
     """
 
+    event = await _reconciled_event(lan_id, db)
+    await db.commit()
+    return await _entrants_out(event, db)
+
+
+async def add_entrant(
+    lan_id: uuid.UUID, body: StaffPassEntrantAdd, db: AsyncSession
+) -> StaffPassEntrantsOut:
+    """
+    Adds a team by hand, for one that paid the LAN outside uSync. Its name must be free in the
+    bracket, ignoring case.
+
+    ::param lan_id the listed LAN's event id
+    ::param body the team's name and optional gamertags (up to the team size)
+    ::param db the database session
+
+    ::return the entrant list, or 404 if the LAN has no bracket, 409 if the bracket isn't a draft
+    or the name is taken, 422 for too many gamertags
+    """
+
+    event = await _editable_event(lan_id, db)
+    gamertags = _checked_gamertags(body.gamertags, event.team_size)
+    await _check_name_free(event, body.name, None, db)
+    db.add(
+        BracketEntries(
+            id=uuid.uuid4(),
+            event_id=event.id,
+            name=body.name,
+            status="signed_up",
+            source=HAND_ADDED,
+            gamertags=gamertags,
+        )
+    )
+    await db.commit()
+    return await _entrants_out(event, db)
+
+
+async def change_entrant(
+    lan_id: uuid.UUID, entrant_id: uuid.UUID, body: StaffPassEntrantChange, db: AsyncSession
+) -> StaffPassEntrantsOut:
+    """
+    Edits an entrant's name or gamertags, or excludes or includes a pass order entrant. Only the
+    entrant changes, never its pass order. An excluded entrant leaves the draft seeding; included
+    again, it's back among the entrants to seed.
+
+    ::param lan_id the listed LAN's event id
+    ::param entrant_id the entrant's bracket entry id
+    ::param body the fields to change
+    ::param db the database session
+
+    ::return the entrant list, or 404 for an unknown bracket or entrant, 409 if the bracket isn't
+    a draft, the name is taken or a hand-added entrant is excluded, 422 for too many gamertags
+    """
+
+    event = await _editable_event(lan_id, db)
+    entry = await _entrant(event, entrant_id, db)
+    if body.name is not None and body.name != entry.name:
+        await _check_name_free(event, body.name, entry.id, db)
+        entry.name = body.name
+    if body.gamertags is not None:
+        entry.gamertags = _checked_gamertags(body.gamertags, event.team_size)
+    if body.excluded is not None and body.excluded != entry.excluded:
+        if entry.source != PASS_ORDER:
+            raise HTTPException(
+                status_code=409,
+                detail="Only pass order entrants can be excluded. Remove a hand-added one instead.",
+            )
+        entry.excluded = body.excluded
+        if body.excluded:
+            await db.execute(delete(BracketSeeds).where(BracketSeeds.entry_id == entry.id))
+    await db.commit()
+    return await _entrants_out(event, db)
+
+
+async def remove_entrant(
+    lan_id: uuid.UUID, entrant_id: uuid.UUID, db: AsyncSession
+) -> StaffPassEntrantsOut:
+    """
+    Removes a hand-added entrant (and its draft seed). Pass order entrants are excluded instead.
+
+    ::param lan_id the listed LAN's event id
+    ::param entrant_id the entrant's bracket entry id
+    ::param db the database session
+
+    ::return the entrant list, or 404 for an unknown bracket or entrant, 409 if the bracket isn't
+    a draft or the entrant came from a pass order
+    """
+
+    event = await _editable_event(lan_id, db)
+    entry = await _entrant(event, entrant_id, db)
+    if entry.source != HAND_ADDED:
+        raise HTTPException(
+            status_code=409,
+            detail="Pass order entrants can't be removed. Exclude it instead.",
+        )
+    await db.delete(entry)
+    await db.commit()
+    return await _entrants_out(event, db)
+
+
+async def _reconciled_event(lan_id: uuid.UUID, db: AsyncSession) -> BracketEvents:
+    """The listed LAN's bracket event, row-locked and reconciled (uncommitted). 404 if none."""
+
     event = await db.scalar(
         select(BracketEvents).where(BracketEvents.listed_lan_id == lan_id).with_for_update()
     )
     if event is None:
         raise HTTPException(status_code=404, detail="This listed LAN has no bracket.")
     await reconcile_entrants(event, db)
-    await db.commit()
+    return event
 
-    bracket = await linked_bracket(lan_id, db)
+
+async def _editable_event(lan_id: uuid.UUID, db: AsyncSession) -> BracketEvents:
+    """Like _reconciled_event, but 409 once the bracket isn't a draft: its entrants are final."""
+
+    event = await _reconciled_event(lan_id, db)
+    status = await db.scalar(select(Brackets.status).where(Brackets.event_id == event.id))
+    if status not in (None, "draft"):
+        raise HTTPException(
+            status_code=409,
+            detail="The bracket is published, so its entrants can't change. Unpublish it first.",
+        )
+    return event
+
+
+async def _entrant(event: BracketEvents, entrant_id: uuid.UUID, db: AsyncSession) -> BracketEntries:
+    entry = await db.scalar(
+        select(BracketEntries)
+        .where(
+            BracketEntries.id == entrant_id,
+            BracketEntries.event_id == event.id,
+            BracketEntries.source.is_not(None),
+        )
+        .with_for_update()
+    )
+    if entry is None:
+        raise HTTPException(status_code=404, detail="This bracket has no such entrant.")
+    return entry
+
+
+async def _check_name_free(
+    event: BracketEvents, name: str, entrant_id: uuid.UUID | None, db: AsyncSession
+) -> None:
+    """409 if another entrant (excluded ones too) has the name, ignoring case."""
+
+    taken = await db.scalar(
+        select(BracketEntries.name).where(
+            BracketEntries.event_id == event.id,
+            BracketEntries.source.is_not(None),
+            func.lower(BracketEntries.name) == func.lower(name),
+            BracketEntries.id != entrant_id if entrant_id else true(),
+        )
+    )
+    if taken is not None:
+        raise HTTPException(status_code=409, detail=f"Another entrant is already called {taken}.")
+
+
+def _checked_gamertags(gamertags: list[str], team_size: int) -> list[str]:
+    """The gamertags staff entered, blanks dropped; 422 if more than the team size."""
+
+    kept = [gamertag for gamertag in gamertags if gamertag]
+    if len(kept) > team_size:
+        raise HTTPException(status_code=422, detail=f"A team has at most {team_size} gamertags.")
+    return kept
+
+
+async def _entrants_out(event: BracketEvents, db: AsyncSession) -> StaffPassEntrantsOut:
+    bracket = await linked_bracket(event.listed_lan_id, db) if event.listed_lan_id else None
     if bracket is None:
         raise HTTPException(status_code=404, detail="This listed LAN has no bracket.")
     rows = (
-        await db.execute(
-            select(BracketEntries, EventRegistrations.team_name)
-            .outerjoin(EventRegistrations, EventRegistrations.id == BracketEntries.pass_order_id)
-            .where(BracketEntries.event_id == event.id, BracketEntries.source.is_not(None))
-            .order_by(BracketEntries.registered_at, BracketEntries.id)
+        (
+            await db.execute(
+                select(BracketEntries, EventRegistrations.team_name)
+                .outerjoin(
+                    EventRegistrations, EventRegistrations.id == BracketEntries.pass_order_id
+                )
+                .where(BracketEntries.event_id == event.id, BracketEntries.source.is_not(None))
+                .order_by(BracketEntries.registered_at, BracketEntries.id)
+            )
         )
-    ).tuples()
+        .tuples()
+        .all()
+    )
     return StaffPassEntrantsOut(
         bracket=bracket,
         team_size=event.team_size,
@@ -206,7 +375,29 @@ async def list_entrants(lan_id: uuid.UUID, db: AsyncSession) -> StaffPassEntrant
             )
             for entry, purchased_name in rows
         ],
+        possible_duplicates=_possible_duplicates(list(rows)),
     )
+
+
+def _possible_duplicates(
+    rows: list[tuple[BracketEntries, str | None]],
+) -> list[StaffPassPossibleDuplicate]:
+    """
+    Pass order entrants whose purchased name another entrant in the bracket has, ignoring case.
+    Reconciling still enters such an order under a numbered name ("Alpha (2)"), so staff check
+    whether it's the same team as, say, a hand-added "Alpha". Excluded entrants don't count.
+    """
+
+    entered = [entry for entry, _ in rows if not entry.excluded]
+    flagged: list[StaffPassPossibleDuplicate] = []
+    for entry, purchased_name in rows:
+        if entry.source != PASS_ORDER or entry.excluded:
+            continue
+        bought_as = ((purchased_name or "").strip() or UNNAMED_TEAM).lower()
+        other = next((o for o in entered if o.id != entry.id and o.name.lower() == bought_as), None)
+        if other is not None:
+            flagged.append(StaffPassPossibleDuplicate(entrant_id=entry.id, duplicate_of=other.name))
+    return flagged
 
 
 async def reconcile_entrants(event: BracketEvents, db: AsyncSession) -> None:
