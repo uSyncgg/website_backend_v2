@@ -157,9 +157,15 @@ async def my_team_roles(user_id: str | None, db: AsyncSession) -> dict[uuid.UUID
 async def entries_of(
     event_id: uuid.UUID, db: AsyncSession, lock: bool = False
 ) -> list[BracketEntries]:
+    """
+    The event's entries, in registration order. Leaves out pass order entrants uSync staff
+    excluded from a listed LAN's bracket: they're kept only so they can be included again, so
+    seeding, publishing and the event page never see them.
+    """
+
     query = (
         select(BracketEntries)
-        .where(BracketEntries.event_id == event_id)
+        .where(BracketEntries.event_id == event_id, BracketEntries.excluded.is_(False))
         .order_by(BracketEntries.registered_at, BracketEntries.id)
     )
     if lock:

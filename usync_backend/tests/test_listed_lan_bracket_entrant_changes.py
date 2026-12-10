@@ -4,8 +4,9 @@ from typing import Any
 import httpx
 
 from tests.support.accounts import Account, create_staff
+from tests.support.fake_stripe import FakeStripe
 from tests.support.listed_brackets import create_bracket, create_usync_host, list_entrants
-from tests.support.passes import Lan, Pass, add_tier, create_lan
+from tests.support.passes import Lan, Pass, add_tier, buy_pass, create_lan
 
 # Staff add, edit, remove, exclude and include the entrants of a listed LAN's bracket (#152).
 
@@ -71,3 +72,68 @@ async def test_staff_add_a_team_by_hand(client: httpx.AsyncClient):
         "gamertags": ["Ace", "Bolt"],
         "excluded": False,
     }
+
+
+async def change_entrant(
+    client: httpx.AsyncClient, bracket: ListedBracket, entrant_id: str, **change: Any
+) -> httpx.Response:
+    return await client.patch(
+        f"{bracket.entrants_url}/{entrant_id}", json=change, headers=bracket.staff.headers
+    )
+
+
+async def remove_entrant(
+    client: httpx.AsyncClient, bracket: ListedBracket, entrant_id: str
+) -> httpx.Response:
+    return await client.delete(
+        f"{bracket.entrants_url}/{entrant_id}", headers=bracket.staff.headers
+    )
+
+
+async def entrant_ids(client: httpx.AsyncClient, bracket: ListedBracket) -> dict[str, str]:
+    return {entrant["name"]: entrant["id"] for entrant in await entrants(client, bracket)}
+
+
+async def seeding_page(client: httpx.AsyncClient, bracket: ListedBracket) -> dict[str, Any]:
+    """The event as staff load it on the seeding page."""
+
+    response = await client.get(f"/brackets/{bracket.public_id}", headers=bracket.staff.headers)
+    assert response.status_code == 200, response.text
+    page: dict[str, Any] = response.json()
+    return page
+
+
+async def save_draft(
+    client: httpx.AsyncClient, bracket: ListedBracket, seeds: list[str]
+) -> httpx.Response:
+    return await client.put(
+        f"/brackets/{bracket.public_id}/bracket",
+        json={"seeds": seeds},
+        headers=bracket.staff.headers,
+    )
+
+
+async def test_an_excluded_entrant_drops_out_of_seeding_and_comes_back_when_included(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    bracket = await listed_bracket(client)
+    for team_name in ("Alpha", "Bravo", "Charlie"):
+        await buy_pass(client, fake_stripe, bracket.team_pass, team_name=team_name)
+    ids = await entrant_ids(client, bracket)
+    assert (await save_draft(client, bracket, list(ids.values()))).status_code == 200
+
+    excluded = await change_entrant(client, bracket, ids["Bravo"], excluded=True)
+
+    assert excluded.status_code == 200, excluded.text
+    page = await seeding_page(client, bracket)
+    assert [entrant["name"] for entrant in page["entrants"]] == ["Alpha", "Charlie"]
+    assert page["bracket"]["seeds"] == [ids["Alpha"], ids["Charlie"]]
+    refused = await save_draft(client, bracket, list(ids.values()))
+    assert refused.status_code == 422
+
+    included = await change_entrant(client, bracket, ids["Bravo"], excluded=False)
+
+    assert included.status_code == 200, included.text
+    page = await seeding_page(client, bracket)
+    assert [entrant["name"] for entrant in page["entrants"]] == ["Alpha", "Bravo", "Charlie"]
+    assert (await save_draft(client, bracket, list(ids.values()))).status_code == 200
