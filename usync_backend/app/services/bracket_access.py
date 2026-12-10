@@ -102,6 +102,19 @@ async def is_manager(user_id: str | None, event: BracketEvents, db: AsyncSession
     )
 
 
+def refuse_side_actions(event: BracketEvents) -> None:
+    """
+    A listed LAN's bracket is run in person by uSync staff, who enter every result. Its entrants
+    have no accounts, so reporting, no-shows, disputes and match chats don't apply.
+    """
+
+    if event.listed_lan_id is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="uSync staff enter this bracket's results, so teams can't report, dispute or chat here.",
+        )
+
+
 async def managed_event(
     user_id: str, public_id: str, db: AsyncSession, lock: bool = False
 ) -> BracketEvents:

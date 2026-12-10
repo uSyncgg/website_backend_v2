@@ -90,7 +90,13 @@ async def open_issue(
     """
     Puts an issue in the event's queue and tells the host and admins. Does nothing if the same
     kind of issue is already open for the match. The caller commits.
+
+    A listed LAN's bracket has no queue: staff enter its results in person, so nothing is raised
+    (this covers the stalled-match and one-sided-report jobs).
     """
+
+    if event.listed_lan_id is not None:
+        return None
 
     existing = (
         await db.execute(

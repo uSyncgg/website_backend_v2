@@ -210,6 +210,7 @@ async def report(
     user_id: str, public_id: str, code: str, body: MatchScore, db: AsyncSession
 ) -> BracketEvents:
     event = await access.event_by_public_id(public_id, db, lock=True)
+    access.refuse_side_actions(event)
     bracket, rows = await _live(event, db)
     match = _match(rows, code)
     me = await access.acting_entry(user_id, event, db, (match.entry_a_id, match.entry_b_id))
@@ -294,6 +295,7 @@ async def report_no_show(
     user_id: str, public_id: str, code: str, db: AsyncSession
 ) -> BracketEvents:
     event = await access.event_by_public_id(public_id, db, lock=True)
+    access.refuse_side_actions(event)
     _, rows = await _live(event, db)
     match = _match(rows, code)
     me = await access.acting_entry(user_id, event, db, (match.entry_a_id, match.entry_b_id))
@@ -345,6 +347,7 @@ async def dispute_after_advancing(
     """
 
     event = await access.event_by_public_id(public_id, db, lock=True)
+    access.refuse_side_actions(event)
     _, rows = await _live(event, db)
     match = _match(rows, code)
     me = await access.acting_entry(user_id, event, db, (match.entry_a_id, match.entry_b_id))
