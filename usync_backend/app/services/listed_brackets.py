@@ -12,7 +12,7 @@ from app.models.brackets import (
     BracketSeeds,
 )
 from app.models.event_registration import EventPassTiers, EventRegistrations, PassPlayer
-from app.models.games import Games
+from app.models.games import Games, GameTitles, Rulesets
 from app.models.host_data import LanEvents
 from app.models.users import Profiles
 from app.schemas.events import LanBracketOut
@@ -38,6 +38,11 @@ PASS_ORDER: BracketEntrySource = "pass_order"
 HAND_ADDED: BracketEntrySource = "hand_added"
 # Stands in for a team name missing from a pass order (a competitor pass order always has one).
 UNNAMED_TEAM = "Unnamed team"
+# Basai Crown Series plays Modern Warfare 4 under CDL Competitive Settings (#158), so a Call of
+# Duty listed LAN's bracket gets both. Temporary, until the listed LAN bracket overhaul.
+CALL_OF_DUTY = "call_of_duty"
+CALL_OF_DUTY_TITLE = "modern_warfare_4"
+CALL_OF_DUTY_RULESET = "cdl"
 
 
 async def linked_bracket(lan_id: uuid.UUID, db: AsyncSession) -> StaffPassBracket | None:
@@ -93,7 +98,9 @@ async def create_listed_bracket(
     """
     Creates the hidden hosted event that holds a listed LAN's bracket: the LAN's name, game and
     venue, the team size of its competitor pass tiers (those that need a team), hosted by
-    MattRando, in person, free and with registration closed. No seeding is saved yet.
+    MattRando, in person, free and with registration closed. A Call of Duty LAN's bracket plays
+    Modern Warfare 4 under CDL Competitive Settings; other games get no title or ruleset. No
+    seeding is saved yet.
 
     ::param lan_id the listed LAN's event id
     ::param body staff's settings
@@ -115,6 +122,7 @@ async def create_listed_bracket(
 
     team_size = await _competitor_team_size(lan_id, db)
     game = await _game_of(lan, db)
+    title_id, ruleset_id = await _title_and_ruleset(game, db)
     bracket_format = await lookups.bracket_format(body.format, db)
     final_best_of = body.final_best_of if bracket_format.has_final else None
     if body.best_of % 2 == 0 or (final_best_of is not None and final_best_of % 2 == 0):
@@ -128,6 +136,8 @@ async def create_listed_bracket(
         name=lan.name,
         event_type="lan",
         game_id=game.id,
+        game_title_id=title_id,
+        ruleset_id=ruleset_id,
         format=bracket_format.key,
         team_size=team_size,
         best_of=body.best_of,
@@ -180,6 +190,31 @@ async def _game_of(lan: LanEvents, db: AsyncSession) -> Games:
             status_code=409, detail=f"Brackets don't support this listed LAN's game, {lan.game}."
         )
     return game
+
+
+async def _title_and_ruleset(game: Games, db: AsyncSession) -> tuple[int | None, int | None]:
+    """
+    Only Call of Duty gets a title and ruleset: Basai Crown Series is the only listed LAN with a
+    bracket before the overhaul. A missing row is a 409, not a silent null, so Basai's bracket
+    never goes out without its rules.
+    """
+
+    if game.key != CALL_OF_DUTY:
+        return None, None
+    title_id = await db.scalar(
+        select(GameTitles.id).where(
+            GameTitles.game_id == game.id, GameTitles.key == CALL_OF_DUTY_TITLE
+        )
+    )
+    ruleset_id = await db.scalar(
+        select(Rulesets.id).where(Rulesets.game_id == game.id, Rulesets.key == CALL_OF_DUTY_RULESET)
+    )
+    if title_id is None or ruleset_id is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Call of Duty's Modern Warfare 4 title or CDL ruleset is missing.",
+        )
+    return title_id, ruleset_id
 
 
 async def _usync_host(db: AsyncSession) -> Profiles:

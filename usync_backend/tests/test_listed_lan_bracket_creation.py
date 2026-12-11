@@ -98,6 +98,38 @@ async def test_the_bracket_takes_staff_settings_and_copies_the_listed_lan(
     }
 
 
+async def test_a_call_of_duty_bracket_plays_modern_warfare_4_under_cdl_competitive_settings(
+    client: httpx.AsyncClient,
+):
+    staff = await create_staff(can_manage_money=False)
+    await create_usync_host()
+    lan = await create_lan(name="Basai Crown Series", game="Call of Duty")
+    await add_tier(lan, requires_team=True)
+
+    created = await create_bracket(client, staff, lan)
+
+    event = (await client.get(f"/brackets/{created.json()['public_id']}")).json()
+    assert (event["gameTitleKey"], event["gameTitle"]) == ("modern_warfare_4", "Modern Warfare 4")
+    assert event["ruleset"] == {
+        "key": "cdl",
+        "name": "CDL Competitive Settings",
+        "url": "https://callofdutyleague.com/en-us/competitive-settings",
+    }
+
+
+async def test_a_bracket_for_another_game_has_no_title_or_ruleset(client: httpx.AsyncClient):
+    staff = await create_staff(can_manage_money=False)
+    await create_usync_host()
+    lan = await create_lan(game="Halo")
+    await add_tier(lan, requires_team=True)
+
+    created = await create_bracket(client, staff, lan)
+
+    assert created.status_code == 201, created.text
+    event = (await client.get(f"/brackets/{created.json()['public_id']}")).json()
+    assert (event["gameTitleKey"], event["ruleset"]) == (None, None)
+
+
 async def test_finals_best_of_is_dropped_for_formats_without_a_final(
     client: httpx.AsyncClient,
 ):
