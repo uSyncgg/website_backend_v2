@@ -193,7 +193,11 @@ async def _game_of(lan: LanEvents, db: AsyncSession) -> Games:
 
 
 async def _title_and_ruleset(game: Games, db: AsyncSession) -> tuple[int | None, int | None]:
-    """Modern Warfare 4 and CDL Competitive Settings for Call of Duty, neither for other games."""
+    """
+    Only Call of Duty gets a title and ruleset: Basai Crown Series is the only listed LAN with a
+    bracket before the overhaul. A missing row is a 409, not a silent null, so Basai's bracket
+    never goes out without its rules.
+    """
 
     if game.key != CALL_OF_DUTY:
         return None, None
