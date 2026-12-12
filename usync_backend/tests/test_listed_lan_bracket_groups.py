@@ -988,6 +988,70 @@ async def test_staff_may_reorder_entrants_of_a_tie_even_into_a_winners_round_1_g
     assert [(m["a"], m["b"]) for m in view["rounds"][0]] == [(t2, t3), (t1, t4)]
 
 
+async def check_playoff(
+    client: httpx.AsyncClient,
+    bracket: ListedBracket,
+    winners: list[str],
+    losers: list[str],
+    headers: dict[str, str] | None = None,
+) -> httpx.Response:
+    return await client.post(
+        f"{playoff_url(bracket)}/check",
+        json={"winners": winners, "losers": losers},
+        headers=bracket.staff.headers if headers is None else headers,
+    )
+
+
+async def test_staff_check_a_tie_reorder_for_winners_round_1_group_rematches_without_building(
+    client: httpx.AsyncClient,
+):
+    # Proposed: Team 1, Team 2, Team 4, Team 3, with Team 1 and Team 2 tied.
+    bracket, teams, _ = await finished_groups(client, 6, 3, CROSS_GROUP_TIE)
+    t1, t2, t3, t4, t5, t6 = (teams[f"Team {n}"] for n in range(1, 7))
+
+    as_proposed = await check_playoff(client, bracket, [t1, t2, t4, t3], [t5, t6])
+    reordered = await check_playoff(client, bracket, [t2, t1, t4, t3], [t5, t6])
+
+    assert as_proposed.status_code == 200, as_proposed.text
+    assert as_proposed.json() == {"rematches": []}
+    assert reordered.status_code == 200, reordered.text
+    # Seed 1 v 4 is now Team 2 v Team 3 (group B), and seed 2 v 3 Team 1 v Team 4 (group A).
+    assert reordered.json() == {
+        "rematches": [
+            {"entrants": [t2, t3], "group": "B"},
+            {"entrants": [t1, t4], "group": "A"},
+        ]
+    }
+    # Checking builds nothing: the preview still answers, now with the proposal's rematches.
+    preview = await playoff_preview(client, bracket)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["rematches"] == []
+
+
+async def test_checking_seeds_that_differ_from_the_proposal_outside_its_ties_is_refused(
+    client: httpx.AsyncClient,
+):
+    bracket, teams, _ = await finished_groups(client, 6, 3, CROSS_GROUP_TIE)
+    t1, t2, t3, t4, t5, t6 = (teams[f"Team {n}"] for n in range(1, 7))
+
+    refused = await check_playoff(client, bracket, [t1, t2, t3, t4], [t5, t6])
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"] == (
+        "Seed the playoff bracket as proposed: only tied entrants can swap places."
+    )
+
+
+async def test_only_staff_can_check_a_playoff_seeding(client: httpx.AsyncClient):
+    bracket, proposal = await played_out(client, 6, 2)
+    player = await create_account()
+    winners, losers = proposal["winners"], proposal["losers"]
+
+    assert (await check_playoff(client, bracket, winners, losers, headers={})).status_code == 401
+    forbidden = await check_playoff(client, bracket, winners, losers, headers=player.headers)
+    assert forbidden.status_code == 403
+
+
 def swapped(seeds: list[str], i: int, j: int) -> list[str]:
     out = list(seeds)
     out[i], out[j] = out[j], out[i]

@@ -9,8 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.brackets import BracketEvents, BracketMatches, BracketPlayoffSeeds, Brackets
 from app.schemas.staff_passes import (
     StaffPlayoffBuild,
+    StaffPlayoffCheckOut,
     StaffPlayoffGroup,
     StaffPlayoffPreviewOut,
+    StaffPlayoffRematch,
 )
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
@@ -42,6 +44,13 @@ class PlayoffProposal(TypedDict):
     ties: list[PlayoffTie]
 
 
+class PlayoffRematch(TypedDict):
+    """Two entrants of the same group who meet in winners round 1, the better seed first."""
+
+    entrants: list[str]
+    group: str
+
+
 def propose(groups: list[engine.Group]) -> PlayoffProposal:
     """
     The proposed playoff seeding from finished groups. Every entrant but each group's bottom one
@@ -52,7 +61,7 @@ def propose(groups: list[engine.Group]) -> PlayoffProposal:
     """
 
     tiers = _tiers(groups)
-    group_of = {row["id"]: g["name"] for g in groups for row in g["standings"]}
+    group_of = _group_of(groups)
     winners_tiers = [[row["id"] for row in tier] for _, tier in tiers[:-1]]
     winners = _kept_apart(winners_tiers, group_of) or [e for t in winners_tiers for e in t]
     losers = [row["id"] for row in tiers[-1][1]] if tiers else []
@@ -73,6 +82,38 @@ def propose(groups: list[engine.Group]) -> PlayoffProposal:
     for tie in ties:
         tie["entrants"].sort(key=seed_order.__getitem__)
     return {"winners": winners, "losers": losers, "ties": ties}
+
+
+def rematches(winners: list[str], groups: list[engine.Group]) -> list[PlayoffRematch]:
+    """The winners round 1 matches of these winners seeds between entrants of the same group."""
+
+    group_of = _group_of(groups)
+    found: list[PlayoffRematch] = []
+    for better, worse in _winners_round_1(len(winners)):
+        first, second = winners[better - 1], winners[worse - 1]
+        if group_of[first] == group_of[second]:
+            found.append({"entrants": [first, second], "group": group_of[first]})
+    return found
+
+
+def _group_of(groups: list[engine.Group]) -> dict[str, str]:
+    return {row["id"]: group["name"] for group in groups for row in group["standings"]}
+
+
+def _winners_round_1(count: int) -> list[tuple[int, int]]:
+    """
+    The seeds meeting in each winners round 1 match of `count` winners, in match order and as
+    engine.build_single_elim lays them out, leaving out byes.
+    """
+
+    if count < 2:
+        return []
+    placement = engine.seed_placement(1 << (count - 1).bit_length())
+    return [
+        (min(a, b), max(a, b))
+        for a, b in zip(placement[::2], placement[1::2], strict=True)
+        if a <= count and b <= count
+    ]
 
 
 def _tiers(groups: list[engine.Group]) -> list[tuple[int, list[engine.GroupStandingsRow]]]:
@@ -110,12 +151,9 @@ def _kept_apart(tiers: list[list[str]], group_of: dict[str, str]) -> list[str] |
     count = len(tier_at)
     if count < 2:
         return None
-    # The winners bracket's round 1, as engine.build_single_elim lays the seeds out.
-    placement = engine.seed_placement(1 << (count - 1).bit_length())
     opponent: dict[int, int] = {}
-    for a, b in zip(placement[::2], placement[1::2], strict=True):
-        if a <= count and b <= count:
-            opponent[a], opponent[b] = b, a
+    for better, worse in _winners_round_1(count):
+        opponent[better], opponent[worse] = worse, better
 
     seeded: list[str] = []
     budget = SEPARATION_BUDGET
@@ -171,7 +209,34 @@ async def playoff_preview(public_id: str, db: AsyncSession) -> StaffPlayoffPrevi
             "winners": proposal["winners"],
             "losers": proposal["losers"],
             "ties": proposal["ties"],
+            "rematches": [
+                StaffPlayoffRematch.model_validate(rematch)
+                for rematch in rematches(proposal["winners"], groups)
+            ],
         }
+    )
+
+
+async def check_playoff(
+    public_id: str, body: StaffPlayoffBuild, db: AsyncSession
+) -> StaffPlayoffCheckOut:
+    """
+    The winners round 1 group rematches the seeding staff are settling leads to, so the preview
+    can warn before they confirm it. Builds nothing.
+
+    ::param public_id the bracket's hosted event public id
+    ::param body the winners and losers seeds, the proposal's with tied entrants reordered
+    ::param db the database session (read-only is fine)
+
+    ::return the rematches, or 404 / 409 / 422 as build_playoff
+    """
+
+    _, _, _, groups = await _finished_groups(public_id, db)
+    winners, _ = _confirmed_seeds(groups, body)
+    return StaffPlayoffCheckOut(
+        rematches=[
+            StaffPlayoffRematch.model_validate(rematch) for rematch in rematches(winners, groups)
+        ]
     )
 
 
@@ -189,13 +254,7 @@ async def build_playoff(public_id: str, body: StaffPlayoffBuild, db: AsyncSessio
     """
 
     event, bracket, rows, groups = await _finished_groups(public_id, db, lock=True)
-    winners = [str(entry_id) for entry_id in body.winners]
-    losers = [str(entry_id) for entry_id in body.losers]
-    if not _only_ties_moved(propose(groups), winners, losers):
-        raise HTTPException(
-            status_code=422,
-            detail="Seed the playoff bracket as proposed: only tied entrants can swap places.",
-        )
+    winners, losers = _confirmed_seeds(groups, body)
     db.add_all(
         BracketPlayoffSeeds(
             bracket_id=bracket.id, entry_id=uuid.UUID(entry_id), side=side, seed=seed
@@ -242,6 +301,21 @@ async def reset_playoff(public_id: str, db: AsyncSession) -> BracketEvents:
     await bsync.sync(event, bracket, db, rows)
     await db.commit()
     return event
+
+
+def _confirmed_seeds(
+    groups: list[engine.Group], body: StaffPlayoffBuild
+) -> tuple[list[str], list[str]]:
+    """The submitted winners and losers seeds, or 422 unless only tied entrants moved."""
+
+    winners = [str(entry_id) for entry_id in body.winners]
+    losers = [str(entry_id) for entry_id in body.losers]
+    if not _only_ties_moved(propose(groups), winners, losers):
+        raise HTTPException(
+            status_code=422,
+            detail="Seed the playoff bracket as proposed: only tied entrants can swap places.",
+        )
+    return winners, losers
 
 
 def _only_ties_moved(proposal: PlayoffProposal, winners: list[str], losers: list[str]) -> bool:
