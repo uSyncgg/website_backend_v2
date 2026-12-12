@@ -49,7 +49,12 @@ from app.services.admin import (
     get_admin_events,
     get_admin_wallets,
 )
-from app.services.brackets import HostedEventView, admin_reset_bracket, build_playoff
+from app.services.brackets import (
+    HostedEventView,
+    admin_reset_bracket,
+    build_playoff,
+    reset_playoff,
+)
 from app.services.listed_brackets import (
     add_entrant,
     change_entrant,
@@ -332,6 +337,25 @@ async def staffBuildListedBracketPlayoff(
     """
 
     return await build_playoff(claims["sub"], event_id, body, db)
+
+
+@router.delete("/events/{event_id}/bracket/playoff", response_model=EventOut)
+@limiter.limit(MODERATE)
+async def staffResetListedBracketPlayoff(
+    request: Request,
+    response: Response,
+    event_id: str,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> HostedEventView:
+    """
+    Resets a listed LAN's Groups + Double Elimination playoff bracket (by its public id): deletes
+    its playoff seeding and matches, so group results can change and it can be built again.
+    Returns the event. 404 unless it's a listed LAN's bracket; 409 if it has no group stage, isn't
+    published, the playoff bracket isn't built or a playoff match has a result.
+    """
+
+    return await reset_playoff(claims["sub"], event_id, db)
 
 
 # ---- wallet tools (admins with can_manage_money) ----------------------------------------

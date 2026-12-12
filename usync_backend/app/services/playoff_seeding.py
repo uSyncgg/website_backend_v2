@@ -3,7 +3,7 @@ import uuid
 from typing import TypedDict
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.brackets import BracketEvents, BracketMatches, BracketPlayoffSeeds, Brackets
@@ -210,6 +210,38 @@ async def build_playoff(public_id: str, body: StaffPlayoffBuild, db: AsyncSessio
     return event
 
 
+async def reset_playoff(public_id: str, db: AsyncSession) -> BracketEvents:
+    """
+    Throws a listed LAN's Groups + Double Elimination playoff bracket away (its stored seeding and
+    its matches) so staff can correct a group result and build it again.
+
+    ::param public_id the bracket's hosted event public id
+    ::param db the database session; committed here
+
+    ::return the event, or 404 / 409 as playoff_preview (bar the group results check), 409 if the
+    playoff bracket isn't built or a playoff match has a result
+    """
+
+    event, bracket, _ = await _group_stage_bracket(public_id, db, lock=True)
+    if await bsync.playoff_seeds_of(bracket, db) is None:
+        raise HTTPException(status_code=409, detail="The playoff bracket isn't built.")
+    rows = await bsync.match_rows(bracket, db, lock=True)
+    playoff_rows = [r for r in rows if r.stage != "group"]
+    if any(r.status == "complete" for r in playoff_rows):
+        raise HTTPException(
+            status_code=409,
+            detail="A playoff match already has a result, so the playoff bracket can't be reset.",
+        )
+    # Unlink first: a deleted row's links are set null but their slots aren't (check constraint).
+    for row in playoff_rows:
+        row.next_match_id = row.next_slot = row.loser_next_match_id = row.loser_next_slot = None
+    await db.flush()
+    await db.execute(delete(BracketPlayoffSeeds).where(BracketPlayoffSeeds.bracket_id == bracket.id))
+    await bsync.sync(event, bracket, db, rows)
+    await db.commit()
+    return event
+
+
 def _only_ties_moved(proposal: PlayoffProposal, winners: list[str], losers: list[str]) -> bool:
     """
     Whether (winners, losers) is the proposal with tied entrants reordered: ties sharing an
@@ -243,6 +275,28 @@ async def _finished_groups(
     every group match has a result and before its playoff bracket is built.
     """
 
+    event, bracket, group_count = await _group_stage_bracket(public_id, db, lock)
+    if await bsync.playoff_seeds_of(bracket, db) is not None:
+        raise HTTPException(status_code=409, detail="The playoff bracket is already built.")
+    seeds = await bsync.seeds_of(bracket, db)
+    rows = await bsync.match_rows(bracket, db, lock=lock)
+    groups = bsync.build(bracket.format, seeds, rows, group_count).get("groups", [])
+    if any(m["status"] != "complete" for g in groups for r in g["rounds"] for m in r):
+        raise HTTPException(
+            status_code=409,
+            detail="The playoff bracket is seeded once every group match has a result.",
+        )
+    return event, bracket, rows, groups
+
+
+async def _group_stage_bracket(
+    public_id: str, db: AsyncSession, lock: bool
+) -> tuple[BracketEvents, Brackets, int]:
+    """
+    A listed LAN's published Groups + Double Elimination bracket (row-locked when lock = True)
+    and its group count, or 404 / 409 as playoff_preview.
+    """
+
     event = await access.event_by_public_id(public_id, db, lock=lock)
     if not access.is_listed_lan_bracket(event):
         raise HTTPException(status_code=404, detail="No listed LAN bracket has this id.")
@@ -253,14 +307,4 @@ async def _finished_groups(
         raise HTTPException(
             status_code=409, detail="Publish the bracket and play the group stage first."
         )
-    if await bsync.playoff_seeds_of(bracket, db) is not None:
-        raise HTTPException(status_code=409, detail="The playoff bracket is already built.")
-    seeds = await bsync.seeds_of(bracket, db)
-    rows = await bsync.match_rows(bracket, db, lock=lock)
-    groups = bsync.build(bracket.format, seeds, rows, event.group_count).get("groups", [])
-    if any(m["status"] != "complete" for g in groups for r in g["rounds"] for m in r):
-        raise HTTPException(
-            status_code=409,
-            detail="The playoff bracket is seeded once every group match has a result.",
-        )
-    return event, bracket, rows, groups
+    return event, bracket, event.group_count

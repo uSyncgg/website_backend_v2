@@ -2482,6 +2482,12 @@ async def build_playoff(
     return await _event_out(await playoff_seeding.build_playoff(public_id, body, db), user_id, db)
 
 
+async def reset_playoff(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
+    """Staff reset a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
+
+    return await _event_out(await playoff_seeding.reset_playoff(public_id, db), user_id, db)
+
+
 async def revert(
     user_id: str, public_id: str, decision_id: uuid.UUID, db: AsyncSession
 ) -> HostedEventView:

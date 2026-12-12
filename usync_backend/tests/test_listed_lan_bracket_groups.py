@@ -1127,3 +1127,47 @@ async def test_reverting_a_group_ruling_is_refused_while_the_playoff_bracket_is_
     assert refused.status_code == 409, refused.text
     assert "Reset the playoff bracket" in refused.json()["detail"]
     assert await group_match_score(client, bracket, code) == (1, 0)
+
+
+async def reset_playoff(
+    client: httpx.AsyncClient, bracket: ListedBracket, account: Account | None = None
+) -> httpx.Response:
+    return await client.delete(
+        playoff_url(bracket), headers=(account or bracket.staff).headers
+    )
+
+
+async def test_resetting_the_playoff_bracket_removes_it_and_unlocks_the_group_results(
+    client: httpx.AsyncClient,
+):
+    bracket, proposal = await played_out(client, 6, 2)
+    await build_as_proposed(client, bracket, proposal)
+    code = await first_group_match(client, bracket)
+
+    reset = await reset_playoff(client, bracket)
+
+    assert reset.status_code == 200, reset.text
+    view = reset.json()["bracket"]["built"]
+    assert view["rounds"] == []
+    assert "losersRounds" not in view and "grandFinal" not in view
+    assert all(code.startswith("g") for code in reset.json()["bracket"]["matches"])
+    assert [g["name"] for g in view["groups"]] == ["A", "B"]
+    corrected = await rule(client, bracket, code, {"action": "award", "scoreA": 0, "scoreB": 1})
+    assert corrected.status_code == 200, corrected.text
+    assert await group_match_score(client, bracket, code) == (0, 1)
+
+
+async def test_staff_rebuild_the_playoff_bracket_after_a_reset(client: httpx.AsyncClient):
+    bracket, proposal = await played_out(client, 6, 2)
+    await build_as_proposed(client, bracket, proposal)
+    await reset_playoff(client, bracket)
+
+    preview = await playoff_preview(client, bracket)
+    assert preview.status_code == 200, preview.text
+    rebuilt = await build_as_proposed(client, bracket, preview.json())
+
+    assert rebuilt.status_code == 200, rebuilt.text
+    view = rebuilt.json()["bracket"]["built"]
+    assert [len(r) for r in view["losersRounds"]] == [2, 1, 1]
+    assert [m["id"] for m in view["grandFinal"]] == ["gf1"]
+    assert rebuilt.json()["bracket"]["matches"]["r0m0"]["state"] == "ready"
