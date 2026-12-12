@@ -7,6 +7,7 @@ from app.models.brackets import (
     BracketEvents,
     BracketFormats,
     BracketMatches,
+    BracketPlayoffSeeds,
     Brackets,
     BracketSeeds,
     EventIssueActions,

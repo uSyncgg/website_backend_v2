@@ -10,6 +10,7 @@ from sqlalchemy import (
     Index,
     SmallInteger,
     String,
+    Text,
     UniqueConstraint,
     text,
 )
@@ -112,6 +113,9 @@ class BracketFormats(Base):
     min_entrants: Mapped[int] = mapped_column(SmallInteger, default=2, server_default="2")
     enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     sort_order: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
+    # Offered for listed LAN brackets only, not on the hosts' list (temporary, until listed and
+    # hosted events merge).
+    listed_only: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
 
 class BracketEvents(Base):
@@ -158,6 +162,10 @@ class BracketEvents(Base):
     team_size: Mapped[int] = mapped_column()
     best_of: Mapped[int] = mapped_column()
     final_best_of: Mapped[int | None] = mapped_column(nullable=True)
+    # Groups + Double Elimination only: how many groups, and the best of their matches (best_of
+    # and final_best_of then apply to the double elimination bracket).
+    group_count: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    group_best_of: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     max_entrants: Mapped[int | None] = mapped_column(nullable=True)
     min_entrants: Mapped[int | None] = mapped_column(nullable=True)
     platform: Mapped[str] = mapped_column(default="pc_allowed", server_default=text("'pc_allowed'"))
@@ -254,6 +262,12 @@ class BracketEvents(Base):
         ),
         CheckConstraint(
             "paid_out_at IS NULL OR prize_funding IS NOT NULL", name="ck_bracket_events_paid_out"
+        ),
+        CheckConstraint(
+            "(group_count IS NULL) = (group_best_of IS NULL)"
+            " AND (group_count IS NULL OR group_count >= 2)"
+            " AND (group_best_of IS NULL OR (group_best_of BETWEEN 1 AND 9 AND group_best_of % 2 = 1))",
+            name="ck_bracket_events_group_stage",
         ),
         Index(
             "ix_bracket_events_payout_due",
@@ -481,15 +495,52 @@ class BracketSeeds(Base):
     )
 
 
+PlayoffSide = Literal["winners", "losers"]
+
+
+class BracketPlayoffSeeds(Base):
+    """
+    SQL Alchemy model describing the bracket_playoff_seeds table: a Groups + Double Elimination
+    bracket's confirmed playoff seeding (ADR backend-0005). Each entrant's seed (1 = top) in the
+    winners or losers bracket of its double elimination bracket. Written once when staff build
+    the playoff bracket; the engine builds that bracket from these rows from then on.
+    """
+
+    __tablename__ = "bracket_playoff_seeds"
+
+    bracket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("brackets.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        primary_key=True,
+    )
+    entry_id: Mapped[uuid.UUID] = mapped_column(
+        # Deleting a seeded entry alone would silently change the built playoff bracket. Checked
+        # at commit (not RESTRICT) so deleting the event, which cascades to both, still works.
+        ForeignKey(
+            "bracket_entries.id", ondelete="NO ACTION", deferrable=True, initially="DEFERRED"
+        ),
+        primary_key=True,
+    )
+    side: Mapped[PlayoffSide] = mapped_column(Text)
+    seed: Mapped[int] = mapped_column(SmallInteger)
+
+    __table_args__ = (
+        UniqueConstraint("bracket_id", "side", "seed", name="uq_bracket_playoff_seeds_side_seed"),
+        CheckConstraint("side IN ('winners', 'losers')", name="ck_bracket_playoff_seeds_side"),
+        CheckConstraint("seed >= 1", name="ck_bracket_playoff_seeds_seed"),
+        Index("ix_bracket_playoff_seeds_entry", "entry_id"),
+    )
+
+
 class BracketMatches(Base):
     """
     SQL Alchemy model describing the bracket_matches table: one row per match, created when the
     bracket is published (elimination formats: every match up front, later ones waiting on
     earlier results; round robin: every round; swiss: each round once the one before is played).
 
-    - code: the match's stable, readable id in its bracket ("r0m0", "l1m2", "gf1", "sw2m3"),
-      used in URLs and notifications.
-    - stage: 'main' (single elim, round robin, swiss), 'winners' / 'losers' / 'grand' (double elim).
+    - code: the match's stable, readable id in its bracket ("r0m0", "l1m2", "gf1", "sw2m3", and
+      "g0r1m0" for group 0's round 1), used in URLs and notifications.
+    - stage: 'main' (single elim, round robin, swiss), 'winners' / 'losers' / 'grand' (double elim),
+      'group' (the group stage of Groups + Double Elimination).
     - entry_a_id / entry_b_id: null until an earlier match decides who plays (status 'pending'),
       or for a bye (status 'bye').
     - score_a / score_b: games won by side A and side B, two integers rather than a "2:1" string
@@ -547,7 +598,8 @@ class BracketMatches(Base):
     __table_args__ = (
         UniqueConstraint("bracket_id", "code", name="uq_bracket_matches_bracket_code"),
         CheckConstraint(
-            "stage IN ('main', 'winners', 'losers', 'grand')", name="ck_bracket_matches_stage"
+            "stage IN ('main', 'winners', 'losers', 'grand', 'group')",
+            name="ck_bracket_matches_stage",
         ),
         CheckConstraint(
             "status IN ('pending', 'ready', 'complete', 'bye', 'empty')",

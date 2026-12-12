@@ -20,6 +20,7 @@ from app.models.brackets import (
 from app.models.users import Profiles, ProfileType
 from app.schemas.brackets import MatchScore, Ruling
 from app.services import bracket_access as access
+from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
 from app.services import match_chats
@@ -432,6 +433,17 @@ def _guard_dependents(match: BracketMatches, rows: list[BracketMatches]) -> None
         )
 
 
+async def _guard_group_lock(bracket: Brackets, match: BracketMatches, db: AsyncSession) -> None:
+    """Group results lock once the playoff bracket is built from them (ADR backend-0005)."""
+
+    if match.stage == engine.GROUP_STAGE and await bsync.playoff_seeds_of(bracket, db) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Group results are locked while the playoff bracket is built. "
+            "Reset the playoff bracket to change one.",
+        )
+
+
 def _decision(
     match: BracketMatches,
     profile_id: uuid.UUID | None,
@@ -474,6 +486,7 @@ async def rule(
     event = await access.managed_event(user_id, public_id, db, lock=True)
     bracket, rows = await _live(event, db)
     match = _match(rows, code)
+    await _guard_group_lock(bracket, match, db)
     me = await issues.acting_profile(user_id, event, db)
     before = _snapshot(match)
 
@@ -553,6 +566,7 @@ async def revert(
     if not decision or decision.action in ("revert", "uphold"):
         raise HTTPException(status_code=404, detail="Nothing to revert.")
     match = next(r for r in rows if r.id == decision.match_id)
+    await _guard_group_lock(bracket, match, db)
     if _snapshot(match) != (
         decision.new_status,
         decision.new_score_a,

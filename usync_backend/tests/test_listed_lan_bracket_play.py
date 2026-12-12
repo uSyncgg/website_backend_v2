@@ -110,16 +110,37 @@ A_WINS = {"action": "award", "scoreA": 2, "scoreB": 0}
 B_WINS = {"action": "award", "scoreA": 0, "scoreB": 2}
 
 
+async def build_proposed_playoff(client: httpx.AsyncClient, bracket: ListedBracket) -> None:
+    """Staff build a finished group stage's playoff bracket with the seeding as proposed."""
+
+    url = f"/admin/events/{bracket.public_id}/bracket/playoff"
+    preview = await client.get(url, headers=bracket.staff.headers)
+    assert preview.status_code == 200, preview.text
+    proposal = preview.json()
+    built = await client.post(
+        url,
+        json={"winners": proposal["winners"], "losers": proposal["losers"]},
+        headers=bracket.staff.headers,
+    )
+    assert built.status_code == 200, built.text
+
+
 async def play_to_the_end(client: httpx.AsyncClient, bracket: ListedBracket) -> dict[str, Any]:
-    """Staff award every ready match to its first side until the bracket is complete."""
+    """
+    Staff award every ready match to its first side until the bracket is complete, building a
+    group stage's playoff bracket once nothing else is left to play.
+    """
 
     for _ in range(100):
         page = await bracket_page(client, bracket, bracket.staff)
         if page["bracket"]["status"] == "complete":
             return page
         code = next(
-            code for code, match in page["bracket"]["matches"].items() if match["state"] == "ready"
+            (code for code, m in page["bracket"]["matches"].items() if m["state"] == "ready"), None
         )
+        if code is None:
+            await build_proposed_playoff(client, bracket)
+            continue
         awarded = await rule(client, bracket, code, A_WINS)
         assert awarded.status_code == 200, awarded.text
     raise AssertionError("The bracket never completed.")
@@ -220,12 +241,20 @@ async def test_a_forfeit_gives_the_opponent_the_win(client: httpx.AsyncClient):
     assert (first["winner"], first["loser"], first["forfeit"]) == (delta, alpha, True)
 
 
-@pytest.mark.parametrize("format_", ["single_elim", "double_elim", "round_robin", "swiss"])
+TEAMS = ("Alpha", "Bravo", "Charlie", "Delta")
+# Groups + Double Elimination needs 2 groups of 3; its group matches are best of 3 too.
+GROUP_STAGE = {"group_count": 2, "group_best_of": 3}
+
+
+@pytest.mark.parametrize(
+    "format_", ["single_elim", "double_elim", "round_robin", "swiss", "groups_double_elim"]
+)
 async def test_staff_rulings_take_every_format_to_completion_with_placements_on_the_public_page(
     client: httpx.AsyncClient, format_: str
 ):
-    bracket = await listed_bracket(client, format=format_)
-    seeds = await published(client, bracket, "Alpha", "Bravo", "Charlie", "Delta")
+    groups = format_ == "groups_double_elim"
+    bracket = await listed_bracket(client, format=format_, **(GROUP_STAGE if groups else {}))
+    seeds = await published(client, bracket, *TEAMS, *(("Echo", "Foxtrot") if groups else ()))
 
     await play_to_the_end(client, bracket)
 
@@ -239,6 +268,14 @@ async def test_staff_rulings_take_every_format_to_completion_with_placements_on_
         # Every match went to its first side, so the top seed beat everyone.
         assert standings[0]["entrantId"] == seeds[0]
         assert page["bracket"]["built"]["champion"] == seeds[0]
+    if groups:
+        # Placements come from the double elimination bracket: there too every match went to its
+        # first side, so its top winners seed won, and its 6 entrants are 1st to 5th (two 5ths).
+        top_seed = page["bracket"]["built"]["rounds"][0][0]["a"]
+        assert standings[0]["entrantId"] == top_seed
+        assert page["bracket"]["built"]["champion"] == top_seed
+        assert [row["placement"] for row in standings] == [1, 2, 3, 4, 5, 5]
+        assert page["bracket"]["built"]["placements"][0] == top_seed
 
 
 async def test_a_completed_bracket_leaves_no_ledger_activity_and_schedules_no_payout(

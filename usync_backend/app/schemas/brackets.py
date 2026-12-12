@@ -229,15 +229,23 @@ class AdminOut(Out):
     profile_picture: str | None = None
 
 
+class PlayoffStateOut(Out):
+    built: bool
+    resettable: bool
+
+
 class BracketOut(Out):
     status: str
     format: str
     seeds: list[str]
-    # The engine's bracket ({rounds, losersRounds?, grandFinal?, standings?, champion?,
+    # The engine's bracket ({rounds, losersRounds?, grandFinal?, groups?, standings?, champion?,
     # placements, progress}) with each match's details; drawn by the frontend as it is.
     built: dict[str, Any]
     # Per playable match: the viewer's view of it (state, reports, timers, what they can do).
     matches: dict[str, dict[str, Any]]
+    # Groups + Double Elimination only (null otherwise): whether the playoff bracket is built
+    # (group results then lock) and whether staff can still reset it (no playoff result yet).
+    playoff: PlayoffStateOut | None
 
 
 class EventOut(Out):
@@ -252,9 +260,15 @@ class EventOut(Out):
     gameModeKey: str | None
     format: str
     formatLabel: str
+    # The fewest entrants its format can build a bracket from (minEntrants is the event's own
+    # sign-up minimum).
+    formatMinEntrants: int
     teamSize: str
     bestOf: int
     finalBestOf: int | None
+    # Groups + Double Elimination only (null otherwise): how many groups, their matches' best of.
+    groupCount: int | None
+    groupBestOf: int | None
     maxEntrants: int | None
     minEntrants: int | None
     platform: str

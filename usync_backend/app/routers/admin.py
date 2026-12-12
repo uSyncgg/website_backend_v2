@@ -15,14 +15,19 @@ from app.core.dependencies import (
 )
 from app.core.limiter import MODERATE, limiter
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
+from app.schemas.brackets import EventOut
 from app.schemas.staff_passes import (
     StaffPassBracket,
     StaffPassBracketCreate,
+    StaffPassBracketFormatsOut,
     StaffPassEntrantAdd,
     StaffPassEntrantChange,
     StaffPassEntrantsOut,
     StaffPassEventOut,
     StaffPassEventsOut,
+    StaffPlayoffBuild,
+    StaffPlayoffCheckOut,
+    StaffPlayoffPreviewOut,
 )
 from app.schemas.wallet import (
     AdminWalletOut,
@@ -45,7 +50,12 @@ from app.services.admin import (
     get_admin_events,
     get_admin_wallets,
 )
-from app.services.brackets import admin_reset_bracket
+from app.services.brackets import (
+    HostedEventView,
+    admin_reset_bracket,
+    build_playoff,
+    reset_playoff,
+)
 from app.services.listed_brackets import (
     add_entrant,
     change_entrant,
@@ -53,6 +63,8 @@ from app.services.listed_brackets import (
     list_entrants,
     remove_entrant,
 )
+from app.services.lookups import format_options
+from app.services.playoff_seeding import check_playoff, playoff_preview
 from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
@@ -146,6 +158,24 @@ async def staffPassEvent(
     """
 
     return await get_pass_event(event_id, status_, db)
+
+
+@router.get("/passes/bracket-formats", response_model=StaffPassBracketFormatsOut)
+@limiter.limit(MODERATE)
+async def staffListedBracketFormats(
+    request: Request,
+    response: Response,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> StaffPassBracketFormatsOut:
+    """
+    The formats a listed LAN bracket can use, in display order: the hosts' list plus the
+    listed-only formats.
+    """
+
+    return StaffPassBracketFormatsOut.model_validate(
+        {"formats": await format_options(db, include_listed_only=True)}
+    )
 
 
 @router.post(
@@ -268,6 +298,86 @@ async def adminResetBracket(
     """
 
     await admin_reset_bracket(event_id, db)
+
+
+@router.get("/events/{event_id}/bracket/playoff", response_model=StaffPlayoffPreviewOut)
+@limiter.limit(MODERATE)
+async def staffListedBracketPlayoffPreview(
+    request: Request,
+    response: Response,
+    event_id: str,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> StaffPlayoffPreviewOut:
+    """
+    The proposed playoff seeding of a listed LAN's Groups + Double Elimination bracket (by its
+    public id), from its final group standings, with every tie the rules can't break. Read-only.
+    404 unless it's a listed LAN's bracket; 409 if it has no group stage, isn't published or a
+    group match has no result.
+    """
+
+    return await playoff_preview(event_id, db)
+
+
+@router.post("/events/{event_id}/bracket/playoff/check", response_model=StaffPlayoffCheckOut)
+@limiter.limit(MODERATE)
+async def staffCheckListedBracketPlayoff(
+    request: Request,
+    response: Response,
+    event_id: str,
+    body: StaffPlayoffBuild,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> StaffPlayoffCheckOut:
+    """
+    The winners round 1 group rematches a playoff seeding staff are settling leads to, without
+    building it (the preview warns; building with rematches is allowed). Same refusals as building:
+    404 unless it's a listed LAN's bracket; 409 if it has no group stage, isn't published, a group
+    match has no result or the playoff bracket is already built; 422 if the seeds differ from the
+    proposal anywhere but among tied entrants.
+    """
+
+    return await check_playoff(event_id, body, db)
+
+
+@router.post("/events/{event_id}/bracket/playoff", response_model=EventOut)
+@limiter.limit(MODERATE)
+async def staffBuildListedBracketPlayoff(
+    request: Request,
+    response: Response,
+    event_id: str,
+    body: StaffPlayoffBuild,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> HostedEventView:
+    """
+    Builds a listed LAN's Groups + Double Elimination playoff bracket (by its public id) from the
+    seeding staff confirmed: the preview's, with tied entrants in the order staff settled them.
+    Returns the event. 404 unless it's a listed LAN's bracket; 409 if it has no group stage, isn't
+    published, a group match has no result or the playoff bracket is already built; 422 if the
+    seeds differ from the proposal anywhere but among tied entrants.
+    """
+
+    return await build_playoff(claims["sub"], event_id, body, db)
+
+
+@router.delete("/events/{event_id}/bracket/playoff", response_model=EventOut)
+@limiter.limit(MODERATE)
+async def staffResetListedBracketPlayoff(
+    request: Request,
+    response: Response,
+    event_id: str,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> HostedEventView:
+    """
+    Resets a listed LAN's Groups + Double Elimination playoff bracket (by its public id): deletes
+    its playoff seeding and matches, so group results can change and it can be built again.
+    Returns the event. 404 unless it's a listed LAN's bracket; 409 if it has no group stage, isn't
+    published, the playoff bracket isn't built or a playoff match has a result.
+    """
+
+    return await reset_playoff(claims["sub"], event_id, db)
 
 
 # ---- wallet tools (admins with can_manage_money) ----------------------------------------
