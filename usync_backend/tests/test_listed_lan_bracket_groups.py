@@ -883,6 +883,55 @@ async def test_bottom_entrants_meet_the_winners_round_1_droppers_with_byes_filli
     assert [len(r) for r in view["losersRounds"]] == [4, 2, 2, 1, 1]
 
 
+async def test_no_bottom_entrant_plays_before_a_worse_one_in_the_first_two_losers_rounds(
+    client: httpx.AsyncClient,
+):
+    # 9 winners in a bracket of 16: only seeds 8 v 9 play winners round 1, every other seed has a
+    # bye. Three losers seeds and seven byes in losers round 1 leave room for every losers seed
+    # to reach losers round 3 without a match, so none may have to play the 8 v 9 loser.
+    bracket, proposal = await played_out(client, 12, 3)
+    losers = proposal["losers"]
+
+    built = await build_as_proposed(client, bracket, proposal)
+
+    assert built.status_code == 200, built.text
+    view = built.json()["bracket"]["built"]
+    bye = "__bye__"
+    assert [(m["a"], m["b"]) for m in view["rounds"][0]][:2] == [
+        (proposal["winners"][0], bye),
+        (proposal["winners"][7], proposal["winners"][8]),
+    ]
+    # Losers seed 1 takes the bye of the lowest expected loser (seed 15's place), seed 2 the next
+    # (seed 14's), seed 3 the next (seed 13's): none shares a halving match with a real entrant.
+    assert losers_round_1(view) == [bye, bye, losers[2], bye, losers[0], bye, losers[1], bye]
+    assert [(m["a"], m["b"]) for m in view["losersRounds"][1]] == [
+        (bye, None),
+        (losers[2], bye),
+        (losers[0], bye),
+        (losers[1], bye),
+    ]
+    assert [len(r) for r in view["losersRounds"]] == [8, 4, 4, 2, 2, 1, 1]
+
+
+async def test_with_two_groups_of_three_both_losers_seeds_play_a_winners_round_1_dropper(
+    client: httpx.AsyncClient,
+):
+    # 4 winners: 1 v 4 and 2 v 3. Losers seed 1 meets the loser of 1 v 4, seed 2 that of 2 v 3.
+    bracket, proposal = await played_out(client, 6, 2)
+    winners, losers = proposal["winners"], proposal["losers"]
+
+    built = await build_as_proposed(client, bracket, proposal)
+
+    assert built.status_code == 200, built.text
+    view = built.json()["bracket"]["built"]
+    assert [(m["a"], m["b"]) for m in view["rounds"][0]] == [
+        (winners[0], winners[3]),
+        (winners[1], winners[2]),
+    ]
+    assert losers_round_1(view) == [losers[0], losers[1]]
+    assert [len(r) for r in view["losersRounds"]] == [2, 1, 1]
+
+
 async def test_building_the_playoff_bracket_is_refused_while_any_group_match_has_no_result(
     client: httpx.AsyncClient,
 ):

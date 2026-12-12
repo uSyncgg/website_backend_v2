@@ -284,7 +284,8 @@ def build_double_elim(
     match per winners round 1 match, the entrant dropping from it against a losers entrant (or a
     bye), and a halving round before the usual losers bracket. Losers seed 1 meets the entrant
     dropping from the winners round 1 match whose expected loser is the lowest seed (a bye
-    first), seed 2 the next, and so on. There can be at most one per winners round 1 match.
+    first), and no losers entrant has more matches to play before the usual losers bracket than
+    a worse one (see _place_losers_entrants). There can be at most one per winners round 1 match.
     """
 
     wb = build_single_elim(seeds, results)
@@ -382,20 +383,58 @@ def _losers_entry_rounds(
     entrants as the usual first losers round does.
     """
 
-    placement = seed_placement(len(first) * 2)
-    # Seeds past the field are byes, so a bye's "expected loser" is the lowest seed of all.
-    expected_loser = [max(placement[i * 2], placement[i * 2 + 1]) for i in range(len(first))]
-    by_lowest = sorted(range(len(first)), key=lambda i: -expected_loser[i])
-    opponent: dict[int, str] = dict(zip(by_lowest, losers_entrants, strict=False))
+    opponent = _place_losers_entrants(first, losers_entrants)
     entry = [
-        make(f"l0m{i}", 0, i, m["loser"], opponent.get(i, BYE), "losers")
-        for i, m in enumerate(first)
+        make(f"l0m{i}", 0, i, match["loser"], opponent.get(i, BYE), "losers")
+        for i, match in enumerate(first)
     ]
     halving = [
         make(f"l1m{i}", 1, i, entry[i * 2]["winner"], entry[i * 2 + 1]["winner"], "losers")
         for i in range(len(entry) // 2)
     ]
     return [entry, halving]
+
+
+def _place_losers_entrants(first: list[Match], losers_entrants: list[str]) -> dict[int, str]:
+    """
+    {winners round 1 match index: the losers entrant meeting the entrant dropping from it}.
+    Each halving match takes two of those losers round 1 matches, so a losers entrant's path to
+    the usual losers bracket depends on who else lands in its pair. In seed order, each losers
+    entrant takes the free place whose pair holds the fewest entrants so far (fewest matches
+    to play), then the pair that holds no better losers entrant (a worse one joins the worst),
+    then the place whose expected loser is the lowest seed (byes first): a better losers
+    entrant never has a longer path than a worse one.
+    """
+
+    placement = seed_placement(len(first) * 2)
+    # Seeds past the field are byes, so a bye's "expected loser" is the lowest seed of all.
+    expected_loser = [max(placement[i * 2], placement[i * 2 + 1]) for i in range(len(first))]
+    has_dropper = [is_entrant(match["a"]) and is_entrant(match["b"]) for match in first]
+    opponent: dict[int, str] = {}
+
+    def pair_of(index: int) -> tuple[int, int]:
+        start = index - index % 2
+        return start, start + 1
+
+    def entrants_in_pair(index: int) -> int:
+        return sum(has_dropper[i] + (i in opponent) for i in pair_of(index))
+
+    def best_losers_seed_in_pair(index: int) -> float:
+        held = [losers_entrants.index(opponent[i]) for i in pair_of(index) if i in opponent]
+        return min(held) if held else math.inf
+
+    for entrant in losers_entrants:
+        free = [index for index in range(len(first)) if index not in opponent]
+        chosen = min(
+            free,
+            key=lambda index: (
+                entrants_in_pair(index),
+                -best_losers_seed_in_pair(index),
+                -expected_loser[index],
+            ),
+        )
+        opponent[chosen] = entrant
+    return opponent
 
 
 def build_round_robin(seeds: list[str], results: Results, code_prefix: str = "rr") -> BuiltBracket:
