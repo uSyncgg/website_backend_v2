@@ -510,7 +510,11 @@ class BracketPlayoffSeeds(Base):
         primary_key=True,
     )
     entry_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("bracket_entries.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        # Deleting a seeded entry alone would silently change the built playoff bracket. Checked
+        # at commit (not RESTRICT) so deleting the event, which cascades to both, still works.
+        ForeignKey(
+            "bracket_entries.id", ondelete="NO ACTION", deferrable=True, initially="DEFERRED"
+        ),
         primary_key=True,
     )
     side: Mapped[str] = mapped_column(Text)
