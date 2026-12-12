@@ -29,10 +29,60 @@ def propose(groups: list[engine.Group]) -> PlayoffProposal:
     """
 
     tiers = _tiers(groups)
+    group_of = {row["id"]: g["name"] for g in groups for row in g["standings"]}
+    winners = [[row["id"] for row in tier] for tier in tiers[:-1]]
     return {
-        "winners": [row["id"] for tier in tiers[:-1] for row in tier],
+        "winners": _kept_apart(winners, group_of) or [e for tier in winners for e in tier],
         "losers": [row["id"] for row in tiers[-1]] if tiers else [],
     }
+
+
+# The most seedings _kept_apart tries before giving up. Every valid group stage needs only a
+# handful per entrant; this is a guard, not a limit anyone should reach.
+SEPARATION_BUDGET = 20000
+
+
+def _kept_apart(tiers: list[list[str]], group_of: dict[str, str]) -> list[str] | None:
+    """
+    The winners seeds closest to strict order (earlier seeds keep their entrant first) in which
+    no winners round 1 match is between two entrants of the same group. Entrants only move within
+    their tier. None if there's no such seeding.
+    """
+
+    tier_at = [index for index, tier in enumerate(tiers) for _ in tier]
+    count = len(tier_at)
+    if count < 2:
+        return None
+    # The winners bracket's round 1, as engine.build_single_elim lays the seeds out.
+    placement = engine.seed_placement(1 << (count - 1).bit_length())
+    opponent: dict[int, int] = {}
+    for a, b in zip(placement[::2], placement[1::2], strict=True):
+        if a <= count and b <= count:
+            opponent[a], opponent[b] = b, a
+
+    seeded: list[str] = []
+    budget = SEPARATION_BUDGET
+
+    def place(seed: int) -> bool:
+        nonlocal budget
+        if seed > count:
+            return True
+        rival = opponent.get(seed)
+        for entrant in tiers[tier_at[seed - 1]]:
+            if entrant in seeded:
+                continue
+            if rival is not None and rival < seed and group_of[seeded[rival - 1]] == group_of[entrant]:
+                continue
+            budget -= 1
+            if budget < 0:
+                return False
+            seeded.append(entrant)
+            if place(seed + 1):
+                return True
+            seeded.pop()
+        return False
+
+    return seeded if place(1) else None
 
 
 def _tiers(groups: list[engine.Group]) -> list[list[engine.GroupStandingsRow]]:

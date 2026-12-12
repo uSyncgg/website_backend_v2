@@ -610,3 +610,34 @@ async def test_the_playoff_preview_seeds_winners_by_group_place_then_record_then
     # Each group's bottom entrant, record before map diff: Team 7 (1-2, -5) above Team 8 (0-3, -4).
     assert [names[team_id] for team_id in body["losers"]] == ["Team 7", "Team 8"]
     assert body["ties"] == []
+
+
+async def test_the_playoff_preview_keeps_same_group_entrants_apart_in_winners_round_1(
+    client: httpx.AsyncClient,
+):
+    # Group A is Team 1, 4, 5; group B is Team 2, 3, 6.
+    bracket, _, names = await finished_groups(
+        client,
+        6,
+        3,
+        [
+            ("Team 1", "Team 4", (2, 0)),
+            ("Team 1", "Team 5", (2, 0)),
+            ("Team 4", "Team 5", (2, 1)),
+            ("Team 2", "Team 3", (2, 1)),
+            ("Team 2", "Team 6", (2, 1)),
+            ("Team 3", "Team 6", (2, 1)),
+        ],
+    )
+
+    body = (await playoff_preview(client, bracket)).json()
+
+    # By map diff Team 3 (+0) is the better second place, so strict order (1 v 4, 2 v 3) would
+    # replay both group winners' group matches: Team 1 v Team 4 and Team 2 v Team 3.
+    assert [names[team_id] for team_id in body["winners"]] == [
+        "Team 1",
+        "Team 2",
+        "Team 4",
+        "Team 3",
+    ]
+    assert [names[team_id] for team_id in body["losers"]] == ["Team 6", "Team 5"]
