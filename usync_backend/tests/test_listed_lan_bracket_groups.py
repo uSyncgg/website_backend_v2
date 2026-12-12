@@ -784,3 +784,279 @@ async def test_staff_build_the_double_elimination_bracket_from_the_confirmed_see
     # The groups stay, with their final standings.
     assert [g["name"] for g in view["groups"]] == ["A", "B"]
     assert [row["id"] for row in view["groups"][0]["standings"]] == [t1, t4, t5]
+
+
+async def played_out(
+    client: httpx.AsyncClient, entrant_count: int, group_count: int
+) -> tuple[ListedBracket, dict[str, Any]]:
+    """
+    A published bracket (Bo1 groups, Bo3 playoff, Bo5 grand final) whose every group match staff
+    awarded to its first side. Returns the bracket and its playoff preview.
+    """
+
+    bracket = await listed_bracket(
+        client, group_count=group_count, group_best_of=1, best_of=3, final_best_of=5
+    )
+    await seeded(client, bracket, entrant_count)
+    published = await publish(client, bracket)
+    assert published.status_code == 200, published.text
+    for code in published.json()["bracket"]["matches"]:
+        awarded = await client.post(
+            f"/brackets/{bracket.public_id}/matches/{code}/ruling",
+            json={"action": "award", "scoreA": 1, "scoreB": 0},
+            headers=bracket.staff.headers,
+        )
+        assert awarded.status_code == 200, awarded.text
+    preview = await playoff_preview(client, bracket)
+    assert preview.status_code == 200, preview.text
+    return bracket, preview.json()
+
+
+async def build_as_proposed(
+    client: httpx.AsyncClient, bracket: ListedBracket, proposal: dict[str, Any]
+) -> httpx.Response:
+    return await build_playoff(client, bracket, proposal["winners"], proposal["losers"])
+
+
+async def test_playoff_matches_are_best_of_with_the_finals_best_of_for_the_grand_final(
+    client: httpx.AsyncClient,
+):
+    bracket, proposal = await played_out(client, 6, 2)
+
+    built = await build_as_proposed(client, bracket, proposal)
+
+    assert built.status_code == 200, built.text
+    view = built.json()["bracket"]["built"]
+    playoff = [m for r in view["rounds"] + view["losersRounds"] for m in r]
+    assert {m["bestOf"] for m in playoff} == {3}
+    assert [m["bestOf"] for m in view["grandFinal"]] == [5]
+    assert {m["bestOf"] for g in view["groups"] for m in group_matches(g)} == {1}
+    async with AsyncSessionLocal() as db:
+        stages = (await db.execute(select(BracketMatches.code, BracketMatches.stage))).all()
+    assert {stage for code, stage in stages if code.startswith("r")} == {"winners"}
+    assert {stage for code, stage in stages if code.startswith("l")} == {"losers"}
+    assert {stage for code, stage in stages if code.startswith("gf")} == {"grand"}
+    assert {stage for code, stage in stages if code.startswith("g") and code[1].isdigit()} == {
+        "group"
+    }
+
+
+def losers_round_1(view: dict[str, Any]) -> list[str | None]:
+    """Who each losers round 1 match's dropping entrant meets: a losers seed or the bye."""
+
+    return [m["b"] for m in view["losersRounds"][0]]
+
+
+@pytest.mark.parametrize(
+    ("entrant_count", "group_count", "winners_round_1", "opponents"),
+    [
+        # 6 winners in a bracket of 8: seeds 1 and 2 have byes (1 v 8, 4 v 5, 2 v 7, 3 v 6).
+        # Losers seeds 1 and 2 take the byes' places, seed 3 meets the loser of 3 v 6, and the
+        # loser of 4 v 5 has a bye.
+        (9, 3, [(1, None), (4, 5), (2, None), (3, 6)], [1, None, 2, 3]),
+        # 8 winners, 2 losers: seed 1 meets the loser of 1 v 8, seed 2 the loser of 2 v 7.
+        (10, 2, [(1, 8), (4, 5), (2, 7), (3, 6)], [1, None, 2, None]),
+        # 8 winners, 4 losers: every dropping entrant meets one, the best the lowest.
+        (12, 4, [(1, 8), (4, 5), (2, 7), (3, 6)], [1, 4, 2, 3]),
+    ],
+)
+async def test_bottom_entrants_meet_the_winners_round_1_droppers_with_byes_filling_gaps(
+    client: httpx.AsyncClient,
+    entrant_count: int,
+    group_count: int,
+    winners_round_1: list[tuple[int, int | None]],
+    opponents: list[int | None],
+):
+    bracket, proposal = await played_out(client, entrant_count, group_count)
+    winners, losers = proposal["winners"], proposal["losers"]
+
+    built = await build_as_proposed(client, bracket, proposal)
+
+    assert built.status_code == 200, built.text
+    view = built.json()["bracket"]["built"]
+    bye = "__bye__"
+    assert [(m["a"], m["b"]) for m in view["rounds"][0]] == [
+        (winners[a - 1], winners[b - 1] if b else bye) for a, b in winners_round_1
+    ]
+    assert losers_round_1(view) == [losers[s - 1] if s else bye for s in opponents]
+    # A halving round, then the standard losers bracket for the winners bracket's size.
+    assert [len(r) for r in view["losersRounds"]] == [4, 2, 2, 1, 1]
+
+
+async def test_building_the_playoff_bracket_is_refused_while_any_group_match_has_no_result(
+    client: httpx.AsyncClient,
+):
+    bracket, teams = await groups_in_play(client, 6)
+    await award(client, bracket, teams["Team 1"], teams["Team 4"], (2, 0))
+    t = [teams[f"Team {n}"] for n in range(1, 7)]
+
+    refused = await build_playoff(client, bracket, [t[0], t[1], t[3], t[2]], [t[5], t[4]])
+
+    assert refused.status_code == 409, refused.text
+    assert "every group match" in refused.json()["detail"]
+    page = await bracket_page(client, bracket)
+    assert page["bracket"]["built"]["rounds"] == []
+
+
+async def test_the_playoff_bracket_is_built_once_and_the_preview_then_refuses(
+    client: httpx.AsyncClient,
+):
+    bracket, proposal = await played_out(client, 6, 2)
+    assert (await build_as_proposed(client, bracket, proposal)).status_code == 200
+
+    again = await build_as_proposed(client, bracket, proposal)
+    preview = await playoff_preview(client, bracket)
+
+    assert again.status_code == 409, again.text
+    assert again.json()["detail"] == "The playoff bracket is already built."
+    assert preview.status_code == 409, preview.text
+    assert preview.json()["detail"] == "The playoff bracket is already built."
+
+
+CROSS_GROUP_TIE: list[Result] = [
+    # Group A is Team 1, 4, 5; group B is Team 2, 3, 6. Both winners 2-0 with +2: tied.
+    ("Team 1", "Team 4", (2, 1)),
+    ("Team 1", "Team 5", (2, 1)),
+    ("Team 4", "Team 5", (2, 1)),
+    ("Team 2", "Team 3", (2, 1)),
+    ("Team 2", "Team 6", (2, 1)),
+    ("Team 3", "Team 6", (2, 0)),
+]
+
+
+async def test_staff_may_reorder_entrants_of_a_tie_even_into_a_winners_round_1_group_rematch(
+    client: httpx.AsyncClient,
+):
+    # Proposed: Team 1, Team 2, Team 4, Team 3, with Team 1 and Team 2 tied.
+    bracket, teams, _ = await finished_groups(client, 6, 3, CROSS_GROUP_TIE)
+    t1, t2, t3, t4, t5, t6 = (teams[f"Team {n}"] for n in range(1, 7))
+
+    built = await build_playoff(client, bracket, [t2, t1, t4, t3], [t5, t6])
+
+    # Staff's call: seed 1 v 4 is now Team 2 v Team 3, a group B rematch.
+    assert built.status_code == 200, built.text
+    view = built.json()["bracket"]["built"]
+    assert [(m["a"], m["b"]) for m in view["rounds"][0]] == [(t2, t3), (t1, t4)]
+
+
+def swapped(seeds: list[str], i: int, j: int) -> list[str]:
+    out = list(seeds)
+    out[i], out[j] = out[j], out[i]
+    return out
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "untied winners swapped",
+        "untied losers swapped",
+        "untied entrant moved to the other side",
+        "an entrant left out",
+        "an entrant twice",
+        "an entrant from outside the bracket",
+    ],
+)
+async def test_building_is_refused_when_the_seeds_differ_from_the_proposal_outside_its_ties(
+    client: httpx.AsyncClient, change: str
+):
+    bracket, _, _ = await finished_groups(client, 6, 3, CROSS_GROUP_TIE)
+    proposal = (await playoff_preview(client, bracket)).json()
+    winners, losers = proposal["winners"], proposal["losers"]
+    stranger = "00000000-0000-4000-8000-000000000000"
+    submitted = {
+        "untied winners swapped": (swapped(winners, 2, 3), losers),
+        "untied losers swapped": (winners, swapped(losers, 0, 1)),
+        "untied entrant moved to the other side": (
+            [*winners[:3], losers[0]],
+            [winners[3], losers[1]],
+        ),
+        "an entrant left out": (winners, losers[:1]),
+        "an entrant twice": (winners, [losers[0], losers[0]]),
+        "an entrant from outside the bracket": (winners, [losers[0], stranger]),
+    }[change]
+
+    refused = await build_playoff(client, bracket, *submitted)
+
+    assert refused.status_code == 422, refused.text
+    assert (await playoff_preview(client, bracket)).status_code == 200
+
+
+IN_GROUP_TIE: list[Result] = [
+    # Group A (Team 1, 4, 5) beat each other in a circle, all 2-1: none can be split.
+    ("Team 1", "Team 4", (2, 1)),
+    ("Team 4", "Team 5", (2, 1)),
+    ("Team 5", "Team 1", (2, 1)),
+    ("Team 2", "Team 3", (2, 0)),
+    ("Team 2", "Team 6", (2, 0)),
+    ("Team 3", "Team 6", (2, 1)),
+]
+
+
+async def test_settling_a_group_tie_can_move_its_entrants_between_winners_and_losers(
+    client: httpx.AsyncClient,
+):
+    # Proposed: winners Team 2, Team 1, Team 3, Team 4; losers Team 5, Team 6. Team 1, 4 and 5
+    # are tied, holding winners seeds 2 and 4 and losers seed 1.
+    bracket, teams, _ = await finished_groups(client, 6, 3, IN_GROUP_TIE)
+    t1, t2, t3, t4, t5, t6 = (teams[f"Team {n}"] for n in range(1, 7))
+
+    into_other_seeds = await build_playoff(client, bracket, [t2, t1, t4, t3], [t5, t6])
+    built = await build_playoff(client, bracket, [t2, t5, t3, t1], [t4, t6])
+
+    # Team 3 isn't tied: the tie's entrants can only take the seeds the tie holds.
+    assert into_other_seeds.status_code == 422, into_other_seeds.text
+    assert built.status_code == 200, built.text
+    view = built.json()["bracket"]["built"]
+    assert [(m["a"], m["b"]) for m in view["rounds"][0]] == [(t2, t1), (t5, t3)]
+    assert losers_round_1(view) == [t4, t6]
+
+
+async def test_a_played_playoff_result_cant_change_once_the_match_it_fed_is_played(
+    client: httpx.AsyncClient,
+):
+    bracket, proposal = await played_out(client, 6, 2)
+    await build_as_proposed(client, bracket, proposal)
+
+    async def rule(code: str, ruling: dict[str, Any]) -> httpx.Response:
+        return await client.post(
+            f"/brackets/{bracket.public_id}/matches/{code}/ruling",
+            json=ruling,
+            headers=bracket.staff.headers,
+        )
+
+    a_wins = {"action": "award", "scoreA": 2, "scoreB": 0}
+    # The loser of winners round 1 match 0 drops into losers round 1 match 0.
+    assert (await rule("r0m0", a_wins)).status_code == 200
+    assert (await rule("l0m0", a_wins)).status_code == 200
+
+    refused = await rule("r0m0", {"action": "clear"})
+
+    assert refused.status_code == 409, refused.text
+    assert "fed has been played" in refused.json()["detail"]
+
+
+async def test_only_staff_can_build_the_playoff_bracket(client: httpx.AsyncClient):
+    bracket, proposal = await played_out(client, 6, 2)
+    player = await create_account()
+    body = {"winners": proposal["winners"], "losers": proposal["losers"]}
+
+    assert (await client.post(playoff_url(bracket), json=body)).status_code == 401
+    assert (
+        await client.post(playoff_url(bracket), json=body, headers=player.headers)
+    ).status_code == 403
+    assert (await playoff_preview(client, bracket)).status_code == 200
+
+
+async def test_building_a_playoff_bracket_is_only_for_listed_lan_brackets(
+    client: httpx.AsyncClient,
+):
+    staff = await create_staff(can_manage_money=False)
+    hosted = await create_event(format="groups_double_elim", group_count=2, group_best_of=3)
+
+    built = await client.post(
+        f"/admin/events/{hosted.public_id}/bracket/playoff",
+        json={"winners": [], "losers": []},
+        headers=staff.headers,
+    )
+
+    assert built.status_code == 404, built.text
