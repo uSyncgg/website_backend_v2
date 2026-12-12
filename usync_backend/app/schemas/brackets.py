@@ -260,6 +260,9 @@ class EventOut(Out):
     gameModeKey: str | None
     format: str
     formatLabel: str
+    # The fewest entrants its format can build a bracket from (minEntrants is the event's own
+    # sign-up minimum).
+    formatMinEntrants: int
     teamSize: str
     bestOf: int
     finalBestOf: int | None

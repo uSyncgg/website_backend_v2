@@ -275,6 +275,24 @@ async def test_the_draft_shows_the_group_assignment_even_when_entrants_dont_divi
     ]
 
 
+async def test_the_draft_says_how_many_entrants_its_format_needs_and_refuses_fewer(
+    client: httpx.AsyncClient,
+):
+    bracket = await listed_bracket(client, group_count=2)
+    seeds = await seeded(client, bracket, 6)
+
+    fewer = await client.put(
+        f"/brackets/{bracket.public_id}/bracket",
+        json={"seeds": seeds[:5]},
+        headers=bracket.staff.headers,
+    )
+
+    assert fewer.status_code == 422, fewer.text
+    page = await bracket_page(client, bracket, bracket.staff)
+    # 2 groups of 3; the event's own minEntrants (a host's sign-up minimum) is separate.
+    assert page["formatMinEntrants"] == 6
+
+
 async def test_reseeding_the_draft_returns_the_groups_of_the_new_seed_order(
     client: httpx.AsyncClient,
 ):

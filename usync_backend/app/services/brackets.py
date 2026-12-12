@@ -201,6 +201,7 @@ class HostedEventView(TypedDict):
     gameModeKey: str | None
     format: str
     formatLabel: str
+    formatMinEntrants: int
     teamSize: str
     bestOf: int
     finalBestOf: int | None
@@ -677,6 +678,7 @@ async def _event_out(
         "gameModeKey": mode.key if mode else None,
         "format": event.format,
         "formatLabel": fmt.label,
+        "formatMinEntrants": fmt.min_entrants,
         "teamSize": f"{event.team_size}v{event.team_size}",
         "bestOf": event.best_of,
         "finalBestOf": event.final_best_of,
