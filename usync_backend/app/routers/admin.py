@@ -24,6 +24,7 @@ from app.schemas.staff_passes import (
     StaffPassEntrantsOut,
     StaffPassEventOut,
     StaffPassEventsOut,
+    StaffPlayoffPreviewOut,
 )
 from app.schemas.wallet import (
     AdminWalletOut,
@@ -55,6 +56,7 @@ from app.services.listed_brackets import (
     remove_entrant,
 )
 from app.services.lookups import format_options
+from app.services.playoff_seeding import playoff_preview
 from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
@@ -288,6 +290,25 @@ async def adminResetBracket(
     """
 
     await admin_reset_bracket(event_id, db)
+
+
+@router.get("/events/{event_id}/bracket/playoff", response_model=StaffPlayoffPreviewOut)
+@limiter.limit(MODERATE)
+async def staffListedBracketPlayoffPreview(
+    request: Request,
+    response: Response,
+    event_id: str,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> StaffPlayoffPreviewOut:
+    """
+    The proposed playoff seeding of a listed LAN's Groups + Double Elimination bracket (by its
+    public id), from its final group standings, with every tie the rules can't break. Read-only.
+    404 unless it's a listed LAN's bracket; 409 if it has no group stage, isn't published or a
+    group match has no result.
+    """
+
+    return await playoff_preview(event_id, db)
 
 
 # ---- wallet tools (admins with can_manage_money) ----------------------------------------
