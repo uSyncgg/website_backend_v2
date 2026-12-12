@@ -161,6 +161,60 @@ class StaffPassBracketCreate(BaseModel):
     starts_at: AwareDatetime
 
 
+class StaffPlayoffStandingsRow(BaseModel):
+    """One entrant's line in its group's final standings."""
+
+    id: UUID = Field(description="The bracket entry's id.")
+    place: int = Field(description="1-based, shared by tied entrants.")
+    played: int
+    wins: int
+    losses: int
+    diff: int = Field(description="Maps won minus maps lost.")
+    tied: bool = Field(description="The tiebreakers can't split it from the others in its place.")
+
+
+class StaffPlayoffGroup(BaseModel):
+    name: str = Field(description='"A", "B", ...')
+    standings: list[StaffPlayoffStandingsRow] = Field(
+        description="In ranked order; tied entrants in group order."
+    )
+
+
+class StaffPlayoffTie(BaseModel):
+    """
+    Entrants the rules can't order. Staff may swap them among the seeds they hold in the proposal
+    (in winners, losers or both); nothing else may move.
+    """
+
+    entrants: list[UUID] = Field(description="In the order the proposal seeds them.")
+    group: str | None = Field(
+        description='The group they tie in, e.g. "A". Null for entrants of different groups with '
+        "the same place, record and map diff."
+    )
+    place: int = Field(description="The group place they tie for (the first place of the tie).")
+
+
+class StaffPlayoffPreviewOut(BaseModel):
+    """
+    The proposed playoff seeding of a Groups + Double Elimination bracket, from its final group
+    standings.
+    """
+
+    groups: list[StaffPlayoffGroup]
+    winners: list[UUID] = Field(
+        description="Winners bracket seeds, seed 1 first: every entrant but each group's bottom "
+        "one, by group place, then record, then map diff, with same-group entrants kept apart in "
+        "winners round 1 where the places allow."
+    )
+    losers: list[UUID] = Field(
+        description="Losers bracket seeds, seed 1 first: each group's bottom entrant, by record "
+        "then map diff. Seed 1 meets the lowest seed dropping from winners round 1, or the bye."
+    )
+    ties: list[StaffPlayoffTie] = Field(
+        description="Every tie the rules can't break: within a group first, then across groups."
+    )
+
+
 class StaffPassEventOut(BaseModel):
     """One listed LAN's pass page."""
 

@@ -509,3 +509,104 @@ async def test_an_entrant_that_forfeits_its_remaining_group_matches_finishes_bot
         if teams["Team 8"] in (match["a"], match["b"])
     ]
     assert sorted(forfeits) == [False, True, True]
+
+
+# The playoff preview: once every group match has a result, staff see the proposed playoff
+# seeding from the final group standings (#163).
+
+
+def playoff_url(bracket: ListedBracket) -> str:
+    return f"/admin/passes/events/{bracket.lan.event_id}/bracket/playoff"
+
+
+async def playoff_preview(client: httpx.AsyncClient, bracket: ListedBracket) -> httpx.Response:
+    return await client.get(playoff_url(bracket), headers=bracket.staff.headers)
+
+
+async def test_the_playoff_preview_is_refused_while_any_group_match_has_no_result(
+    client: httpx.AsyncClient,
+):
+    bracket, teams = await groups_in_play(client, 6)
+    assert (await playoff_preview(client, bracket)).status_code == 409
+    # Group A (Team 1, 4, 5) is played; group B still has one match without a result.
+    await award(client, bracket, teams["Team 1"], teams["Team 4"], (2, 0))
+    await award(client, bracket, teams["Team 1"], teams["Team 5"], (2, 0))
+    await award(client, bracket, teams["Team 4"], teams["Team 5"], (2, 0))
+    await award(client, bracket, teams["Team 2"], teams["Team 3"], (2, 0))
+    await award(client, bracket, teams["Team 2"], teams["Team 6"], (2, 0))
+
+    refused = await playoff_preview(client, bracket)
+
+    assert refused.status_code == 409, refused.text
+    assert "every group match" in refused.json()["detail"]
+
+
+Result = tuple[str, str, tuple[int, int]]
+
+
+async def finished_groups(
+    client: httpx.AsyncClient, entrant_count: int, group_best_of: int, results: list[Result]
+) -> tuple[ListedBracket, dict[str, str], dict[str, str]]:
+    """
+    A published 2-group bracket whose group matches staff awarded as `results`: (winner, loser,
+    (winner's maps, loser's)) by team name. Returns the bracket and team ids by name and back.
+    """
+
+    bracket = await listed_bracket(client, group_count=2, group_best_of=group_best_of)
+    seeds = await seeded(client, bracket, entrant_count)
+    published = await publish(client, bracket)
+    assert published.status_code == 200, published.text
+    teams = {f"Team {number}": seed for number, seed in enumerate(seeds, start=1)}
+    for winner, loser, score in results:
+        await award(client, bracket, teams[winner], teams[loser], score)
+    return bracket, teams, {team_id: name for name, team_id in teams.items()}
+
+
+async def test_the_playoff_preview_seeds_winners_by_group_place_then_record_then_map_diff(
+    client: httpx.AsyncClient,
+):
+    # Group A is Team 1, 4, 5, 8; group B is Team 2, 3, 6, 7. Best of 5.
+    bracket, _, names = await finished_groups(
+        client,
+        8,
+        5,
+        [
+            ("Team 1", "Team 4", (3, 0)),
+            ("Team 1", "Team 5", (3, 0)),
+            ("Team 1", "Team 8", (3, 2)),
+            ("Team 4", "Team 5", (3, 2)),
+            ("Team 4", "Team 8", (3, 2)),
+            ("Team 5", "Team 8", (3, 1)),
+            ("Team 2", "Team 3", (3, 1)),
+            ("Team 2", "Team 6", (3, 0)),
+            ("Team 2", "Team 7", (3, 0)),
+            ("Team 3", "Team 6", (3, 0)),
+            ("Team 7", "Team 3", (3, 2)),
+            ("Team 6", "Team 7", (3, 0)),
+        ],
+    )
+
+    preview = await playoff_preview(client, bracket)
+
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert [
+        (group["name"], [(names[row["id"]], row["wins"], row["diff"]) for row in group["standings"]])
+        for group in body["groups"]
+    ] == [
+        ("A", [("Team 1", 3, 7), ("Team 4", 2, -1), ("Team 5", 1, -2), ("Team 8", 0, -4)]),
+        ("B", [("Team 2", 3, 8), ("Team 3", 1, 0), ("Team 6", 1, -3), ("Team 7", 1, -5)]),
+    ]
+    # Winners first (Team 2 above Team 1 on map diff), then second places (Team 4's 2-1 record
+    # above Team 3's 1-2, despite its worse map diff), then third places on map diff.
+    assert [names[team_id] for team_id in body["winners"]] == [
+        "Team 2",
+        "Team 1",
+        "Team 4",
+        "Team 3",
+        "Team 5",
+        "Team 6",
+    ]
+    # Each group's bottom entrant, record before map diff: Team 7 (1-2, -5) above Team 8 (0-3, -4).
+    assert [names[team_id] for team_id in body["losers"]] == ["Team 7", "Team 8"]
+    assert body["ties"] == []
