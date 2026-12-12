@@ -147,7 +147,9 @@ class StaffPassBracketCreate(BaseModel):
     group_count: int | None = Field(
         default=None,
         ge=2,
-        description="Groups + Double Elimination only, where it's required: how many groups.",
+        le=26,
+        description="Groups + Double Elimination only, where it's required: how many groups "
+        "(named A to Z).",
     )
     group_best_of: int | None = Field(
         default=None,

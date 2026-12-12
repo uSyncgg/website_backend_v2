@@ -25,6 +25,8 @@ class _MatchBase(TypedDict):
     slot: int
     # Double elim only, and not on its winners bracket matches.
     bracket: NotRequired[Literal["losers", "grand"]]
+    # Group stage matches only: the index of their group (0 is group A).
+    group: NotRequired[int]
     # From the stored row, filled in only by bracket_sync.built_with_rows.
     matchId: NotRequired[str | None]
     bestOf: NotRequired[int | None]
@@ -106,9 +108,20 @@ class StandingsRow(TypedDict):
     diff: int
 
 
-class BuiltBracket(TypedDict):
-    # Double elim: the winners bracket.
+class Group(TypedDict):
+    """One group of a group stage: a round robin between its entrants."""
+
+    name: str
+    entrants: list[str]
     rounds: list[list[Match]]
+
+
+class BuiltBracket(TypedDict):
+    # Double elim: the winners bracket. Groups + Double Elimination: its double elimination
+    # bracket's winners bracket, empty until it's built.
+    rounds: list[list[Match]]
+    # Groups + Double Elimination: the group stage.
+    groups: NotRequired[list[Group]]
     # Double elim.
     losersRounds: NotRequired[list[list[Match]]]
     grandFinal: NotRequired[list[Match]]
@@ -312,7 +325,7 @@ def build_double_elim(seeds: list[str], results: Results) -> BuiltBracket:
     return {"rounds": wb["rounds"], "losersRounds": lr, "grandFinal": grand, "champion": champion}
 
 
-def build_round_robin(seeds: list[str], results: Results) -> BuiltBracket:
+def build_round_robin(seeds: list[str], results: Results, code_prefix: str = "rr") -> BuiltBracket:
     if len(seeds) < 2:
         return {"rounds": []}
     players: list[str | None] = [*seeds, *([None] if len(seeds) % 2 else [])]
@@ -327,11 +340,60 @@ def build_round_robin(seeds: list[str], results: Results) -> BuiltBracket:
             if not a or not b:
                 continue
             matches.append(
-                _decide({"id": f"rr{rnd}m{i}", "round": rnd, "slot": i, "a": a, "b": b}, results)
+                _decide(
+                    {"id": f"{code_prefix}{rnd}m{i}", "round": rnd, "slot": i, "a": a, "b": b},
+                    results,
+                )
             )
         rounds.append(matches)
         rotating.insert(0, rotating.pop())
     return {"rounds": rounds}
+
+
+def snake_groups(seeds: list[str], group_count: int) -> list[list[str]]:
+    """
+    Seeds dealt into groups in snake order: 1 to A, 2 to B, ... then back from the last group
+    (with 3 groups: 1 A, 2 B, 3 C, 4 C, 5 B, 6 A, 7 A ...). A count that doesn't divide evenly
+    leaves the later groups (in dealing order) one short.
+    """
+
+    groups: list[list[str]] = [[] for _ in range(group_count)]
+    for index, seed in enumerate(seeds):
+        lap, position = divmod(index, group_count)
+        groups[position if lap % 2 == 0 else group_count - 1 - position].append(seed)
+    return groups
+
+
+def group_name(index: int) -> str:
+    return chr(ord("A") + index)
+
+
+def build_group_stage(seeds: list[str], results: Results, group_count: int) -> list[Group]:
+    """
+    Each group of the snake placement plays a round robin. Codes name the group, round and match
+    ("g0r1m0": group A, round 1, match 0), so they never clash with the elimination codes.
+    """
+
+    groups: list[Group] = []
+    for index, entrants in enumerate(snake_groups(seeds, group_count)):
+        rounds = build_round_robin(entrants, results, code_prefix=f"g{index}r")["rounds"]
+        for match in (m for r in rounds for m in r):
+            match["group"] = index
+        groups.append({"name": group_name(index), "entrants": entrants, "rounds": rounds})
+    return groups
+
+
+def build_groups_double_elim(seeds: list[str], results: Results, group_count: int) -> BuiltBracket:
+    """
+    The group stage. Its double elimination bracket is built by hand once every group match is
+    played (ADR backend-0005), so until then there's none.
+    """
+
+    return {
+        "rounds": [],
+        "groups": build_group_stage(seeds, results, group_count),
+        "champion": None,
+    }
 
 
 def standings_of(seeds: list[str], matches: list[Match]) -> list[StandingsRow]:
@@ -481,7 +543,7 @@ def build_swiss(
 
 
 def is_final_match(fmt: str, built: BuiltBracket, match: Match) -> bool:
-    if fmt == "double_elim":
+    if fmt in ("double_elim", GROUPS_DOUBLE_ELIM):
         return match.get("bracket") == "grand"
     if fmt == "single_elim":
         return match["round"] == len(built["rounds"]) - 1
@@ -489,8 +551,20 @@ def is_final_match(fmt: str, built: BuiltBracket, match: Match) -> bool:
 
 
 def build_bracket(
-    fmt: str, seeds: list[str], results: Results, fixed: FixedRounds | None = None
+    fmt: str,
+    seeds: list[str],
+    results: Results,
+    fixed: FixedRounds | None = None,
+    group_count: int | None = None,
 ) -> BuiltBracket:
+    """
+    `fixed`: Swiss rounds already paired. `group_count`: required by a format with a group stage.
+    """
+
+    if has_group_stage(fmt):
+        if group_count is None:
+            raise ValueError(f"The {fmt} format needs a group count.")
+        return build_groups_double_elim(seeds, results, group_count)
     if fmt == "swiss":
         return build_swiss(seeds, results, fixed)
     if fmt == "round_robin":
@@ -503,7 +577,8 @@ def build_bracket(
 
 def all_matches(built: BuiltBracket) -> list[Match]:
     return (
-        [m for r in built["rounds"] for m in r]
+        [m for g in built.get("groups", []) for r in g["rounds"] for m in r]
+        + [m for r in built["rounds"] for m in r]
         + [m for r in built.get("losersRounds", []) for m in r]
         + list(built.get("grandFinal", []))
     )
@@ -518,12 +593,24 @@ def progress(built: BuiltBracket) -> tuple[int, int]:
     return sum(1 for m in playable if m["status"] == "complete"), len(playable)
 
 
+def is_complete(fmt: str, built: BuiltBracket) -> bool:
+    """Whether the event is decided: every match played, and with a group stage, the double
+    elimination bracket after it too (its group matches alone can all be played first)."""
+
+    if has_group_stage(fmt):
+        return built.get("champion") is not None
+    done, total = progress(built)
+    return bool(total) and done == total
+
+
 def ready_matches(built: BuiltBracket) -> list[Match]:
     return [m for m in all_matches(built) if m["status"] == "ready"]
 
 
 def match_stage(fmt: str, match: Match) -> str:
-    if fmt == "double_elim":
+    if "group" in match:
+        return "group"
+    if fmt in ("double_elim", GROUPS_DOUBLE_ELIM):
         return match.get("bracket", "winners")
     return "main"
 

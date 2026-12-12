@@ -633,7 +633,7 @@ async def _event_out(
             "status": bracket.status,
             "format": bracket.format,
             "seeds": seeds,
-            "built": bsync.built_with_rows(bracket.format, seeds, rows),
+            "built": bsync.built_with_rows(bracket.format, seeds, rows, event.group_count),
             "matches": await _match_views(event, rows, match_viewer, can_manage, db)
             if rows
             else {},

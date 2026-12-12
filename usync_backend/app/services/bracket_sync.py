@@ -114,15 +114,26 @@ def _fixed_swiss(rows: list[BracketMatches]) -> engine.FixedRounds:
 
 
 def build(
-    fmt: str, seeds: list[str], rows: list[BracketMatches] | None = None
+    fmt: str,
+    seeds: list[str],
+    rows: list[BracketMatches] | None = None,
+    group_count: int | None = None,
 ) -> engine.BuiltBracket:
     rows = rows or []
     return engine.build_bracket(
-        fmt, seeds, _results(rows), _fixed_swiss(rows) if fmt == "swiss" else None
+        fmt,
+        seeds,
+        _results(rows),
+        _fixed_swiss(rows) if fmt == "swiss" else None,
+        group_count,
     )
 
 
 def _best_of(event: BracketEvents, fmt: str, built: engine.BuiltBracket, m: engine.Match) -> int:
+    if "group" in m:
+        if event.group_best_of is None:
+            raise RuntimeError(f"Event {event.id} has group matches but no group best of.")
+        return event.group_best_of
     if event.final_best_of and engine.is_final_match(fmt, built, m):
         return event.final_best_of
     return event.best_of
@@ -142,7 +153,7 @@ async def create_matches(
     """
 
     seeds = await seeds_of(bracket, db)
-    built = build(bracket.format, seeds)
+    built = build(bracket.format, seeds, group_count=event.group_count)
     links = engine.match_links(bracket.format, len(seeds))
     rows: dict[str, BracketMatches] = {}
     for m in engine.all_matches(built):
@@ -194,7 +205,7 @@ async def sync(
 
     rows = rows if rows is not None else await match_rows(bracket, db)
     seeds = await seeds_of(bracket, db)
-    built = build(bracket.format, seeds, rows)
+    built = build(bracket.format, seeds, rows, event.group_count)
     by_code = {r.code: r for r in rows}
     now = _now()
     newly_ready: list[BracketMatches] = []
@@ -246,8 +257,7 @@ async def sync(
             await db.delete(row)
             rows.remove(row)
 
-    done, total = engine.progress(built)
-    if total and done == total:
+    if engine.is_complete(bracket.format, built):
         if bracket.status != "complete":
             bracket.status, bracket.completed_at = "complete", now
     elif bracket.status == "complete":
@@ -317,7 +327,9 @@ async def standings_of_event(
     seeds = await seeds_of(bracket, db)
     final = (
         engine.final_standings(
-            bracket.format, seeds, build(bracket.format, seeds, await match_rows(bracket, db))
+            bracket.format,
+            seeds,
+            build(bracket.format, seeds, await match_rows(bracket, db), event.group_count),
         )
         or []
     )
@@ -337,13 +349,16 @@ def dependents(row: BracketMatches, rows: list[BracketMatches]) -> list[BracketM
     return out
 
 
-def built_with_rows(fmt: str, seeds: list[str], rows: list[BracketMatches]) -> BracketView:
+def built_with_rows(
+    fmt: str, seeds: list[str], rows: list[BracketMatches], group_count: int | None = None
+) -> BracketView:
     """
     The engine's bracket for the API, with each match's stored details laid over it (its row id,
-    best of, start, lock and ruling) and the final placings.
+    best of, start, lock and ruling) and the final placings. A draft (no rows) still shows its
+    group assignment, uneven or not.
     """
 
-    built = build(fmt, seeds, rows)
+    built = build(fmt, seeds, rows, group_count)
     by_code = {r.code: r for r in rows}
     for m in engine.all_matches(built):
         row = by_code.get(m["id"])
