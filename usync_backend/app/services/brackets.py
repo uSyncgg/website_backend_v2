@@ -140,12 +140,18 @@ EntrantView = TypedDict(
 )
 
 
+class PlayoffStateView(TypedDict):
+    built: bool
+    resettable: bool
+
+
 class EventBracketView(TypedDict):
     status: str
     format: str
     seeds: list[str]
     built: bsync.BracketView
     matches: dict[str, MatchView]
+    playoff: PlayoffStateView | None
 
 
 class RulesetView(TypedDict):
@@ -512,6 +518,15 @@ async def _match_views(
     return out
 
 
+def _playoff_state(
+    playoff: engine.PlayoffSeeds | None, rows: list[BracketMatches]
+) -> PlayoffStateView:
+    """A group stage's playoff bracket: built yet, and resettable until a playoff result."""
+
+    played = any(r.stage != "group" and r.status == "complete" for r in rows)
+    return {"built": playoff is not None, "resettable": playoff is not None and not played}
+
+
 async def _event_out(
     event: BracketEvents, user_id: str | None, db: AsyncSession
 ) -> HostedEventView:
@@ -630,20 +645,18 @@ async def _event_out(
     if bracket and (can_manage or bracket.status != "draft"):
         seeds = await bsync.seeds_of(bracket, db)
         rows = await bsync.match_rows(bracket, db) if bracket.status != "draft" else []
+        playoff = await bsync.playoff_seeds_of(bracket, db)
         bracket_out = {
             "status": bracket.status,
             "format": bracket.format,
             "seeds": seeds,
-            "built": bsync.built_with_rows(
-                bracket.format,
-                seeds,
-                rows,
-                event.group_count,
-                await bsync.playoff_seeds_of(bracket, db),
-            ),
+            "built": bsync.built_with_rows(bracket.format, seeds, rows, event.group_count, playoff),
             "matches": await _match_views(event, rows, match_viewer, can_manage, db)
             if rows
             else {},
+            "playoff": _playoff_state(playoff, rows)
+            if engine.has_group_stage(bracket.format)
+            else None,
         }
 
     game = await db.get_one(Games, event.game_id)
@@ -2480,6 +2493,12 @@ async def build_playoff(
     """Staff build a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
 
     return await _event_out(await playoff_seeding.build_playoff(public_id, body, db), user_id, db)
+
+
+async def reset_playoff(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
+    """Staff reset a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
+
+    return await _event_out(await playoff_seeding.reset_playoff(public_id, db), user_id, db)
 
 
 async def revert(
