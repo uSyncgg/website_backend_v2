@@ -9,6 +9,7 @@ so it's never paired again (changing an earlier result only moves the standings)
 Brackets and matches are plain dicts, described by BuiltBracket and Match below.
 """
 
+import itertools
 import math
 from collections.abc import Callable
 from typing import Literal, NotRequired, TypedDict, TypeGuard
@@ -108,12 +109,28 @@ class StandingsRow(TypedDict):
     diff: int
 
 
+class GroupStandingsRow(TypedDict):
+    """
+    One entrant's line in its group's standings. `diff` is maps won minus maps lost. `place` is
+    shared by entrants the tiebreakers can't split, and those rows are `tied`.
+    """
+
+    id: str
+    place: int
+    played: int
+    wins: int
+    losses: int
+    diff: int
+    tied: bool
+
+
 class Group(TypedDict):
     """One group of a group stage: a round robin between its entrants."""
 
     name: str
     entrants: list[str]
     rounds: list[list[Match]]
+    standings: list[GroupStandingsRow]
 
 
 class BuiltBracket(TypedDict):
@@ -377,10 +394,67 @@ def build_group_stage(seeds: list[str], results: Results, group_count: int) -> l
     groups: list[Group] = []
     for index, entrants in enumerate(snake_groups(seeds, group_count)):
         rounds = build_round_robin(entrants, results, code_prefix=f"g{index}r")["rounds"]
-        for match in (m for r in rounds for m in r):
+        matches = [m for r in rounds for m in r]
+        for match in matches:
             match["group"] = index
-        groups.append({"name": group_name(index), "entrants": entrants, "rounds": rounds})
+        groups.append(
+            {
+                "name": group_name(index),
+                "entrants": entrants,
+                "rounds": rounds,
+                "standings": group_standings(entrants, matches),
+            }
+        )
     return groups
+
+
+def group_standings(entrants: list[str], matches: list[Match]) -> list[GroupStandingsRow]:
+    """
+    A group's standings: most match wins first; two entrants level on wins are split by the
+    match between them, and any other level entrants (or two that haven't met) by map
+    differential. Entrants still level after that are flagged as tied and share a place, never
+    split by seed: staff settle it. A forfeit counts as the loss it was awarded as.
+    """
+
+    table: dict[str, GroupStandingsRow] = {
+        eid: {"id": eid, "place": 0, "played": 0, "wins": 0, "losses": 0, "diff": 0, "tied": False}
+        for eid in entrants
+    }
+    beat: set[tuple[str, str]] = set()
+    for m in matches:
+        if m["status"] != "complete":
+            continue
+        winner, loser = table[m["winner"]], table[m["loser"]]
+        margin = abs(m["scoreA"] - m["scoreB"])
+        winner["wins"] += 1
+        winner["diff"] += margin
+        loser["losses"] += 1
+        loser["diff"] -= margin
+        winner["played"] += 1
+        loser["played"] += 1
+        beat.add((m["winner"], m["loser"]))
+
+    ranked: list[list[GroupStandingsRow]] = []  # runs of rows the tiebreakers can't split
+    by_wins = sorted(table.values(), key=lambda r: -r["wins"])
+    for _, level in itertools.groupby(by_wins, key=lambda r: r["wins"]):
+        rows = list(level)
+        if len(rows) == 2:
+            first, second = rows
+            if (second["id"], first["id"]) in beat:
+                rows = [second, first]
+            if {(first["id"], second["id"]), (second["id"], first["id"])} & beat:
+                ranked.extend([[row] for row in rows])
+                continue
+        by_diff = sorted(rows, key=lambda r: -r["diff"])
+        ranked.extend(list(run) for _, run in itertools.groupby(by_diff, key=lambda r: r["diff"]))
+
+    standings: list[GroupStandingsRow] = []
+    for run in ranked:
+        place = len(standings) + 1
+        for row in run:
+            row["place"], row["tied"] = place, len(run) > 1
+        standings.extend(run)
+    return standings
 
 
 def build_groups_double_elim(seeds: list[str], results: Results, group_count: int) -> BuiltBracket:

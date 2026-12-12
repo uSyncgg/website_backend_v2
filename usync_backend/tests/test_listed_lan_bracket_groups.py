@@ -295,3 +295,175 @@ async def test_finishing_the_group_stage_doesnt_complete_the_bracket(client: htt
     assert page["bracket"]["status"] == "published"
     assert page["standings"] == []
     assert page["bracket"]["built"]["placements"] is None
+
+
+# Playing the group stage: staff rulings, forfeits included, and each group's standings (#161).
+
+
+async def groups_in_play(
+    client: httpx.AsyncClient, entrant_count: int
+) -> tuple[ListedBracket, dict[str, str]]:
+    """A published bracket of 2 groups with Bo3 group matches; returns the team ids by name."""
+
+    bracket = await listed_bracket(client, group_count=2, group_best_of=3)
+    seeds = await seeded(client, bracket, entrant_count)
+    published = await publish(client, bracket)
+    assert published.status_code == 200, published.text
+    return bracket, {f"Team {number}": seed for number, seed in enumerate(seeds, start=1)}
+
+
+async def award(
+    client: httpx.AsyncClient,
+    bracket: ListedBracket,
+    winner: str,
+    loser: str,
+    score: tuple[int, int],
+    forfeit: bool = False,
+) -> None:
+    """Staff award the group match between two entrants: `score` is (winner's maps, loser's)."""
+
+    page = await bracket_page(client, bracket, bracket.staff)
+    match = next(
+        match
+        for group in page["bracket"]["built"]["groups"]
+        for match in group_matches(group)
+        if {match["a"], match["b"]} == {winner, loser}
+    )
+    won, lost = score
+    score_a, score_b = (won, lost) if match["a"] == winner else (lost, won)
+    awarded = await client.post(
+        f"/brackets/{bracket.public_id}/matches/{match['id']}/ruling",
+        json={"action": "award", "scoreA": score_a, "scoreB": score_b, "forfeit": forfeit},
+        headers=bracket.staff.headers,
+    )
+    assert awarded.status_code == 200, awarded.text
+
+
+async def group_a_standings(
+    client: httpx.AsyncClient, bracket: ListedBracket, teams: dict[str, str]
+) -> list[tuple[str, int, int, int, int, bool]]:
+    """Group A's standings as seen by a visitor: (team, place, wins, losses, map diff, tied)."""
+
+    names = {team_id: name for name, team_id in teams.items()}
+    page = await bracket_page(client, bracket)
+    group = page["bracket"]["built"]["groups"][0]
+    return [
+        (names[row["id"]], row["place"], row["wins"], row["losses"], row["diff"], row["tied"])
+        for row in group["standings"]
+    ]
+
+
+async def test_group_standings_rank_by_wins_with_record_and_map_diff_as_results_come_in(
+    client: httpx.AsyncClient,
+):
+    # Group A is Team 1, Team 4, Team 5.
+    bracket, teams = await groups_in_play(client, 6)
+    await award(client, bracket, teams["Team 5"], teams["Team 1"], (2, 1))
+    await award(client, bracket, teams["Team 5"], teams["Team 4"], (2, 0))
+    await award(client, bracket, teams["Team 1"], teams["Team 4"], (2, 1))
+
+    assert await group_a_standings(client, bracket, teams) == [
+        ("Team 5", 1, 2, 0, 3, False),
+        ("Team 1", 2, 1, 1, 0, False),
+        ("Team 4", 3, 0, 2, -3, False),
+    ]
+    page = await bracket_page(client, bracket)
+    played = page["bracket"]["built"]["groups"][0]["standings"]
+    assert [row["played"] for row in played] == [2, 2, 2]
+
+
+async def test_two_entrants_tied_on_wins_are_split_by_head_to_head_before_map_diff(
+    client: httpx.AsyncClient,
+):
+    # Group A is Team 1, Team 4, Team 5, Team 8.
+    bracket, teams = await groups_in_play(client, 8)
+    await award(client, bracket, teams["Team 1"], teams["Team 4"], (2, 0))
+    await award(client, bracket, teams["Team 1"], teams["Team 8"], (2, 0))
+    await award(client, bracket, teams["Team 5"], teams["Team 1"], (2, 1))
+    await award(client, bracket, teams["Team 5"], teams["Team 8"], (2, 1))
+    await award(client, bracket, teams["Team 4"], teams["Team 5"], (2, 0))
+    await award(client, bracket, teams["Team 8"], teams["Team 4"], (2, 0))
+
+    # Team 1 has the better map diff (+3 to 0), but Team 5 beat it.
+    assert await group_a_standings(client, bracket, teams) == [
+        ("Team 5", 1, 2, 1, 0, False),
+        ("Team 1", 2, 2, 1, 3, False),
+        ("Team 8", 3, 1, 2, -1, False),
+        ("Team 4", 4, 1, 2, -2, False),
+    ]
+
+
+async def test_three_entrants_tied_on_wins_skip_head_to_head_and_go_by_map_diff(
+    client: httpx.AsyncClient,
+):
+    bracket, teams = await groups_in_play(client, 6)
+    await award(client, bracket, teams["Team 1"], teams["Team 4"], (2, 0))
+    await award(client, bracket, teams["Team 4"], teams["Team 5"], (2, 1))
+    await award(client, bracket, teams["Team 5"], teams["Team 1"], (2, 1))
+
+    # Team 5 beat Team 1, but with three tied only map diff counts.
+    assert await group_a_standings(client, bracket, teams) == [
+        ("Team 1", 1, 1, 1, 1, False),
+        ("Team 5", 2, 1, 1, 0, False),
+        ("Team 4", 3, 1, 1, -1, False),
+    ]
+
+
+async def test_a_tie_the_tiebreakers_cant_break_is_flagged_and_shares_its_place(
+    client: httpx.AsyncClient,
+):
+    bracket, teams = await groups_in_play(client, 6)
+    await award(client, bracket, teams["Team 1"], teams["Team 4"], (2, 1))
+    await award(client, bracket, teams["Team 4"], teams["Team 5"], (2, 1))
+    await award(client, bracket, teams["Team 5"], teams["Team 1"], (2, 1))
+
+    standings = await group_a_standings(client, bracket, teams)
+
+    assert sorted(standings) == [
+        ("Team 1", 1, 1, 1, 0, True),
+        ("Team 4", 1, 1, 1, 0, True),
+        ("Team 5", 1, 1, 1, 0, True),
+    ]
+
+
+async def test_a_two_way_tie_with_no_head_to_head_and_equal_map_diff_is_flagged(
+    client: httpx.AsyncClient,
+):
+    bracket, teams = await groups_in_play(client, 8)
+    await award(client, bracket, teams["Team 1"], teams["Team 4"], (2, 0))
+    await award(client, bracket, teams["Team 5"], teams["Team 8"], (2, 0))
+
+    standings = await group_a_standings(client, bracket, teams)
+
+    assert sorted(standings[:2]) == [
+        ("Team 1", 1, 1, 0, 2, True),
+        ("Team 5", 1, 1, 0, 2, True),
+    ]
+    assert sorted(standings[2:]) == [
+        ("Team 4", 3, 0, 1, -2, True),
+        ("Team 8", 3, 0, 1, -2, True),
+    ]
+
+
+async def test_an_entrant_that_forfeits_its_remaining_group_matches_finishes_bottom(
+    client: httpx.AsyncClient,
+):
+    bracket, teams = await groups_in_play(client, 8)
+    await award(client, bracket, teams["Team 1"], teams["Team 8"], (2, 1))
+    # Team 8 drops out: staff award its remaining matches as forfeits.
+    await award(client, bracket, teams["Team 4"], teams["Team 8"], (2, 0), forfeit=True)
+    await award(client, bracket, teams["Team 5"], teams["Team 8"], (2, 0), forfeit=True)
+    await award(client, bracket, teams["Team 4"], teams["Team 1"], (2, 0))
+    await award(client, bracket, teams["Team 5"], teams["Team 4"], (2, 1))
+    await award(client, bracket, teams["Team 1"], teams["Team 5"], (2, 0))
+
+    standings = await group_a_standings(client, bracket, teams)
+
+    assert standings[-1] == ("Team 8", 4, 0, 3, -5, False)
+    page = await bracket_page(client, bracket)
+    forfeits = [
+        match["forfeit"]
+        for match in group_matches(page["bracket"]["built"]["groups"][0])
+        if teams["Team 8"] in (match["a"], match["b"])
+    ]
+    assert sorted(forfeits) == [False, True, True]
