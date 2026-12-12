@@ -1132,9 +1132,7 @@ async def test_reverting_a_group_ruling_is_refused_while_the_playoff_bracket_is_
 async def reset_playoff(
     client: httpx.AsyncClient, bracket: ListedBracket, account: Account | None = None
 ) -> httpx.Response:
-    return await client.delete(
-        playoff_url(bracket), headers=(account or bracket.staff).headers
-    )
+    return await client.delete(playoff_url(bracket), headers=(account or bracket.staff).headers)
 
 
 async def test_resetting_the_playoff_bracket_removes_it_and_unlocks_the_group_results(
@@ -1171,3 +1169,93 @@ async def test_staff_rebuild_the_playoff_bracket_after_a_reset(client: httpx.Asy
     assert [len(r) for r in view["losersRounds"]] == [2, 1, 1]
     assert [m["id"] for m in view["grandFinal"]] == ["gf1"]
     assert rebuilt.json()["bracket"]["matches"]["r0m0"]["state"] == "ready"
+
+
+async def test_resetting_is_refused_once_a_playoff_match_has_a_result(client: httpx.AsyncClient):
+    bracket, proposal = await played_out(client, 6, 2)
+    await build_as_proposed(client, bracket, proposal)
+    assert (
+        await rule(client, bracket, "r0m0", {"action": "award", "scoreA": 2, "scoreB": 0})
+    ).status_code == 200
+
+    refused = await reset_playoff(client, bracket)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "A playoff match already has a result, so the playoff bracket can't be reset."
+    )
+    page = await bracket_page(client, bracket)
+    assert page["bracket"]["matches"]["r0m0"]["state"] == "complete"
+    assert len(page["bracket"]["built"]["losersRounds"]) == 3
+
+
+async def test_resetting_is_refused_until_the_playoff_bracket_is_built(client: httpx.AsyncClient):
+    bracket, _ = await played_out(client, 6, 2)
+
+    refused = await reset_playoff(client, bracket)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "The playoff bracket isn't built."
+
+
+async def test_only_staff_can_reset_the_playoff_bracket(client: httpx.AsyncClient):
+    bracket, proposal = await played_out(client, 6, 2)
+    await build_as_proposed(client, bracket, proposal)
+
+    assert (await client.delete(playoff_url(bracket))).status_code == 401
+    assert (await reset_playoff(client, bracket, await create_account())).status_code == 403
+    page = await bracket_page(client, bracket)
+    assert page["bracket"]["built"]["rounds"] != []
+
+
+async def test_resetting_a_playoff_bracket_is_only_for_listed_lan_brackets(
+    client: httpx.AsyncClient,
+):
+    staff = await create_staff(can_manage_money=False)
+    hosted = await create_event(format="groups_double_elim", group_count=2, group_best_of=3)
+
+    reset = await client.delete(
+        f"/admin/events/{hosted.public_id}/bracket/playoff", headers=staff.headers
+    )
+
+    assert reset.status_code == 404, reset.text
+
+
+async def unpublish(client: httpx.AsyncClient, bracket: ListedBracket) -> httpx.Response:
+    return await client.delete(
+        f"/admin/events/{bracket.public_id}/bracket", headers=bracket.staff.headers
+    )
+
+
+async def test_unpublishing_clears_the_group_stage_and_the_playoff_bracket(
+    client: httpx.AsyncClient,
+):
+    # Unpublishing is refused while any match has a result, as for every format: staff reset the
+    # playoff bracket and clear the group results first.
+    bracket, proposal = await played_out(client, 6, 2)
+    await build_as_proposed(client, bracket, proposal)
+    assert (await unpublish(client, bracket)).status_code == 409
+    await reset_playoff(client, bracket)
+    page = await bracket_page(client, bracket)
+    for code in page["bracket"]["matches"]:
+        assert (await rule(client, bracket, code, {"action": "clear"})).status_code == 200
+
+    unpublished = await unpublish(client, bracket)
+
+    assert unpublished.status_code == 204, unpublished.text
+    page = await bracket_page(client, bracket, bracket.staff)
+    assert page["bracket"] is None
+    saved = await client.put(
+        f"/brackets/{bracket.public_id}/bracket",
+        json={"seeds": [entrant["id"] for entrant in page["entrants"]]},
+        headers=bracket.staff.headers,
+    )
+    assert saved.status_code == 200, saved.text
+    republished = await publish(client, bracket)
+    assert republished.status_code == 200, republished.text
+    view = republished.json()["bracket"]
+    assert view["built"]["rounds"] == []
+    assert all(m["state"] == "ready" for m in view["matches"].values())
+    assert all(code.startswith("g") for code in view["matches"])
+    refused = await playoff_preview(client, bracket)
+    assert "every group match" in refused.json()["detail"]
