@@ -20,6 +20,7 @@ from app.models.brackets import (
 from app.models.users import Profiles, ProfileType
 from app.schemas.brackets import MatchScore, Ruling
 from app.services import bracket_access as access
+from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
 from app.services import match_chats
@@ -435,7 +436,7 @@ def _guard_dependents(match: BracketMatches, rows: list[BracketMatches]) -> None
 async def _guard_group_lock(bracket: Brackets, match: BracketMatches, db: AsyncSession) -> None:
     """Group results lock once the playoff bracket is built from them (ADR backend-0005)."""
 
-    if match.stage == "group" and await bsync.playoff_seeds_of(bracket, db) is not None:
+    if match.stage == engine.GROUP_STAGE and await bsync.playoff_seeds_of(bracket, db) is not None:
         raise HTTPException(
             status_code=409,
             detail="Group results are locked while the playoff bracket is built. "

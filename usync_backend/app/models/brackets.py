@@ -495,6 +495,9 @@ class BracketSeeds(Base):
     )
 
 
+PlayoffSide = Literal["winners", "losers"]
+
+
 class BracketPlayoffSeeds(Base):
     """
     SQL Alchemy model describing the bracket_playoff_seeds table: a Groups + Double Elimination
@@ -517,7 +520,7 @@ class BracketPlayoffSeeds(Base):
         ),
         primary_key=True,
     )
-    side: Mapped[str] = mapped_column(Text)
+    side: Mapped[PlayoffSide] = mapped_column(Text)
     seed: Mapped[int] = mapped_column(SmallInteger)
 
     __table_args__ = (

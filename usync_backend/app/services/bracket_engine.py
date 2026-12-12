@@ -171,10 +171,18 @@ class MatchLinks(TypedDict):
 FINAL_FORMATS = ("single_elim", "double_elim")
 # A group stage (a round robin per group), then a double elimination bracket.
 GROUPS_DOUBLE_ELIM = "groups_double_elim"
+# The stage of a group stage's matches (bracket_matches.stage).
+GROUP_STAGE = "group"
 
 
 def has_group_stage(fmt: str) -> bool:
     return fmt == GROUPS_DOUBLE_ELIM
+
+
+def has_double_elim(fmt: str) -> bool:
+    """Plain double elimination, or the one after a group stage."""
+
+    return fmt in ("double_elim", GROUPS_DOUBLE_ELIM)
 
 
 def is_entrant(entrant_id: str | None) -> TypeGuard[str]:
@@ -490,7 +498,7 @@ def build_group_stage(seeds: list[str], results: Results, group_count: int) -> l
     groups: list[Group] = []
     for index, entrants in enumerate(snake_groups(seeds, group_count)):
         rounds = build_round_robin(entrants, results, code_prefix=f"g{index}r")["rounds"]
-        matches = [m for r in rounds for m in r]
+        matches = [match for round_ in rounds for match in round_]
         for match in matches:
             match["group"] = index
         groups.append(
@@ -513,26 +521,34 @@ def group_standings(entrants: list[str], matches: list[Match]) -> list[GroupStan
     """
 
     table: dict[str, GroupStandingsRow] = {
-        eid: {"id": eid, "place": 0, "played": 0, "wins": 0, "losses": 0, "diff": 0, "tied": False}
-        for eid in entrants
+        entrant: {
+            "id": entrant,
+            "place": 0,
+            "played": 0,
+            "wins": 0,
+            "losses": 0,
+            "diff": 0,
+            "tied": False,
+        }
+        for entrant in entrants
     }
     beat: set[tuple[str, str]] = set()
-    for m in matches:
-        if m["status"] != "complete":
+    for match in matches:
+        if match["status"] != "complete":
             continue
-        winner, loser = table[m["winner"]], table[m["loser"]]
-        margin = abs(m["scoreA"] - m["scoreB"])
+        winner, loser = table[match["winner"]], table[match["loser"]]
+        margin = abs(match["scoreA"] - match["scoreB"])
         winner["wins"] += 1
         winner["diff"] += margin
         loser["losses"] += 1
         loser["diff"] -= margin
         winner["played"] += 1
         loser["played"] += 1
-        beat.add((m["winner"], m["loser"]))
+        beat.add((match["winner"], match["loser"]))
 
     ranked: list[list[GroupStandingsRow]] = []  # runs of rows the tiebreakers can't split
-    by_wins = sorted(table.values(), key=lambda r: -r["wins"])
-    for _, level in itertools.groupby(by_wins, key=lambda r: r["wins"]):
+    by_wins = sorted(table.values(), key=lambda row: -row["wins"])
+    for _, level in itertools.groupby(by_wins, key=lambda row: row["wins"]):
         rows = list(level)
         if len(rows) == 2:
             first, second = rows
@@ -541,8 +557,10 @@ def group_standings(entrants: list[str], matches: list[Match]) -> list[GroupStan
             if {(first["id"], second["id"]), (second["id"], first["id"])} & beat:
                 ranked.extend([[row] for row in rows])
                 continue
-        by_diff = sorted(rows, key=lambda r: -r["diff"])
-        ranked.extend(list(run) for _, run in itertools.groupby(by_diff, key=lambda r: r["diff"]))
+        by_diff = sorted(rows, key=lambda row: -row["diff"])
+        ranked.extend(
+            list(run) for _, run in itertools.groupby(by_diff, key=lambda row: row["diff"])
+        )
 
     standings: list[GroupStandingsRow] = []
     for run in ranked:
@@ -718,7 +736,7 @@ def build_swiss(
 
 
 def is_final_match(fmt: str, built: BuiltBracket, match: Match) -> bool:
-    if fmt in ("double_elim", GROUPS_DOUBLE_ELIM):
+    if has_double_elim(fmt):
         return match.get("bracket") == "grand"
     if fmt == "single_elim":
         return match["round"] == len(built["rounds"]) - 1
@@ -754,7 +772,12 @@ def build_bracket(
 
 def all_matches(built: BuiltBracket) -> list[Match]:
     return (
-        [m for g in built.get("groups", []) for r in g["rounds"] for m in r]
+        [
+            match
+            for group in built.get("groups", [])
+            for round_ in group["rounds"]
+            for match in round_
+        ]
         + [m for r in built["rounds"] for m in r]
         + [m for r in built.get("losersRounds", []) for m in r]
         + list(built.get("grandFinal", []))
@@ -786,8 +809,8 @@ def ready_matches(built: BuiltBracket) -> list[Match]:
 
 def match_stage(fmt: str, match: Match) -> str:
     if "group" in match:
-        return "group"
-    if fmt in ("double_elim", GROUPS_DOUBLE_ELIM):
+        return GROUP_STAGE
+    if has_double_elim(fmt):
         return match.get("bracket", "winners")
     return "main"
 
@@ -904,7 +927,7 @@ def final_standings(
     champion = built.get("champion")
     if not champion:
         return None
-    if fmt in ("double_elim", GROUPS_DOUBLE_ELIM):
+    if has_double_elim(fmt):
         lr = built.get("losersRounds", [])
         keys = _elim_keys(lr)
         gf = built["grandFinal"][-1]

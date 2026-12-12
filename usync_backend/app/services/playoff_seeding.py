@@ -1,6 +1,6 @@
 import itertools
 import uuid
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select
@@ -63,20 +63,22 @@ def propose(groups: list[engine.Group]) -> PlayoffProposal:
     tiers = _tiers(groups)
     group_of = _group_of(groups)
     winners_tiers = [[row["id"] for row in tier] for _, tier in tiers[:-1]]
-    winners = _kept_apart(winners_tiers, group_of) or [e for t in winners_tiers for e in t]
+    winners = _kept_apart(winners_tiers, group_of) or [
+        entrant for tier in winners_tiers for entrant in tier
+    ]
     losers = [row["id"] for row in tiers[-1][1]] if tiers else []
 
     seed_order = {entrant: index for index, entrant in enumerate([*winners, *losers])}
     ties: list[PlayoffTie] = []
     for group in groups:
         tied = [row for row in group["standings"] if row["tied"]]
-        for place, run in itertools.groupby(tied, key=lambda r: r["place"]):
+        for place, run in itertools.groupby(tied, key=lambda row: row["place"]):
             ties.append(
-                {"entrants": [r["id"] for r in run], "group": group["name"], "place": place}
+                {"entrants": [row["id"] for row in run], "group": group["name"], "place": place}
             )
     for place, tier in tiers:
         for _, run in itertools.groupby(tier, key=_strength):
-            level = [r["id"] for r in run]
+            level = [row["id"] for row in run]
             if len(level) > 1:
                 ties.append({"entrants": level, "group": None, "place": place})
     for tie in ties:
@@ -122,7 +124,7 @@ def _tiers(groups: list[engine.Group]) -> list[tuple[int, list[engine.GroupStand
     every group's bottom entrant. Entrants level on record and map diff stay in group order.
     """
 
-    size = max((len(g["standings"]) for g in groups), default=0)
+    size = max((len(group["standings"]) for group in groups), default=0)
     tiers: list[list[engine.GroupStandingsRow]] = [[] for _ in range(size)]
     for group in groups:
         rows = group["standings"]
@@ -196,7 +198,7 @@ async def playoff_preview(public_id: str, db: AsyncSession) -> StaffPlayoffPrevi
     or a group match has no result
     """
 
-    _, _, _, groups = await _finished_groups(public_id, db)
+    groups = (await _finished_groups(public_id, db)).groups
     proposal = propose(groups)
     return StaffPlayoffPreviewOut.model_validate(
         {
@@ -231,7 +233,7 @@ async def check_playoff(
     ::return the rematches, or 404 / 409 / 422 as build_playoff
     """
 
-    _, _, _, groups = await _finished_groups(public_id, db)
+    groups = (await _finished_groups(public_id, db)).groups
     winners, _ = _confirmed_seeds(groups, body)
     return StaffPlayoffCheckOut(
         rematches=[
@@ -285,8 +287,8 @@ async def reset_playoff(public_id: str, db: AsyncSession) -> BracketEvents:
     if await bsync.playoff_seeds_of(bracket, db) is None:
         raise HTTPException(status_code=409, detail="The playoff bracket isn't built.")
     rows = await bsync.match_rows(bracket, db, lock=True)
-    playoff_rows = [r for r in rows if r.stage != "group"]
-    if any(r.status == "complete" for r in playoff_rows):
+    playoff_rows = [row for row in rows if row.stage != engine.GROUP_STAGE]
+    if any(row.status == "complete" for row in playoff_rows):
         raise HTTPException(
             status_code=409,
             detail="A playoff match already has a result, so the playoff bracket can't be reset.",
@@ -326,11 +328,15 @@ def _only_ties_moved(proposal: PlayoffProposal, winners: list[str], losers: list
     """
 
     proposed = [
-        *(("winners", e) for e in proposal["winners"]),
-        *(("losers", e) for e in proposal["losers"]),
+        *(("winners", entrant) for entrant in proposal["winners"]),
+        *(("losers", entrant) for entrant in proposal["losers"]),
     ]
-    submitted = [*(("winners", e) for e in winners), *(("losers", e) for e in losers)]
-    if len(submitted) != len(proposed) or len({e for _, e in submitted}) != len(submitted):
+    submitted = [
+        *(("winners", entrant) for entrant in winners),
+        *(("losers", entrant) for entrant in losers),
+    ]
+    distinct = {entrant for _, entrant in submitted}
+    if len(submitted) != len(proposed) or len(distinct) != len(submitted):
         return False
     tied_with = {entrant: {entrant} for _, entrant in proposed}
     for tie in proposal["ties"]:
@@ -343,9 +349,16 @@ def _only_ties_moved(proposal: PlayoffProposal, winners: list[str], losers: list
     )
 
 
+class FinishedGroupStage(NamedTuple):
+    event: BracketEvents
+    bracket: Brackets
+    rows: list[BracketMatches]
+    groups: list[engine.Group]
+
+
 async def _finished_groups(
     public_id: str, db: AsyncSession, lock: bool = False
-) -> tuple[BracketEvents, Brackets, list[BracketMatches], list[engine.Group]]:
+) -> FinishedGroupStage:
     """
     The listed LAN bracket (row-locked when lock = True), its match rows and its groups, once
     every group match has a result and before its playoff bracket is built.
@@ -357,12 +370,17 @@ async def _finished_groups(
     seeds = await bsync.seeds_of(bracket, db)
     rows = await bsync.match_rows(bracket, db, lock=lock)
     groups = bsync.build(bracket.format, seeds, rows, group_count).get("groups", [])
-    if any(m["status"] != "complete" for g in groups for r in g["rounds"] for m in r):
+    if any(
+        match["status"] != "complete"
+        for group in groups
+        for round_ in group["rounds"]
+        for match in round_
+    ):
         raise HTTPException(
             status_code=409,
             detail="The playoff bracket is seeded once every group match has a result.",
         )
-    return event, bracket, rows, groups
+    return FinishedGroupStage(event, bracket, rows, groups)
 
 
 async def _group_stage_bracket(

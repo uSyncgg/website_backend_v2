@@ -524,7 +524,7 @@ def _playoff_state(
 ) -> PlayoffStateView:
     """A group stage's playoff bracket: built yet, and resettable until a playoff result."""
 
-    played = any(r.stage != "group" and r.status == "complete" for r in rows)
+    played = any(r.stage != engine.GROUP_STAGE and r.status == "complete" for r in rows)
     return {"built": playoff is not None, "resettable": playoff is not None and not played}
 
 
