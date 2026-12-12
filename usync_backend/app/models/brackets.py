@@ -112,6 +112,9 @@ class BracketFormats(Base):
     min_entrants: Mapped[int] = mapped_column(SmallInteger, default=2, server_default="2")
     enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     sort_order: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
+    # Offered for listed LAN brackets only, not on the hosts' list (temporary, until listed and
+    # hosted events merge).
+    listed_only: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
 
 class BracketEvents(Base):
@@ -158,6 +161,10 @@ class BracketEvents(Base):
     team_size: Mapped[int] = mapped_column()
     best_of: Mapped[int] = mapped_column()
     final_best_of: Mapped[int | None] = mapped_column(nullable=True)
+    # Groups + Double Elimination only: how many groups, and the best of their matches (best_of
+    # and final_best_of then apply to the double elimination bracket).
+    group_count: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    group_best_of: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     max_entrants: Mapped[int | None] = mapped_column(nullable=True)
     min_entrants: Mapped[int | None] = mapped_column(nullable=True)
     platform: Mapped[str] = mapped_column(default="pc_allowed", server_default=text("'pc_allowed'"))
@@ -254,6 +261,12 @@ class BracketEvents(Base):
         ),
         CheckConstraint(
             "paid_out_at IS NULL OR prize_funding IS NOT NULL", name="ck_bracket_events_paid_out"
+        ),
+        CheckConstraint(
+            "(group_count IS NULL) = (group_best_of IS NULL)"
+            " AND (group_count IS NULL OR group_count >= 2)"
+            " AND (group_best_of IS NULL OR (group_best_of BETWEEN 1 AND 9 AND group_best_of % 2 = 1))",
+            name="ck_bracket_events_group_stage",
         ),
         Index(
             "ix_bracket_events_payout_due",
@@ -487,9 +500,10 @@ class BracketMatches(Base):
     bracket is published (elimination formats: every match up front, later ones waiting on
     earlier results; round robin: every round; swiss: each round once the one before is played).
 
-    - code: the match's stable, readable id in its bracket ("r0m0", "l1m2", "gf1", "sw2m3"),
-      used in URLs and notifications.
-    - stage: 'main' (single elim, round robin, swiss), 'winners' / 'losers' / 'grand' (double elim).
+    - code: the match's stable, readable id in its bracket ("r0m0", "l1m2", "gf1", "sw2m3", and
+      "g0r1m0" for group 0's round 1), used in URLs and notifications.
+    - stage: 'main' (single elim, round robin, swiss), 'winners' / 'losers' / 'grand' (double elim),
+      'group' (the group stage of Groups + Double Elimination).
     - entry_a_id / entry_b_id: null until an earlier match decides who plays (status 'pending'),
       or for a bye (status 'bye').
     - score_a / score_b: games won by side A and side B, two integers rather than a "2:1" string
@@ -547,7 +561,8 @@ class BracketMatches(Base):
     __table_args__ = (
         UniqueConstraint("bracket_id", "code", name="uq_bracket_matches_bracket_code"),
         CheckConstraint(
-            "stage IN ('main', 'winners', 'losers', 'grand')", name="ck_bracket_matches_stage"
+            "stage IN ('main', 'winners', 'losers', 'grand', 'group')",
+            name="ck_bracket_matches_stage",
         ),
         CheckConstraint(
             "status IN ('pending', 'ready', 'complete', 'bye', 'empty')",

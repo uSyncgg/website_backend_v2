@@ -41,6 +41,7 @@ from app.schemas.brackets import (
     Ruling,
 )
 from app.services import bracket_access as access
+from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
 from app.services import event_money as money
@@ -196,6 +197,8 @@ class HostedEventView(TypedDict):
     teamSize: str
     bestOf: int
     finalBestOf: int | None
+    groupCount: int | None
+    groupBestOf: int | None
     maxEntrants: int | None
     minEntrants: int | None
     platform: str
@@ -630,7 +633,7 @@ async def _event_out(
             "status": bracket.status,
             "format": bracket.format,
             "seeds": seeds,
-            "built": bsync.built_with_rows(bracket.format, seeds, rows),
+            "built": bsync.built_with_rows(bracket.format, seeds, rows, event.group_count),
             "matches": await _match_views(event, rows, match_viewer, can_manage, db)
             if rows
             else {},
@@ -657,6 +660,8 @@ async def _event_out(
         "teamSize": f"{event.team_size}v{event.team_size}",
         "bestOf": event.best_of,
         "finalBestOf": event.final_best_of,
+        "groupCount": event.group_count,
+        "groupBestOf": event.group_best_of,
         "maxEntrants": event.max_entrants,
         "minEntrants": event.min_entrants,
         "platform": event.platform,
@@ -1224,6 +1229,8 @@ async def create_event(
     if size_a != size_b:
         raise HTTPException(status_code=422, detail="Both sides need the same team size.")
     fmt = await lookups.bracket_format(body.format, db)
+    if fmt.listed_only:
+        raise HTTPException(status_code=422, detail="Pick one of the bracket formats offered.")
     game, title, mode = await lookups.resolve_game(body.game, body.game_title, body.game_mode, db)
     ruleset = await lookups.resolve_ruleset(game, title, body.ruleset, db)
     _check_limits(body.min_entrants, body.max_entrants, body.final_best_of, fmt.min_entrants)
@@ -2111,6 +2118,8 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
             ),
         )
 
+    _check_group_sizes(bracket, event, len(seeds))
+
     bracket.status, bracket.published_at = "published", _now()
     event.registration_open = False
     await db.flush()
@@ -2119,6 +2128,28 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
         await play.notify_ready(db, event, ready)
     await db.commit()
     return await _event_out(event, user_id, db)
+
+
+def _check_group_sizes(bracket: Brackets, event: BracketEvents, entrant_count: int) -> None:
+    """409 unless a group stage's entrants split evenly into groups of at least 3 (fewer would make
+    it a worse double elimination). A draft may be uneven: the seeding page warns instead."""
+
+    if not engine.has_group_stage(bracket.format):
+        return
+    if event.group_count is None:
+        raise RuntimeError(f"Event {event.id} has a group stage format but no group count.")
+    if entrant_count % event.group_count:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{entrant_count} entrants don't divide evenly into {event.group_count} groups. "
+            "Add or remove entrants, then publish again.",
+        )
+    if entrant_count // event.group_count < 3:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Each group needs at least 3 entrants: {entrant_count} entrants only make "
+            f"{entrant_count // event.group_count} per group in {event.group_count} groups.",
+        )
 
 
 async def _drop_short_entries(

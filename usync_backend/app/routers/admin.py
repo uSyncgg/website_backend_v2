@@ -18,6 +18,7 @@ from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOu
 from app.schemas.staff_passes import (
     StaffPassBracket,
     StaffPassBracketCreate,
+    StaffPassBracketFormatsOut,
     StaffPassEntrantAdd,
     StaffPassEntrantChange,
     StaffPassEntrantsOut,
@@ -53,6 +54,7 @@ from app.services.listed_brackets import (
     list_entrants,
     remove_entrant,
 )
+from app.services.lookups import format_options
 from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
@@ -146,6 +148,24 @@ async def staffPassEvent(
     """
 
     return await get_pass_event(event_id, status_, db)
+
+
+@router.get("/passes/bracket-formats", response_model=StaffPassBracketFormatsOut)
+@limiter.limit(MODERATE)
+async def staffListedBracketFormats(
+    request: Request,
+    response: Response,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> StaffPassBracketFormatsOut:
+    """
+    The formats a listed LAN bracket can use, in display order: the hosts' list plus the
+    listed-only formats.
+    """
+
+    return StaffPassBracketFormatsOut.model_validate(
+        {"formats": await format_options(db, include_listed_only=True)}
+    )
 
 
 @router.post(
