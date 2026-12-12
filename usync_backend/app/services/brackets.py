@@ -41,6 +41,7 @@ from app.schemas.brackets import (
     Ruling,
 )
 from app.services import bracket_access as access
+from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
 from app.services import event_money as money
@@ -2117,6 +2118,8 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
             ),
         )
 
+    _check_group_sizes(bracket, event, len(seeds))
+
     bracket.status, bracket.published_at = "published", _now()
     event.registration_open = False
     await db.flush()
@@ -2125,6 +2128,28 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
         await play.notify_ready(db, event, ready)
     await db.commit()
     return await _event_out(event, user_id, db)
+
+
+def _check_group_sizes(bracket: Brackets, event: BracketEvents, entrant_count: int) -> None:
+    """409 unless a group stage's entrants split evenly into groups of at least 3 (fewer would make
+    it a worse double elimination). A draft may be uneven: the seeding page warns instead."""
+
+    if not engine.has_group_stage(bracket.format):
+        return
+    if event.group_count is None:
+        raise RuntimeError(f"Event {event.id} has a group stage format but no group count.")
+    if entrant_count % event.group_count:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{entrant_count} entrants don't divide evenly into {event.group_count} groups. "
+            "Add or remove entrants, then publish again.",
+        )
+    if entrant_count // event.group_count < 3:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Each group needs at least 3 entrants: {entrant_count} entrants only make "
+            f"{entrant_count // event.group_count} per group in {event.group_count} groups.",
+        )
 
 
 async def _drop_short_entries(

@@ -151,3 +151,34 @@ async def test_only_staff_can_list_the_passes_tab_formats(client: httpx.AsyncCli
     assert (
         await client.get("/admin/passes/bracket-formats", headers=player.headers)
     ).status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("entrant_count", "group_count", "reason"),
+    [(7, 2, "divide evenly"), (6, 3, "at least 3"), (8, 4, "at least 3")],
+)
+async def test_publishing_is_refused_unless_groups_are_even_with_at_least_3_entrants_each(
+    client: httpx.AsyncClient, entrant_count: int, group_count: int, reason: str
+):
+    bracket = await listed_bracket(client, group_count=group_count)
+    await seeded(client, bracket, entrant_count)
+
+    refused = await publish(client, bracket)
+
+    assert refused.status_code == 409, refused.text
+    assert reason in refused.json()["detail"]
+    page = await bracket_page(client, bracket, bracket.staff)
+    assert page["bracket"]["status"] == "draft"
+
+
+@pytest.mark.parametrize(("entrant_count", "group_count"), [(6, 2), (9, 3), (12, 4)])
+async def test_publishing_allows_even_groups_of_at_least_3_including_odd_totals(
+    client: httpx.AsyncClient, entrant_count: int, group_count: int
+):
+    bracket = await listed_bracket(client, group_count=group_count)
+    await seeded(client, bracket, entrant_count)
+
+    published = await publish(client, bracket)
+
+    assert published.status_code == 200, published.text
+    assert published.json()["bracket"]["status"] == "published"
