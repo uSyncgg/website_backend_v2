@@ -171,10 +171,18 @@ class MatchLinks(TypedDict):
 FINAL_FORMATS = ("single_elim", "double_elim")
 # A group stage (a round robin per group), then a double elimination bracket.
 GROUPS_DOUBLE_ELIM = "groups_double_elim"
+# The stage of a group stage's matches (bracket_matches.stage).
+GROUP_STAGE = "group"
 
 
 def has_group_stage(fmt: str) -> bool:
     return fmt == GROUPS_DOUBLE_ELIM
+
+
+def has_double_elim(fmt: str) -> bool:
+    """Plain double elimination, or the one after a group stage."""
+
+    return fmt in ("double_elim", GROUPS_DOUBLE_ELIM)
 
 
 def is_entrant(entrant_id: str | None) -> TypeGuard[str]:
@@ -284,7 +292,8 @@ def build_double_elim(
     match per winners round 1 match, the entrant dropping from it against a losers entrant (or a
     bye), and a halving round before the usual losers bracket. Losers seed 1 meets the entrant
     dropping from the winners round 1 match whose expected loser is the lowest seed (a bye
-    first), seed 2 the next, and so on. There can be at most one per winners round 1 match.
+    first), and no losers entrant has more matches to play before the usual losers bracket than
+    a worse one (see _place_losers_entrants). There can be at most one per winners round 1 match.
     """
 
     wb = build_single_elim(seeds, results)
@@ -382,20 +391,58 @@ def _losers_entry_rounds(
     entrants as the usual first losers round does.
     """
 
-    placement = seed_placement(len(first) * 2)
-    # Seeds past the field are byes, so a bye's "expected loser" is the lowest seed of all.
-    expected_loser = [max(placement[i * 2], placement[i * 2 + 1]) for i in range(len(first))]
-    by_lowest = sorted(range(len(first)), key=lambda i: -expected_loser[i])
-    opponent: dict[int, str] = dict(zip(by_lowest, losers_entrants, strict=False))
+    opponent = _place_losers_entrants(first, losers_entrants)
     entry = [
-        make(f"l0m{i}", 0, i, m["loser"], opponent.get(i, BYE), "losers")
-        for i, m in enumerate(first)
+        make(f"l0m{i}", 0, i, match["loser"], opponent.get(i, BYE), "losers")
+        for i, match in enumerate(first)
     ]
     halving = [
         make(f"l1m{i}", 1, i, entry[i * 2]["winner"], entry[i * 2 + 1]["winner"], "losers")
         for i in range(len(entry) // 2)
     ]
     return [entry, halving]
+
+
+def _place_losers_entrants(first: list[Match], losers_entrants: list[str]) -> dict[int, str]:
+    """
+    {winners round 1 match index: the losers entrant meeting the entrant dropping from it}.
+    Each halving match takes two of those losers round 1 matches, so a losers entrant's path to
+    the usual losers bracket depends on who else lands in its pair. In seed order, each losers
+    entrant takes the free place whose pair holds the fewest entrants so far (fewest matches
+    to play), then the pair that holds no better losers entrant (a worse one joins the worst),
+    then the place whose expected loser is the lowest seed (byes first): a better losers
+    entrant never has a longer path than a worse one.
+    """
+
+    placement = seed_placement(len(first) * 2)
+    # Seeds past the field are byes, so a bye's "expected loser" is the lowest seed of all.
+    expected_loser = [max(placement[i * 2], placement[i * 2 + 1]) for i in range(len(first))]
+    has_dropper = [is_entrant(match["a"]) and is_entrant(match["b"]) for match in first]
+    opponent: dict[int, str] = {}
+
+    def pair_of(index: int) -> tuple[int, int]:
+        start = index - index % 2
+        return start, start + 1
+
+    def entrants_in_pair(index: int) -> int:
+        return sum(has_dropper[i] + (i in opponent) for i in pair_of(index))
+
+    def best_losers_seed_in_pair(index: int) -> float:
+        held = [losers_entrants.index(opponent[i]) for i in pair_of(index) if i in opponent]
+        return min(held) if held else math.inf
+
+    for entrant in losers_entrants:
+        free = [index for index in range(len(first)) if index not in opponent]
+        chosen = min(
+            free,
+            key=lambda index: (
+                entrants_in_pair(index),
+                -best_losers_seed_in_pair(index),
+                -expected_loser[index],
+            ),
+        )
+        opponent[chosen] = entrant
+    return opponent
 
 
 def build_round_robin(seeds: list[str], results: Results, code_prefix: str = "rr") -> BuiltBracket:
@@ -451,7 +498,7 @@ def build_group_stage(seeds: list[str], results: Results, group_count: int) -> l
     groups: list[Group] = []
     for index, entrants in enumerate(snake_groups(seeds, group_count)):
         rounds = build_round_robin(entrants, results, code_prefix=f"g{index}r")["rounds"]
-        matches = [m for r in rounds for m in r]
+        matches = [match for round_ in rounds for match in round_]
         for match in matches:
             match["group"] = index
         groups.append(
@@ -474,26 +521,34 @@ def group_standings(entrants: list[str], matches: list[Match]) -> list[GroupStan
     """
 
     table: dict[str, GroupStandingsRow] = {
-        eid: {"id": eid, "place": 0, "played": 0, "wins": 0, "losses": 0, "diff": 0, "tied": False}
-        for eid in entrants
+        entrant: {
+            "id": entrant,
+            "place": 0,
+            "played": 0,
+            "wins": 0,
+            "losses": 0,
+            "diff": 0,
+            "tied": False,
+        }
+        for entrant in entrants
     }
     beat: set[tuple[str, str]] = set()
-    for m in matches:
-        if m["status"] != "complete":
+    for match in matches:
+        if match["status"] != "complete":
             continue
-        winner, loser = table[m["winner"]], table[m["loser"]]
-        margin = abs(m["scoreA"] - m["scoreB"])
+        winner, loser = table[match["winner"]], table[match["loser"]]
+        margin = abs(match["scoreA"] - match["scoreB"])
         winner["wins"] += 1
         winner["diff"] += margin
         loser["losses"] += 1
         loser["diff"] -= margin
         winner["played"] += 1
         loser["played"] += 1
-        beat.add((m["winner"], m["loser"]))
+        beat.add((match["winner"], match["loser"]))
 
     ranked: list[list[GroupStandingsRow]] = []  # runs of rows the tiebreakers can't split
-    by_wins = sorted(table.values(), key=lambda r: -r["wins"])
-    for _, level in itertools.groupby(by_wins, key=lambda r: r["wins"]):
+    by_wins = sorted(table.values(), key=lambda row: -row["wins"])
+    for _, level in itertools.groupby(by_wins, key=lambda row: row["wins"]):
         rows = list(level)
         if len(rows) == 2:
             first, second = rows
@@ -502,8 +557,10 @@ def group_standings(entrants: list[str], matches: list[Match]) -> list[GroupStan
             if {(first["id"], second["id"]), (second["id"], first["id"])} & beat:
                 ranked.extend([[row] for row in rows])
                 continue
-        by_diff = sorted(rows, key=lambda r: -r["diff"])
-        ranked.extend(list(run) for _, run in itertools.groupby(by_diff, key=lambda r: r["diff"]))
+        by_diff = sorted(rows, key=lambda row: -row["diff"])
+        ranked.extend(
+            list(run) for _, run in itertools.groupby(by_diff, key=lambda row: row["diff"])
+        )
 
     standings: list[GroupStandingsRow] = []
     for run in ranked:
@@ -679,7 +736,7 @@ def build_swiss(
 
 
 def is_final_match(fmt: str, built: BuiltBracket, match: Match) -> bool:
-    if fmt in ("double_elim", GROUPS_DOUBLE_ELIM):
+    if has_double_elim(fmt):
         return match.get("bracket") == "grand"
     if fmt == "single_elim":
         return match["round"] == len(built["rounds"]) - 1
@@ -715,7 +772,12 @@ def build_bracket(
 
 def all_matches(built: BuiltBracket) -> list[Match]:
     return (
-        [m for g in built.get("groups", []) for r in g["rounds"] for m in r]
+        [
+            match
+            for group in built.get("groups", [])
+            for round_ in group["rounds"]
+            for match in round_
+        ]
         + [m for r in built["rounds"] for m in r]
         + [m for r in built.get("losersRounds", []) for m in r]
         + list(built.get("grandFinal", []))
@@ -747,8 +809,8 @@ def ready_matches(built: BuiltBracket) -> list[Match]:
 
 def match_stage(fmt: str, match: Match) -> str:
     if "group" in match:
-        return "group"
-    if fmt in ("double_elim", GROUPS_DOUBLE_ELIM):
+        return GROUP_STAGE
+    if has_double_elim(fmt):
         return match.get("bracket", "winners")
     return "main"
 
@@ -865,7 +927,7 @@ def final_standings(
     champion = built.get("champion")
     if not champion:
         return None
-    if fmt in ("double_elim", GROUPS_DOUBLE_ELIM):
+    if has_double_elim(fmt):
         lr = built.get("losersRounds", [])
         keys = _elim_keys(lr)
         gf = built["grandFinal"][-1]

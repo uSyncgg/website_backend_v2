@@ -194,6 +194,13 @@ class StaffPlayoffTie(BaseModel):
     place: int = Field(description="The group place they tie for (the first place of the tie).")
 
 
+class StaffPlayoffRematch(BaseModel):
+    """Two entrants of the same group who meet in winners round 1."""
+
+    entrants: list[UUID] = Field(description="The match's two entrants, the better seed first.")
+    group: str = Field(description='The group they met in, e.g. "A".')
+
+
 class StaffPlayoffPreviewOut(BaseModel):
     """
     The proposed playoff seeding of a Groups + Double Elimination bracket, from its final group
@@ -213,6 +220,10 @@ class StaffPlayoffPreviewOut(BaseModel):
     ties: list[StaffPlayoffTie] = Field(
         description="Every tie the rules can't break: within a group first, then across groups."
     )
+    rematches: list[StaffPlayoffRematch] = Field(
+        description="The proposal's winners round 1 matches between entrants of the same group, "
+        "in match order (only when the places don't allow keeping them apart)."
+    )
 
 
 class StaffPlayoffBuild(BaseModel):
@@ -223,6 +234,15 @@ class StaffPlayoffBuild(BaseModel):
 
     winners: list[UUID] = Field(description="Winners bracket seeds, seed 1 first.")
     losers: list[UUID] = Field(description="Losers bracket seeds, seed 1 first.")
+
+
+class StaffPlayoffCheckOut(BaseModel):
+    """What a playoff seeding staff are settling would lead to, before they confirm it."""
+
+    rematches: list[StaffPlayoffRematch] = Field(
+        description="Its winners round 1 matches between entrants of the same group, in match "
+        "order. A warning only: building with them is allowed."
+    )
 
 
 class StaffPassEventOut(BaseModel):

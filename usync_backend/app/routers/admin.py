@@ -26,6 +26,7 @@ from app.schemas.staff_passes import (
     StaffPassEventOut,
     StaffPassEventsOut,
     StaffPlayoffBuild,
+    StaffPlayoffCheckOut,
     StaffPlayoffPreviewOut,
 )
 from app.schemas.wallet import (
@@ -63,7 +64,7 @@ from app.services.listed_brackets import (
     remove_entrant,
 )
 from app.services.lookups import format_options
-from app.services.playoff_seeding import playoff_preview
+from app.services.playoff_seeding import check_playoff, playoff_preview
 from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
@@ -316,6 +317,27 @@ async def staffListedBracketPlayoffPreview(
     """
 
     return await playoff_preview(event_id, db)
+
+
+@router.post("/events/{event_id}/bracket/playoff/check", response_model=StaffPlayoffCheckOut)
+@limiter.limit(MODERATE)
+async def staffCheckListedBracketPlayoff(
+    request: Request,
+    response: Response,
+    event_id: str,
+    body: StaffPlayoffBuild,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> StaffPlayoffCheckOut:
+    """
+    The winners round 1 group rematches a playoff seeding staff are settling leads to, without
+    building it (the preview warns; building with rematches is allowed). Same refusals as building:
+    404 unless it's a listed LAN's bracket; 409 if it has no group stage, isn't published, a group
+    match has no result or the playoff bracket is already built; 422 if the seeds differ from the
+    proposal anywhere but among tied entrants.
+    """
+
+    return await check_playoff(event_id, body, db)
 
 
 @router.post("/events/{event_id}/bracket/playoff", response_model=EventOut)
