@@ -1060,3 +1060,70 @@ async def test_building_a_playoff_bracket_is_only_for_listed_lan_brackets(
     )
 
     assert built.status_code == 404, built.text
+
+
+# Group results lock once the playoff bracket is built; staff reset it to correct one (#165).
+
+
+async def rule(
+    client: httpx.AsyncClient, bracket: ListedBracket, code: str, ruling: dict[str, Any]
+) -> httpx.Response:
+    return await client.post(
+        f"/brackets/{bracket.public_id}/matches/{code}/ruling",
+        json=ruling,
+        headers=bracket.staff.headers,
+    )
+
+
+async def first_group_match(client: httpx.AsyncClient, bracket: ListedBracket) -> str:
+    page = await bracket_page(client, bracket)
+    code: str = group_matches(page["bracket"]["built"]["groups"][0])[0]["id"]
+    return code
+
+
+async def group_match_score(
+    client: httpx.AsyncClient, bracket: ListedBracket, code: str
+) -> tuple[int | None, int | None]:
+    page = await bracket_page(client, bracket)
+    match = next(
+        m for g in page["bracket"]["built"]["groups"] for m in group_matches(g) if m["id"] == code
+    )
+    return match.get("scoreA"), match.get("scoreB")
+
+
+async def test_group_rulings_are_refused_while_the_playoff_bracket_is_built(
+    client: httpx.AsyncClient,
+):
+    bracket, proposal = await played_out(client, 6, 2)
+    await build_as_proposed(client, bracket, proposal)
+    code = await first_group_match(client, bracket)
+
+    refused = await rule(client, bracket, code, {"action": "award", "scoreA": 0, "scoreB": 1})
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "Group results are locked while the playoff bracket is built. "
+        "Reset the playoff bracket to change one."
+    )
+    assert await group_match_score(client, bracket, code) == (1, 0)
+
+
+async def test_reverting_a_group_ruling_is_refused_while_the_playoff_bracket_is_built(
+    client: httpx.AsyncClient,
+):
+    bracket, proposal = await played_out(client, 6, 2)
+    await build_as_proposed(client, bracket, proposal)
+    code = await first_group_match(client, bracket)
+    decisions = await client.get(
+        f"/brackets/{bracket.public_id}/decisions", headers=bracket.staff.headers
+    )
+    decision = next(d for d in decisions.json() if d["matchId"] == code)
+
+    refused = await client.post(
+        f"/brackets/{bracket.public_id}/decisions/{decision['id']}/revert",
+        headers=bracket.staff.headers,
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "Reset the playoff bracket" in refused.json()["detail"]
+    assert await group_match_score(client, bracket, code) == (1, 0)
