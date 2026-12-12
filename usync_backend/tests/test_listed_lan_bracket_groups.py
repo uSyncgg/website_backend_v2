@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketMatches
 from tests.support.accounts import Account, create_account, create_staff
+from tests.support.hosted_events import create_event
 from tests.support.listed_brackets import create_bracket, create_usync_host
 from tests.support.passes import Lan, add_tier, create_lan
 
@@ -516,7 +517,7 @@ async def test_an_entrant_that_forfeits_its_remaining_group_matches_finishes_bot
 
 
 def playoff_url(bracket: ListedBracket) -> str:
-    return f"/admin/passes/events/{bracket.lan.event_id}/bracket/playoff"
+    return f"/admin/events/{bracket.public_id}/bracket/playoff"
 
 
 async def playoff_preview(client: httpx.AsyncClient, bracket: ListedBracket) -> httpx.Response:
@@ -722,3 +723,14 @@ async def test_only_staff_can_see_the_playoff_preview(client: httpx.AsyncClient)
 
     assert (await client.get(playoff_url(bracket))).status_code == 401
     assert (await client.get(playoff_url(bracket), headers=player.headers)).status_code == 403
+
+
+async def test_the_playoff_preview_is_only_for_listed_lan_brackets(client: httpx.AsyncClient):
+    staff = await create_staff(can_manage_money=False)
+    hosted = await create_event(format="groups_double_elim", group_count=2, group_best_of=3)
+
+    preview = await client.get(
+        f"/admin/events/{hosted.public_id}/bracket/playoff", headers=staff.headers
+    )
+
+    assert preview.status_code == 404, preview.text

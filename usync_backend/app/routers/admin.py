@@ -210,24 +210,6 @@ async def staffListedBracketEntrants(
     return await list_entrants(event_id, db)
 
 
-@router.get("/passes/events/{event_id}/bracket/playoff", response_model=StaffPlayoffPreviewOut)
-@limiter.limit(MODERATE)
-async def staffListedBracketPlayoffPreview(
-    request: Request,
-    response: Response,
-    event_id: uuid.UUID,
-    claims: LoginClaims = Depends(require_admin),
-    db: AsyncSession = Depends(get_readonly_db),
-) -> StaffPlayoffPreviewOut:
-    """
-    The proposed playoff seeding of a listed LAN's Groups + Double Elimination bracket, from its
-    final group standings, with every tie the rules can't break. Read-only. 404 if the LAN has no
-    bracket; 409 if it has no group stage, isn't published or a group match has no result.
-    """
-
-    return await playoff_preview(event_id, db)
-
-
 @router.post(
     "/passes/events/{event_id}/bracket/entrants",
     response_model=StaffPassEntrantsOut,
@@ -308,6 +290,25 @@ async def adminResetBracket(
     """
 
     await admin_reset_bracket(event_id, db)
+
+
+@router.get("/events/{event_id}/bracket/playoff", response_model=StaffPlayoffPreviewOut)
+@limiter.limit(MODERATE)
+async def staffListedBracketPlayoffPreview(
+    request: Request,
+    response: Response,
+    event_id: str,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> StaffPlayoffPreviewOut:
+    """
+    The proposed playoff seeding of a listed LAN's Groups + Double Elimination bracket (by its
+    public id), from its final group standings, with every tie the rules can't break. Read-only.
+    404 unless it's a listed LAN's bracket; 409 if it has no group stage, isn't published or a
+    group match has no result.
+    """
+
+    return await playoff_preview(event_id, db)
 
 
 # ---- wallet tools (admins with can_manage_money) ----------------------------------------

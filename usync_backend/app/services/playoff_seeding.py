@@ -1,13 +1,13 @@
 import itertools
-import uuid
 from typing import TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.brackets import BracketEvents, Brackets
+from app.models.brackets import Brackets
 from app.schemas.staff_passes import StaffPlayoffGroup, StaffPlayoffPreviewOut
+from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 
@@ -141,18 +141,18 @@ def _kept_apart(tiers: list[list[str]], group_of: dict[str, str]) -> list[str] |
     return seeded if place(1) else None
 
 
-async def playoff_preview(lan_id: uuid.UUID, db: AsyncSession) -> StaffPlayoffPreviewOut:
+async def playoff_preview(public_id: str, db: AsyncSession) -> StaffPlayoffPreviewOut:
     """
     The proposed playoff seeding of a listed LAN's Groups + Double Elimination bracket.
 
-    ::param lan_id the listed LAN's event id
+    ::param public_id the bracket's hosted event public id
     ::param db the database session (read-only is fine)
 
-    ::return the group standings, proposed seeds and ties, or 404 if the LAN has no bracket, 409
-    if it has no group stage, isn't published or a group match has no result
+    ::return the group standings, proposed seeds and ties, or 404 unless it's a listed LAN's
+    bracket, 409 if it has no group stage, isn't published or a group match has no result
     """
 
-    groups = await _finished_groups(lan_id, db)
+    groups = await _finished_groups(public_id, db)
     proposal = propose(groups)
     return StaffPlayoffPreviewOut.model_validate(
         {
@@ -169,12 +169,12 @@ async def playoff_preview(lan_id: uuid.UUID, db: AsyncSession) -> StaffPlayoffPr
     )
 
 
-async def _finished_groups(lan_id: uuid.UUID, db: AsyncSession) -> list[engine.Group]:
-    """The bracket's groups, once every group match has a result."""
+async def _finished_groups(public_id: str, db: AsyncSession) -> list[engine.Group]:
+    """The listed LAN bracket's groups, once every group match has a result."""
 
-    event = await db.scalar(select(BracketEvents).where(BracketEvents.listed_lan_id == lan_id))
-    if event is None:
-        raise HTTPException(status_code=404, detail="This listed LAN has no bracket.")
+    event = await access.event_by_public_id(public_id, db)
+    if not access.is_listed_lan_bracket(event):
+        raise HTTPException(status_code=404, detail="No listed LAN bracket has this id.")
     if not engine.has_group_stage(event.format) or event.group_count is None:
         raise HTTPException(status_code=409, detail="This bracket has no group stage.")
     bracket = await db.scalar(select(Brackets).where(Brackets.event_id == event.id))
