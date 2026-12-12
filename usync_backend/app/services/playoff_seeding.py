@@ -236,7 +236,9 @@ async def reset_playoff(public_id: str, db: AsyncSession) -> BracketEvents:
     for row in playoff_rows:
         row.next_match_id = row.next_slot = row.loser_next_match_id = row.loser_next_slot = None
     await db.flush()
-    await db.execute(delete(BracketPlayoffSeeds).where(BracketPlayoffSeeds.bracket_id == bracket.id))
+    await db.execute(
+        delete(BracketPlayoffSeeds).where(BracketPlayoffSeeds.bracket_id == bracket.id)
+    )
     await bsync.sync(event, bracket, db, rows)
     await db.commit()
     return event

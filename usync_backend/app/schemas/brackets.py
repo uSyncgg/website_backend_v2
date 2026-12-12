@@ -229,6 +229,11 @@ class AdminOut(Out):
     profile_picture: str | None = None
 
 
+class PlayoffStateOut(Out):
+    built: bool
+    resettable: bool
+
+
 class BracketOut(Out):
     status: str
     format: str
@@ -238,6 +243,9 @@ class BracketOut(Out):
     built: dict[str, Any]
     # Per playable match: the viewer's view of it (state, reports, timers, what they can do).
     matches: dict[str, dict[str, Any]]
+    # Groups + Double Elimination only (null otherwise): whether the playoff bracket is built
+    # (group results then lock) and whether staff can still reset it (no playoff result yet).
+    playoff: PlayoffStateOut | None
 
 
 class EventOut(Out):

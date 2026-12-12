@@ -1259,3 +1259,29 @@ async def test_unpublishing_clears_the_group_stage_and_the_playoff_bracket(
     assert all(code.startswith("g") for code in view["matches"])
     refused = await playoff_preview(client, bracket)
     assert "every group match" in refused.json()["detail"]
+
+
+async def test_the_bracket_says_whether_its_playoff_bracket_is_built_and_can_be_reset(
+    client: httpx.AsyncClient,
+):
+    bracket, proposal = await played_out(client, 6, 2)
+    assert (await bracket_page(client, bracket))["bracket"]["playoff"] == {
+        "built": False,
+        "resettable": False,
+    }
+
+    built = await build_as_proposed(client, bracket, proposal)
+    assert built.json()["bracket"]["playoff"] == {"built": True, "resettable": True}
+
+    played = await rule(client, bracket, "r0m0", {"action": "award", "scoreA": 2, "scoreB": 0})
+    assert played.json()["bracket"]["playoff"] == {"built": True, "resettable": False}
+
+
+async def test_brackets_without_a_group_stage_have_no_playoff_state(client: httpx.AsyncClient):
+    bracket = await listed_bracket(
+        client, format="double_elim", group_count=None, group_best_of=None
+    )
+    await seeded(client, bracket, 4)
+    published = await publish(client, bracket)
+
+    assert published.json()["bracket"]["playoff"] is None
