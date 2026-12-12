@@ -11,7 +11,14 @@ from app.core.dependencies import (
 )
 from app.core.limiter import limiter
 from app.models.host_data import LanEvents, LeagueEvents, ListedEvent, WagerEvents, XpEvents
-from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
+from app.schemas.events import (
+    LanBracketOut,
+    LansOut,
+    LeagueParentsOut,
+    LeaguesOut,
+    WagersOut,
+    XpsOut,
+)
 from app.services.events import (
     EventUnion,
     get_all_lans,
@@ -30,6 +37,7 @@ from app.services.events import (
     invalidate_verified_events_type_cache,
     league_nesting,
 )
+from app.services.listed_brackets import published_bracket
 
 router = APIRouter(prefix="/events", tags=["Events"])
 
@@ -134,6 +142,16 @@ async def lan_information(path: str, db: AsyncSession = Depends(get_db)) -> LanE
     """
 
     return await get_lan_information(path, db)
+
+
+@router.get("/lans/{path}/bracket", response_model=LanBracketOut | None)
+async def lan_bracket(path: str, db: AsyncSession = Depends(get_db)) -> LanBracketOut | None:
+    """
+    The listed LAN's published bracket for its page's "View bracket" link, or null until staff
+    publish one. 404 for an unknown LAN.
+    """
+
+    return await published_bracket(path, db)
 
 
 @router.get("/wagers/{game}", response_model=list[WagersOut])

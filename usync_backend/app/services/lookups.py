@@ -54,7 +54,8 @@ class BracketMeta(TypedDict):
 async def bracket_meta(db: AsyncSession) -> BracketMeta:
     """
     Everything the event form offers: games with their titles, modes and rulesets (each title
-    lists the modes it has; a ruleset's title is null when it's general), and the enabled formats.
+    lists the modes it has; a ruleset's title is null when it's general), and the enabled formats
+    hosts can use.
     """
 
     games = (await db.execute(select(Games).order_by(Games.sort_order, Games.name))).scalars().all()
@@ -76,17 +77,7 @@ async def bracket_meta(db: AsyncSession) -> BracketMeta:
         .scalars()
         .all()
     )
-    formats = (
-        (
-            await db.execute(
-                select(BracketFormats)
-                .where(BracketFormats.enabled.is_(True))
-                .order_by(BracketFormats.sort_order)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    formats = await format_options(db, include_listed_only=False)
 
     mode_keys = {m.id: m.key for m in modes}
     title_keys: dict[int | None, str] = {t.id: t.key for t in titles}
@@ -123,17 +114,30 @@ async def bracket_meta(db: AsyncSession) -> BracketMeta:
             }
             for g in games
         ],
-        "formats": [
-            {
-                "key": f.key,
-                "label": f.label,
-                "description": f.description,
-                "hasFinal": f.has_final,
-                "minEntrants": f.min_entrants,
-            }
-            for f in formats
-        ],
+        "formats": formats,
     }
+
+
+async def format_options(db: AsyncSession, include_listed_only: bool) -> list[FormatMeta]:
+    """
+    The enabled formats in display order. Listed-only formats are left out unless
+    include_listed_only is set: hosts never see them, uSync staff building a listed LAN bracket do.
+    """
+
+    query = select(BracketFormats).where(BracketFormats.enabled.is_(True))
+    if not include_listed_only:
+        query = query.where(BracketFormats.listed_only.is_(False))
+    formats = (await db.execute(query.order_by(BracketFormats.sort_order))).scalars().all()
+    return [
+        {
+            "key": f.key,
+            "label": f.label,
+            "description": f.description,
+            "hasFinal": f.has_final,
+            "minEntrants": f.min_entrants,
+        }
+        for f in formats
+    ]
 
 
 async def game_by_key(key: str, db: AsyncSession) -> Games:

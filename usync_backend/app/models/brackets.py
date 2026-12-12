@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from sqlalchemy import (
     BigInteger,
@@ -9,6 +9,8 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     SmallInteger,
+    String,
+    Text,
     UniqueConstraint,
     text,
 )
@@ -111,6 +113,9 @@ class BracketFormats(Base):
     min_entrants: Mapped[int] = mapped_column(SmallInteger, default=2, server_default="2")
     enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     sort_order: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
+    # Offered for listed LAN brackets only, not on the hosts' list (temporary, until listed and
+    # hosted events merge).
+    listed_only: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
 
 class BracketEvents(Base):
@@ -157,6 +162,10 @@ class BracketEvents(Base):
     team_size: Mapped[int] = mapped_column()
     best_of: Mapped[int] = mapped_column()
     final_best_of: Mapped[int | None] = mapped_column(nullable=True)
+    # Groups + Double Elimination only: how many groups, and the best of their matches (best_of
+    # and final_best_of then apply to the double elimination bracket).
+    group_count: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    group_best_of: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     max_entrants: Mapped[int | None] = mapped_column(nullable=True)
     min_entrants: Mapped[int | None] = mapped_column(nullable=True)
     platform: Mapped[str] = mapped_column(default="pc_allowed", server_default=text("'pc_allowed'"))
@@ -203,9 +212,15 @@ class BracketEvents(Base):
     # events with money pay out). A paid-out event is read-only, like a cancelled one.
     payout_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     paid_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Set when this event only holds the bracket uSync staff build for a listed LAN's main event
+    # (temporary, until listed and hosted events merge). Such an event is hidden from listings.
+    listed_lan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("lan_events.event_id", ondelete="RESTRICT"), nullable=True
+    )
 
     __table_args__ = (
         UniqueConstraint("public_id", name="uq_bracket_events_public_id"),
+        UniqueConstraint("listed_lan_id", name="uq_bracket_events_listed_lan_id"),
         CheckConstraint(
             "event_type IN ('league', 'lan', 'tournament')", name="ck_bracket_events_type"
         ),
@@ -248,12 +263,22 @@ class BracketEvents(Base):
         CheckConstraint(
             "paid_out_at IS NULL OR prize_funding IS NOT NULL", name="ck_bracket_events_paid_out"
         ),
+        CheckConstraint(
+            "(group_count IS NULL) = (group_best_of IS NULL)"
+            " AND (group_count IS NULL OR group_count >= 2)"
+            " AND (group_best_of IS NULL OR (group_best_of BETWEEN 1 AND 9 AND group_best_of % 2 = 1))",
+            name="ck_bracket_events_group_stage",
+        ),
         Index(
             "ix_bracket_events_payout_due",
             "payout_due_at",
             postgresql_where=text("payout_due_at IS NOT NULL AND paid_out_at IS NULL"),
         ),
     )
+
+
+# Where a listed LAN bracket's entrant came from (BracketEntries.source); hosted entries have none.
+BracketEntrySource = Literal["pass_order", "hand_added"]
 
 
 class BracketEntries(Base):
@@ -270,9 +295,16 @@ class BracketEntries(Base):
     bracket is published. Both hold a spot (every entry counts towards max_entrants; there's no
     waitlist). Entries still short when the bracket is published are dropped.
 
-    team_id is never null for new entries. It's nulled (not cascaded) when the team is deleted
-    after the event started, so the entry - and any bracket it's in - survives. profile_id is the
-    profile that entered it, nulled the same way.
+    team_id is never null for new hosted entries (the API checks it). It's nulled (not cascaded)
+    when the team is deleted after the event started, so the entry - and any bracket it's in -
+    survives. profile_id is the profile that entered it, nulled the same way.
+
+    Entrants of a listed LAN's bracket (events with listed_lan_id) have a source instead:
+    'pass_order' (pass_order_id is the paid pass order it came from, nulled if that order is
+    deleted) or 'hand_added' by uSync staff. They have no team, profile or picked players; name
+    and gamertags are their own copy, so staff edits never touch the pass order. Their names are
+    unique per event ignoring case (uq_bracket_entries_listed_name). Only pass-order entrants can
+    be excluded, which keeps them out of the bracket without deleting them.
     """
 
     __tablename__ = "bracket_entries"
@@ -301,6 +333,14 @@ class BracketEntries(Base):
     # How its entry fees are paid: 'team' (the captain, one payment) or 'each' (every picked
     # player, one payment each). Null in free events.
     pay_mode: Mapped[str | None] = mapped_column(nullable=True)
+    source: Mapped[BracketEntrySource | None] = mapped_column(String, nullable=True)
+    gamertags: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    pass_order_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("event_registrations.id", ondelete="SET NULL"), nullable=True
+    )
+    excluded: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
     __table_args__ = (
         CheckConstraint(
@@ -308,6 +348,25 @@ class BracketEntries(Base):
         ),
         CheckConstraint(
             "pay_mode IS NULL OR pay_mode IN ('team', 'each')", name="ck_bracket_entries_pay_mode"
+        ),
+        CheckConstraint(
+            "source IS NULL OR source IN ('pass_order', 'hand_added')",
+            name="ck_bracket_entries_source",
+        ),
+        CheckConstraint("jsonb_typeof(gamertags) = 'array'", name="ck_bracket_entries_gamertags"),
+        CheckConstraint(
+            "pass_order_id IS NULL OR source = 'pass_order'", name="ck_bracket_entries_pass_order"
+        ),
+        CheckConstraint(
+            "NOT excluded OR source = 'pass_order'", name="ck_bracket_entries_excluded"
+        ),
+        UniqueConstraint("pass_order_id", name="uq_bracket_entries_pass_order_id"),
+        Index(
+            "uq_bracket_entries_listed_name",
+            "event_id",
+            text("lower(name)"),
+            unique=True,
+            postgresql_where=text("source IS NOT NULL"),
         ),
     )
 
@@ -436,15 +495,52 @@ class BracketSeeds(Base):
     )
 
 
+PlayoffSide = Literal["winners", "losers"]
+
+
+class BracketPlayoffSeeds(Base):
+    """
+    SQL Alchemy model describing the bracket_playoff_seeds table: a Groups + Double Elimination
+    bracket's confirmed playoff seeding (ADR backend-0005). Each entrant's seed (1 = top) in the
+    winners or losers bracket of its double elimination bracket. Written once when staff build
+    the playoff bracket; the engine builds that bracket from these rows from then on.
+    """
+
+    __tablename__ = "bracket_playoff_seeds"
+
+    bracket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("brackets.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        primary_key=True,
+    )
+    entry_id: Mapped[uuid.UUID] = mapped_column(
+        # Deleting a seeded entry alone would silently change the built playoff bracket. Checked
+        # at commit (not RESTRICT) so deleting the event, which cascades to both, still works.
+        ForeignKey(
+            "bracket_entries.id", ondelete="NO ACTION", deferrable=True, initially="DEFERRED"
+        ),
+        primary_key=True,
+    )
+    side: Mapped[PlayoffSide] = mapped_column(Text)
+    seed: Mapped[int] = mapped_column(SmallInteger)
+
+    __table_args__ = (
+        UniqueConstraint("bracket_id", "side", "seed", name="uq_bracket_playoff_seeds_side_seed"),
+        CheckConstraint("side IN ('winners', 'losers')", name="ck_bracket_playoff_seeds_side"),
+        CheckConstraint("seed >= 1", name="ck_bracket_playoff_seeds_seed"),
+        Index("ix_bracket_playoff_seeds_entry", "entry_id"),
+    )
+
+
 class BracketMatches(Base):
     """
     SQL Alchemy model describing the bracket_matches table: one row per match, created when the
     bracket is published (elimination formats: every match up front, later ones waiting on
     earlier results; round robin: every round; swiss: each round once the one before is played).
 
-    - code: the match's stable, readable id in its bracket ("r0m0", "l1m2", "gf1", "sw2m3"),
-      used in URLs and notifications.
-    - stage: 'main' (single elim, round robin, swiss), 'winners' / 'losers' / 'grand' (double elim).
+    - code: the match's stable, readable id in its bracket ("r0m0", "l1m2", "gf1", "sw2m3", and
+      "g0r1m0" for group 0's round 1), used in URLs and notifications.
+    - stage: 'main' (single elim, round robin, swiss), 'winners' / 'losers' / 'grand' (double elim),
+      'group' (the group stage of Groups + Double Elimination).
     - entry_a_id / entry_b_id: null until an earlier match decides who plays (status 'pending'),
       or for a bye (status 'bye').
     - score_a / score_b: games won by side A and side B, two integers rather than a "2:1" string
@@ -502,7 +598,8 @@ class BracketMatches(Base):
     __table_args__ = (
         UniqueConstraint("bracket_id", "code", name="uq_bracket_matches_bracket_code"),
         CheckConstraint(
-            "stage IN ('main', 'winners', 'losers', 'grand')", name="ck_bracket_matches_stage"
+            "stage IN ('main', 'winners', 'losers', 'grand', 'group')",
+            name="ck_bracket_matches_stage",
         ),
         CheckConstraint(
             "status IN ('pending', 'ready', 'complete', 'bye', 'empty')",

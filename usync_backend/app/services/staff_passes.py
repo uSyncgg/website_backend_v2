@@ -25,6 +25,7 @@ from app.schemas.staff_passes import (
     StaffSharedPassCapacity,
 )
 from app.services import PassOrderStatus
+from app.services.listed_brackets import linked_bracket
 from app.services.registration_holds import inside_pass_hold
 
 # Read-only queries behind the Staff Pass View. Pass tiers only ever belong to listed LANs, so
@@ -105,6 +106,7 @@ async def get_pass_event(
         pass_tiers=counts.pass_tiers,
         shared_pass_capacities=counts.shared_pass_capacities,
         pass_orders=await get_pass_orders(event_id, status, db),
+        bracket=await linked_bracket(event_id, db),
     )
 
 
