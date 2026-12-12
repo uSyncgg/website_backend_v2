@@ -1,3 +1,4 @@
+import itertools
 import uuid
 from typing import TypedDict
 
@@ -14,27 +15,78 @@ from app.services import bracket_sync as bsync
 # out from the final group standings, outside the bracket engine, and confirmed by staff.
 
 
+class PlayoffTie(TypedDict):
+    """
+    Entrants the rules can't order. Staff may swap them among the seeds they hold in the
+    proposal; nothing else may move.
+    """
+
+    # In proposal seed order: winners seed 1 first, then losers seed 1 first.
+    entrants: list[str]
+    # The group they tie in, or None for entrants of different groups level in their tier.
+    group: str | None
+    # The group place they tie for (a tie within a group: its shared place).
+    place: int
+
+
 class PlayoffProposal(TypedDict):
     # Seed 1 first.
     winners: list[str]
     losers: list[str]
+    # Within groups first (in group order), then across groups (by place).
+    ties: list[PlayoffTie]
 
 
 def propose(groups: list[engine.Group]) -> PlayoffProposal:
     """
     The proposed playoff seeding from finished groups. Every entrant but each group's bottom one
     goes to the winners bracket in placement tiers (every group's 1st, then every 2nd...), each
-    tier ordered by record, then map diff. The bottom entrants go to the losers bracket, ordered
-    the same way.
+    tier ordered by record, then map diff, and same-group entrants kept apart in winners round 1
+    where the tiers allow (strict order otherwise). The bottom entrants go to the losers bracket,
+    ordered the same way. Tied entrants go in group order, and every tie is listed.
     """
 
     tiers = _tiers(groups)
     group_of = {row["id"]: g["name"] for g in groups for row in g["standings"]}
-    winners = [[row["id"] for row in tier] for tier in tiers[:-1]]
-    return {
-        "winners": _kept_apart(winners, group_of) or [e for tier in winners for e in tier],
-        "losers": [row["id"] for row in tiers[-1]] if tiers else [],
-    }
+    winners_tiers = [[row["id"] for row in tier] for _, tier in tiers[:-1]]
+    winners = _kept_apart(winners_tiers, group_of) or [e for t in winners_tiers for e in t]
+    losers = [row["id"] for row in tiers[-1][1]] if tiers else []
+
+    seed_order = {entrant: index for index, entrant in enumerate([*winners, *losers])}
+    ties: list[PlayoffTie] = []
+    for group in groups:
+        tied = [row for row in group["standings"] if row["tied"]]
+        for place, run in itertools.groupby(tied, key=lambda r: r["place"]):
+            ties.append(
+                {"entrants": [r["id"] for r in run], "group": group["name"], "place": place}
+            )
+    for place, tier in tiers:
+        for _, run in itertools.groupby(tier, key=_strength):
+            level = [r["id"] for r in run]
+            if len(level) > 1:
+                ties.append({"entrants": level, "group": None, "place": place})
+    for tie in ties:
+        tie["entrants"].sort(key=seed_order.__getitem__)
+    return {"winners": winners, "losers": losers, "ties": ties}
+
+
+def _tiers(groups: list[engine.Group]) -> list[tuple[int, list[engine.GroupStandingsRow]]]:
+    """
+    Each group place's entrants across groups, best first, with that place; the last tier holds
+    every group's bottom entrant. Entrants level on record and map diff stay in group order.
+    """
+
+    size = max((len(g["standings"]) for g in groups), default=0)
+    tiers: list[list[engine.GroupStandingsRow]] = [[] for _ in range(size)]
+    for group in groups:
+        rows = group["standings"]
+        for place, row in enumerate(rows):
+            tiers[size - 1 if place == len(rows) - 1 else place].append(row)
+    return [(place, sorted(tier, key=_strength)) for place, tier in enumerate(tiers, 1) if tier]
+
+
+def _strength(row: engine.GroupStandingsRow) -> tuple[int, int]:
+    return (row["losses"] - row["wins"], -row["diff"])
 
 
 # The most seedings _kept_apart tries before giving up. Every valid group stage needs only a
@@ -71,7 +123,11 @@ def _kept_apart(tiers: list[list[str]], group_of: dict[str, str]) -> list[str] |
         for entrant in tiers[tier_at[seed - 1]]:
             if entrant in seeded:
                 continue
-            if rival is not None and rival < seed and group_of[seeded[rival - 1]] == group_of[entrant]:
+            if (
+                rival is not None
+                and rival < seed
+                and group_of[seeded[rival - 1]] == group_of[entrant]
+            ):
                 continue
             budget -= 1
             if budget < 0:
@@ -83,25 +139,6 @@ def _kept_apart(tiers: list[list[str]], group_of: dict[str, str]) -> list[str] |
         return False
 
     return seeded if place(1) else None
-
-
-def _tiers(groups: list[engine.Group]) -> list[list[engine.GroupStandingsRow]]:
-    """
-    Each group place's entrants across groups, best first; the last tier holds every group's
-    bottom entrant. Entrants level on record and map diff stay in group order.
-    """
-
-    size = max((len(g["standings"]) for g in groups), default=0)
-    tiers: list[list[engine.GroupStandingsRow]] = [[] for _ in range(size)]
-    for group in groups:
-        rows = group["standings"]
-        for place, row in enumerate(rows):
-            tiers[size - 1 if place == len(rows) - 1 else place].append(row)
-    return [sorted(tier, key=_strength) for tier in tiers if tier]
-
-
-def _strength(row: engine.GroupStandingsRow) -> tuple[int, int]:
-    return (row["losses"] - row["wins"], -row["diff"])
 
 
 async def playoff_preview(lan_id: uuid.UUID, db: AsyncSession) -> StaffPlayoffPreviewOut:
@@ -127,7 +164,7 @@ async def playoff_preview(lan_id: uuid.UUID, db: AsyncSession) -> StaffPlayoffPr
             ],
             "winners": proposal["winners"],
             "losers": proposal["losers"],
-            "ties": [],
+            "ties": proposal["ties"],
         }
     )
 

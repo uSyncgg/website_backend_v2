@@ -591,7 +591,10 @@ async def test_the_playoff_preview_seeds_winners_by_group_place_then_record_then
     assert preview.status_code == 200, preview.text
     body = preview.json()
     assert [
-        (group["name"], [(names[row["id"]], row["wins"], row["diff"]) for row in group["standings"]])
+        (
+            group["name"],
+            [(names[row["id"]], row["wins"], row["diff"]) for row in group["standings"]],
+        )
         for group in body["groups"]
     ] == [
         ("A", [("Team 1", 3, 7), ("Team 4", 2, -1), ("Team 5", 1, -2), ("Team 8", 0, -4)]),
@@ -641,3 +644,81 @@ async def test_the_playoff_preview_keeps_same_group_entrants_apart_in_winners_ro
         "Team 3",
     ]
     assert [names[team_id] for team_id in body["losers"]] == ["Team 6", "Team 5"]
+
+
+async def test_the_playoff_preview_flags_entrants_of_different_groups_level_in_their_tier(
+    client: httpx.AsyncClient,
+):
+    # Group A is Team 1, 4, 5; group B is Team 2, 3, 6.
+    bracket, teams, names = await finished_groups(
+        client,
+        6,
+        3,
+        [
+            ("Team 1", "Team 4", (2, 1)),
+            ("Team 1", "Team 5", (2, 1)),
+            ("Team 4", "Team 5", (2, 1)),
+            ("Team 2", "Team 3", (2, 1)),
+            ("Team 2", "Team 6", (2, 1)),
+            ("Team 3", "Team 6", (2, 0)),
+        ],
+    )
+
+    body = (await playoff_preview(client, bracket)).json()
+
+    # Both group winners are 2-0 with +2: head-to-head can't apply, as they never met.
+    assert body["ties"] == [
+        {"entrants": [teams["Team 1"], teams["Team 2"]], "group": None, "place": 1},
+    ]
+    assert [names[team_id] for team_id in body["winners"]] == [
+        "Team 1",
+        "Team 2",
+        "Team 4",
+        "Team 3",
+    ]
+    assert [names[team_id] for team_id in body["losers"]] == ["Team 5", "Team 6"]
+
+
+async def test_the_playoff_preview_flags_a_tie_within_a_group_and_seeds_it_in_group_order(
+    client: httpx.AsyncClient,
+):
+    # Group A (Team 1, 4, 5) beat each other in a circle, all 2-1: none can be split.
+    bracket, teams, names = await finished_groups(
+        client,
+        6,
+        3,
+        [
+            ("Team 1", "Team 4", (2, 1)),
+            ("Team 4", "Team 5", (2, 1)),
+            ("Team 5", "Team 1", (2, 1)),
+            ("Team 2", "Team 3", (2, 0)),
+            ("Team 2", "Team 6", (2, 0)),
+            ("Team 3", "Team 6", (2, 1)),
+        ],
+    )
+
+    body = (await playoff_preview(client, bracket)).json()
+
+    assert body["ties"] == [
+        {
+            "entrants": [teams["Team 1"], teams["Team 4"], teams["Team 5"]],
+            "group": "A",
+            "place": 1,
+        },
+    ]
+    # Until staff settle it, group A goes in group order: Team 1 1st, Team 4 2nd, Team 5 bottom.
+    assert [names[team_id] for team_id in body["winners"]] == [
+        "Team 2",
+        "Team 1",
+        "Team 3",
+        "Team 4",
+    ]
+    assert [names[team_id] for team_id in body["losers"]] == ["Team 5", "Team 6"]
+
+
+async def test_only_staff_can_see_the_playoff_preview(client: httpx.AsyncClient):
+    bracket, _ = await groups_in_play(client, 6)
+    player = await create_account()
+
+    assert (await client.get(playoff_url(bracket))).status_code == 401
+    assert (await client.get(playoff_url(bracket), headers=player.headers)).status_code == 403
