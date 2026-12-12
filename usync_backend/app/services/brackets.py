@@ -40,11 +40,13 @@ from app.schemas.brackets import (
     Registration,
     Ruling,
 )
+from app.schemas.staff_passes import StaffPlayoffBuild
 from app.services import bracket_access as access
+from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
 from app.services import event_money as money
-from app.services import lookups, match_chats
+from app.services import listed_brackets, lookups, match_chats, playoff_seeding
 from app.services import matches as play
 from app.services.naming import moderate_name, new_public_id
 from app.services.notifications import notify
@@ -126,6 +128,8 @@ EntrantView = TypedDict(
         "players": list[ProfileRefView],
         "roster": list[str],
         "rosterSize": int,
+        # A listed LAN bracket's entrants have no team or players, only these; [] otherwise.
+        "gamertags": list[str],
         # Only for the host, admins and whoever can act for the entrant.
         "email": NotRequired[str],
         "answers": NotRequired[dict[str, str]],
@@ -136,12 +140,18 @@ EntrantView = TypedDict(
 )
 
 
+class PlayoffStateView(TypedDict):
+    built: bool
+    resettable: bool
+
+
 class EventBracketView(TypedDict):
     status: str
     format: str
     seeds: list[str]
     built: bsync.BracketView
     matches: dict[str, MatchView]
+    playoff: PlayoffStateView | None
 
 
 class RulesetView(TypedDict):
@@ -191,9 +201,12 @@ class HostedEventView(TypedDict):
     gameModeKey: str | None
     format: str
     formatLabel: str
+    formatMinEntrants: int
     teamSize: str
     bestOf: int
     finalBestOf: int | None
+    groupCount: int | None
+    groupBestOf: int | None
     maxEntrants: int | None
     minEntrants: int | None
     platform: str
@@ -227,6 +240,7 @@ class HostedEventView(TypedDict):
     viewerCanAct: bool
     viewerActsFor: list[str]
     bracket: EventBracketView | None
+    listedLan: bool
 
 
 class ViewerMatchView(TypedDict):
@@ -505,6 +519,15 @@ async def _match_views(
     return out
 
 
+def _playoff_state(
+    playoff: engine.PlayoffSeeds | None, rows: list[BracketMatches]
+) -> PlayoffStateView:
+    """A group stage's playoff bracket: built yet, and resettable until a playoff result."""
+
+    played = any(r.stage != engine.GROUP_STAGE and r.status == "complete" for r in rows)
+    return {"built": playoff is not None, "resettable": playoff is not None and not played}
+
+
 async def _event_out(
     event: BracketEvents, user_id: str | None, db: AsyncSession
 ) -> HostedEventView:
@@ -552,7 +575,19 @@ async def _event_out(
         .tuples()
         .all()
     )
-    can_manage = is_host or any(a.status == "accepted" and p.id in mine for a, p in admin_rows)
+    can_manage = (
+        is_host
+        or any(a.status == "accepted" and p.id in mine for a, p in admin_rows)
+        or await access.manages_as_usync_staff(user_id, event, db)
+    )
+    bracket = await _bracket(event.id, db)
+    if (
+        access.is_listed_lan_bracket(event)
+        and not can_manage
+        and (bracket is None or bracket.status == "draft")
+    ):
+        # Staff are still building a listed LAN's bracket: its teams show once it's published.
+        entries = []
     solo = event.team_size == 1
     viewer = await access.viewer_entry(user_id, entries, db, roles, solo=solo)
     # In matches every picked player can report and dispute, not just the owner and captains.
@@ -586,6 +621,7 @@ async def _event_out(
             "players": [_profile_ref(p) for p in picked],
             "roster": [p.username for p in picked],
             "rosterSize": len(picked),
+            "gamertags": list(x.gamertags),
         }
         if can_manage or str(x.id) in acts_for:
             entrant.update(
@@ -606,19 +642,22 @@ async def _event_out(
             )
         entrants.append(entrant)
 
-    bracket = await _bracket(event.id, db)
     bracket_out: EventBracketView | None = None
     if bracket and (can_manage or bracket.status != "draft"):
         seeds = await bsync.seeds_of(bracket, db)
         rows = await bsync.match_rows(bracket, db) if bracket.status != "draft" else []
+        playoff = await bsync.playoff_seeds_of(bracket, db)
         bracket_out = {
             "status": bracket.status,
             "format": bracket.format,
             "seeds": seeds,
-            "built": bsync.built_with_rows(bracket.format, seeds, rows),
+            "built": bsync.built_with_rows(bracket.format, seeds, rows, event.group_count, playoff),
             "matches": await _match_views(event, rows, match_viewer, can_manage, db)
             if rows
             else {},
+            "playoff": _playoff_state(playoff, rows)
+            if engine.has_group_stage(bracket.format)
+            else None,
         }
 
     game = await db.get_one(Games, event.game_id)
@@ -639,9 +678,12 @@ async def _event_out(
         "gameModeKey": mode.key if mode else None,
         "format": event.format,
         "formatLabel": fmt.label,
+        "formatMinEntrants": fmt.min_entrants,
         "teamSize": f"{event.team_size}v{event.team_size}",
         "bestOf": event.best_of,
         "finalBestOf": event.final_best_of,
+        "groupCount": event.group_count,
+        "groupBestOf": event.group_best_of,
         "maxEntrants": event.max_entrants,
         "minEntrants": event.min_entrants,
         "platform": event.platform,
@@ -692,11 +734,19 @@ async def _event_out(
         "viewerCanAct": bool(viewer and viewer[1]),
         "viewerActsFor": acts_for,
         "bracket": bracket_out,
+        "listedLan": access.is_listed_lan_bracket(event),
     }
 
 
 async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> HostedEventView:
-    return await _event_out(await access.event_by_public_id(public_id, db), user_id, db)
+    event = await access.event_by_public_id(public_id, db)
+    # Staff load a listed LAN bracket's seeding page through here, so its entrants are reconciled
+    # with paid pass orders first. Only for staff: everyone else polls this read without writing.
+    if await access.manages_as_usync_staff(user_id, event, db):
+        await db.refresh(event, with_for_update=True)
+        await listed_brackets.reconcile_entrants(event, db)
+        await db.commit()
+    return await _event_out(event, user_id, db)
 
 
 # ---- lists: summaries, a page at a time ------------------------------------------
@@ -958,11 +1008,13 @@ async def profile_events(
     limit: int = PAGE_SIZE,
 ) -> EventSummaryListView:
     """
-    Events a host or venue profile runs, for its public profile page.
+    Events a host or venue profile runs, for its public profile page. Listed LAN brackets are
+    left out: they're uSync's, run on its MattRando profile.
     """
 
     host = select(Profiles.id).where(Profiles.public_id == public_id)
-    return await _page(BracketEvents.host_profile_id.in_(host), user_id, db, cursor, limit)
+    shown = BracketEvents.host_profile_id.in_(host) & ~access.listed_lan_bracket_clause()
+    return await _page(shown, user_id, db, cursor, limit)
 
 
 # A Hosted Event whose start passed this long ago with no bracket published has been left
@@ -1009,6 +1061,8 @@ async def discover_events(
             BracketEvents.game_id == game.id,
             BracketEvents.event_type == event_type,
             BracketEvents.cancelled_at.is_(None),
+            # A listed LAN's bracket: the game page lists the listed LAN itself.
+            ~access.listed_lan_bracket_clause(),
         )
         .where(
             or_(
@@ -1197,6 +1251,8 @@ async def create_event(
     if size_a != size_b:
         raise HTTPException(status_code=422, detail="Both sides need the same team size.")
     fmt = await lookups.bracket_format(body.format, db)
+    if fmt.listed_only:
+        raise HTTPException(status_code=422, detail="Pick one of the bracket formats offered.")
     game, title, mode = await lookups.resolve_game(body.game, body.game_title, body.game_mode, db)
     ruleset = await lookups.resolve_ruleset(game, title, body.ruleset, db)
     _check_limits(body.min_entrants, body.max_entrants, body.final_best_of, fmt.min_entrants)
@@ -1247,6 +1303,11 @@ async def create_event(
     return await _event_out(event, user_id, db)
 
 
+# What staff may change on a listed LAN's bracket (best of only while a draft, as for any event).
+# Sign-ups, money and entrants come from the listed LAN's passes, so the rest is refused.
+LISTED_LAN_BRACKET_EDITS = frozenset({"best_of", "final_best_of"})
+
+
 async def update_event(
     user_id: str,
     public_id: str,
@@ -1260,6 +1321,12 @@ async def update_event(
         # Before taking the row lock: the moderation call is slow.
         await moderate_name(values["name"], openai, "event name")
     event = await access.managed_event(user_id, public_id, db, lock=True)
+    if not LISTED_LAN_BRACKET_EDITS.issuperset(values):
+        access.refuse_for_listed_lan_bracket(
+            event,
+            "A listed LAN's bracket only lets uSync staff change its best of. Its sign-ups and "
+            "money are the listed LAN's passes.",
+        )
     bracket = await _bracket(event.id, db)
     entries = await access.entries_of(event.id, db, lock=True)
     if bracket and bracket.status != "draft":
@@ -1440,6 +1507,9 @@ async def _refresh_and_notify(
     that moved. The caller commits.
     """
 
+    # A listed LAN's entrants never pick players: they stay signed up until staff take them out.
+    if access.is_listed_lan_bracket(event):
+        return
     bracket = await _bracket(event.id, db)
     if bracket and bracket.status != "draft":
         return
@@ -1869,6 +1939,9 @@ async def remove_entrant(
     user_id: str, public_id: str, entrant_id: uuid.UUID, db: AsyncSession
 ) -> HostedEventView:
     event = await access.managed_event(user_id, public_id, db, lock=True)
+    access.refuse_for_listed_lan_bracket(
+        event, "Change a listed LAN bracket's entrants from its staff pass page."
+    )
     bracket = await _bracket(event.id, db)
     if bracket and bracket.status != "draft":
         raise HTTPException(
@@ -2017,6 +2090,9 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
     Posts the bracket: rechecks the field (dropping entries that still need players), closes
     sign-ups, locks the event's rosters, creates the matches and tells everyone with a match. If the field changed since the draft was seeded, the
     draft is rebuilt with the current entrants and sent back for review instead (409).
+
+    A listed LAN's bracket reconciles its entrants with paid pass orders first, drops nobody and
+    opens no match chats (its entrants have no accounts); publishing alone freezes its entrants.
     """
 
     event = await access.managed_event(user_id, public_id, db, lock=True)
@@ -2026,6 +2102,7 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
     if bracket.status != "draft":
         return await _event_out(event, user_id, db)
 
+    await listed_brackets.reconcile_entrants(event, db)
     entries = await access.entries_of(event.id, db, lock=True)
     await _refresh_and_notify(event, entries, db)
     short = [e for e in entries if e.status != "signed_up"]
@@ -2063,12 +2140,38 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
             ),
         )
 
+    _check_group_sizes(bracket, event, len(seeds))
+
     bracket.status, bracket.published_at = "published", _now()
     event.registration_open = False
     await db.flush()
-    await play.notify_ready(db, event, await bsync.create_matches(event, bracket, db))
+    ready = await bsync.create_matches(event, bracket, db)
+    if not access.is_listed_lan_bracket(event):
+        await play.notify_ready(db, event, ready)
     await db.commit()
     return await _event_out(event, user_id, db)
+
+
+def _check_group_sizes(bracket: Brackets, event: BracketEvents, entrant_count: int) -> None:
+    """409 unless a group stage's entrants split evenly into groups of at least 3 (fewer would make
+    it a worse double elimination). A draft may be uneven: the seeding page warns instead."""
+
+    if not engine.has_group_stage(bracket.format):
+        return
+    if event.group_count is None:
+        raise RuntimeError(f"Event {event.id} has a group stage format but no group count.")
+    if entrant_count % event.group_count:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{entrant_count} entrants don't divide evenly into {event.group_count} groups. "
+            "Add or remove entrants, then publish again.",
+        )
+    if entrant_count // event.group_count < 3:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Each group needs at least 3 entrants: {entrant_count} entrants only make "
+            f"{entrant_count // event.group_count} per group in {event.group_count} groups.",
+        )
 
 
 async def _drop_short_entries(
@@ -2384,6 +2487,20 @@ async def rule(
     user_id: str, public_id: str, code: str, body: Ruling, db: AsyncSession
 ) -> HostedEventView:
     return await _event_out(await play.rule(user_id, public_id, code, body, db), user_id, db)
+
+
+async def build_playoff(
+    user_id: str, public_id: str, body: StaffPlayoffBuild, db: AsyncSession
+) -> HostedEventView:
+    """Staff build a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
+
+    return await _event_out(await playoff_seeding.build_playoff(public_id, body, db), user_id, db)
+
+
+async def reset_playoff(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
+    """Staff reset a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
+
+    return await _event_out(await playoff_seeding.reset_playoff(public_id, db), user_id, db)
 
 
 async def revert(

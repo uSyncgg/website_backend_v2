@@ -1,4 +1,5 @@
 import uuid
+from typing import Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
@@ -55,6 +56,13 @@ class LeagueParentsOut(BaseModel):
     is_college: bool
     seo_title: str | None
     seo_description: str | None
+
+
+class LanBracketOut(BaseModel):
+    """A listed LAN's published bracket, which its page links to ("View bracket")."""
+
+    public_id: str = Field(description="The bracket's public page is /brackets/{public_id}.")
+    status: Literal["published", "complete"]
 
 
 class LansOut(BaseModel):
