@@ -274,6 +274,48 @@ async def test_the_draft_shows_the_group_assignment_even_when_entrants_dont_divi
     ]
 
 
+async def test_reseeding_the_draft_returns_the_groups_of_the_new_seed_order(
+    client: httpx.AsyncClient,
+):
+    bracket = await listed_bracket(client, group_count=3)
+    seeds = await seeded(client, bracket, 9)
+    reshuffled = seeds[::-1]
+
+    saved = await client.put(
+        f"/brackets/{bracket.public_id}/bracket",
+        json={"seeds": reshuffled},
+        headers=bracket.staff.headers,
+    )
+
+    assert saved.status_code == 200, saved.text
+    groups = saved.json()["bracket"]["built"]["groups"]
+    # Snake order over Team 9 .. Team 1: 9 A, 8 B, 7 C, 6 C, 5 B, 4 A, 3 A, 2 B, 1 C.
+    assert [(group["name"], group["entrants"]) for group in groups] == [
+        ("A", [seeds[8], seeds[3], seeds[2]]),
+        ("B", [seeds[7], seeds[4], seeds[1]]),
+        ("C", [seeds[6], seeds[5], seeds[0]]),
+    ]
+    page = await bracket_page(client, bracket, bracket.staff)
+    assert page["bracket"]["built"]["groups"] == groups
+
+
+@pytest.mark.parametrize(
+    ("group_count", "sizes"),
+    [(3, [2, 2, 2]), (4, [1, 1, 2, 2]), (8, [1, 1, 1, 1, 1, 1, 0, 0])],
+)
+async def test_the_draft_shows_groups_too_small_to_publish_without_failing(
+    client: httpx.AsyncClient, group_count: int, sizes: list[int]
+):
+    bracket = await listed_bracket(client, group_count=group_count)
+    await seeded(client, bracket, 6)
+
+    page = await bracket_page(client, bracket, bracket.staff)
+
+    groups = page["bracket"]["built"]["groups"]
+    assert [len(group["entrants"]) for group in groups] == sizes
+    assert [group["name"] for group in groups] == [chr(ord("A") + i) for i in range(group_count)]
+
+
 async def test_finishing_the_group_stage_doesnt_complete_the_bracket(client: httpx.AsyncClient):
     bracket = await listed_bracket(client, group_count=2, group_best_of=1)
     await seeded(client, bracket, 6)

@@ -371,7 +371,8 @@ def snake_groups(seeds: list[str], group_count: int) -> list[list[str]]:
     """
     Seeds dealt into groups in snake order: 1 to A, 2 to B, ... then back from the last group
     (with 3 groups: 1 A, 2 B, 3 C, 4 C, 5 B, 6 A, 7 A ...). A count that doesn't divide evenly
-    leaves the later groups (in dealing order) one short.
+    leaves the groups the last lap doesn't reach one short (7 in 2 groups: A 3, B 4); more groups
+    than entrants leaves the last groups empty. Drafts show these; publishing refuses them.
     """
 
     groups: list[list[str]] = [[] for _ in range(group_count)]
