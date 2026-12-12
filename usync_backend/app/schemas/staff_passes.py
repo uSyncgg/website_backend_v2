@@ -122,11 +122,39 @@ class StaffPassBracket(BaseModel):
     )
 
 
+class StaffPassBracketFormat(BaseModel):
+    key: str
+    label: str
+    description: str
+    hasFinal: bool = Field(description="Whether a different finals best of applies.")
+    minEntrants: int
+
+
+class StaffPassBracketFormatsOut(BaseModel):
+    """Every format a listed LAN bracket can use, including the listed-only ones hosts never see."""
+
+    formats: list[StaffPassBracketFormat]
+
+
 class StaffPassBracketCreate(BaseModel):
-    format: str = Field(min_length=1, max_length=40, description="A format key from /brackets/meta")
+    format: str = Field(
+        min_length=1, max_length=40, description="A format key from /admin/passes/bracket-formats"
+    )
     best_of: int = Field(ge=1, le=9)
     final_best_of: int | None = Field(
         default=None, ge=1, le=9, description="Elimination formats only; ignored for the others."
+    )
+    group_count: int | None = Field(
+        default=None,
+        ge=2,
+        description="Groups + Double Elimination only, where it's required: how many groups.",
+    )
+    group_best_of: int | None = Field(
+        default=None,
+        ge=1,
+        le=9,
+        description="Groups + Double Elimination only, where it's required: the odd best of of "
+        "group matches. best_of and final_best_of apply to the double elimination bracket.",
     )
     starts_at: AwareDatetime
 

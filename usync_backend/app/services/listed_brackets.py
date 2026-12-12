@@ -26,6 +26,7 @@ from app.schemas.staff_passes import (
     StaffPassPossibleDuplicate,
 )
 from app.services import bracket_access as access
+from app.services import bracket_engine as engine
 from app.services import events, lookups
 from app.services.naming import canonical_username, new_public_id
 
@@ -127,6 +128,7 @@ async def create_listed_bracket(
     final_best_of = body.final_best_of if bracket_format.has_final else None
     if body.best_of % 2 == 0 or (final_best_of is not None and final_best_of % 2 == 0):
         raise HTTPException(status_code=422, detail="Best of has to be odd.")
+    _check_group_stage(bracket_format.key, body)
     host = await _usync_host(db)
 
     event = BracketEvents(
@@ -142,6 +144,8 @@ async def create_listed_bracket(
         team_size=team_size,
         best_of=body.best_of,
         final_best_of=final_best_of,
+        group_count=body.group_count,
+        group_best_of=body.group_best_of,
         starts_at=body.starts_at,
         location_type="in_person",
         venue=lan.location,
@@ -151,6 +155,24 @@ async def create_listed_bracket(
     db.add(event)
     await db.commit()
     return StaffPassBracket(public_id=event.public_id, status="draft")
+
+
+def _check_group_stage(format_key: str, body: StaffPassBracketCreate) -> None:
+    """422 unless the group count and group best of are both set for a group stage format, and
+    neither is for any other."""
+
+    if not engine.has_group_stage(format_key):
+        if body.group_count is not None or body.group_best_of is not None:
+            raise HTTPException(
+                status_code=422, detail="Only a format with a group stage takes groups."
+            )
+        return
+    if body.group_count is None or body.group_best_of is None:
+        raise HTTPException(
+            status_code=422, detail="Pick the number of groups and the best of group matches."
+        )
+    if body.group_best_of % 2 == 0:
+        raise HTTPException(status_code=422, detail="Group matches need an odd best of.")
 
 
 async def _competitor_team_size(lan_id: uuid.UUID, db: AsyncSession) -> int:

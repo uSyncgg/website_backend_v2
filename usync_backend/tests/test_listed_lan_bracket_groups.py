@@ -1,0 +1,153 @@
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+import pytest
+
+from tests.support.accounts import Account, create_account, create_staff
+from tests.support.listed_brackets import create_bracket, create_usync_host
+from tests.support.passes import Lan, add_tier, create_lan
+
+# Groups + Double Elimination: staff create a listed LAN bracket with a group stage and publish it
+# (#160).
+
+GROUPS = {"format": "groups_double_elim", "group_count": 2, "group_best_of": 1}
+
+
+@dataclass(frozen=True)
+class ListedBracket:
+    staff: Account
+    lan: Lan
+    public_id: str
+
+    @property
+    def entrants_url(self) -> str:
+        return f"/admin/passes/events/{self.lan.event_id}/bracket/entrants"
+
+
+async def listed_lan(client: httpx.AsyncClient) -> tuple[Account, Lan]:
+    staff = await create_staff(can_manage_money=False)
+    await create_usync_host()
+    lan = await create_lan(name="Basai Crown Series")
+    await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+    return staff, lan
+
+
+async def listed_bracket(client: httpx.AsyncClient, **settings: Any) -> ListedBracket:
+    """A listed LAN whose Groups + Double Elimination bracket staff have created."""
+
+    staff, lan = await listed_lan(client)
+    created = await create_bracket(client, staff, lan, **(GROUPS | settings))
+    assert created.status_code == 201, created.text
+    return ListedBracket(staff, lan, created.json()["public_id"])
+
+
+async def bracket_page(
+    client: httpx.AsyncClient, bracket: ListedBracket, account: Account | None = None
+) -> dict[str, Any]:
+    response = await client.get(
+        f"/brackets/{bracket.public_id}", headers=account.headers if account else None
+    )
+    assert response.status_code == 200, response.text
+    page: dict[str, Any] = response.json()
+    return page
+
+
+async def seeded(client: httpx.AsyncClient, bracket: ListedBracket, count: int) -> list[str]:
+    """Adds teams "Team 1".."Team {count}" by hand and saves them as the seeding in that order."""
+
+    for number in range(1, count + 1):
+        added = await client.post(
+            bracket.entrants_url,
+            json={"name": f"Team {number}", "gamertags": [f"Player{number}"]},
+            headers=bracket.staff.headers,
+        )
+        assert added.status_code == 201, added.text
+    page = await bracket_page(client, bracket, bracket.staff)
+    by_name = {entrant["name"]: entrant["id"] for entrant in page["entrants"]}
+    seeds = [by_name[f"Team {number}"] for number in range(1, count + 1)]
+    saved = await client.put(
+        f"/brackets/{bracket.public_id}/bracket",
+        json={"seeds": seeds},
+        headers=bracket.staff.headers,
+    )
+    assert saved.status_code == 200, saved.text
+    return seeds
+
+
+async def publish(client: httpx.AsyncClient, bracket: ListedBracket) -> httpx.Response:
+    return await client.post(
+        f"/brackets/{bracket.public_id}/bracket/publish", headers=bracket.staff.headers
+    )
+
+
+async def test_staff_create_a_groups_bracket_with_its_group_count_and_group_best_of(
+    client: httpx.AsyncClient,
+):
+    bracket = await listed_bracket(
+        client, group_count=3, group_best_of=3, best_of=5, final_best_of=7
+    )
+
+    event = await bracket_page(client, bracket)
+    assert {
+        key: event[key]
+        for key in ("format", "formatLabel", "groupCount", "groupBestOf", "bestOf", "finalBestOf")
+    } == {
+        "format": "groups_double_elim",
+        "formatLabel": "Groups + Double Elimination",
+        "groupCount": 3,
+        "groupBestOf": 3,
+        "bestOf": 5,
+        "finalBestOf": 7,
+    }
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"format": "groups_double_elim", "group_count": None, "group_best_of": 3},
+        {"format": "groups_double_elim", "group_count": 2, "group_best_of": None},
+        {"format": "groups_double_elim", "group_count": 1, "group_best_of": 3},
+        {"format": "groups_double_elim", "group_count": 2, "group_best_of": 2},
+        {"format": "groups_double_elim", "group_count": 2, "group_best_of": 11},
+        {"format": "double_elim", "group_count": 2, "group_best_of": 3},
+        {"format": "single_elim", "group_count": 2},
+        {"format": "round_robin", "group_best_of": 3},
+    ],
+)
+async def test_group_settings_are_required_for_the_groups_format_and_rejected_for_the_others(
+    client: httpx.AsyncClient, settings: dict[str, Any]
+):
+    staff, lan = await listed_lan(client)
+
+    created = await create_bracket(client, staff, lan, **settings)
+
+    assert created.status_code == 422, created.text
+    page = await client.get(f"/admin/passes/events/{lan.event_id}", headers=staff.headers)
+    assert page.json()["bracket"] is None
+
+
+async def test_the_passes_tab_lists_the_groups_format_among_every_format(
+    client: httpx.AsyncClient,
+):
+    staff, _ = await listed_lan(client)
+
+    formats = await client.get("/admin/passes/bracket-formats", headers=staff.headers)
+
+    assert formats.status_code == 200, formats.text
+    assert [(f["key"], f["label"], f["hasFinal"]) for f in formats.json()["formats"]] == [
+        ("single_elim", "Single Elimination", True),
+        ("double_elim", "Double Elimination", True),
+        ("round_robin", "Round Robin", False),
+        ("swiss", "Swiss", False),
+        ("groups_double_elim", "Groups + Double Elimination", True),
+    ]
+
+
+async def test_only_staff_can_list_the_passes_tab_formats(client: httpx.AsyncClient):
+    player = await create_account()
+
+    assert (await client.get("/admin/passes/bracket-formats")).status_code == 401
+    assert (
+        await client.get("/admin/passes/bracket-formats", headers=player.headers)
+    ).status_code == 403

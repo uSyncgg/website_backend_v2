@@ -129,6 +129,12 @@ class MatchLinks(TypedDict):
 
 # Formats with a single deciding final, the only ones a different finals best of applies to.
 FINAL_FORMATS = ("single_elim", "double_elim")
+# A group stage (a round robin per group), then a double elimination bracket.
+GROUPS_DOUBLE_ELIM = "groups_double_elim"
+
+
+def has_group_stage(fmt: str) -> bool:
+    return fmt == GROUPS_DOUBLE_ELIM
 
 
 def is_entrant(entrant_id: str | None) -> TypeGuard[str]:

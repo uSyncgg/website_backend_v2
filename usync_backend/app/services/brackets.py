@@ -196,6 +196,8 @@ class HostedEventView(TypedDict):
     teamSize: str
     bestOf: int
     finalBestOf: int | None
+    groupCount: int | None
+    groupBestOf: int | None
     maxEntrants: int | None
     minEntrants: int | None
     platform: str
@@ -657,6 +659,8 @@ async def _event_out(
         "teamSize": f"{event.team_size}v{event.team_size}",
         "bestOf": event.best_of,
         "finalBestOf": event.final_best_of,
+        "groupCount": event.group_count,
+        "groupBestOf": event.group_best_of,
         "maxEntrants": event.max_entrants,
         "minEntrants": event.min_entrants,
         "platform": event.platform,
@@ -1224,6 +1228,8 @@ async def create_event(
     if size_a != size_b:
         raise HTTPException(status_code=422, detail="Both sides need the same team size.")
     fmt = await lookups.bracket_format(body.format, db)
+    if fmt.listed_only:
+        raise HTTPException(status_code=422, detail="Pick one of the bracket formats offered.")
     game, title, mode = await lookups.resolve_game(body.game, body.game_title, body.game_mode, db)
     ruleset = await lookups.resolve_ruleset(game, title, body.ruleset, db)
     _check_limits(body.min_entrants, body.max_entrants, body.final_best_of, fmt.min_entrants)
