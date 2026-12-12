@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.brackets import (
     BracketEvents,
     BracketMatches,
+    BracketPlayoffSeeds,
     Brackets,
     BracketSeeds,
     EventStandings,
@@ -75,6 +76,27 @@ async def seeds_of(bracket: Brackets, db: AsyncSession) -> list[str]:
     return [str(r) for r in rows]
 
 
+async def playoff_seeds_of(bracket: Brackets, db: AsyncSession) -> engine.PlayoffSeeds | None:
+    """
+    A group stage's confirmed playoff seeding (ADR backend-0005), or None until staff build the
+    playoff bracket.
+    """
+
+    rows = (
+        await db.execute(
+            select(BracketPlayoffSeeds.side, BracketPlayoffSeeds.entry_id)
+            .where(BracketPlayoffSeeds.bracket_id == bracket.id)
+            .order_by(BracketPlayoffSeeds.seed)
+        )
+    ).all()
+    if not rows:
+        return None
+    return {
+        "winners": [str(entry_id) for side, entry_id in rows if side == "winners"],
+        "losers": [str(entry_id) for side, entry_id in rows if side == "losers"],
+    }
+
+
 async def match_rows(
     bracket: Brackets, db: AsyncSession, lock: bool = False
 ) -> list[BracketMatches]:
@@ -118,6 +140,7 @@ def build(
     seeds: list[str],
     rows: list[BracketMatches] | None = None,
     group_count: int | None = None,
+    playoff: engine.PlayoffSeeds | None = None,
 ) -> engine.BuiltBracket:
     rows = rows or []
     return engine.build_bracket(
@@ -126,6 +149,7 @@ def build(
         _results(rows),
         _fixed_swiss(rows) if fmt == "swiss" else None,
         group_count,
+        playoff,
     )
 
 
@@ -154,7 +178,6 @@ async def create_matches(
 
     seeds = await seeds_of(bracket, db)
     built = build(bracket.format, seeds, group_count=event.group_count)
-    links = engine.match_links(bracket.format, len(seeds))
     rows: dict[str, BracketMatches] = {}
     for m in engine.all_matches(built):
         if _is_placeholder(bracket.format, m) or m["id"] == "gf2":
@@ -174,19 +197,30 @@ async def create_matches(
         )
     db.add_all(rows.values())
     await db.flush()
-    for code, row in rows.items():
+    link_matches(engine.match_links(bracket.format, len(seeds)), list(rows.values()))
+    await db.flush()
+    return await sync(event, bracket, db)
+
+
+def link_matches(links: dict[str, engine.MatchLinks], rows: list[BracketMatches]) -> None:
+    """
+    Points each row at the rows its winner and loser go to (engine.match_links), so a result
+    can't be changed once the match it fed is played. Publishing links every row it creates;
+    building a group stage's playoff bracket links the rows sync() creates for it.
+    """
+
+    by_code = {r.code: r for r in rows}
+    for code, row in by_code.items():
         link = links.get(code)
         if not link:
             continue
-        if link["next"] and link["next"][0] in rows:
-            row.next_match_id, row.next_slot = rows[link["next"][0]].id, link["next"][1]
-        if link["loser_next"] and link["loser_next"][0] in rows:
+        if link["next"] and link["next"][0] in by_code:
+            row.next_match_id, row.next_slot = by_code[link["next"][0]].id, link["next"][1]
+        if link["loser_next"] and link["loser_next"][0] in by_code:
             row.loser_next_match_id, row.loser_next_slot = (
-                rows[link["loser_next"][0]].id,
+                by_code[link["loser_next"][0]].id,
                 link["loser_next"][1],
             )
-    await db.flush()
-    return await sync(event, bracket, db)
 
 
 async def sync(
@@ -205,7 +239,8 @@ async def sync(
 
     rows = rows if rows is not None else await match_rows(bracket, db)
     seeds = await seeds_of(bracket, db)
-    built = build(bracket.format, seeds, rows, event.group_count)
+    playoff = await playoff_seeds_of(bracket, db)
+    built = build(bracket.format, seeds, rows, event.group_count, playoff)
     by_code = {r.code: r for r in rows}
     now = _now()
     newly_ready: list[BracketMatches] = []
@@ -329,7 +364,13 @@ async def standings_of_event(
         engine.final_standings(
             bracket.format,
             seeds,
-            build(bracket.format, seeds, await match_rows(bracket, db), event.group_count),
+            build(
+                bracket.format,
+                seeds,
+                await match_rows(bracket, db),
+                event.group_count,
+                await playoff_seeds_of(bracket, db),
+            ),
         )
         or []
     )
@@ -350,7 +391,11 @@ def dependents(row: BracketMatches, rows: list[BracketMatches]) -> list[BracketM
 
 
 def built_with_rows(
-    fmt: str, seeds: list[str], rows: list[BracketMatches], group_count: int | None = None
+    fmt: str,
+    seeds: list[str],
+    rows: list[BracketMatches],
+    group_count: int | None = None,
+    playoff: engine.PlayoffSeeds | None = None,
 ) -> BracketView:
     """
     The engine's bracket for the API, with each match's stored details laid over it (its row id,
@@ -358,7 +403,7 @@ def built_with_rows(
     group assignment, uneven or not.
     """
 
-    built = build(fmt, seeds, rows, group_count)
+    built = build(fmt, seeds, rows, group_count, playoff)
     by_code = {r.code: r for r in rows}
     for m in engine.all_matches(built):
         row = by_code.get(m["id"])

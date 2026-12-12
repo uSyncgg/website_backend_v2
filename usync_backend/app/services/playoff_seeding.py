@@ -1,12 +1,17 @@
 import itertools
+import uuid
 from typing import TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.brackets import Brackets
-from app.schemas.staff_passes import StaffPlayoffGroup, StaffPlayoffPreviewOut
+from app.models.brackets import BracketEvents, BracketMatches, BracketPlayoffSeeds, Brackets
+from app.schemas.staff_passes import (
+    StaffPlayoffBuild,
+    StaffPlayoffGroup,
+    StaffPlayoffPreviewOut,
+)
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
@@ -149,10 +154,11 @@ async def playoff_preview(public_id: str, db: AsyncSession) -> StaffPlayoffPrevi
     ::param db the database session (read-only is fine)
 
     ::return the group standings, proposed seeds and ties, or 404 unless it's a listed LAN's
-    bracket, 409 if it has no group stage, isn't published or a group match has no result
+    bracket, 409 if it has no group stage, isn't published, has its playoff bracket built already
+    or a group match has no result
     """
 
-    groups = await _finished_groups(public_id, db)
+    _, _, _, groups = await _finished_groups(public_id, db)
     proposal = propose(groups)
     return StaffPlayoffPreviewOut.model_validate(
         {
@@ -169,10 +175,75 @@ async def playoff_preview(public_id: str, db: AsyncSession) -> StaffPlayoffPrevi
     )
 
 
-async def _finished_groups(public_id: str, db: AsyncSession) -> list[engine.Group]:
-    """The listed LAN bracket's groups, once every group match has a result."""
+async def build_playoff(public_id: str, body: StaffPlayoffBuild, db: AsyncSession) -> BracketEvents:
+    """
+    Builds a listed LAN's Groups + Double Elimination playoff bracket from the seeding staff
+    confirmed: stores it (ADR backend-0005), then sync creates and links its matches.
 
-    event = await access.event_by_public_id(public_id, db)
+    ::param public_id the bracket's hosted event public id
+    ::param body the winners and losers seeds, the proposal's with tied entrants reordered
+    ::param db the database session; committed here
+
+    ::return the event, or 404 / 409 as playoff_preview, and 422 if the seeds differ from the
+    proposal anywhere but among tied entrants
+    """
+
+    event, bracket, rows, groups = await _finished_groups(public_id, db, lock=True)
+    winners = [str(entry_id) for entry_id in body.winners]
+    losers = [str(entry_id) for entry_id in body.losers]
+    if not _only_ties_moved(propose(groups), winners, losers):
+        raise HTTPException(
+            status_code=422,
+            detail="Seed the playoff bracket as proposed: only tied entrants can swap places.",
+        )
+    db.add_all(
+        BracketPlayoffSeeds(
+            bracket_id=bracket.id, entry_id=uuid.UUID(entry_id), side=side, seed=seed
+        )
+        for side, seeds in (("winners", winners), ("losers", losers))
+        for seed, entry_id in enumerate(seeds, start=1)
+    )
+    await db.flush()
+    await bsync.sync(event, bracket, db, rows)
+    bsync.link_matches(engine.match_links(bracket.format, len(winners), len(losers)), rows)
+    await db.commit()
+    return event
+
+
+def _only_ties_moved(proposal: PlayoffProposal, winners: list[str], losers: list[str]) -> bool:
+    """
+    Whether (winners, losers) is the proposal with tied entrants reordered: ties sharing an
+    entrant count as one, an untied entrant keeps its exact side and seed, and each tie's entrants
+    fill exactly the seeds they hold in the proposal.
+    """
+
+    proposed = [
+        *(("winners", e) for e in proposal["winners"]),
+        *(("losers", e) for e in proposal["losers"]),
+    ]
+    submitted = [*(("winners", e) for e in winners), *(("losers", e) for e in losers)]
+    if len(submitted) != len(proposed) or len({e for _, e in submitted}) != len(submitted):
+        return False
+    tied_with = {entrant: {entrant} for _, entrant in proposed}
+    for tie in proposal["ties"]:
+        merged = set().union(*(tied_with[entrant] for entrant in tie["entrants"]))
+        for entrant in merged:
+            tied_with[entrant] = merged
+    return all(
+        side == wanted_side and entrant in tied_with[wanted]
+        for (side, entrant), (wanted_side, wanted) in zip(submitted, proposed, strict=True)
+    )
+
+
+async def _finished_groups(
+    public_id: str, db: AsyncSession, lock: bool = False
+) -> tuple[BracketEvents, Brackets, list[BracketMatches], list[engine.Group]]:
+    """
+    The listed LAN bracket (row-locked when lock = True), its match rows and its groups, once
+    every group match has a result and before its playoff bracket is built.
+    """
+
+    event = await access.event_by_public_id(public_id, db, lock=lock)
     if not access.is_listed_lan_bracket(event):
         raise HTTPException(status_code=404, detail="No listed LAN bracket has this id.")
     if not engine.has_group_stage(event.format) or event.group_count is None:
@@ -182,12 +253,14 @@ async def _finished_groups(public_id: str, db: AsyncSession) -> list[engine.Grou
         raise HTTPException(
             status_code=409, detail="Publish the bracket and play the group stage first."
         )
+    if await bsync.playoff_seeds_of(bracket, db) is not None:
+        raise HTTPException(status_code=409, detail="The playoff bracket is already built.")
     seeds = await bsync.seeds_of(bracket, db)
-    rows = await bsync.match_rows(bracket, db)
+    rows = await bsync.match_rows(bracket, db, lock=lock)
     groups = bsync.build(bracket.format, seeds, rows, event.group_count).get("groups", [])
     if any(m["status"] != "complete" for g in groups for r in g["rounds"] for m in r):
         raise HTTPException(
             status_code=409,
             detail="The playoff bracket is seeded once every group match has a result.",
         )
-    return groups
+    return event, bracket, rows, groups

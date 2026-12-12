@@ -148,6 +148,16 @@ class BuiltBracket(TypedDict):
     standings: NotRequired[list[StandingsRow]]
 
 
+class PlayoffSeeds(TypedDict):
+    """
+    A group stage's confirmed playoff seeding (ADR backend-0005), seed 1 first: who starts in the
+    winners bracket of its double elimination bracket, and who starts in the losers bracket.
+    """
+
+    winners: list[str]
+    losers: list[str]
+
+
 class MatchLinks(TypedDict):
     """
     The match, and side of it, that a match's winner and loser go to.
@@ -266,7 +276,17 @@ def build_single_elim(seeds: list[str], results: Results) -> BuiltBracket:
     }
 
 
-def build_double_elim(seeds: list[str], results: Results) -> BuiltBracket:
+def build_double_elim(
+    seeds: list[str], results: Results, losers_entrants: list[str] | None = None
+) -> BuiltBracket:
+    """
+    `losers_entrants` (seed 1 first) start in the losers bracket: its first round then has one
+    match per winners round 1 match, the entrant dropping from it against a losers entrant (or a
+    bye), and a halving round before the usual losers bracket. Losers seed 1 meets the entrant
+    dropping from the winners round 1 match whose expected loser is the lowest seed (a bye
+    first), seed 2 the next, and so on. There can be at most one per winners round 1 match.
+    """
+
     wb = build_single_elim(seeds, results)
     if not wb["rounds"]:
         return {"rounds": [], "losersRounds": [], "grandFinal": [], "champion": None}
@@ -285,14 +305,22 @@ def build_double_elim(seeds: list[str], results: Results) -> BuiltBracket:
 
     k = len(wb["rounds"])
     lr: list[list[Match]] = []
-    if k >= 2:
-        first = wb["rounds"][0]
+    first = wb["rounds"][0]
+    if losers_entrants:
+        if k < 2 or len(losers_entrants) > len(first):
+            raise ValueError(
+                f"{len(losers_entrants)} losers entrants don't fit a winners bracket of "
+                f"{len(seeds)}."
+            )
+        lr.extend(_losers_entry_rounds(first, losers_entrants, len(seeds), make))
+    elif k >= 2:
         lr.append(
             [
                 make(f"l0m{i}", 0, i, first[i * 2]["loser"], first[i * 2 + 1]["loser"], "losers")
                 for i in range(len(first) // 2)
             ]
         )
+    if k >= 2:
         for j in range(1, k):
             prev = lr[-1]
             dropped = [m["loser"] for m in wb["rounds"][j]]
@@ -340,6 +368,34 @@ def build_double_elim(seeds: list[str], results: Results) -> BuiltBracket:
                 champion = gf2["winner"]
 
     return {"rounds": wb["rounds"], "losersRounds": lr, "grandFinal": grand, "champion": champion}
+
+
+def _losers_entry_rounds(
+    first: list[Match],
+    losers_entrants: list[str],
+    seed_count: int,
+    make: Callable[[str, int, int, str | None, str | None, Literal["losers", "grand"]], Match],
+) -> list[list[Match]]:
+    """
+    The losers bracket's first two rounds when entrants start in it: the entrants dropping from
+    winners round 1 against the losers entrants (or byes), then a halving round, leaving as many
+    entrants as the usual first losers round does.
+    """
+
+    placement = seed_placement(len(first) * 2)
+    # Seeds past the field are byes, so a bye's "expected loser" is the lowest seed of all.
+    expected_loser = [max(placement[i * 2], placement[i * 2 + 1]) for i in range(len(first))]
+    by_lowest = sorted(range(len(first)), key=lambda i: -expected_loser[i])
+    opponent: dict[int, str] = dict(zip(by_lowest, losers_entrants, strict=False))
+    entry = [
+        make(f"l0m{i}", 0, i, m["loser"], opponent.get(i, BYE), "losers")
+        for i, m in enumerate(first)
+    ]
+    halving = [
+        make(f"l1m{i}", 1, i, entry[i * 2]["winner"], entry[i * 2 + 1]["winner"], "losers")
+        for i in range(len(entry) // 2)
+    ]
+    return [entry, halving]
 
 
 def build_round_robin(seeds: list[str], results: Results, code_prefix: str = "rr") -> BuiltBracket:
@@ -458,16 +514,21 @@ def group_standings(entrants: list[str], matches: list[Match]) -> list[GroupStan
     return standings
 
 
-def build_groups_double_elim(seeds: list[str], results: Results, group_count: int) -> BuiltBracket:
+def build_groups_double_elim(
+    seeds: list[str], results: Results, group_count: int, playoff: PlayoffSeeds | None = None
+) -> BuiltBracket:
     """
-    The group stage. Its double elimination bracket is built by hand once every group match is
-    played (ADR backend-0005), so until then there's none.
+    The group stage, then the double elimination bracket from its stored playoff seeding. Staff
+    build that by hand once every group match is played (ADR backend-0005), so until then there's
+    none.
     """
 
+    groups = build_group_stage(seeds, results, group_count)
+    if playoff is None:
+        return {"rounds": [], "groups": groups, "champion": None}
     return {
-        "rounds": [],
-        "groups": build_group_stage(seeds, results, group_count),
-        "champion": None,
+        **build_double_elim(playoff["winners"], results, playoff["losers"]),
+        "groups": groups,
     }
 
 
@@ -631,15 +692,17 @@ def build_bracket(
     results: Results,
     fixed: FixedRounds | None = None,
     group_count: int | None = None,
+    playoff: PlayoffSeeds | None = None,
 ) -> BuiltBracket:
     """
     `fixed`: Swiss rounds already paired. `group_count`: required by a format with a group stage.
+    `playoff`: its confirmed playoff seeding, once staff have built the playoff bracket.
     """
 
     if has_group_stage(fmt):
         if group_count is None:
             raise ValueError(f"The {fmt} format needs a group count.")
-        return build_groups_double_elim(seeds, results, group_count)
+        return build_groups_double_elim(seeds, results, group_count, playoff)
     if fmt == "swiss":
         return build_swiss(seeds, results, fixed)
     if fmt == "round_robin":
@@ -690,15 +753,20 @@ def match_stage(fmt: str, match: Match) -> str:
     return "main"
 
 
-def match_links(fmt: str, seed_count: int) -> dict[str, MatchLinks]:
+def match_links(fmt: str, seed_count: int, losers_count: int = 0) -> dict[str, MatchLinks]:
     """
-    {code: links} - where each match's winner and loser go, for elimination formats. Found by building the bracket once with
-    placeholder results ("W:<code>" wins every match, "L:<code>" loses) and reading where each
-    placeholder lands, so the links always match the builders above. The grand final reset (gf2)
-    only exists when the losers-side player wins gf1, so nothing links into it.
+    {code: links} - where each match's winner and loser go, for elimination formats. Found by
+    building the bracket once with placeholder results ("W:<code>" wins every match, "L:<code>"
+    loses) and reading where each placeholder lands, so the links always match the builders
+    above. The grand final reset (gf2) only exists when the losers-side player wins gf1, so
+    nothing links into it. With a group stage, `seed_count` and `losers_count` are the sizes of
+    its playoff seeding (group matches feed no match); no losers entrants means no playoff yet.
     """
 
-    if fmt not in FINAL_FORMATS or seed_count < 2:
+    if has_group_stage(fmt):
+        if not losers_count:
+            return {}
+    elif fmt not in FINAL_FORMATS or seed_count < 2:
         return {}
 
     global _decide
@@ -722,7 +790,12 @@ def match_links(fmt: str, seed_count: int) -> dict[str, MatchLinks]:
 
     _decide = symbolic
     try:
-        built = build_bracket(fmt, [f"s{i}" for i in range(seed_count)], {})
+        placeholders = [f"s{i}" for i in range(seed_count)]
+        built = (
+            build_double_elim(placeholders, {}, [f"t{i}" for i in range(losers_count)])
+            if has_group_stage(fmt)
+            else build_bracket(fmt, placeholders, {})
+        )
     finally:
         _decide = real
 
@@ -771,8 +844,9 @@ def final_standings(
     - Single elim: 1st the champion, 2nd the finalist, 3rd the semifinal loser who lost to the
       champion, 4th the other semifinal loser (if the champion had a semifinal bye, the only
       semifinal loser is 3rd); earlier rounds share (quarterfinal losers are all 5th, ...).
-    - Double elim: 1st the champion, 2nd the grand final loser, 3rd the losers final loser, 4th
-      the losers semifinal loser; earlier losers rounds share.
+    - Double elim (and Groups + Double Elimination, from its double elimination bracket only):
+      1st the champion, 2nd the grand final loser, 3rd the losers final loser, 4th the losers
+      semifinal loser; earlier losers rounds share.
     - Round robin / swiss: by wins, then score difference; entrants equal on both share.
     """
 
@@ -791,7 +865,7 @@ def final_standings(
     champion = built.get("champion")
     if not champion:
         return None
-    if fmt == "double_elim":
+    if fmt in ("double_elim", GROUPS_DOUBLE_ELIM):
         lr = built.get("losersRounds", [])
         keys = _elim_keys(lr)
         gf = built["grandFinal"][-1]

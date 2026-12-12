@@ -215,6 +215,16 @@ class StaffPlayoffPreviewOut(BaseModel):
     )
 
 
+class StaffPlayoffBuild(BaseModel):
+    """
+    The playoff seeding staff confirm: the preview's lists, with tied entrants (see its `ties`)
+    in the order staff settled them. Nothing else may move.
+    """
+
+    winners: list[UUID] = Field(description="Winners bracket seeds, seed 1 first.")
+    losers: list[UUID] = Field(description="Losers bracket seeds, seed 1 first.")
+
+
 class StaffPassEventOut(BaseModel):
     """One listed LAN's pass page."""
 

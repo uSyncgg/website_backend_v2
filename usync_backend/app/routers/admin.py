@@ -15,6 +15,7 @@ from app.core.dependencies import (
 )
 from app.core.limiter import MODERATE, limiter
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
+from app.schemas.brackets import EventOut
 from app.schemas.staff_passes import (
     StaffPassBracket,
     StaffPassBracketCreate,
@@ -24,6 +25,7 @@ from app.schemas.staff_passes import (
     StaffPassEntrantsOut,
     StaffPassEventOut,
     StaffPassEventsOut,
+    StaffPlayoffBuild,
     StaffPlayoffPreviewOut,
 )
 from app.schemas.wallet import (
@@ -47,7 +49,7 @@ from app.services.admin import (
     get_admin_events,
     get_admin_wallets,
 )
-from app.services.brackets import admin_reset_bracket
+from app.services.brackets import HostedEventView, admin_reset_bracket, build_playoff
 from app.services.listed_brackets import (
     add_entrant,
     change_entrant,
@@ -309,6 +311,27 @@ async def staffListedBracketPlayoffPreview(
     """
 
     return await playoff_preview(event_id, db)
+
+
+@router.post("/events/{event_id}/bracket/playoff", response_model=EventOut)
+@limiter.limit(MODERATE)
+async def staffBuildListedBracketPlayoff(
+    request: Request,
+    response: Response,
+    event_id: str,
+    body: StaffPlayoffBuild,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> HostedEventView:
+    """
+    Builds a listed LAN's Groups + Double Elimination playoff bracket (by its public id) from the
+    seeding staff confirmed: the preview's, with tied entrants in the order staff settled them.
+    Returns the event. 404 unless it's a listed LAN's bracket; 409 if it has no group stage, isn't
+    published, a group match has no result or the playoff bracket is already built; 422 if the
+    seeds differ from the proposal anywhere but among tied entrants.
+    """
+
+    return await build_playoff(claims["sub"], event_id, body, db)
 
 
 # ---- wallet tools (admins with can_manage_money) ----------------------------------------

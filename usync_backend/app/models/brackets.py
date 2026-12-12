@@ -10,6 +10,7 @@ from sqlalchemy import (
     Index,
     SmallInteger,
     String,
+    Text,
     UniqueConstraint,
     text,
 )
@@ -491,6 +492,35 @@ class BracketSeeds(Base):
     __table_args__ = (
         UniqueConstraint("bracket_id", "seed", name="uq_bracket_seeds_bracket_seed"),
         CheckConstraint("seed >= 1", name="ck_bracket_seeds_seed"),
+    )
+
+
+class BracketPlayoffSeeds(Base):
+    """
+    SQL Alchemy model describing the bracket_playoff_seeds table: a Groups + Double Elimination
+    bracket's confirmed playoff seeding (ADR backend-0005). Each entrant's seed (1 = top) in the
+    winners or losers bracket of its double elimination bracket. Written once when staff build
+    the playoff bracket; the engine builds that bracket from these rows from then on.
+    """
+
+    __tablename__ = "bracket_playoff_seeds"
+
+    bracket_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("brackets.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        primary_key=True,
+    )
+    entry_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bracket_entries.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+        primary_key=True,
+    )
+    side: Mapped[str] = mapped_column(Text)
+    seed: Mapped[int] = mapped_column(SmallInteger)
+
+    __table_args__ = (
+        UniqueConstraint("bracket_id", "side", "seed", name="uq_bracket_playoff_seeds_side_seed"),
+        CheckConstraint("side IN ('winners', 'losers')", name="ck_bracket_playoff_seeds_side"),
+        CheckConstraint("seed >= 1", name="ck_bracket_playoff_seeds_seed"),
+        Index("ix_bracket_playoff_seeds_entry", "entry_id"),
     )
 
 
