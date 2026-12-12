@@ -734,3 +734,53 @@ async def test_the_playoff_preview_is_only_for_listed_lan_brackets(client: httpx
     )
 
     assert preview.status_code == 404, preview.text
+
+
+# Building the playoff bracket: staff confirm the proposed seeding (settling ties), the double
+# elimination bracket is built from it, and staff play it to placements (#164).
+
+
+async def build_playoff(
+    client: httpx.AsyncClient, bracket: ListedBracket, winners: list[str], losers: list[str]
+) -> httpx.Response:
+    return await client.post(
+        playoff_url(bracket),
+        json={"winners": winners, "losers": losers},
+        headers=bracket.staff.headers,
+    )
+
+
+async def test_staff_build_the_double_elimination_bracket_from_the_confirmed_seeding(
+    client: httpx.AsyncClient,
+):
+    # Group A is Team 1, 4, 5; group B is Team 2, 3, 6 (the keep-apart preview above).
+    bracket, teams, _ = await finished_groups(
+        client,
+        6,
+        3,
+        [
+            ("Team 1", "Team 4", (2, 0)),
+            ("Team 1", "Team 5", (2, 0)),
+            ("Team 4", "Team 5", (2, 1)),
+            ("Team 2", "Team 3", (2, 1)),
+            ("Team 2", "Team 6", (2, 1)),
+            ("Team 3", "Team 6", (2, 1)),
+        ],
+    )
+    t1, t2, t3, t4, t5, t6 = (teams[f"Team {n}"] for n in range(1, 7))
+
+    built = await build_playoff(client, bracket, [t1, t2, t4, t3], [t6, t5])
+
+    assert built.status_code == 200, built.text
+    view = built.json()["bracket"]["built"]
+    # Winners round 1: seed 1 v 4, seed 2 v 3.
+    assert [(m["a"], m["b"]) for m in view["rounds"][0]] == [(t1, t3), (t2, t4)]
+    # Losers round 1: one match per winners round 1 match. Losers seed 1 (Team 6) meets the
+    # entrant dropping from the match whose expected loser is the lowest seed (seed 4, Team 3).
+    assert [(m["a"], m["b"]) for m in view["losersRounds"][0]] == [(None, t6), (None, t5)]
+    # Then a halving round, then the winners round 2 loser drops in, then the grand final.
+    assert [len(r) for r in view["losersRounds"]] == [2, 1, 1]
+    assert [m["id"] for m in view["grandFinal"]] == ["gf1"]
+    # The groups stay, with their final standings.
+    assert [g["name"] for g in view["groups"]] == ["A", "B"]
+    assert [row["id"] for row in view["groups"][0]["standings"]] == [t1, t4, t5]

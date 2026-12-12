@@ -40,12 +40,13 @@ from app.schemas.brackets import (
     Registration,
     Ruling,
 )
+from app.schemas.staff_passes import StaffPlayoffBuild
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
 from app.services import event_money as money
-from app.services import listed_brackets, lookups, match_chats
+from app.services import listed_brackets, lookups, match_chats, playoff_seeding
 from app.services import matches as play
 from app.services.naming import moderate_name, new_public_id
 from app.services.notifications import notify
@@ -633,7 +634,13 @@ async def _event_out(
             "status": bracket.status,
             "format": bracket.format,
             "seeds": seeds,
-            "built": bsync.built_with_rows(bracket.format, seeds, rows, event.group_count),
+            "built": bsync.built_with_rows(
+                bracket.format,
+                seeds,
+                rows,
+                event.group_count,
+                await bsync.playoff_seeds_of(bracket, db),
+            ),
             "matches": await _match_views(event, rows, match_viewer, can_manage, db)
             if rows
             else {},
@@ -2465,6 +2472,14 @@ async def rule(
     user_id: str, public_id: str, code: str, body: Ruling, db: AsyncSession
 ) -> HostedEventView:
     return await _event_out(await play.rule(user_id, public_id, code, body, db), user_id, db)
+
+
+async def build_playoff(
+    user_id: str, public_id: str, body: StaffPlayoffBuild, db: AsyncSession
+) -> HostedEventView:
+    """Staff build a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
+
+    return await _event_out(await playoff_seeding.build_playoff(public_id, body, db), user_id, db)
 
 
 async def revert(
