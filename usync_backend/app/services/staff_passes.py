@@ -8,13 +8,13 @@ from fastapi import HTTPException
 from sqlalchemy import Subquery, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.event_registration import (
+from app.models.host_data import LanEvents
+from app.models.pass_orders import (
     EventPassTiers,
-    EventRegistrations,
     PassField,
+    PassOrders,
     PassPools,
 )
-from app.models.host_data import LanEvents
 from app.schemas.staff_passes import (
     StaffPassEventHeader,
     StaffPassEventOut,
@@ -26,7 +26,7 @@ from app.schemas.staff_passes import (
 )
 from app.services import PassOrderStatus
 from app.services.listed_brackets import linked_bracket
-from app.services.registration_holds import inside_pass_hold
+from app.services.pass_holds import inside_pass_hold
 
 # Read-only queries behind the Staff Pass View. Pass tiers only ever belong to listed LANs, so
 # "events that sell passes" means lan_events rows with at least one pass tier.
@@ -153,12 +153,12 @@ async def get_pass_counts(
 def pass_order_counts_by_tier(event_ids: Collection[uuid.UUID]) -> Subquery:
     return (
         select(
-            EventRegistrations.pass_tier_id,
-            func.count().filter(EventRegistrations.payment_status == "paid").label("paid"),
+            PassOrders.pass_tier_id,
+            func.count().filter(PassOrders.payment_status == "paid").label("paid"),
             func.count().filter(inside_pass_hold()).label("held"),
         )
-        .where(EventRegistrations.event_id.in_(event_ids))
-        .group_by(EventRegistrations.pass_tier_id)
+        .where(PassOrders.event_id.in_(event_ids))
+        .group_by(PassOrders.pass_tier_id)
         .subquery()
     )
 
@@ -327,28 +327,28 @@ async def get_pass_orders(
 
     rows = await db.execute(
         select(
-            EventRegistrations.id,
-            EventRegistrations.pass_tier_id,
+            PassOrders.id,
+            PassOrders.pass_tier_id,
             EventPassTiers.tier_name.label("pass_tier"),
-            EventRegistrations.team_name,
-            EventRegistrations.contact_username,
-            EventRegistrations.contact_email,
-            EventRegistrations.org_twitter,
-            EventRegistrations.player_info.label("players"),
-            EventRegistrations.custom_fields.label("custom_field_answers"),
-            EventRegistrations.paid_at,
-            EventRegistrations.price_snapshot_cents.label("price_cents"),
-            EventRegistrations.fee_snapshot_cents.label("platform_fee_cents"),
-            EventRegistrations.total_snapshot_cents.label("total_cents"),
-            EventRegistrations.payment_status.label("status"),
-            EventRegistrations.stripe_payment_intent_id,
+            PassOrders.team_name,
+            PassOrders.contact_username,
+            PassOrders.contact_email,
+            PassOrders.org_twitter,
+            PassOrders.player_info.label("players"),
+            PassOrders.custom_fields.label("custom_field_answers"),
+            PassOrders.paid_at,
+            PassOrders.price_snapshot_cents.label("price_cents"),
+            PassOrders.fee_snapshot_cents.label("platform_fee_cents"),
+            PassOrders.total_snapshot_cents.label("total_cents"),
+            PassOrders.payment_status.label("status"),
+            PassOrders.stripe_payment_intent_id,
         )
-        .join(EventPassTiers, EventPassTiers.id == EventRegistrations.pass_tier_id)
-        .where(EventRegistrations.event_id == event_id, EventRegistrations.payment_status == status)
+        .join(EventPassTiers, EventPassTiers.id == PassOrders.pass_tier_id)
+        .where(PassOrders.event_id == event_id, PassOrders.payment_status == status)
         .order_by(
-            EventRegistrations.paid_at.desc().nulls_last(),
-            EventRegistrations.created_at.desc(),
-            EventRegistrations.id,
+            PassOrders.paid_at.desc().nulls_last(),
+            PassOrders.created_at.desc(),
+            PassOrders.id,
         )
     )
     return [StaffPassOrder.model_validate(dict(row)) for row in rows.mappings()]

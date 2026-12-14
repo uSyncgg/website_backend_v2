@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
 
 from app.models.brackets import BracketEntrySource
-from app.models.event_registration import PassAnswers, PassPlayer
+from app.models.pass_orders import PassAnswers, PassPlayer
 from app.services import PassOrderStatus
 
 # Staff Pass View: listed LANs that sell passes through uSync's checkout. Read-only, apart from

@@ -95,9 +95,9 @@ class EventPassTiers(Base):
         return self.pool.sold_count if self.pool else None
 
 
-class EventRegistrations(Base):
+class PassOrders(Base):
     """
-    SQL Alchemy model describing the event_registrations table.
+    SQL Alchemy model describing pass orders. Still on the event_registrations table (#44).
     """
 
     __tablename__ = "event_registrations"

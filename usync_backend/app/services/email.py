@@ -4,7 +4,7 @@ import uuid
 
 import resend
 
-from app.models.event_registration import PassAnswers, PassPlayer
+from app.models.pass_orders import PassAnswers, PassPlayer
 
 resend_api_key = os.getenv("RESEND_API_KEY")
 FROM_EMAIL = "contact@usync.gg"
