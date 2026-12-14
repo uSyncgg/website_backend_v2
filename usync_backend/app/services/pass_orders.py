@@ -423,17 +423,7 @@ async def host_confirmation(
 
     pass_order.host_confirmation_sent_at = datetime.now(UTC)
 
-    await send_host_confirmation(
-        to=event_pass.host_email,
-        event_name=event_name,
-        player_info=pass_order.player_info,
-        custom_fields=pass_order.custom_fields,
-        pass_snapshot_cents=pass_order.price_snapshot_cents,
-        display_name=(pass_order.contact_username or "").strip() or pass_order.contact_email,
-        pass_name=event_pass.tier_name,
-        contact_email=pass_order.contact_email,
-        team_name=pass_order.team_name,
-    )
+    await send_host_confirmation(pass_order, event_pass, event_name)
 
     return
 
