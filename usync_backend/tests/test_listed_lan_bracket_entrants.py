@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 
 from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketEntries, BracketEvents, Brackets
-from app.models.event_registration import PassPlayer
+from app.models.pass_orders import PassPlayer
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.fake_stripe import FakeStripe, send_chargeback
 from tests.support.hosted_events import add_entry, create_event, create_team

@@ -3,7 +3,7 @@ from typing import Any
 
 import httpx
 
-from app.models.event_registration import PassPlayer
+from app.models.pass_orders import PassPlayer
 from tests.support.accounts import Account, create_staff
 from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import add_entry, create_event, create_team

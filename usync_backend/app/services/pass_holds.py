@@ -9,8 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
 
 from app.core.db import AsyncSessionLocal
-from app.models.event_registration import EventPassTiers, EventRegistrations, PassPools
-from app.services import HOLD_SWEEP_INTERVAL_SECONDS, REGISTRATION_HOLD_MINUTES
+from app.models.pass_orders import EventPassTiers, PassOrders, PassPools
+from app.services import HOLD_SWEEP_INTERVAL_SECONDS, PASS_HOLD_MINUTES
 
 logger = logging.getLogger(__name__)
 
@@ -25,22 +25,22 @@ RELEASED_STATUSES = (*RELEASED_UNPAID_STATUSES, "refunded")
 SWEEP_BATCH_SIZE = 50
 
 
-def hold_expired(registration: EventRegistrations) -> bool:
+def hold_expired(pass_order: PassOrders) -> bool:
     """
-    Whether a registration's hold on its pass slot is gone (released, or past the hold window).
+    Whether a pass order's hold on its pass slot is gone (released, or past the hold window).
 
-    ::param registration the registration to check
+    ::param pass_order the pass order to check
 
-    ::return True if the registration is no longer allowed to pay
+    ::return True if the pass order is no longer allowed to pay
     """
 
-    if registration.payment_status in RELEASED_STATUSES:
+    if pass_order.payment_status in RELEASED_STATUSES:
         return True
 
     # created_at is a naive UTC timestamp (server default now() on a UTC database).
-    age = datetime.now(UTC).replace(tzinfo=None) - registration.created_at
-    return registration.payment_status in UNPAID_HOLD_STATUSES and age > timedelta(
-        minutes=REGISTRATION_HOLD_MINUTES
+    age = datetime.now(UTC).replace(tzinfo=None) - pass_order.created_at
+    return pass_order.payment_status in UNPAID_HOLD_STATUSES and age > timedelta(
+        minutes=PASS_HOLD_MINUTES
     )
 
 
@@ -49,7 +49,7 @@ def pass_hold_start() -> ColumnElement[datetime]:
     hold_expired's window in SQL: unpaid pass orders created before this have lost their slot.
     """
 
-    return func.timezone("utc", func.now()) - timedelta(minutes=REGISTRATION_HOLD_MINUTES)
+    return func.timezone("utc", func.now()) - timedelta(minutes=PASS_HOLD_MINUTES)
 
 
 def inside_pass_hold() -> ColumnElement[bool]:
@@ -59,13 +59,13 @@ def inside_pass_hold() -> ColumnElement[bool]:
     """
 
     return and_(
-        EventRegistrations.payment_status.in_(UNPAID_HOLD_STATUSES),
-        EventRegistrations.created_at >= pass_hold_start(),
+        PassOrders.payment_status.in_(UNPAID_HOLD_STATUSES),
+        PassOrders.created_at >= pass_hold_start(),
     )
 
 
-async def release_registration(
-    registration_id: uuid.UUID,
+async def release_pass_order(
+    pass_order_id: uuid.UUID,
     new_status: str,
     db: AsyncSession,
     expected_payment_intent_id: str | None = None,
@@ -73,16 +73,16 @@ async def release_registration(
     from_statuses: tuple[str, ...] = UNPAID_HOLD_STATUSES,
 ) -> bool:
     """
-    Asynchronous function to give a registration's slot back to its tier and pool.
+    Asynchronous function to give a pass order's slot back to its tier and pool.
 
-    Safe to call more than once: the status change only matches a registration still in one of
+    Safe to call more than once: the status change only matches a pass order still in one of
     from_statuses, so a second call (or a duplicate webhook) matches nothing and decrements nothing.
 
-    ::param registration_id the registration to release
+    ::param pass_order_id the pass order to release
     ::param new_status the final status to record ("expired", "canceled" or "refunded")
     ::param db the Asynchronous database Session
     ::param expected_payment_intent_id the PaymentIntent the caller saw (and canceled) before releasing
-    ::param check_payment_intent when True, skip the release if the registration's PaymentIntent changed
+    ::param check_payment_intent when True, skip the release if the pass order's PaymentIntent changed
         since the caller looked, because the new one hasn't been canceled
     ::param from_statuses the statuses allowed to be released (unpaid by default; refunds add "paid")
 
@@ -90,21 +90,19 @@ async def release_registration(
     """
 
     conditions = [
-        EventRegistrations.id == registration_id,
-        EventRegistrations.payment_status.in_(from_statuses),
+        PassOrders.id == pass_order_id,
+        PassOrders.payment_status.in_(from_statuses),
     ]
     if check_payment_intent:
         conditions.append(
-            EventRegistrations.stripe_payment_intent_id.is_not_distinct_from(
-                expected_payment_intent_id
-            )
+            PassOrders.stripe_payment_intent_id.is_not_distinct_from(expected_payment_intent_id)
         )
 
     status_stmt = (
-        update(EventRegistrations)
+        update(PassOrders)
         .where(*conditions)
         .values(payment_status=new_status)
-        .returning(EventRegistrations.pass_tier_id)
+        .returning(PassOrders.pass_tier_id)
     )
     pass_tier_id = (await db.execute(status_stmt)).scalar_one_or_none()
 
@@ -123,7 +121,7 @@ async def release_registration(
 
     if tier_row is None:
         logger.error(
-            "Releasing registration %s: tier %s sold_count already 0", registration_id, pass_tier_id
+            "Releasing pass order %s: tier %s sold_count already 0", pass_order_id, pass_tier_id
         )
         pool_id = (
             await db.execute(
@@ -142,11 +140,11 @@ async def release_registration(
         )
         if (await db.execute(pool_stmt)).scalar_one_or_none() is None:
             logger.error(
-                "Releasing registration %s: pool %s sold_count already 0", registration_id, pool_id
+                "Releasing pass order %s: pool %s sold_count already 0", pass_order_id, pool_id
             )
 
     await db.commit()
-    logger.info("Released registration %s (%s)", registration_id, new_status)
+    logger.info("Released pass order %s (%s)", pass_order_id, new_status)
     return True
 
 
@@ -172,28 +170,28 @@ async def cancel_payment_intent(payment_intent_id: str, stripeClient: StripeClie
 
 async def expire_stale_holds(stripeClient: StripeClient) -> int:
     """
-    Asynchronous function to release every unpaid registration whose hold has run out.
+    Asynchronous function to release every unpaid pass order whose hold has run out.
 
     ::param stripeClient the StripeClient to interface with Stripe
 
-    ::return the number of registrations released
+    ::return the number of pass orders released
     """
 
     async with AsyncSessionLocal() as db:
         stale_stmt = (
-            select(EventRegistrations.id, EventRegistrations.stripe_payment_intent_id)
+            select(PassOrders.id, PassOrders.stripe_payment_intent_id)
             .where(
-                EventRegistrations.payment_status.in_(UNPAID_HOLD_STATUSES),
-                EventRegistrations.created_at < pass_hold_start(),
+                PassOrders.payment_status.in_(UNPAID_HOLD_STATUSES),
+                PassOrders.created_at < pass_hold_start(),
             )
-            .order_by(EventRegistrations.created_at)
+            .order_by(PassOrders.created_at)
             .limit(SWEEP_BATCH_SIZE)
         )
         stale = (await db.execute(stale_stmt)).all()
         await db.rollback()
 
         released = 0
-        for registration_id, payment_intent_id in stale:
+        for pass_order_id, payment_intent_id in stale:
             try:
                 # Cancel at Stripe first. If the buyer is mid-payment, Stripe refuses and we leave
                 # the slot alone; the succeeded webhook will mark it paid, or the next sweep retries.
@@ -202,8 +200,8 @@ async def expire_stale_holds(stripeClient: StripeClient) -> int:
                 ):
                     continue
 
-                if await release_registration(
-                    registration_id,
+                if await release_pass_order(
+                    pass_order_id,
                     "expired",
                     db,
                     expected_payment_intent_id=payment_intent_id,
@@ -212,7 +210,7 @@ async def expire_stale_holds(stripeClient: StripeClient) -> int:
                     released += 1
             except Exception:
                 await db.rollback()
-                logger.exception("Failed to expire registration %s", registration_id)
+                logger.exception("Failed to expire pass order %s", pass_order_id)
 
         return released
 
@@ -228,7 +226,7 @@ async def run_hold_sweeper(stripeClient: StripeClient) -> None:
         try:
             released = await expire_stale_holds(stripeClient)
             if released:
-                logger.info("Hold sweeper released %d registration(s)", released)
+                logger.info("Hold sweeper released %d pass order(s)", released)
             from app.services.wallet import expire_stale_deposits, retry_pending_refunds
 
             canceled = await expire_stale_deposits(stripeClient)
