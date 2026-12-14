@@ -11,7 +11,6 @@ from app.models.pass_orders import EventPassTiers
 from app.schemas.pass_orders import (
     EventPassesOut,
     EventSubmissionIn,
-    EventSubmissionLegacyOut,
     EventSubmissionOut,
     PaymentIntentOut,
     ReceiptOut,
@@ -24,11 +23,6 @@ from app.services.pass_orders import (
 )
 
 router = APIRouter(prefix="/pass-orders", tags=["Pass Orders"])
-
-# The old paths, kept until the live frontend has shipped without them. Every route here has a twin
-# above (tests/test_pass_order_routes.py checks), named registration_id where the twin says
-# pass_order_id.
-legacy_router = APIRouter(prefix="/event-registration", tags=["Event Registration"])
 
 
 @router.get("/event/{path}/passes", response_model=list[EventPassesOut])
@@ -116,58 +110,3 @@ async def pass_order_receipt(
     """
 
     return await get_receipt(pass_order_id, db)
-
-
-# Same handler: nothing in this route is named for a pass order.
-legacy_router.get("/event/{path}/passes", response_model=list[EventPassesOut])(passes_by_path)
-
-
-@legacy_router.post("/event-form-submission", response_model=EventSubmissionLegacyOut)
-@limiter.limit(STRICT_FORM_SUBMISSION)
-async def legacy_submit_event_form(
-    request: Request,
-    response: Response,
-    payload: EventSubmissionIn,
-    db: AsyncSession = Depends(get_db),
-) -> EventSubmissionLegacyOut:
-    """
-    submit_event_form under its old path, naming the pass order id registration_id.
-    """
-
-    submitted = await deposit_form_data(payload, db)
-    return EventSubmissionLegacyOut(
-        registration_id=submitted.pass_order_id,
-        status=submitted.status,
-        total_snapshot_cents=submitted.total_snapshot_cents,
-    )
-
-
-@legacy_router.post("/{registration_id}/payment-intent", response_model=PaymentIntentOut)
-@limiter.limit(STRICT_PAYMENT)
-async def legacy_pass_order_payment_intent(
-    request: Request,
-    response: Response,
-    registration_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
-    stripeClient: StripeClient = Depends(get_stripe_client),
-) -> PaymentIntentOut:
-    """
-    pass_order_payment_intent under its old path, naming the pass order id registration_id.
-    """
-
-    return await get_or_create_payment_intent(registration_id, db, stripeClient)
-
-
-@legacy_router.get("/{registration_id}/receipt", response_model=ReceiptOut)
-@limiter.limit(MODERATE)
-async def legacy_pass_order_receipt(
-    request: Request,
-    response: Response,
-    registration_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
-) -> ReceiptOut:
-    """
-    pass_order_receipt under its old path, naming the pass order id registration_id.
-    """
-
-    return await get_receipt(registration_id, db)
