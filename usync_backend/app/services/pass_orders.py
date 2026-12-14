@@ -429,6 +429,8 @@ async def host_confirmation(
         pass_snapshot_cents=pass_order.price_snapshot_cents,
         display_name=(pass_order.contact_username or "").strip() or pass_order.contact_email,
         pass_name=event_pass.tier_name,
+        contact_email=pass_order.contact_email,
+        team_name=pass_order.team_name,
     )
 
     return

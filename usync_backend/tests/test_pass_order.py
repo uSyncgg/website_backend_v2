@@ -16,8 +16,10 @@ from tests.support.locks import requests_waiting, rows_held
 from tests.support.passes import (
     Order,
     SlotsTaken,
+    add_tier,
     age_order,
     buy_pass,
+    create_lan,
     create_pass,
     delete_lan,
     make_lan_pending,
@@ -156,7 +158,7 @@ async def test_pass_bought_without_a_name_emails_the_buyer_and_gives_the_host_th
     await buy_pass(client, fake_stripe, lan_pass, email="buyer@example.com", name=name)
 
     [host_email] = sent_to(fake_resend, "host@example.com")
-    assert "<p>buyer@example.com signed up for the Spectator" in host_email["html"]
+    assert "<p>buyer@example.com placed a pass order for the Spectator" in host_email["html"]
     assert len(sent_to(fake_resend, "buyer@example.com")) == 1
 
 
@@ -168,8 +170,36 @@ async def test_pass_bought_with_a_name_gives_the_host_that_name(
     await buy_pass(client, fake_stripe, lan_pass, name="Alex")
 
     [host_email] = sent_to(fake_resend, "host@example.com")
-    assert host_email["subject"] == "New sign-up for Test LAN"
-    assert "<p>Alex signed up for the Spectator" in host_email["html"]
+    assert host_email["subject"] == "New pass order for Test LAN"
+    assert "<p>Alex placed a pass order for the Spectator" in host_email["html"]
+
+
+async def test_host_email_gives_the_buyers_contact_email_escaped(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    lan_pass = await create_pass()
+
+    await buy_pass(client, fake_stripe, lan_pass, email="<b>buyer</b>@example.com", name="Alex")
+
+    [host_email] = sent_to(fake_resend, "host@example.com")
+    assert "&lt;b&gt;buyer&lt;/b&gt;@example.com" in host_email["html"]
+    assert "<b>" not in host_email["html"]
+    assert "Team" not in host_email["html"]
+
+
+async def test_host_email_for_a_team_pass_gives_the_team_name_escaped(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    lan_pass = await add_tier(await create_lan(), tier_name="Team", requires_team=True)
+
+    await buy_pass(
+        client, fake_stripe, lan_pass, email="captain@example.com", team_name="<i>Rx</i>"
+    )
+
+    [host_email] = sent_to(fake_resend, "host@example.com")
+    assert "&lt;i&gt;Rx&lt;/i&gt;" in host_email["html"]
+    assert "<i>" not in host_email["html"]
+    assert "captain@example.com" in host_email["html"]
 
 
 async def test_pass_bought_through_the_old_event_registration_paths_is_paid_and_receipted(
@@ -221,11 +251,11 @@ async def test_pass_bought_after_its_lan_was_deleted_is_paid_and_emailed_without
 
     # Emails first: reading the order's status would send any that are missing.
     [receipt] = sent_to(fake_resend, "buyer@example.com")
-    assert receipt["subject"] == "Your registration is confirmed"
-    assert "your registration is confirmed.</p>" in receipt["html"]
+    assert receipt["subject"] == "Your pass is confirmed"
+    assert "your pass is confirmed.</p>" in receipt["html"]
     [host_email] = sent_to(fake_resend, "host@example.com")
-    assert host_email["subject"] == "New sign-up for Spectator"
-    assert "<h2>New sign-up for Spectator</h2>" in host_email["html"]
+    assert host_email["subject"] == "New pass order for Spectator"
+    assert "<h2>New pass order for Spectator</h2>" in host_email["html"]
     assert await order_status(client, order.id) == "paid"
 
 
@@ -260,9 +290,7 @@ async def test_receipt_email_that_fails_to_send_does_not_undo_the_order(
 
     order = await buy_pass(client, fake_stripe, lan_pass)
 
-    assert "Your registration is confirmed" in [
-        email["subject"] for email in fake_resend.refused_emails
-    ]
+    assert "Your pass is confirmed" in [email["subject"] for email in fake_resend.refused_emails]
     assert await order_status(client, order.id) == "paid"
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
 
