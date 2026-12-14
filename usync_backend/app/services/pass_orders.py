@@ -111,7 +111,9 @@ async def deposit_pass_order(pass_order: PassOrders, db: AsyncSession) -> PassOr
         if "uq_registrations_event_team_name" in str(e.orig):
             raise HTTPException(status_code=409, detail="Team name already taken for this event")
         if "uq_registrations_individual_contact" in str(e.orig):
-            raise HTTPException(status_code=409, detail="Already registered for this pass")
+            raise HTTPException(
+                status_code=409, detail="You already have a pass order for this pass"
+            )
         raise
 
     await db.refresh(pass_order)
@@ -249,7 +251,7 @@ async def _existing_payment_intent(
 
 def _refuse_if_not_payable(pass_order: PassOrders, existing: PaymentIntent | None) -> None:
     if pass_order.payment_status == "paid":
-        raise HTTPException(status_code=409, detail="Registration already paid")
+        raise HTTPException(status_code=409, detail="Pass order already paid")
 
     # Before the hold's age: a buyer whose webhook is late has paid, so must not be told to order again.
     if existing is not None and existing.status in ("succeeded", "processing"):
@@ -261,7 +263,7 @@ def _refuse_if_not_payable(pass_order: PassOrders, existing: PaymentIntent | Non
     canceled = existing is not None and existing.status == "canceled"
     if canceled or hold_expired(pass_order):
         raise HTTPException(
-            status_code=410, detail="Your reservation expired. Please register again."
+            status_code=410, detail="Your pass hold expired. Please order the pass again."
         )
 
 
@@ -320,7 +322,7 @@ async def get_or_create_payment_intent(
     pass_order = result.scalars().first()
 
     if pass_order is None:
-        raise HTTPException(status_code=404, detail="Registration not found")
+        raise HTTPException(status_code=404, detail="Pass order not found")
 
     existing = await _existing_payment_intent(pass_order, stripeClient)
     _refuse_if_not_payable(pass_order, existing)
@@ -484,7 +486,7 @@ async def get_receipt(pass_order_id: uuid.UUID, db: AsyncSession) -> ReceiptOut:
     pass_order = result.scalars().first()
 
     if pass_order is None:
-        raise HTTPException(status_code=404, detail="Registration not found")
+        raise HTTPException(status_code=404, detail="Pass order not found")
 
     event_pass, event_name = await get_pass_event_helper(pass_order, db)
     event_path = await _event_path(pass_order, db)

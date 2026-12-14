@@ -803,3 +803,68 @@ async def test_webhook_arriving_while_the_sweeper_expires_the_order_does_not_und
     assert [email["to"] for email in fake_resend.emails] == emailed
     assert await order_status(client, order.id) == "expired"
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
+
+
+# Both APIs serve the same handlers, so buyers on either read pass wording, never "registration".
+BOTH_APIS = ["/pass-orders", "/event-registration"]
+
+
+@pytest.mark.parametrize("api", BOTH_APIS)
+async def test_unknown_pass_order_is_not_found(client: httpx.AsyncClient, api: str):
+    unknown = uuid.uuid4()
+
+    for missing in [
+        await client.post(f"{api}/{unknown}/payment-intent"),
+        await client.get(f"{api}/{unknown}/receipt"),
+    ]:
+        assert missing.status_code == 404
+        assert missing.json()["detail"] == "Pass order not found"
+
+
+@pytest.mark.parametrize("api", BOTH_APIS)
+async def test_paying_an_expired_pass_hold_asks_the_buyer_to_order_again(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, api: str
+):
+    order_id = await place_order(client, await create_pass())
+    await age_order(order_id, minutes=31)
+
+    refused = await client.post(f"{api}/{order_id}/payment-intent")
+
+    assert refused.status_code == 410
+    assert refused.json()["detail"] == "Your pass hold expired. Please order the pass again."
+
+
+@pytest.mark.parametrize("api", BOTH_APIS)
+async def test_paying_a_paid_pass_order_again_is_refused(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, api: str
+):
+    order = await buy_pass(client, fake_stripe, await create_pass())
+
+    refused = await client.post(f"{api}/{order.id}/payment-intent")
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "Pass order already paid"
+
+
+@pytest.mark.parametrize("api", BOTH_APIS)
+async def test_ordering_the_same_pass_twice_says_the_buyer_already_has_a_pass_order(
+    client: httpx.AsyncClient, api: str
+):
+    lan_pass = await create_pass()
+    await place_order(client, lan_pass, email="buyer@example.com")
+
+    refused = await client.post(
+        f"{api}/event-form-submission",
+        json={
+            "pass_tier_id": str(lan_pass.tier_id),
+            "team_name": None,
+            "contact_username": "Buyer",
+            "contact_email": "buyer@example.com",
+            "player_info": [{"gamertag": "Buyer", "socials": {}}],
+            "custom_fields": {},
+            "org_twitter": None,
+        },
+    )
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "You already have a pass order for this pass"
