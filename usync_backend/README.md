@@ -15,6 +15,16 @@ uv run --locked ruff format --check
 uv run --locked mypy
 ```
 
+## API schema
+
+`openapi.json` is the API's OpenAPI schema; the frontend generates its API types from it. CI fails
+if it doesn't match the Pydantic models. Regenerate it after changing a route or schema (no
+database or secrets needed):
+
+```sh
+uv run --locked python scripts/dump_openapi.py
+```
+
 ## Tests
 
 **Running the tests deletes everything in your local database's `public` schema**, except the
