@@ -202,33 +202,18 @@ async def test_host_email_for_a_team_pass_gives_the_team_name_escaped(
     assert "captain@example.com" in host_email["html"]
 
 
-async def test_pass_bought_through_the_old_event_registration_paths_is_paid_and_receipted(
-    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
-):
-    lan_pass = await create_pass(price_cents=2500)
-    [listed] = (await client.get(f"/event-registration/event/{lan_pass.lan_slug}/passes")).json()
-    ordered = await client.post(
-        "/event-registration/event-form-submission",
-        json={
-            "pass_tier_id": listed["id"],
-            "team_name": None,
-            "contact_username": "Alex",
-            "contact_email": "buyer@example.com",
-            "player_info": [],
-            "custom_fields": {},
-            "org_twitter": None,
-        },
-    )
-    order_id = ordered.json()["registration_id"]
-    started = await client.post(f"/event-registration/{order_id}/payment-intent")
-    [payment_intent] = fake_stripe.payment_intents.values()
+async def test_old_event_registration_paths_are_not_found(client: httpx.AsyncClient):
+    lan_pass = await create_pass()
+    order_id = await place_order(client, lan_pass)
 
-    await stripe_confirms_payment(client, Order(order_id, payment_intent))
-
-    assert started.json()["total_snapshot_cents"] == 2625
-    receipt = (await client.get(f"/event-registration/{order_id}/receipt")).json()
-    assert receipt["payment_status"] == "paid"
-    assert len(sent_to(fake_resend, "buyer@example.com")) == 1
+    for gone in [
+        await client.get(f"/event-registration/event/{lan_pass.lan_slug}/passes"),
+        await client.post("/event-registration/event-form-submission", json={}),
+        await client.post(f"/event-registration/{order_id}/payment-intent"),
+        await client.get(f"/event-registration/{order_id}/receipt"),
+    ]:
+        assert gone.status_code == 404
+        assert gone.json()["detail"] == "Not Found"
 
 
 async def test_new_payment_intents_name_their_pass_order(
@@ -805,56 +790,48 @@ async def test_webhook_arriving_while_the_sweeper_expires_the_order_does_not_und
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
 
 
-# Both APIs serve the same handlers, so buyers on either read pass wording, never "registration".
-BOTH_APIS = ["/pass-orders", "/event-registration"]
-
-
-@pytest.mark.parametrize("api", BOTH_APIS)
-async def test_unknown_pass_order_is_not_found(client: httpx.AsyncClient, api: str):
+async def test_unknown_pass_order_is_not_found(client: httpx.AsyncClient):
     unknown = uuid.uuid4()
 
     for missing in [
-        await client.post(f"{api}/{unknown}/payment-intent"),
-        await client.get(f"{api}/{unknown}/receipt"),
+        await client.post(f"/pass-orders/{unknown}/payment-intent"),
+        await client.get(f"/pass-orders/{unknown}/receipt"),
     ]:
         assert missing.status_code == 404
         assert missing.json()["detail"] == "Pass order not found"
 
 
-@pytest.mark.parametrize("api", BOTH_APIS)
 async def test_paying_an_expired_pass_hold_asks_the_buyer_to_order_again(
-    client: httpx.AsyncClient, fake_stripe: FakeStripe, api: str
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
 ):
     order_id = await place_order(client, await create_pass())
     await age_order(order_id, minutes=31)
 
-    refused = await client.post(f"{api}/{order_id}/payment-intent")
+    refused = await client.post(f"/pass-orders/{order_id}/payment-intent")
 
     assert refused.status_code == 410
     assert refused.json()["detail"] == "Your pass hold expired. Please order the pass again."
 
 
-@pytest.mark.parametrize("api", BOTH_APIS)
 async def test_paying_a_paid_pass_order_again_is_refused(
-    client: httpx.AsyncClient, fake_stripe: FakeStripe, api: str
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
 ):
     order = await buy_pass(client, fake_stripe, await create_pass())
 
-    refused = await client.post(f"{api}/{order.id}/payment-intent")
+    refused = await client.post(f"/pass-orders/{order.id}/payment-intent")
 
     assert refused.status_code == 409
     assert refused.json()["detail"] == "Pass order already paid"
 
 
-@pytest.mark.parametrize("api", BOTH_APIS)
 async def test_ordering_the_same_pass_twice_says_the_buyer_already_has_a_pass_order(
-    client: httpx.AsyncClient, api: str
+    client: httpx.AsyncClient,
 ):
     lan_pass = await create_pass()
     await place_order(client, lan_pass, email="buyer@example.com")
 
     refused = await client.post(
-        f"{api}/event-form-submission",
+        "/pass-orders/event-form-submission",
         json={
             "pass_tier_id": str(lan_pass.tier_id),
             "team_name": None,
