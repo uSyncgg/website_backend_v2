@@ -463,7 +463,7 @@ async def expire_stale_deposits(stripeClient: StripeClient) -> int:
     daily limit. If Stripe won't cancel (the buyer is mid-payment), it's left for the webhook.
     """
 
-    from app.services.registration_holds import cancel_payment_intent
+    from app.services.pass_holds import cancel_payment_intent
 
     async with AsyncSessionLocal() as db:
         cutoff = _now() - timedelta(minutes=DEPOSIT_HOLD_MINUTES)

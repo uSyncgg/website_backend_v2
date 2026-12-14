@@ -22,9 +22,9 @@ from app.routers import (
     brackets,
     chats,
     event_claims,
-    event_registration,
     events,
     healthcheck,
+    pass_orders,
     sitemap,
     teams,
     tournaments,
@@ -40,7 +40,7 @@ from app.services import (
     STRIPE_WEBHOOK_SECRET_VARIABLE,
 )
 from app.services.events import populate_verified_events_cache, populate_verified_events_type_cache
-from app.services.registration_holds import run_hold_sweeper
+from app.services.pass_holds import run_hold_sweeper
 from app.services.sitemap import get_sitemap_xml
 from app.services.sweeper import run_bracket_sweeper
 
@@ -126,7 +126,8 @@ app.include_router(tournaments.router)
 app.include_router(healthcheck.router)
 app.include_router(events.router)
 app.include_router(sitemap.router)
-app.include_router(event_registration.router)
+app.include_router(pass_orders.router)
+app.include_router(pass_orders.legacy_router)
 app.include_router(webhooks.router)
 app.include_router(users.router)
 app.include_router(admin.router)

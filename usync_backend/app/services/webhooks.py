@@ -6,16 +6,16 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.event_registration import EventRegistrations
+from app.models.pass_orders import PassOrders
 from app.services import wallet
-from app.services.event_registration import check_and_send, get_pass_event_helper, host_confirmation
 from app.services.money_alerts import format_money, send_money_alert
-from app.services.registration_holds import (
+from app.services.pass_holds import (
     RELEASED_UNPAID_STATUSES,
     SLOT_HOLDING_STATUSES,
     UNPAID_HOLD_STATUSES,
-    release_registration,
+    release_pass_order,
 )
+from app.services.pass_orders import check_and_send, get_pass_event_helper, host_confirmation
 from app.services.stripe_events import read_stripe_event
 
 logger = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ async def handle_stripe_webhook(
         else stripe_object["id"]
     )
 
-    # Not one of ours. Looking it up anyway would match registrations that have no PaymentIntent.
+    # Not one of ours. Looking it up anyway would match pass orders that have no PaymentIntent.
     if not payment_intent_id:
         return {"status": "ignored"}
 
@@ -62,62 +62,56 @@ async def handle_stripe_webhook(
         await wallet.handle_deposit_event(event["type"], deposit, db, stripe_object)
         return {"status": "ok"}
 
-    stmt = select(EventRegistrations).where(
-        EventRegistrations.stripe_payment_intent_id == payment_intent_id
-    )
+    stmt = select(PassOrders).where(PassOrders.stripe_payment_intent_id == payment_intent_id)
     result = await db.execute(stmt)
-    registration = result.scalars().first()
+    pass_order = result.scalars().first()
 
-    if registration is None:
+    if pass_order is None:
         return {"status": "ignored"}
 
-    event_pass, event_name = await get_pass_event_helper(registration, db)
+    event_pass, event_name = await get_pass_event_helper(pass_order, db)
 
     if event["type"] == "payment_intent.succeeded":
-        await _record_payment_result(registration, "paid", db)
+        await _record_payment_result(pass_order, "paid", db)
 
-        if registration.payment_status == "paid":
+        if pass_order.payment_status == "paid":
             try:
-                await check_and_send(registration, db, event_name)
+                await check_and_send(pass_order, db, event_name)
             except Exception:
-                logger.exception(
-                    "Failed to send receipt email for registration %s", registration.id
-                )
+                logger.exception("Failed to send receipt email for pass order %s", pass_order.id)
 
             try:
-                await host_confirmation(event_pass, event_name, registration, db)
+                await host_confirmation(event_pass, event_name, pass_order, db)
             except Exception:
-                logger.exception(f"REGISTRATION: {registration}")
+                logger.exception(f"PASS ORDER: {pass_order}")
                 logger.exception(f"Failed to send host confirmation email {event_pass.id}")
-        elif registration.payment_status in RELEASED_UNPAID_STATUSES:
-            await _ask_staff_to_refund(registration, event_name, payment_intent_id)
+        elif pass_order.payment_status in RELEASED_UNPAID_STATUSES:
+            await _ask_staff_to_refund(pass_order, event_name, payment_intent_id)
 
     elif event["type"] == "payment_intent.payment_failed":
-        await _record_payment_result(registration, "payment_failed", db)
+        await _record_payment_result(pass_order, "payment_failed", db)
     elif event["type"] == "payment_intent.canceled":
         # Final: give the slot back. No-op if the sweeper already released it as "expired".
-        await release_registration(registration.id, "canceled", db)
+        await release_pass_order(pass_order.id, "canceled", db)
     elif event["type"] == "charge.refunded":
         if stripe_object["refunded"]:
             # Fully refunded: the team is out, give the slot back. Duplicate webhooks are no-ops.
             # Unpaid orders too: the refund's webhook can arrive before the payment's.
-            await release_registration(
-                registration.id, "refunded", db, from_statuses=SLOT_HOLDING_STATUSES
+            await release_pass_order(
+                pass_order.id, "refunded", db, from_statuses=SLOT_HOLDING_STATUSES
             )
         else:
-            logger.info("Partial refund on registration %s; slot kept", registration.id)
+            logger.info("Partial refund on pass order %s; slot kept", pass_order.id)
     elif event["type"] == "charge.dispute.funds_withdrawn":
         # "refunded" because the unique indexes only free a team name for statuses they list.
-        await release_registration(
-            registration.id, "refunded", db, from_statuses=SLOT_HOLDING_STATUSES
-        )
+        await release_pass_order(pass_order.id, "refunded", db, from_statuses=SLOT_HOLDING_STATUSES)
     elif event["type"] == "charge.dispute.funds_reinstated":
         # Not restored automatically: the slot may have been resold.
         await send_money_alert(
             "uSync won a pass chargeback",
             {
                 "event": event_name or "unknown",
-                "pass order": str(registration.id),
+                "pass order": str(pass_order.id),
                 "PaymentIntent": payment_intent_id,
                 "what happened": "the money is back with uSync, but the buyer's slot was NOT restored",
             },
@@ -127,7 +121,7 @@ async def handle_stripe_webhook(
 
 
 async def _record_payment_result(
-    pass_order: EventRegistrations, result: Literal["paid", "payment_failed"], db: AsyncSession
+    pass_order: PassOrders, result: Literal["paid", "payment_failed"], db: AsyncSession
 ) -> None:
     """
     Asynchronous function to record how a payment went, unless the pass order is already paid or released.
@@ -138,10 +132,10 @@ async def _record_payment_result(
     """
 
     stmt = (
-        update(EventRegistrations)
+        update(PassOrders)
         .where(
-            EventRegistrations.id == pass_order.id,
-            EventRegistrations.payment_status.in_(UNPAID_HOLD_STATUSES),
+            PassOrders.id == pass_order.id,
+            PassOrders.payment_status.in_(UNPAID_HOLD_STATUSES),
         )
         .values(payment_status=result)
     )
@@ -154,7 +148,7 @@ async def _record_payment_result(
 
 
 async def _ask_staff_to_refund(
-    pass_order: EventRegistrations, event_name: str | None, payment_intent_id: str
+    pass_order: PassOrders, event_name: str | None, payment_intent_id: str
 ) -> None:
     """
     Asynchronous function to ask staff to refund a payment that arrived after its pass order was released.

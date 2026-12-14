@@ -29,8 +29,8 @@ MONEY_ALERT_EMAIL = os.getenv("MONEY_ALERT_EMAIL", "contact@usync.gg")
 PassOrderStatus = Literal["pending", "paid", "payment_failed", "canceled", "expired", "refunded"]
 PASS_ORDER_STATUSES: tuple[PassOrderStatus, ...] = get_args(PassOrderStatus)
 
-# Unpaid registrations hold their pass slot for this long, then the background sweeper releases it.
-REGISTRATION_HOLD_MINUTES = 30
+# Unpaid pass orders hold their pass slot (a pass hold) for this long, then the background sweeper releases it.
+PASS_HOLD_MINUTES = 30
 HOLD_SWEEP_INTERVAL_SECONDS = 120
 
 STRIPE_LIVE_MODE = os.getenv("STRIPE_LIVE_MODE", "false").lower() == "true"

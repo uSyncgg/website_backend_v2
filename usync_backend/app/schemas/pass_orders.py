@@ -40,7 +40,17 @@ class EventSubmissionIn(BaseModel):
 
 class EventSubmissionOut(BaseModel):
     """
-    Validation class for the EventSubmission information being sent to the frontend.
+    Validation class for the pass order a submitted pass form made, sent to the frontend.
+    """
+
+    pass_order_id: uuid.UUID
+    status: str = "pending"
+    total_snapshot_cents: int
+
+
+class EventSubmissionLegacyOut(BaseModel):
+    """
+    EventSubmissionOut as the old /event-registration API sends it. Remove with that API.
     """
 
     registration_id: uuid.UUID
