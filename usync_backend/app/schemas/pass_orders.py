@@ -48,16 +48,6 @@ class EventSubmissionOut(BaseModel):
     total_snapshot_cents: int
 
 
-class EventSubmissionLegacyOut(BaseModel):
-    """
-    EventSubmissionOut as the old /event-registration API sends it. Remove with that API.
-    """
-
-    registration_id: uuid.UUID
-    status: str = "pending"
-    total_snapshot_cents: int
-
-
 class PaymentIntentOut(BaseModel):
     """
     Validation class for the PaymentIntent information being sent to the frontend.
