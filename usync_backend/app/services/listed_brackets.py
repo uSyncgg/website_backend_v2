@@ -11,9 +11,9 @@ from app.models.brackets import (
     Brackets,
     BracketSeeds,
 )
-from app.models.event_registration import EventPassTiers, EventRegistrations, PassPlayer
 from app.models.games import Games, GameTitles, Rulesets
 from app.models.host_data import LanEvents
+from app.models.pass_orders import EventPassTiers, PassOrders, PassPlayer
 from app.models.users import Profiles
 from app.schemas.events import LanBracketOut
 from app.schemas.staff_passes import (
@@ -446,10 +446,8 @@ async def _entrants_out(
     rows = (
         (
             await db.execute(
-                select(BracketEntries, EventRegistrations.team_name)
-                .outerjoin(
-                    EventRegistrations, EventRegistrations.id == BracketEntries.pass_order_id
-                )
+                select(BracketEntries, PassOrders.team_name)
+                .outerjoin(PassOrders, PassOrders.id == BracketEntries.pass_order_id)
                 .where(BracketEntries.event_id == event.id, BracketEntries.source.is_not(None))
                 .order_by(BracketEntries.registered_at, BracketEntries.id)
             )
@@ -529,19 +527,19 @@ async def reconcile_entrants(event: BracketEvents, db: AsyncSession) -> None:
         (
             await db.execute(
                 select(
-                    EventRegistrations.id,
-                    EventRegistrations.team_name,
-                    EventRegistrations.player_info,
-                    EventRegistrations.paid_at,
-                    EventRegistrations.created_at,
+                    PassOrders.id,
+                    PassOrders.team_name,
+                    PassOrders.player_info,
+                    PassOrders.paid_at,
+                    PassOrders.created_at,
                 )
-                .join(EventPassTiers, EventPassTiers.id == EventRegistrations.pass_tier_id)
+                .join(EventPassTiers, EventPassTiers.id == PassOrders.pass_tier_id)
                 .where(
-                    EventRegistrations.event_id == event.listed_lan_id,
-                    EventRegistrations.payment_status == "paid",
+                    PassOrders.event_id == event.listed_lan_id,
+                    PassOrders.payment_status == "paid",
                     EventPassTiers.requires_team.is_(True),
                 )
-                .order_by(EventRegistrations.paid_at, EventRegistrations.id)
+                .order_by(PassOrders.paid_at, PassOrders.id)
             )
         )
         .tuples()

@@ -7,22 +7,22 @@ from stripe import StripeClient
 
 from app.core.dependencies import get_db, get_stripe_client
 from app.core.limiter import MODERATE, STRICT_FORM_SUBMISSION, STRICT_PAYMENT, limiter
-from app.models.event_registration import EventPassTiers
-from app.schemas.event_registration import (
+from app.models.pass_orders import EventPassTiers
+from app.schemas.pass_orders import (
     EventPassesOut,
     EventSubmissionIn,
     EventSubmissionOut,
     PaymentIntentOut,
     ReceiptOut,
 )
-from app.services.event_registration import (
+from app.services.pass_orders import (
     deposit_form_data,
     get_event_passes,
     get_or_create_payment_intent,
     get_receipt,
 )
 
-router = APIRouter(prefix="/event-registration", tags=["Event Registration"])
+router = APIRouter(prefix="/pass-orders", tags=["Pass Orders"])
 
 
 @router.get("/event/{path}/passes", response_model=list[EventPassesOut])
@@ -53,60 +53,60 @@ async def submit_event_form(
     db: AsyncSession = Depends(get_db),
 ) -> EventSubmissionOut:
     """
-    POST route to submit the event form prior to paying.
+    POST route to submit the pass form, placing a pass order to pay for.
 
     ::param request the Request object used by the rate limiter
     ::param response the Response object the rate limiter writes its headers to
     ::param payload the frontend payload validated by the EventSubmissionIn schema
     ::param db the Asynchronous Session depending on the local session to acquire the db object
 
-    ::return an event submission validated by the EventSubmissionOut schema
+    ::return the pass order validated by the EventSubmissionOut schema
     """
 
     return await deposit_form_data(payload, db)
 
 
-@router.post("/{registration_id}/payment-intent", response_model=PaymentIntentOut)
+@router.post("/{pass_order_id}/payment-intent", response_model=PaymentIntentOut)
 @limiter.limit(STRICT_PAYMENT)
-async def registration_payment_intent(
+async def pass_order_payment_intent(
     request: Request,
     response: Response,
-    registration_id: uuid.UUID,
+    pass_order_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
     stripeClient: StripeClient = Depends(get_stripe_client),
 ) -> PaymentIntentOut:
     """
-    POST route to submit a registration id and craft a payment intent to interact with Stripe via webhooks.
+    POST route to get or create the Stripe PaymentIntent the buyer pays a pass order with.
 
     ::param request the Request object used by the rate limiter
     ::param response the Response object the rate limiter writes its headers to
-    ::param registration_id the uuid4 registration id
+    ::param pass_order_id the uuid4 pass order id
     ::param db the Asynchronous Session depending on the local session to acquire the db object
     ::param stripeClient the Stripe Client depending on the local async session
 
     ::return a payment intent validated by the PaymentIntentOut schema
     """
 
-    return await get_or_create_payment_intent(registration_id, db, stripeClient)
+    return await get_or_create_payment_intent(pass_order_id, db, stripeClient)
 
 
-@router.get("/{registration_id}/receipt", response_model=ReceiptOut)
+@router.get("/{pass_order_id}/receipt", response_model=ReceiptOut)
 @limiter.limit(MODERATE)
-async def registration_receipt(
+async def pass_order_receipt(
     request: Request,
     response: Response,
-    registration_id: uuid.UUID,
+    pass_order_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ) -> ReceiptOut:
     """
-    GET route to fetch the receipt information by providing the registration id.
+    GET route to fetch a pass order's receipt.
 
     ::param request the Request object used by the rate limiter
     ::param response the Response object the rate limiter writes its headers to
-    ::param registration_id the uuid4 registration id
+    ::param pass_order_id the uuid4 pass order id
     ::param db the Asynchronous Session depending on the local session to acquire the db object
 
     ::return a receipt validated by the ReceiptOut schema
     """
 
-    return await get_receipt(registration_id, db)
+    return await get_receipt(pass_order_id, db)

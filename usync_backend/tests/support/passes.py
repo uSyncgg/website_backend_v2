@@ -7,15 +7,15 @@ import httpx
 from sqlalchemy import delete, func, select, update
 
 from app.core.db import AsyncSessionLocal
-from app.models.event_registration import (
+from app.models.host_data import EventFormParent, LanEvents
+from app.models.pass_orders import (
     EventPassTiers,
-    EventRegistrations,
     PassField,
+    PassOrders,
     PassPlayer,
     PassPools,
 )
-from app.models.host_data import EventFormParent, LanEvents
-from app.services.registration_holds import expire_stale_holds
+from app.services.pass_holds import expire_stale_holds
 from main import app
 from tests.support.fake_stripe import FakeStripe, send_webhook
 
@@ -172,7 +172,7 @@ async def order_pass(
     """Orders as a new buyer, unless given an email."""
 
     return await client.post(
-        "/event-registration/event-form-submission",
+        "/pass-orders/event-form-submission",
         json={
             "pass_tier_id": str(lan_pass.tier_id),
             "team_name": details.get("team_name"),
@@ -186,7 +186,7 @@ async def order_pass(
 
 
 async def slots_taken(client: httpx.AsyncClient, lan_pass: Pass) -> SlotsTaken:
-    response = await client.get(f"/event-registration/event/{lan_pass.lan_slug}/passes")
+    response = await client.get(f"/pass-orders/event/{lan_pass.lan_slug}/passes")
     [tier] = response.json()
     return SlotsTaken(tier["sold_count"], tier["pool_sold_count"])
 
@@ -212,8 +212,8 @@ async def age_order(order_id: str, minutes: int) -> None:
 
     async with AsyncSessionLocal.begin() as db:
         await db.execute(
-            update(EventRegistrations)
-            .where(EventRegistrations.id == uuid.UUID(order_id))
+            update(PassOrders)
+            .where(PassOrders.id == uuid.UUID(order_id))
             .values(created_at=func.timezone("utc", func.now()) - timedelta(minutes=minutes))
         )
 
@@ -221,7 +221,7 @@ async def age_order(order_id: str, minutes: int) -> None:
 async def order_paid_at(order_id: str) -> datetime | None:
     async with AsyncSessionLocal() as db:
         paid_at = await db.execute(
-            select(EventRegistrations.paid_at).where(EventRegistrations.id == uuid.UUID(order_id))
+            select(PassOrders.paid_at).where(PassOrders.id == uuid.UUID(order_id))
         )
         return paid_at.scalar_one()
 
@@ -232,9 +232,7 @@ async def mark_email_unsent(order_id: str, recipient: Literal["buyer", "host"]) 
     sent_at = "receipt_email_sent_at" if recipient == "buyer" else "host_confirmation_sent_at"
     async with AsyncSessionLocal.begin() as db:
         await db.execute(
-            update(EventRegistrations)
-            .where(EventRegistrations.id == uuid.UUID(order_id))
-            .values({sent_at: None})
+            update(PassOrders).where(PassOrders.id == uuid.UUID(order_id)).values({sent_at: None})
         )
 
 
@@ -245,7 +243,7 @@ class Order:
 
 
 async def start_payment(client: httpx.AsyncClient, order_id: str) -> httpx.Response:
-    return await client.post(f"/event-registration/{order_id}/payment-intent")
+    return await client.post(f"/pass-orders/{order_id}/payment-intent")
 
 
 async def place_order(
@@ -253,7 +251,7 @@ async def place_order(
 ) -> str:
     ordered = await order_pass(client, lan_pass, **details)
     assert ordered.status_code == 200
-    return ordered.json()["registration_id"]
+    return ordered.json()["pass_order_id"]
 
 
 async def order_up_to_payment(
@@ -312,7 +310,7 @@ async def refund_in_full(client: httpx.AsyncClient, order: Order) -> None:
 
 
 async def order_status(client: httpx.AsyncClient, order_id: str) -> str:
-    receipt = await client.get(f"/event-registration/{order_id}/receipt")
+    receipt = await client.get(f"/pass-orders/{order_id}/receipt")
     return receipt.json()["payment_status"]
 
 

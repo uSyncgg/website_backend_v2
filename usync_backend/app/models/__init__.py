@@ -19,10 +19,10 @@ from app.models.brackets import (
 )
 from app.models.chat import ChatMembers, ChatMessages, Chats, MatchChats
 from app.models.event_claims import EventClaims
-from app.models.event_registration import EventPassTiers, EventRegistrations, PassPools
 from app.models.form_data import FormParent, GeneralForm
 from app.models.games import GameModes, Games, GameTitleModes, GameTitles, Rulesets
 from app.models.host_data import EventFormParent, LanEvents, LeagueEvents, WagerEvents, XpEvents
+from app.models.pass_orders import EventPassTiers, PassOrders, PassPools
 from app.models.teams import TeamGames, TeamInvites, TeamMembers, Teams
 from app.models.tournaments import CodTournament, TournamentParent
 from app.models.users import (

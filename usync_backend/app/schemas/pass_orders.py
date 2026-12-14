@@ -40,10 +40,10 @@ class EventSubmissionIn(BaseModel):
 
 class EventSubmissionOut(BaseModel):
     """
-    Validation class for the EventSubmission information being sent to the frontend.
+    Validation class for the pass order a submitted pass form made, sent to the frontend.
     """
 
-    registration_id: uuid.UUID
+    pass_order_id: uuid.UUID
     status: str = "pending"
     total_snapshot_cents: int
 

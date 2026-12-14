@@ -3,7 +3,7 @@ from typing import Any
 import httpx
 import pytest
 
-from app.models.event_registration import PassField
+from app.models.pass_orders import PassField
 from tests.support.passes import SlotsTaken, create_pass, order_pass, slots_taken
 
 SHIRT: PassField = {"key": "shirt_size", "label": "Shirt size", "type": "text", "required": True}
@@ -30,7 +30,7 @@ async def test_order_answering_every_required_custom_field_is_accepted(
 
     assert order.status_code == 200
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=None)
-    receipt = await client.get(f"/event-registration/{order.json()['registration_id']}/receipt")
+    receipt = await client.get(f"/pass-orders/{order.json()['pass_order_id']}/receipt")
     assert receipt.json()["custom_fields"] == answers
 
 

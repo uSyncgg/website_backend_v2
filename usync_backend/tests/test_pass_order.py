@@ -7,8 +7,8 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.models.event_registration import EventPassTiers, EventRegistrations
-from app.services.registration_holds import expire_stale_holds
+from app.models.pass_orders import EventPassTiers, PassOrders
+from app.services.pass_holds import expire_stale_holds
 from main import app
 from tests.support.fake_resend import FakeResend
 from tests.support.fake_stripe import FakeStripe, send_chargeback, send_webhook
@@ -16,8 +16,10 @@ from tests.support.locks import requests_waiting, rows_held
 from tests.support.passes import (
     Order,
     SlotsTaken,
+    add_tier,
     age_order,
     buy_pass,
+    create_lan,
     create_pass,
     delete_lan,
     make_lan_pending,
@@ -38,7 +40,7 @@ from tests.support.passes import (
 
 
 async def receipt_event_path(client: httpx.AsyncClient, order_id: str) -> str | None:
-    receipt = await client.get(f"/event-registration/{order_id}/receipt")
+    receipt = await client.get(f"/pass-orders/{order_id}/receipt")
     return receipt.json()["event_path"]
 
 
@@ -69,7 +71,7 @@ async def test_buyer_pays_the_price_plus_the_platform_fee(
     lan_pass = await create_pass(price_cents=price_cents)
 
     ordered = await order_pass(client, lan_pass)
-    order_id = ordered.json()["registration_id"]
+    order_id = ordered.json()["pass_order_id"]
     started = await start_payment(client, order_id)
 
     assert ordered.json()["total_snapshot_cents"] == total_cents
@@ -77,7 +79,7 @@ async def test_buyer_pays_the_price_plus_the_platform_fee(
     [payment_intent] = fake_stripe.payment_intents.values()
     assert started.json()["client_secret"] == payment_intent["client_secret"]
     assert (payment_intent["amount"], payment_intent["currency"]) == (total_cents, "usd")
-    receipt = (await client.get(f"/event-registration/{order_id}/receipt")).json()
+    receipt = (await client.get(f"/pass-orders/{order_id}/receipt")).json()
     assert receipt["price_snapshot_cents"] == price_cents
     assert receipt["fee_snapshot_cents"] == fee_cents
     assert receipt["total_snapshot_cents"] == total_cents
@@ -156,7 +158,7 @@ async def test_pass_bought_without_a_name_emails_the_buyer_and_gives_the_host_th
     await buy_pass(client, fake_stripe, lan_pass, email="buyer@example.com", name=name)
 
     [host_email] = sent_to(fake_resend, "host@example.com")
-    assert "<p>buyer@example.com signed up for the Spectator" in host_email["html"]
+    assert "<p>buyer@example.com placed a pass order for the Spectator" in host_email["html"]
     assert len(sent_to(fake_resend, "buyer@example.com")) == 1
 
 
@@ -168,8 +170,59 @@ async def test_pass_bought_with_a_name_gives_the_host_that_name(
     await buy_pass(client, fake_stripe, lan_pass, name="Alex")
 
     [host_email] = sent_to(fake_resend, "host@example.com")
-    assert host_email["subject"] == "New sign-up for Test LAN"
-    assert "<p>Alex signed up for the Spectator" in host_email["html"]
+    assert host_email["subject"] == "New pass order for Test LAN"
+    assert "<p>Alex placed a pass order for the Spectator" in host_email["html"]
+
+
+async def test_host_email_gives_the_buyers_contact_email_escaped(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    lan_pass = await create_pass()
+
+    await buy_pass(client, fake_stripe, lan_pass, email="<b>buyer</b>@example.com", name="Alex")
+
+    [host_email] = sent_to(fake_resend, "host@example.com")
+    assert "&lt;b&gt;buyer&lt;/b&gt;@example.com" in host_email["html"]
+    assert "<b>" not in host_email["html"]
+    assert "Team" not in host_email["html"]
+
+
+async def test_host_email_for_a_team_pass_gives_the_team_name_escaped(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, fake_resend: FakeResend
+):
+    lan_pass = await add_tier(await create_lan(), tier_name="Team", requires_team=True)
+
+    await buy_pass(
+        client, fake_stripe, lan_pass, email="captain@example.com", team_name="<i>Rx</i>"
+    )
+
+    [host_email] = sent_to(fake_resend, "host@example.com")
+    assert "&lt;i&gt;Rx&lt;/i&gt;" in host_email["html"]
+    assert "<i>" not in host_email["html"]
+    assert "captain@example.com" in host_email["html"]
+
+
+async def test_old_event_registration_paths_are_not_found(client: httpx.AsyncClient):
+    lan_pass = await create_pass()
+    order_id = await place_order(client, lan_pass)
+
+    for gone in [
+        await client.get(f"/event-registration/event/{lan_pass.lan_slug}/passes"),
+        await client.post("/event-registration/event-form-submission", json={}),
+        await client.post(f"/event-registration/{order_id}/payment-intent"),
+        await client.get(f"/event-registration/{order_id}/receipt"),
+    ]:
+        assert gone.status_code == 404
+        assert gone.json()["detail"] == "Not Found"
+
+
+async def test_new_payment_intents_name_their_pass_order(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    order = await order_up_to_payment(client, fake_stripe, await create_pass())
+
+    assert order.payment_intent["metadata"]["pass_order_id"] == order.id
+    assert "registration_id" not in order.payment_intent["metadata"]
 
 
 async def test_pass_bought_after_its_lan_was_deleted_is_paid_and_emailed_without_a_lan_name(
@@ -183,10 +236,11 @@ async def test_pass_bought_after_its_lan_was_deleted_is_paid_and_emailed_without
 
     # Emails first: reading the order's status would send any that are missing.
     [receipt] = sent_to(fake_resend, "buyer@example.com")
-    assert "your registration is confirmed.</p>" in receipt["html"]
+    assert receipt["subject"] == "Your pass is confirmed"
+    assert "your pass is confirmed.</p>" in receipt["html"]
     [host_email] = sent_to(fake_resend, "host@example.com")
-    assert host_email["subject"] == "New sign-up for Spectator"
-    assert "<h2>New sign-up for Spectator</h2>" in host_email["html"]
+    assert host_email["subject"] == "New pass order for Spectator"
+    assert "<h2>New pass order for Spectator</h2>" in host_email["html"]
     assert await order_status(client, order.id) == "paid"
 
 
@@ -221,9 +275,7 @@ async def test_receipt_email_that_fails_to_send_does_not_undo_the_order(
 
     order = await buy_pass(client, fake_stripe, lan_pass)
 
-    assert "Your registration is confirmed" in [
-        email["subject"] for email in fake_resend.refused_emails
-    ]
+    assert "Your pass is confirmed" in [email["subject"] for email in fake_resend.refused_emails]
     assert await order_status(client, order.id) == "paid"
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
 
@@ -379,9 +431,7 @@ async def test_opening_payment_in_two_tabs_at_once_gets_one_payment_intent(
     order_id = await place_order(client, await create_pass())
 
     # Both have their PaymentIntent by the time they wait to save it.
-    async with rows_held(
-        select(EventRegistrations).where(EventRegistrations.id == uuid.UUID(order_id))
-    ):
+    async with rows_held(select(PassOrders).where(PassOrders.id == uuid.UUID(order_id))):
         tabs = [asyncio.create_task(start_payment(client, order_id)) for _ in range(2)]
         await requests_waiting(2)
     first, second = await asyncio.gather(*tabs)
@@ -728,9 +778,7 @@ async def test_webhook_arriving_while_the_sweeper_expires_the_order_does_not_und
     await age_order(order.id, minutes=31)
 
     # The webhook reads the order as pending, but the sweeper is ahead of it to change it.
-    async with rows_held(
-        select(EventRegistrations).where(EventRegistrations.id == uuid.UUID(order.id))
-    ):
+    async with rows_held(select(PassOrders).where(PassOrders.id == uuid.UUID(order.id))):
         sweep = asyncio.create_task(expire_stale_holds(app.state.stripe))
         await requests_waiting(1)
         webhook = asyncio.create_task(stripe_says(client, order))
@@ -740,3 +788,60 @@ async def test_webhook_arriving_while_the_sweeper_expires_the_order_does_not_und
     assert [email["to"] for email in fake_resend.emails] == emailed
     assert await order_status(client, order.id) == "expired"
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
+
+
+async def test_unknown_pass_order_is_not_found(client: httpx.AsyncClient):
+    unknown = uuid.uuid4()
+
+    for missing in [
+        await client.post(f"/pass-orders/{unknown}/payment-intent"),
+        await client.get(f"/pass-orders/{unknown}/receipt"),
+    ]:
+        assert missing.status_code == 404
+        assert missing.json()["detail"] == "Pass order not found"
+
+
+async def test_paying_an_expired_pass_hold_asks_the_buyer_to_order_again(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    order_id = await place_order(client, await create_pass())
+    await age_order(order_id, minutes=31)
+
+    refused = await client.post(f"/pass-orders/{order_id}/payment-intent")
+
+    assert refused.status_code == 410
+    assert refused.json()["detail"] == "Your pass hold expired. Please order the pass again."
+
+
+async def test_paying_a_paid_pass_order_again_is_refused(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe
+):
+    order = await buy_pass(client, fake_stripe, await create_pass())
+
+    refused = await client.post(f"/pass-orders/{order.id}/payment-intent")
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "Pass order already paid"
+
+
+async def test_ordering_the_same_pass_twice_says_the_buyer_already_has_a_pass_order(
+    client: httpx.AsyncClient,
+):
+    lan_pass = await create_pass()
+    await place_order(client, lan_pass, email="buyer@example.com")
+
+    refused = await client.post(
+        "/pass-orders/event-form-submission",
+        json={
+            "pass_tier_id": str(lan_pass.tier_id),
+            "team_name": None,
+            "contact_username": "Buyer",
+            "contact_email": "buyer@example.com",
+            "player_info": [{"gamertag": "Buyer", "socials": {}}],
+            "custom_fields": {},
+            "org_twitter": None,
+        },
+    )
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "You already have a pass order for this pass"
