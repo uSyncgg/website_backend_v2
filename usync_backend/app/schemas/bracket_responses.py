@@ -1,18 +1,12 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ConfigDict, Field
+
+from app.schemas.responses import Out
 
 # Response bodies for /brackets, in the camelCase shape the bracket pages use. These models list
 # every field the API may send; anything not listed here never leaves the API.
-
-
-class Out(BaseModel):
-    """
-    Response models: built from the services' camelCase dicts, sent as they are.
-    """
-
-    model_config = ConfigDict(extra="ignore")
 
 
 class ProfileRef(Out):
@@ -34,9 +28,9 @@ class EntrantOut(Out):
     roster: list[str]
     rosterSize: int
     # A listed LAN bracket's entrants have no uSync team or players: just a name and these.
-    gamertags: list[str] = []
+    gamertags: list[str] = Field(default_factory=list)
     payMode: str | None = None
-    paidPlayers: list[str] = []
+    paidPlayers: list[str] = Field(default_factory=list)
     # Only for the host, admins and the entrant's own captain / player.
     email: str | None = None
     answers: dict[str, str] | None = None
@@ -122,7 +116,7 @@ class EventOut(Out):
     money: dict[str, Any]
     # Final placements once the bracket is complete, best first: [{entrantId, placement,
     # prizeCents}]. Entrants can share a placement; prizeCents is set once the event pays out.
-    standings: list[dict[str, Any]] = []
+    standings: list[dict[str, Any]] = Field(default_factory=list)
     entrants: list[EntrantOut]
     canManage: bool
     isHost: bool
@@ -130,7 +124,7 @@ class EventOut(Out):
     openIssues: int
     viewerEntrantId: str | None
     viewerCanAct: bool
-    viewerActsFor: list[str] = []
+    viewerActsFor: list[str] = Field(default_factory=list)
     bracket: BracketOut | None
     # The bracket uSync staff run for a listed LAN's main event: no sign-ups, reports or chats.
     listedLan: bool = False

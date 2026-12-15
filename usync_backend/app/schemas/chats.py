@@ -1,16 +1,14 @@
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
+from app.schemas.responses import Out
+
 # Request and response bodies for /chats (and the match chat routes under /brackets). camelCase
 # like the bracket API. Response models list every field the API may send.
 
 
 class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="ignore")
-
-
-class Out(BaseModel):
-    model_config = ConfigDict(extra="ignore")
 
 
 class ChatMessageIn(CamelModel):

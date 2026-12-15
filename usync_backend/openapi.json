@@ -7551,8 +7551,7 @@
               "type": "string"
             },
             "type": "array",
-            "title": "Gamertags",
-            "default": []
+            "title": "Gamertags"
           },
           "payMode": {
             "anyOf": [
@@ -7570,8 +7569,7 @@
               "type": "string"
             },
             "type": "array",
-            "title": "Paidplayers",
-            "default": []
+            "title": "Paidplayers"
           },
           "email": {
             "anyOf": [
@@ -8250,8 +8248,7 @@
               "type": "object"
             },
             "type": "array",
-            "title": "Standings",
-            "default": []
+            "title": "Standings"
           },
           "entrants": {
             "items": {
@@ -8299,8 +8296,7 @@
               "type": "string"
             },
             "type": "array",
-            "title": "Vieweractsfor",
-            "default": []
+            "title": "Vieweractsfor"
           },
           "bracket": {
             "anyOf": [
