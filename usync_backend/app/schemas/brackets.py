@@ -5,6 +5,8 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from pydantic.alias_generators import to_camel
 
+from app.models.brackets import PaymentsData
+
 # Request and response bodies for /brackets. The frontend speaks camelCase (the shape the
 # bracket pages use), so fields take camelCase aliases and also accept snake_case. Response
 # models list every field the API may send; anything not listed here never leaves the API.
@@ -91,7 +93,7 @@ class EventCreate(MoneySettings):
     rules: str = Field(default="", max_length=5000)
     registration_open: bool = True
     no_show_minutes: int | None = Field(default=None, ge=0, le=240)
-    payments: dict[str, Any] = Field(default_factory=dict)
+    payments: PaymentsData = Field(default_factory=PaymentsData)
     signup_form: SignupForm = Field(default_factory=SignupForm)
 
 
