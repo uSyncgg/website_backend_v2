@@ -7113,14 +7113,7 @@
             "title": "Closesat"
           },
           "openedAt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Openedat"
           }
         },

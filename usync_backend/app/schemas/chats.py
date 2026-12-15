@@ -39,4 +39,4 @@ class ChatOut(Out):
     hasUnread: bool
     lastMessageAt: str | None = None
     closesAt: str | None = None
-    openedAt: str | None = None
+    openedAt: str
