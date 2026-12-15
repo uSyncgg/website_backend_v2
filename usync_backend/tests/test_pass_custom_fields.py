@@ -89,7 +89,7 @@ async def test_optional_custom_field_can_be_left_blank(
 
 
 @pytest.mark.parametrize("required", [True, False])
-@pytest.mark.parametrize("answer", ["not an email", True, 0, 7, ["a@example.com"], {"@": "@"}])
+@pytest.mark.parametrize("answer", ["not an email", True])
 async def test_custom_field_that_is_not_an_email_is_refused_and_takes_no_slot(
     client: httpx.AsyncClient, required: bool, answer: Any
 ):
@@ -100,6 +100,20 @@ async def test_custom_field_that_is_not_an_email_is_refused_and_takes_no_slot(
 
     assert order.status_code == 400
     assert order.json()["detail"] == "Invalid email for field: parent_email"
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
+
+
+@pytest.mark.parametrize("required", [True, False])
+@pytest.mark.parametrize("answer", [0, 7, ["a@example.com"], {"@": "@"}])
+async def test_email_answer_that_is_not_text_or_a_bool_is_refused_and_takes_no_slot(
+    client: httpx.AsyncClient, required: bool, answer: Any
+):
+    field: PassField = {**EMAIL, "required": required}
+    lan_pass = await create_pass(shared_capacity=10, custom_fields=[field])
+
+    order = await order_pass(client, lan_pass, answers={"parent_email": answer})
+
+    assert order.status_code == 422
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
 
 
