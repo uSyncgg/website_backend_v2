@@ -6908,6 +6908,11 @@
         "properties": {
           "status": {
             "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "complete"
+            ],
             "title": "Status"
           },
           "format": {

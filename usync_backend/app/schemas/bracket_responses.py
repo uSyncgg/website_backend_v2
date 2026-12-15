@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ConfigDict, Field
 
@@ -53,7 +53,7 @@ class PlayoffStateOut(Out):
 
 
 class BracketOut(Out):
-    status: str
+    status: Literal["draft", "published", "complete"]
     format: str
     seeds: list[str]
     # The engine's bracket ({rounds, losersRounds?, grandFinal?, groups?, standings?, champion?,
