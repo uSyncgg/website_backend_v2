@@ -1,8 +1,7 @@
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
@@ -15,6 +14,7 @@ from app.core.results import affected_rows
 from app.models.host_data import LanEvents
 from app.models.pass_orders import (
     EventPassTiers,
+    PassAnswer,
     PassField,
     PassOrders,
     PassPools,
@@ -85,7 +85,9 @@ def craft_pass_order(payload: EventSubmissionIn, lan_pass: EventPassTiers) -> Pa
         price_snapshot_cents=lan_pass.price_cents,
         fee_snapshot_cents=fee,
         total_snapshot_cents=total,
-        custom_fields=payload.custom_fields,
+        custom_fields={
+            key: answer for key, answer in payload.custom_fields.items() if answer is not None
+        },
         org_twitter=payload.org_twitter,
     )
 
@@ -164,7 +166,9 @@ async def check_and_claim(pass_order: PassOrders, db: AsyncSession) -> None:
     return
 
 
-def validate_form_fields(form_fields: list[PassField], custom_fields: dict[str, Any]) -> None:
+def validate_form_fields(
+    form_fields: list[PassField], custom_fields: Mapping[str, PassAnswer | None]
+) -> None:
     """
     Form field validation function ensuring all form fields are provided.
 

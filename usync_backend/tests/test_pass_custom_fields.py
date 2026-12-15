@@ -19,7 +19,7 @@ BLANK_ANSWERS = [
 ]
 
 
-@pytest.mark.parametrize("shirt_size", ["Large", "my shirt_size is M", "0", 0])
+@pytest.mark.parametrize("shirt_size", ["Large", "my shirt_size is M", "0"])
 async def test_order_answering_every_required_custom_field_is_accepted(
     client: httpx.AsyncClient, shirt_size: Any
 ):
@@ -32,6 +32,31 @@ async def test_order_answering_every_required_custom_field_is_accepted(
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=None)
     receipt = await client.get(f"/pass-orders/{order.json()['pass_order_id']}/receipt")
     assert receipt.json()["custom_fields"] == answers
+
+
+@pytest.mark.parametrize("answer", [0, 1, 7.5, ["Large"], {"size": "Large"}])
+async def test_custom_answer_that_is_not_text_or_a_bool_is_refused_and_takes_no_slot(
+    client: httpx.AsyncClient, answer: Any
+):
+    lan_pass = await create_pass(shared_capacity=10, custom_fields=[SHIRT])
+
+    order = await order_pass(client, lan_pass, answers={"shirt_size": answer})
+
+    assert order.status_code == 422
+    assert await slots_taken(client, lan_pass) == SlotsTaken(tier=0, shared=0)
+
+
+async def test_null_answer_to_an_optional_question_is_left_off_the_receipt(
+    client: httpx.AsyncClient,
+):
+    notes: PassField = {"key": "notes", "label": "Notes", "type": "text"}
+    lan_pass = await create_pass(custom_fields=[SHIRT, notes])
+
+    order = await order_pass(client, lan_pass, answers={"shirt_size": "Large", "notes": None})
+
+    assert order.status_code == 200
+    receipt = await client.get(f"/pass-orders/{order.json()['pass_order_id']}/receipt")
+    assert receipt.json()["custom_fields"] == {"shirt_size": "Large"}
 
 
 @pytest.mark.parametrize("answers", BLANK_ANSWERS)

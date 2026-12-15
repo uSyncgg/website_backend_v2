@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime
 from typing import NotRequired, TypedDict
 
+from pydantic import StrictBool
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -22,8 +23,10 @@ class PassField(TypedDict):
     placeholder: NotRequired[str]
 
 
-# By question key. A checkbox's answer is a bool.
-PassAnswers = dict[str, str | bool]
+# A checkbox's answer is a bool. Strict, or Pydantic would turn 0 and 1 into false and true.
+PassAnswer = str | StrictBool
+# By question key.
+PassAnswers = dict[str, PassAnswer]
 # A player's "gamertag" and "socials". Not a TypedDict: the host's email lists whichever are there.
 PassPlayer = dict[str, str | PassAnswers]
 
@@ -113,7 +116,8 @@ class PassOrders(Base):
     contact_username: Mapped[str | None] = mapped_column()
     contact_email: Mapped[str] = mapped_column()
     org_twitter: Mapped[str | None] = mapped_column(nullable=True, default=None)
-    # player_info and custom_fields are as the buyer sent them: their fields aren't validated.
+    # player_info and custom_fields aren't checked against the tier's fields, except that required
+    # custom fields are answered and emails look like emails.
     player_info: Mapped[list[PassPlayer]] = mapped_column(JSONB, default=list)
     price_snapshot_cents: Mapped[int] = mapped_column()
     fee_snapshot_cents: Mapped[int] = mapped_column()
