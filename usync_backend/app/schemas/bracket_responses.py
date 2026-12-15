@@ -1,9 +1,15 @@
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import ConfigDict, Field
 
-from app.models.brackets import EventDelayData, PaymentsData, SignupFormData
+from app.models.brackets import (
+    EventDelayData,
+    IssueData,
+    NotificationData,
+    PaymentsData,
+    SignupFormData,
+)
 from app.schemas.responses import Out
 from app.services.bracket_sync import BracketView
 from app.services.brackets import (
@@ -14,6 +20,7 @@ from app.services.brackets import (
     ViewerMatchView,
 )
 from app.services.event_money import EventMoney
+from app.services.lookups import FormatMeta, GameMeta
 
 # Response bodies for /brackets, in the camelCase shape the bracket pages use. These models list
 # every field the API may send; anything not listed here never leaves the API.
@@ -215,7 +222,7 @@ class IssueOut(Out):
     status: str
     matchId: str | None
     raisedBy: str | None
-    data: dict[str, Any]
+    data: IssueData
     createdAt: str | None
     claimedBy: str | None
     claimedAt: str | None
@@ -244,11 +251,11 @@ class AdminInviteOut(Out):
 class NotificationOut(Out):
     id: str
     type: str
-    data: dict[str, Any]
+    data: NotificationData
     read: bool
     created_at: datetime
 
 
 class MetaOut(Out):
-    games: list[dict[str, Any]]
-    formats: list[dict[str, Any]]
+    games: list[GameMeta]
+    formats: list[FormatMeta]

@@ -6167,6 +6167,44 @@
         ],
         "title": "AdminDeletedWallets"
       },
+      "AdminDeposit": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "amountCents": {
+            "type": "integer",
+            "title": "Amountcents"
+          },
+          "feeCents": {
+            "type": "integer",
+            "title": "Feecents"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "paymentIntent": {
+            "type": "string",
+            "title": "Paymentintent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "amountCents",
+          "feeCents",
+          "status",
+          "createdAt",
+          "paymentIntent"
+        ],
+        "title": "AdminDeposit"
+      },
       "AdminEvent": {
         "properties": {
           "id": {
@@ -6452,8 +6490,7 @@
           },
           "deposits": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/AdminDeposit"
             },
             "type": "array",
             "title": "Deposits"
@@ -9686,6 +9723,39 @@
         "type": "object",
         "title": "EventUpdate"
       },
+      "FormatMeta": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "hasFinal": {
+            "type": "boolean",
+            "title": "Hasfinal"
+          },
+          "minEntrants": {
+            "type": "integer",
+            "title": "Minentrants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "description",
+          "hasFinal",
+          "minEntrants"
+        ],
+        "title": "FormatMeta"
+      },
       "GameInterest": {
         "properties": {
           "players": {
@@ -9709,6 +9779,48 @@
           "hosts"
         ],
         "title": "GameInterest"
+      },
+      "GameMeta": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "titles": {
+            "items": {
+              "$ref": "#/components/schemas/TitleMeta"
+            },
+            "type": "array",
+            "title": "Titles"
+          },
+          "modes": {
+            "items": {
+              "$ref": "#/components/schemas/ModeMeta"
+            },
+            "type": "array",
+            "title": "Modes"
+          },
+          "rulesets": {
+            "items": {
+              "$ref": "#/components/schemas/RulesetMeta"
+            },
+            "type": "array",
+            "title": "Rulesets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "titles",
+          "modes",
+          "rulesets"
+        ],
+        "title": "GameMeta"
       },
       "GameRef": {
         "properties": {
@@ -10099,6 +10211,27 @@
         ],
         "title": "HostedEventPage"
       },
+      "IssueData": {
+        "properties": {
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "reports": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ReportedScore"
+            },
+            "type": "object",
+            "title": "Reports"
+          },
+          "against": {
+            "type": "string",
+            "title": "Against"
+          }
+        },
+        "type": "object",
+        "title": "IssueData"
+      },
       "IssueOut": {
         "properties": {
           "id": {
@@ -10140,9 +10273,7 @@
             "title": "Raisedby"
           },
           "data": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Data"
+            "$ref": "#/components/schemas/IssueData"
           },
           "createdAt": {
             "anyOf": [
@@ -10825,16 +10956,14 @@
         "properties": {
           "games": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/GameMeta"
             },
             "type": "array",
             "title": "Games"
           },
           "formats": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/FormatMeta"
             },
             "type": "array",
             "title": "Formats"
@@ -10846,6 +10975,24 @@
           "formats"
         ],
         "title": "MetaOut"
+      },
+      "ModeMeta": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "name"
+        ],
+        "title": "ModeMeta"
       },
       "MyTeamInviteOut": {
         "properties": {
@@ -10875,6 +11022,105 @@
         "title": "MyTeamInviteOut",
         "description": "A pending invite as the invited player sees it: the team they'd join (with its roster) and\nwho invited them (the team's owner)."
       },
+      "NotificationData": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "event_name": {
+            "type": "string",
+            "title": "Event Name"
+          },
+          "match_id": {
+            "type": "string",
+            "title": "Match Id"
+          },
+          "opponent": {
+            "type": "string",
+            "title": "Opponent"
+          },
+          "team_id": {
+            "type": "string",
+            "title": "Team Id"
+          },
+          "team_name": {
+            "type": "string",
+            "title": "Team Name"
+          },
+          "who": {
+            "type": "string",
+            "title": "Who"
+          },
+          "from": {
+            "type": "string",
+            "title": "From"
+          },
+          "player": {
+            "type": "string",
+            "title": "Player"
+          },
+          "have": {
+            "type": "integer",
+            "title": "Have"
+          },
+          "need": {
+            "type": "integer",
+            "title": "Need"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "issue_type": {
+            "type": "string",
+            "title": "Issue Type"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "amount_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Cents"
+          },
+          "placement": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placement"
+          }
+        },
+        "type": "object",
+        "title": "NotificationData"
+      },
       "NotificationOut": {
         "properties": {
           "id": {
@@ -10886,9 +11132,7 @@
             "title": "Type"
           },
           "data": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Data"
+            "$ref": "#/components/schemas/NotificationData"
           },
           "read": {
             "type": "boolean",
@@ -12039,6 +12283,24 @@
         "title": "RegistrationOut",
         "description": "Validation class for the response payload information for the /register endpoint."
       },
+      "ReportedScore": {
+        "properties": {
+          "scoreA": {
+            "type": "integer",
+            "title": "Scorea"
+          },
+          "scoreB": {
+            "type": "integer",
+            "title": "Scoreb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scoreA",
+          "scoreB"
+        ],
+        "title": "ReportedScore"
+      },
       "RoleTotals": {
         "properties": {
           "total": {
@@ -12071,6 +12333,41 @@
           "venues"
         ],
         "title": "RoleTotals"
+      },
+      "RulesetMeta": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "url",
+          "title"
+        ],
+        "title": "RulesetMeta"
       },
       "RulesetView": {
         "properties": {
@@ -13665,6 +13962,44 @@
         "type": "object",
         "title": "TeamUpdate",
         "description": "PATCH /teams/{team_public_id}. `games` replaces the team's games (at least one)."
+      },
+      "TitleMeta": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          },
+          "modes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Modes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "year",
+          "modes"
+        ],
+        "title": "TitleMeta"
       },
       "UndecidedMatchView": {
         "properties": {
