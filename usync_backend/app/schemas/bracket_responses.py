@@ -3,9 +3,17 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field
 
+from app.models.brackets import EventDelayData, PaymentsData, SignupFormData
 from app.schemas.responses import Out
 from app.services.bracket_sync import BracketView
-from app.services.brackets import MatchView, ViewerMatchView
+from app.services.brackets import (
+    MatchView,
+    PublicPaymentsView,
+    RulesetView,
+    StandingView,
+    ViewerMatchView,
+)
+from app.services.event_money import EventMoney
 
 # Response bodies for /brackets, in the camelCase shape the bracket pages use. These models list
 # every field the API may send; anything not listed here never leaves the API.
@@ -100,24 +108,23 @@ class EventOut(Out):
     description: str
     # Old free text, kept for clients that still read it; new events leave it empty.
     rules: str
-    # {key, name, url}; null for games without rulesets.
-    ruleset: dict[str, str] | None
+    # Null for games without rulesets.
+    ruleset: RulesetView | None
     registrationOpen: bool
     noShowMinutes: int | None
-    payments: dict[str, Any]
-    signupForm: dict[str, Any]
-    delays: list[dict[str, Any]]
+    # The host's and Event Admins' view, or everyone else's.
+    payments: PaymentsData | PublicPaymentsView
+    signupForm: SignupFormData
+    delays: list[EventDelayData]
     createdAt: str | None
     stage: str
     # Null once the host's profile is deleted (only finished or cancelled events outlive it).
     hostProfile: str | None
     host: ProfileRef | None
-    # entryFeeCents, prizeFunding, guaranteeCents, guaranteeFunded, hostCutBps, payoutStructure,
-    # platformFeeBps, poolCents, cancelledAt, cancelReason, payoutDueAt, paidOutAt.
-    money: dict[str, Any]
-    # Final placements once the bracket is complete, best first: [{entrantId, placement,
-    # prizeCents}]. Entrants can share a placement; prizeCents is set once the event pays out.
-    standings: list[dict[str, Any]] = Field(default_factory=list)
+    money: EventMoney
+    # Final placements once the bracket is complete, best first. Entrants can share a placement;
+    # prizeCents is set once the event pays out.
+    standings: list[StandingView] = Field(default_factory=list)
     entrants: list[EntrantOut]
     canManage: bool
     isHost: bool

@@ -1,5 +1,5 @@
 import uuid
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -383,7 +383,7 @@ async def staffResetListedBracketPlayoff(
 # ---- wallet tools (admins with can_manage_money) ----------------------------------------
 
 
-@router.post("/events/{event_id}/cancel", response_model=dict[str, Any])
+@router.post("/events/{event_id}/cancel", response_model=wallet_svc.CancelledEvent)
 @limiter.limit(MODERATE)
 async def adminCancelEvent(
     request: Request,

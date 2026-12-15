@@ -1,9 +1,8 @@
 import uuid
-from typing import Any
 
 from pydantic import BaseModel
 
-from app.models.pass_orders import PassAnswer, PassPlayer
+from app.models.pass_orders import PassAnswer, PassAnswers, PassField, PassPlayer
 
 
 class EventPassesOut(BaseModel):
@@ -21,8 +20,8 @@ class EventPassesOut(BaseModel):
     pool_capacity: int | None = None
     pool_sold_count: int | None = None
     requires_team: bool
-    form_fields: list[dict[str, Any]]
-    player_fields: list[dict[str, Any]]
+    form_fields: list[PassField]
+    player_fields: list[PassField]
     team_size: int
 
 
@@ -72,7 +71,7 @@ class ReceiptOut(BaseModel):
     team_name: str | None
     contact_username: str | None
     contact_email: str
-    player_info: list[dict[str, Any]]
-    custom_fields: dict[str, Any]
+    player_info: list[PassPlayer]
+    custom_fields: PassAnswers
     org_twitter: str | None
     event_path: str | None

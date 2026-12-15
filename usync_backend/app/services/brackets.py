@@ -5,6 +5,7 @@ from typing import NotRequired, TypedDict, overload
 
 from fastapi import HTTPException
 from openai import AsyncOpenAI
+from pydantic import with_config
 from sqlalchemy import ColumnElement, and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -181,6 +182,9 @@ class PassTierView(TypedDict):
     capacity: str | None
 
 
+# Refuses other keys, or a host's pass setup that PaymentsData can't read would be answered as this
+# view, without its notification email.
+@with_config(extra="forbid")
 class PublicPaymentsView(TypedDict):
     enabled: bool
     tiers: list[PassTierView]
@@ -222,7 +226,6 @@ class HostedEventView(TypedDict):
     ruleset: RulesetView | None
     registrationOpen: bool
     noShowMinutes: int | None
-    # As the host sent it: its fields aren't validated.
     payments: PaymentsData | PublicPaymentsView
     signupForm: SignupFormData
     delays: list[EventDelayData]

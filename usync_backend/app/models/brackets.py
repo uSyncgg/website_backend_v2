@@ -184,7 +184,6 @@ class BracketEvents(Base):
     rules: Mapped[str] = mapped_column(default="", server_default=text("''"))
     registration_open: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     no_show_minutes: Mapped[int | None] = mapped_column(nullable=True)
-    # As the host sent it: its fields aren't validated.
     payments: Mapped[PaymentsData] = mapped_column(
         JSONB, default=dict, server_default=text("'{}'::jsonb")
     )

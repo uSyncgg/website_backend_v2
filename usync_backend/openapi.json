@@ -2438,9 +2438,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Admincancelevent Admin Events  Event Id  Cancel Post"
+                  "$ref": "#/components/schemas/CancelledEvent"
                 }
               }
             }
@@ -7093,6 +7091,31 @@
         "title": "BracketView",
         "description": "A built bracket as the API sends it, with every match's stored details filled in."
       },
+      "CancelledEvent": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "cancelledAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelledat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "cancelledAt"
+        ],
+        "title": "CancelledEvent"
+      },
       "ChatMessageIn": {
         "properties": {
           "body": {
@@ -8365,6 +8388,168 @@
         ],
         "title": "EventDelay"
       },
+      "EventDelayData": {
+        "properties": {
+          "from": {
+            "type": "string",
+            "title": "From"
+          },
+          "to": {
+            "type": "string",
+            "title": "To"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "reason",
+          "at"
+        ],
+        "title": "EventDelayData"
+      },
+      "EventMoney": {
+        "properties": {
+          "entryFeeCents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entryfeecents"
+          },
+          "prizeFunding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizefunding"
+          },
+          "guaranteeCents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guaranteecents"
+          },
+          "guaranteeFunded": {
+            "type": "boolean",
+            "title": "Guaranteefunded"
+          },
+          "hostCutBps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostcutbps"
+          },
+          "payoutStructure": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoutstructure"
+          },
+          "platformFeeBps": {
+            "type": "integer",
+            "title": "Platformfeebps"
+          },
+          "poolCents": {
+            "type": "integer",
+            "title": "Poolcents"
+          },
+          "cancelledAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelledat"
+          },
+          "cancelReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelreason"
+          },
+          "payoutDueAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoutdueat"
+          },
+          "paidOutAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paidoutat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entryFeeCents",
+          "prizeFunding",
+          "guaranteeCents",
+          "guaranteeFunded",
+          "hostCutBps",
+          "payoutStructure",
+          "platformFeeBps",
+          "poolCents",
+          "cancelledAt",
+          "cancelReason",
+          "payoutDueAt",
+          "paidOutAt"
+        ],
+        "title": "EventMoney"
+      },
       "EventOut": {
         "properties": {
           "id": {
@@ -8541,16 +8726,12 @@
           "ruleset": {
             "anyOf": [
               {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
+                "$ref": "#/components/schemas/RulesetView"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Ruleset"
+            ]
           },
           "registrationOpen": {
             "type": "boolean",
@@ -8568,19 +8749,22 @@
             "title": "Noshowminutes"
           },
           "payments": {
-            "additionalProperties": true,
-            "type": "object",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentsData"
+              },
+              {
+                "$ref": "#/components/schemas/PublicPaymentsView"
+              }
+            ],
             "title": "Payments"
           },
           "signupForm": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Signupform"
+            "$ref": "#/components/schemas/SignupFormData"
           },
           "delays": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/EventDelayData"
             },
             "type": "array",
             "title": "Delays"
@@ -8622,14 +8806,11 @@
             ]
           },
           "money": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Money"
+            "$ref": "#/components/schemas/EventMoney"
           },
           "standings": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/StandingView"
             },
             "type": "array",
             "title": "Standings"
@@ -8855,16 +9036,14 @@
           },
           "form_fields": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/PassField"
             },
             "type": "array",
             "title": "Form Fields"
           },
           "player_fields": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/PassField"
             },
             "type": "array",
             "title": "Player Fields"
@@ -10847,6 +11026,43 @@
         ],
         "title": "OrgSettings"
       },
+      "PassField": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "placeholder": {
+            "type": "string",
+            "title": "Placeholder"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "PassField",
+        "description": "One question on a pass's sign-up form."
+      },
       "PassTierData": {
         "properties": {
           "name": {
@@ -10864,6 +11080,51 @@
         },
         "type": "object",
         "title": "PassTierData"
+      },
+      "PassTierView": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "capacity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "price",
+          "capacity"
+        ],
+        "title": "PassTierView"
       },
       "PaymentIntentOut": {
         "properties": {
@@ -11501,6 +11762,28 @@
         "title": "ProfileUpdate",
         "description": "Partial update of one of the user's profiles. `links`, when sent, replaces the whole set.\n`details` is checked against the profile's type (PlayerUpdate, HostUpdate, VenueUpdate or OrgUpdate)."
       },
+      "PublicPaymentsView": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/PassTierView"
+            },
+            "type": "array",
+            "title": "Tiers"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "tiers"
+        ],
+        "title": "PublicPaymentsView"
+      },
       "QueueOut": {
         "properties": {
           "open": {
@@ -11571,14 +11854,42 @@
           },
           "player_info": {
             "items": {
-              "additionalProperties": true,
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    },
+                    "type": "object"
+                  }
+                ]
+              },
               "type": "object"
             },
             "type": "array",
             "title": "Player Info"
           },
           "custom_fields": {
-            "additionalProperties": true,
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
             "type": "object",
             "title": "Custom Fields"
           },
@@ -11736,6 +12047,29 @@
         ],
         "title": "RoleTotals"
       },
+      "RulesetView": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "url"
+        ],
+        "title": "RulesetView"
+      },
       "Ruling": {
         "properties": {
           "action": {
@@ -11863,6 +12197,26 @@
         "type": "object",
         "title": "SignupForm"
       },
+      "SignupFormData": {
+        "properties": {
+          "playerFields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Playerfields"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/SignupQuestionData"
+            },
+            "type": "array",
+            "title": "Questions"
+          }
+        },
+        "type": "object",
+        "title": "SignupFormData"
+      },
       "SignupQuestion": {
         "properties": {
           "label": {
@@ -11894,6 +12248,34 @@
           "label"
         ],
         "title": "SignupQuestion"
+      },
+      "SignupQuestionData": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "options": {
+            "type": "string",
+            "title": "Options"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "type",
+          "options",
+          "required"
+        ],
+        "title": "SignupQuestionData"
       },
       "StaffPassBracket": {
         "properties": {
@@ -12968,6 +13350,36 @@
           "remaining"
         ],
         "title": "StaffSharedPassCapacity"
+      },
+      "StandingView": {
+        "properties": {
+          "entrantId": {
+            "type": "string",
+            "title": "Entrantid"
+          },
+          "placement": {
+            "type": "integer",
+            "title": "Placement"
+          },
+          "prizeCents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizecents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entrantId",
+          "placement",
+          "prizeCents"
+        ],
+        "title": "StandingView"
       },
       "StandingsRow": {
         "properties": {
