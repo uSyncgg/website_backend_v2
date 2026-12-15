@@ -7684,6 +7684,10 @@
         "properties": {
           "status": {
             "type": "string",
+            "enum": [
+              "ready",
+              "complete"
+            ],
             "title": "Status"
           },
           "scoreA": {
@@ -7741,6 +7745,13 @@
           },
           "action": {
             "type": "string",
+            "enum": [
+              "award",
+              "forfeit",
+              "clear",
+              "uphold",
+              "revert"
+            ],
             "title": "Action"
           },
           "by": {
@@ -10682,6 +10693,14 @@
         "properties": {
           "state": {
             "type": "string",
+            "enum": [
+              "ready",
+              "awaiting",
+              "disputed",
+              "no_show",
+              "locked",
+              "complete"
+            ],
             "title": "State"
           },
           "reportedBy": {

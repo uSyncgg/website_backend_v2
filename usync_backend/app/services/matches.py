@@ -13,9 +13,11 @@ from app.models.brackets import (
     BracketEvents,
     BracketMatches,
     Brackets,
+    DecisionAction,
     EventIssues,
     MatchDecisions,
     MatchReports,
+    MatchStatus,
     NotificationData,
 )
 from app.models.users import Profiles, ProfileType
@@ -57,7 +59,7 @@ DISPUTE_WINDOW_MINUTES = 5
 
 
 class ResultSnapshot(NamedTuple):
-    status: str
+    status: MatchStatus
     score_a: int | None
     score_b: int | None
     winner_entry_id: uuid.UUID | None
@@ -444,11 +446,13 @@ async def _guard_group_lock(bracket: Brackets, match: BracketMatches, db: AsyncS
 def _decision(
     match: BracketMatches,
     profile_id: uuid.UUID | None,
-    action: str,
+    action: DecisionAction,
     before: ResultSnapshot,
     issue_id: uuid.UUID | None = None,
     reverts: uuid.UUID | None = None,
 ) -> MatchDecisions:
+    if before.status not in ("ready", "complete") or match.status not in ("ready", "complete"):
+        raise RuntimeError(f"Ruling on match {match.id}, which is neither ready nor complete.")
     return MatchDecisions(
         id=uuid.uuid4(),
         match_id=match.id,

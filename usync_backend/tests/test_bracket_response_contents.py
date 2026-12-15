@@ -481,3 +481,23 @@ async def test_the_api_schema_tells_a_brackets_matches_apart_by_status(client: h
     assert schemas["UndecidedMatchView"]["properties"]["status"]["enum"] == ["pending", "ready"]
     assert schemas["UnplayedMatchView"]["properties"]["status"]["enum"] == ["bye", "empty"]
     assert schemas["CompleteMatchView"]["properties"]["status"]["const"] == "complete"
+
+
+async def test_the_api_schema_lists_every_match_state_ruling_and_ruled_status(
+    client: httpx.AsyncClient,
+):
+    schemas = (await client.get("/openapi.json")).json()["components"]["schemas"]
+
+    def values(name: str, key: str) -> set[str]:
+        return set(schemas[name]["properties"][key].get("enum", []))
+
+    assert values("MatchView", "state") == {
+        "ready",
+        "awaiting",
+        "disputed",
+        "no_show",
+        "locked",
+        "complete",
+    }
+    assert values("DecisionView", "action") == {"award", "forfeit", "clear", "uphold", "revert"}
+    assert values("DecisionResultView", "status") == {"ready", "complete"}

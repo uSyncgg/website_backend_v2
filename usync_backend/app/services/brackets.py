@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Iterable
 from datetime import datetime, timedelta
-from typing import NotRequired, TypedDict, overload
+from typing import Literal, NotRequired, TypedDict, overload
 
 from fastapi import HTTPException
 from openai import AsyncOpenAI
@@ -20,6 +20,7 @@ from app.models.brackets import (
     BracketMatches,
     Brackets,
     BracketSeeds,
+    DecisionAction,
     EventDelayData,
     EventIssues,
     MatchDecisions,
@@ -27,6 +28,7 @@ from app.models.brackets import (
     NotificationData,
     Notifications,
     PaymentsData,
+    RuledMatchStatus,
     SignupFormData,
 )
 from app.models.games import GameModes, Games, GameTitles, Rulesets
@@ -97,12 +99,15 @@ class MatchReportView(TypedDict):
     at: str
 
 
+MatchState = Literal["ready", "awaiting", "disputed", "no_show", "locked", "complete"]
+
+
 class MatchView(TypedDict):
     """
     A match as the viewer sees it, and what they may do there.
     """
 
-    state: str
+    state: MatchState
     reportedBy: list[str]
     issues: list[str]
     noShowUnlocksAt: str | None
@@ -335,7 +340,7 @@ class AdminInviteView(TypedDict):
 
 
 class DecisionResultView(TypedDict):
-    status: str
+    status: RuledMatchStatus
     scoreA: int | None
     scoreB: int | None
     winner: str | None
@@ -344,7 +349,7 @@ class DecisionResultView(TypedDict):
 class DecisionView(TypedDict):
     id: str
     matchId: str
-    action: str
+    action: DecisionAction
     by: str | None
     at: str
     before: DecisionResultView
@@ -476,6 +481,7 @@ async def _match_views(
         acting = viewer is not None and mine and viewer[1]
         types = {i.type for i in open_issues.get(r.id, [])}
         rep = reports.get(r.id, {})
+        state: MatchState
         if r.status == "complete":
             state = "complete"
         elif r.locked:
@@ -2534,7 +2540,7 @@ async def decisions(user_id: str, public_id: str, db: AsyncSession) -> list[Deci
     reverted = {d.reverts_decision_id for d, _, _ in rows if d.reverts_decision_id}
 
     def result(
-        status: str, a: int | None, b: int | None, winner: uuid.UUID | None
+        status: RuledMatchStatus, a: int | None, b: int | None, winner: uuid.UUID | None
     ) -> DecisionResultView:
         return {
             "status": status,
