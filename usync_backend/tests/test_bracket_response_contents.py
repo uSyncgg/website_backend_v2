@@ -457,6 +457,27 @@ async def test_the_api_schema_requires_only_the_keys_that_are_always_sent(
         "champion",
         "standings",
     }
+    for match in ("UndecidedMatchView", "UnplayedMatchView", "CompleteMatchView"):
+        assert optional(match) == {"bracket", "group"}
     # These have fields with defaults, which are sent even when nothing sets them.
     assert optional("EntrantOut") == set()
     assert optional("EventOut") == set()
+
+
+async def test_the_api_schema_tells_a_brackets_matches_apart_by_status(client: httpx.AsyncClient):
+    schemas = (await client.get("/openapi.json")).json()["components"]["schemas"]
+
+    matches = {
+        "anyOf": [
+            {"$ref": f"#/components/schemas/{name}"}
+            for name in ("UndecidedMatchView", "UnplayedMatchView", "CompleteMatchView")
+        ]
+    }
+    bracket, group = schemas["BracketView"]["properties"], schemas["GroupView"]["properties"]
+    for rounds in (bracket["rounds"], bracket["losersRounds"], group["rounds"]):
+        assert rounds["items"]["items"] == matches
+    assert bracket["grandFinal"]["items"] == matches
+    assert bracket["groups"]["items"] == {"$ref": "#/components/schemas/GroupView"}
+    assert schemas["UndecidedMatchView"]["properties"]["status"]["enum"] == ["pending", "ready"]
+    assert schemas["UnplayedMatchView"]["properties"]["status"]["enum"] == ["bye", "empty"]
+    assert schemas["CompleteMatchView"]["properties"]["status"]["const"] == "complete"

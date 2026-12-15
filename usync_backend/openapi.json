@@ -6980,13 +6980,13 @@
               "items": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/UndecidedMatch"
+                    "$ref": "#/components/schemas/UndecidedMatchView"
                   },
                   {
-                    "$ref": "#/components/schemas/UnplayedMatch"
+                    "$ref": "#/components/schemas/UnplayedMatchView"
                   },
                   {
-                    "$ref": "#/components/schemas/CompleteMatch"
+                    "$ref": "#/components/schemas/CompleteMatchView"
                   }
                 ]
               },
@@ -6997,7 +6997,7 @@
           },
           "groups": {
             "items": {
-              "$ref": "#/components/schemas/Group"
+              "$ref": "#/components/schemas/GroupView"
             },
             "type": "array",
             "title": "Groups"
@@ -7007,13 +7007,13 @@
               "items": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/UndecidedMatch"
+                    "$ref": "#/components/schemas/UndecidedMatchView"
                   },
                   {
-                    "$ref": "#/components/schemas/UnplayedMatch"
+                    "$ref": "#/components/schemas/UnplayedMatchView"
                   },
                   {
-                    "$ref": "#/components/schemas/CompleteMatch"
+                    "$ref": "#/components/schemas/CompleteMatchView"
                   }
                 ]
               },
@@ -7026,13 +7026,13 @@
             "items": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/UndecidedMatch"
+                  "$ref": "#/components/schemas/UndecidedMatchView"
                 },
                 {
-                  "$ref": "#/components/schemas/UnplayedMatch"
+                  "$ref": "#/components/schemas/UnplayedMatchView"
                 },
                 {
-                  "$ref": "#/components/schemas/CompleteMatch"
+                  "$ref": "#/components/schemas/CompleteMatchView"
                 }
               ]
             },
@@ -7088,7 +7088,7 @@
           "placements",
           "progress"
         ],
-        "title": "BracketView",
+        "title": "BracketViewOf",
         "description": "A built bracket as the API sends it, with every match's stored details filled in."
       },
       "CancelledEvent": {
@@ -7546,7 +7546,7 @@
         "title": "CodTournamentOut",
         "description": "Validation class for the response payload information related to the /tournaments/{game} endpoint."
       },
-      "CompleteMatch": {
+      "CompleteMatchView": {
         "properties": {
           "id": {
             "type": "string",
@@ -7571,6 +7571,39 @@
           "group": {
             "type": "integer",
             "title": "Group"
+          },
+          "a": {
+            "type": "string",
+            "title": "A"
+          },
+          "b": {
+            "type": "string",
+            "title": "B"
+          },
+          "status": {
+            "type": "string",
+            "const": "complete",
+            "title": "Status"
+          },
+          "scoreA": {
+            "type": "integer",
+            "title": "Scorea"
+          },
+          "scoreB": {
+            "type": "integer",
+            "title": "Scoreb"
+          },
+          "forfeit": {
+            "type": "boolean",
+            "title": "Forfeit"
+          },
+          "winner": {
+            "type": "string",
+            "title": "Winner"
+          },
+          "loser": {
+            "type": "string",
+            "title": "Loser"
           },
           "matchId": {
             "anyOf": [
@@ -7623,39 +7656,6 @@
           "ruled": {
             "type": "boolean",
             "title": "Ruled"
-          },
-          "a": {
-            "type": "string",
-            "title": "A"
-          },
-          "b": {
-            "type": "string",
-            "title": "B"
-          },
-          "status": {
-            "type": "string",
-            "const": "complete",
-            "title": "Status"
-          },
-          "scoreA": {
-            "type": "integer",
-            "title": "Scorea"
-          },
-          "scoreB": {
-            "type": "integer",
-            "title": "Scoreb"
-          },
-          "forfeit": {
-            "type": "boolean",
-            "title": "Forfeit"
-          },
-          "winner": {
-            "type": "string",
-            "title": "Winner"
-          },
-          "loser": {
-            "type": "string",
-            "title": "Loser"
           }
         },
         "type": "object",
@@ -7670,9 +7670,15 @@
           "scoreB",
           "forfeit",
           "winner",
-          "loser"
+          "loser",
+          "matchId",
+          "bestOf",
+          "readyAt",
+          "completedAt",
+          "locked",
+          "ruled"
         ],
-        "title": "CompleteMatch"
+        "title": "CompleteMatchView"
       },
       "DecisionResultView": {
         "properties": {
@@ -9711,57 +9717,6 @@
         ],
         "title": "GameRef"
       },
-      "Group": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "entrants": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Entrants"
-          },
-          "rounds": {
-            "items": {
-              "items": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/UndecidedMatch"
-                  },
-                  {
-                    "$ref": "#/components/schemas/UnplayedMatch"
-                  },
-                  {
-                    "$ref": "#/components/schemas/CompleteMatch"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            "type": "array",
-            "title": "Rounds"
-          },
-          "standings": {
-            "items": {
-              "$ref": "#/components/schemas/GroupStandingsRow"
-            },
-            "type": "array",
-            "title": "Standings"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name",
-          "entrants",
-          "rounds",
-          "standings"
-        ],
-        "title": "Group",
-        "description": "One group of a group stage: a round robin between its entrants."
-      },
       "GroupStandingsRow": {
         "properties": {
           "id": {
@@ -9805,6 +9760,57 @@
         ],
         "title": "GroupStandingsRow",
         "description": "One entrant's line in its group's standings. `diff` is maps won minus maps lost. `place` is\nshared by entrants the tiebreakers can't split, and those rows are `tied`."
+      },
+      "GroupView": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "entrants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Entrants"
+          },
+          "rounds": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UndecidedMatchView"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UnplayedMatchView"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CompleteMatchView"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rounds"
+          },
+          "standings": {
+            "items": {
+              "$ref": "#/components/schemas/GroupStandingsRow"
+            },
+            "type": "array",
+            "title": "Standings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "entrants",
+          "rounds",
+          "standings"
+        ],
+        "title": "GroupOf",
+        "description": "One group of a group stage: a round robin between its entrants."
       },
       "HTTPValidationError": {
         "properties": {
@@ -13641,7 +13647,7 @@
         "title": "TeamUpdate",
         "description": "PATCH /teams/{team_public_id}. `games` replaces the team's games (at least one)."
       },
-      "UndecidedMatch": {
+      "UndecidedMatchView": {
         "properties": {
           "id": {
             "type": "string",
@@ -13666,58 +13672,6 @@
           "group": {
             "type": "integer",
             "title": "Group"
-          },
-          "matchId": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Matchid"
-          },
-          "bestOf": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bestof"
-          },
-          "readyAt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Readyat"
-          },
-          "completedAt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Completedat"
-          },
-          "locked": {
-            "type": "boolean",
-            "title": "Locked"
-          },
-          "ruled": {
-            "type": "boolean",
-            "title": "Ruled"
           },
           "a": {
             "anyOf": [
@@ -13756,47 +13710,6 @@
           "loser": {
             "type": "null",
             "title": "Loser"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "round",
-          "slot",
-          "a",
-          "b",
-          "status",
-          "winner",
-          "loser"
-        ],
-        "title": "UndecidedMatch",
-        "description": "'pending' (waiting on an earlier match) or 'ready' (both sides known)."
-      },
-      "UnplayedMatch": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "round": {
-            "type": "integer",
-            "title": "Round"
-          },
-          "slot": {
-            "type": "integer",
-            "title": "Slot"
-          },
-          "bracket": {
-            "type": "string",
-            "enum": [
-              "losers",
-              "grand"
-            ],
-            "title": "Bracket"
-          },
-          "group": {
-            "type": "integer",
-            "title": "Group"
           },
           "matchId": {
             "anyOf": [
@@ -13849,6 +13762,52 @@
           "ruled": {
             "type": "boolean",
             "title": "Ruled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "round",
+          "slot",
+          "a",
+          "b",
+          "status",
+          "winner",
+          "loser",
+          "matchId",
+          "bestOf",
+          "readyAt",
+          "completedAt",
+          "locked",
+          "ruled"
+        ],
+        "title": "UndecidedMatchView"
+      },
+      "UnplayedMatchView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "round": {
+            "type": "integer",
+            "title": "Round"
+          },
+          "slot": {
+            "type": "integer",
+            "title": "Slot"
+          },
+          "bracket": {
+            "type": "string",
+            "enum": [
+              "losers",
+              "grand"
+            ],
+            "title": "Bracket"
+          },
+          "group": {
+            "type": "integer",
+            "title": "Group"
           },
           "a": {
             "anyOf": [
@@ -13887,6 +13846,58 @@
           "loser": {
             "type": "string",
             "title": "Loser"
+          },
+          "matchId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matchid"
+          },
+          "bestOf": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bestof"
+          },
+          "readyAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readyat"
+          },
+          "completedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completedat"
+          },
+          "locked": {
+            "type": "boolean",
+            "title": "Locked"
+          },
+          "ruled": {
+            "type": "boolean",
+            "title": "Ruled"
           }
         },
         "type": "object",
@@ -13898,10 +13909,15 @@
           "b",
           "status",
           "winner",
-          "loser"
+          "loser",
+          "matchId",
+          "bestOf",
+          "readyAt",
+          "completedAt",
+          "locked",
+          "ruled"
         ],
-        "title": "UnplayedMatch",
-        "description": "'bye' (one side advances) or 'empty' (bye vs bye, so BYE is also the winner)."
+        "title": "UnplayedMatchView"
       },
       "UsernameUpdate": {
         "properties": {
