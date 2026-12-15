@@ -1,12 +1,13 @@
 import uuid
 from collections.abc import Collection
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import NoReturn, TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.models.brackets import (
     BracketEntries,
     BracketEventAdmins,
@@ -67,10 +68,6 @@ class QueueView(TypedDict):
 
 class IssueClaimView(TypedDict):
     matchId: str | None
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 def _log(db: AsyncSession, issue_id: uuid.UUID, profile_id: uuid.UUID | None, action: str) -> None:
@@ -154,7 +151,11 @@ async def resolve_for_match(
     if types:
         query = query.where(EventIssues.type.in_(types))
     for issue in (await db.execute(query.with_for_update())).scalars().all():
-        issue.status, issue.closed_by_profile_id, issue.closed_at = "resolved", profile_id, _now()
+        issue.status, issue.closed_by_profile_id, issue.closed_at = (
+            "resolved",
+            profile_id,
+            clock.now(),
+        )
         _log(db, issue.id, profile_id, "resolve" if profile_id else "auto_resolve")
 
 
@@ -164,7 +165,7 @@ async def housekeep(db: AsyncSession, event_id: uuid.UUID | None = None) -> None
     themselves. Runs before the queue is shown and from the background sweeper. Caller commits.
     """
 
-    cutoff = _now() - timedelta(minutes=CLAIM_MINUTES)
+    cutoff = clock.now() - timedelta(minutes=CLAIM_MINUTES)
     stale = (
         select(EventIssues)
         .where(EventIssues.status == "claimed")
@@ -187,7 +188,7 @@ async def housekeep(db: AsyncSession, event_id: uuid.UUID | None = None) -> None
         .scalars()
         .all()
     ):
-        issue.status, issue.closed_at = "resolved", _now()
+        issue.status, issue.closed_at = "resolved", clock.now()
         _log(db, issue.id, None, "auto_resolve")
     for issue in (await db.execute(stale.with_for_update(skip_locked=True))).scalars().all():
         issue.status, issue.claimed_by_profile_id, issue.claimed_at = "open", None, None
@@ -329,7 +330,7 @@ async def claim(
             .where(EventIssues.id == issue_id)
             .where(EventIssues.event_id == event.id)
             .where(EventIssues.status == "open")
-            .values(status="claimed", claimed_by_profile_id=me, claimed_at=_now())
+            .values(status="claimed", claimed_by_profile_id=me, claimed_at=clock.now())
             .returning(EventIssues.match_id)
         )
     ).first()
@@ -362,7 +363,7 @@ async def dismiss(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSe
             .where(EventIssues.id == issue_id)
             .where(EventIssues.event_id == event.id)
             .where(EventIssues.status.in_(("open", "claimed")))
-            .values(status="dismissed", closed_by_profile_id=me, closed_at=_now())
+            .values(status="dismissed", closed_by_profile_id=me, closed_at=clock.now())
             .returning(EventIssues.type, EventIssues.match_id)
         )
     ).first()

@@ -1,5 +1,4 @@
 import uuid
-from datetime import UTC, datetime
 from typing import TypedDict
 
 from fastapi import HTTPException
@@ -7,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.core.dependencies import LoginClaims
 from app.models.users import Profiles, UsersParent
 from app.models.wallet import Wallets, Withdrawals
@@ -45,10 +45,6 @@ class WithdrawalView(TypedDict):
 
 class WithdrawalList(TypedDict):
     items: list[WithdrawalView]
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 # ---- the user ------------------------------------------------------------------------------
@@ -312,7 +308,7 @@ async def complete_withdrawal(
         reference=reference,
         withdrawal_id=withdrawal.id,
     )
-    withdrawal.status, withdrawal.decided_at = "completed", _now()
+    withdrawal.status, withdrawal.decided_at = "completed", clock.now()
     withdrawal.decided_by_account_id, withdrawal.external_reference = (
         uuid.UUID(admin["sub"]),
         reference,
@@ -363,7 +359,7 @@ async def return_withdrawal(
         reason=reason,
         withdrawal_id=withdrawal.id,
     )
-    withdrawal.status, withdrawal.decided_at = "returned", _now()
+    withdrawal.status, withdrawal.decided_at = "returned", clock.now()
     withdrawal.decided_by_account_id, withdrawal.return_reason = uuid.UUID(admin["sub"]), reason
     await db.flush()
     await ledger.unfreeze_if_clear(wallet, db)

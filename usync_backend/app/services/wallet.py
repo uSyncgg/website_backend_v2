@@ -1,6 +1,6 @@
 import logging
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import TypedDict
 
 import stripe
@@ -9,6 +9,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
 
+from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.core.dependencies import LoginClaims
 from app.core.results import affected_rows
@@ -108,10 +109,6 @@ class CancelledEvent(TypedDict):
     cancelledAt: str | None
 
 
-def _now() -> datetime:
-    return datetime.now(UTC)
-
-
 def deposit_fee(amount_cents: int) -> int:
     """
     The fee on top of a deposit, percentages rounded half up to the cent:
@@ -138,7 +135,7 @@ async def _wallet_out(wallet: Wallets, db: AsyncSession) -> WalletView:
         "frozen": wallet.frozen_at is not None,
         "frozenAt": wallet.frozen_at.isoformat() if wallet.frozen_at else None,
         "autoPayUntil": wallet.auto_pay_until.isoformat()
-        if wallet.auto_pay_until and wallet.auto_pay_until > _now()
+        if wallet.auto_pay_until and wallet.auto_pay_until > clock.now()
         else None,
     }
 
@@ -264,7 +261,7 @@ async def start_deposit(
         )
         return _deposit_out(existing, intent.client_secret)
 
-    since = _now() - timedelta(hours=24)
+    since = clock.now() - timedelta(hours=24)
     recent = (
         await db.execute(
             select(func.coalesce(func.sum(Deposits.amount_cents), 0))
@@ -371,7 +368,7 @@ async def handle_deposit_event(
         await ledger.post(
             db, "deposit", await _deposit_lines(deposit, accounts, 1, db), deposit_id=deposit.id
         )
-        deposit.status, deposit.completed_at = "succeeded", _now()
+        deposit.status, deposit.completed_at = "succeeded", clock.now()
         await db.flush()
         await ledger.unfreeze_if_clear(wallet, db)
         notify(db, [wallet.account_id], "wallet_deposit", {"amount_cents": deposit.amount_cents})
@@ -393,9 +390,9 @@ async def handle_deposit_event(
         ):
             # Frozen before posting, so Postgres lets it go below zero.
             await db.execute(
-                update(Wallets).where(Wallets.id == wallet.id).values(frozen_at=_now())
+                update(Wallets).where(Wallets.id == wallet.id).values(frozen_at=clock.now())
             )
-            wallet.frozen_at = _now()
+            wallet.frozen_at = clock.now()
             notify(db, [wallet.account_id], "wallet_frozen", {"amount_cents": deposit.amount_cents})
         external = await ledger.system_account("external", db)
         revenue = await ledger.system_account("platform_revenue", db)
@@ -466,7 +463,7 @@ async def expire_stale_deposits(stripeClient: StripeClient) -> int:
     from app.services.pass_holds import cancel_payment_intent
 
     async with AsyncSessionLocal() as db:
-        cutoff = _now() - timedelta(minutes=DEPOSIT_HOLD_MINUTES)
+        cutoff = clock.now() - timedelta(minutes=DEPOSIT_HOLD_MINUTES)
         stale = (
             await db.execute(
                 select(Deposits.id, Deposits.stripe_payment_intent_id)
@@ -912,7 +909,7 @@ async def retry_pending_refunds(stripeClient: StripeClient, older_than_minutes: 
 
     async with AsyncSessionLocal() as db:
         # Leave a refund that's being made right now to the request making it.
-        cutoff = _now() - timedelta(minutes=older_than_minutes)
+        cutoff = clock.now() - timedelta(minutes=older_than_minutes)
         pending = (
             (
                 await db.execute(
