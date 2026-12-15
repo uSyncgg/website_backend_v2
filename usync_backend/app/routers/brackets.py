@@ -13,24 +13,26 @@ from app.core.dependencies import (
     verify_supabase_jwt,
 )
 from app.core.limiter import MODERATE, limiter
-from app.schemas.brackets import (
-    AdminInvite,
+from app.schemas.bracket_responses import (
     AdminInviteOut,
-    AdminResponse,
-    AutoPayRequest,
     ClaimOut,
-    EventCreate,
-    EventDelay,
     EventOut,
     EventPage,
-    EventUpdate,
     HostedEventPage,
-    MatchScore,
     MetaOut,
     NotificationOut,
+    QueueOut,
+)
+from app.schemas.brackets import (
+    AdminInvite,
+    AdminResponse,
+    AutoPayRequest,
+    EventCreate,
+    EventDelay,
+    EventUpdate,
+    MatchScore,
     NotificationsRead,
     PlayersUpdate,
-    QueueOut,
     Registration,
     Ruling,
     SeedsUpdate,

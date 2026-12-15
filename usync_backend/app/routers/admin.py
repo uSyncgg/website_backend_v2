@@ -15,7 +15,7 @@ from app.core.dependencies import (
 )
 from app.core.limiter import MODERATE, limiter
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
-from app.schemas.brackets import EventOut
+from app.schemas.bracket_responses import EventOut
 from app.schemas.staff_passes import (
     StaffPassBracket,
     StaffPassBracketCreate,
