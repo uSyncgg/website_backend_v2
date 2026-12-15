@@ -26,6 +26,17 @@ from app.models.brackets import NotificationData, Notifications
 #   team_ownership    { team_id, team_name }                            you now own a team
 #   prize_paid        { event_id, event_name, amount_cents, placement }  your prize is in your Earnings
 #   host_payout       { event_id, event_name, amount_cents }             host: your share is in your Earnings
+#   auto_pay_requested { event_id, event_name, team_name, from, amount_cents }   your captain asks you to turn Auto-Pay on
+#   entry_fee_paid    { event_id, event_name, team_name, amount_cents }  your Wallet paid Entry Fees: yours, or your team's
+#   entry_refunded    { event_id, event_name, amount_cents }             an Entry Fee you paid is back in your Wallet
+#   event_cancelled   { event_id, event_name, reason }                   reason: 'host', 'admin' or 'min_entrants' (too few entered)
+#   wallet_deposit    { amount_cents }                                   your Deposit is in your Wallet
+#   wallet_frozen     { amount_cents }                                   a charged back Deposit left your Wallet below zero
+#   wallet_adjusted   { amount_cents, reason }                           uSync Staff added money, or took it (negative)
+#   deposit_refunded  { amount_cents }                                   your Deposit and its fee went back to your card
+#   withdrawal_requested { amount_cents }                                your Withdrawal is waiting for uSync Staff
+#   withdrawal_completed { amount_cents }                                uSync Staff sent it
+#   withdrawal_returned  { amount_cents, reason }                        uSync Staff didn't send it; it's back in your Earnings
 #
 # Each user reads only their own rows. The browser gets them live over Supabase Realtime (the
 # notifications_select_own RLS policy), and through GET /notifications on load. Reading or
