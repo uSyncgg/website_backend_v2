@@ -6359,7 +6359,8 @@
           "id",
           "status",
           "username",
-          "public_id"
+          "public_id",
+          "profile_picture"
         ],
         "title": "AdminOut"
       },
@@ -6466,8 +6467,10 @@
           "depositedCents",
           "earningsCents",
           "totalCents",
+          "pendingWithdrawalCents",
           "frozen",
           "frozenAt",
+          "autoPayUntil",
           "accountId",
           "email",
           "deposits"
@@ -7019,8 +7022,11 @@
         "type": "object",
         "required": [
           "id",
+          "senderProfileId",
+          "senderName",
           "senderRole",
-          "body"
+          "body",
+          "createdAt"
         ],
         "title": "ChatMessageOut"
       },
@@ -7119,7 +7125,13 @@
           "kind",
           "role",
           "title",
-          "hasUnread"
+          "subtitle",
+          "eventPublicId",
+          "matchCode",
+          "hasUnread",
+          "lastMessageAt",
+          "closesAt",
+          "openedAt"
         ],
         "title": "ChatOut"
       },
@@ -7616,9 +7628,16 @@
           "status",
           "registeredAt",
           "teamId",
+          "teamName",
           "players",
           "roster",
-          "rosterSize"
+          "rosterSize",
+          "gamertags",
+          "payMode",
+          "paidPlayers",
+          "email",
+          "answers",
+          "pass"
         ],
         "title": "EntrantOut"
       },
@@ -8355,6 +8374,7 @@
           "hostProfile",
           "host",
           "money",
+          "standings",
           "entrants",
           "canManage",
           "isHost",
@@ -8362,7 +8382,9 @@
           "openIssues",
           "viewerEntrantId",
           "viewerCanAct",
-          "bracket"
+          "viewerActsFor",
+          "bracket",
+          "listedLan"
         ],
         "title": "EventOut"
       },
@@ -8833,6 +8855,9 @@
           "stage",
           "hostProfile",
           "maxEntrants",
+          "entryFeeCents",
+          "prizeFunding",
+          "guaranteeCents",
           "signedUp",
           "needsPlayers",
           "pending",
@@ -8843,7 +8868,8 @@
           "viewerEntrantName",
           "viewerMatch",
           "winner",
-          "viewerPlace"
+          "viewerPlace",
+          "viewerPrizeCents"
         ],
         "title": "EventSummary"
       },
@@ -10638,8 +10664,10 @@
         },
         "type": "object",
         "required": [
+          "type",
           "username",
-          "public_id"
+          "public_id",
+          "profile_picture"
         ],
         "title": "ProfileRef"
       },
@@ -12904,7 +12932,9 @@
           "bucket",
           "amountCents",
           "createdAt",
-          "reason"
+          "reason",
+          "eventId",
+          "eventName"
         ],
         "title": "WalletLineOut"
       },
@@ -12959,8 +12989,10 @@
           "depositedCents",
           "earningsCents",
           "totalCents",
+          "pendingWithdrawalCents",
           "frozen",
-          "frozenAt"
+          "frozenAt",
+          "autoPayUntil"
         ],
         "title": "WalletOut"
       },
