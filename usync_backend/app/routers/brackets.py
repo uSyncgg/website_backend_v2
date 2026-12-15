@@ -1,5 +1,5 @@
 import uuid
-from typing import Any, Literal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from openai import AsyncOpenAI
@@ -365,7 +365,7 @@ async def ruleOnMatch(
     return await svc.rule(claims["sub"], event_id, match_id, body, db)
 
 
-@router.get("/{event_id}/decisions", response_model=list[dict[str, Any]])
+@router.get("/{event_id}/decisions", response_model=list[svc.DecisionView])
 async def getDecisions(
     event_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),

@@ -5155,8 +5155,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "additionalProperties": true
+                    "$ref": "#/components/schemas/DecisionView"
                   },
                   "title": "Response Getdecisions Brackets  Event Id  Decisions Get"
                 }
@@ -6927,14 +6926,11 @@
             "title": "Seeds"
           },
           "built": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Built"
+            "$ref": "#/components/schemas/BracketView"
           },
           "matches": {
             "additionalProperties": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/MatchView"
             },
             "type": "object",
             "title": "Matches"
@@ -6960,6 +6956,142 @@
           "playoff"
         ],
         "title": "BracketOut"
+      },
+      "BracketProgress": {
+        "properties": {
+          "done": {
+            "type": "integer",
+            "title": "Done"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "done",
+          "total"
+        ],
+        "title": "BracketProgress"
+      },
+      "BracketView": {
+        "properties": {
+          "rounds": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UndecidedMatch"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UnplayedMatch"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CompleteMatch"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rounds"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/Group"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "losersRounds": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UndecidedMatch"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UnplayedMatch"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CompleteMatch"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Losersrounds"
+          },
+          "grandFinal": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/UndecidedMatch"
+                },
+                {
+                  "$ref": "#/components/schemas/UnplayedMatch"
+                },
+                {
+                  "$ref": "#/components/schemas/CompleteMatch"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Grandfinal"
+          },
+          "champion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Champion"
+          },
+          "standings": {
+            "items": {
+              "$ref": "#/components/schemas/StandingsRow"
+            },
+            "type": "array",
+            "title": "Standings"
+          },
+          "placements": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placements"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/BracketProgress"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rounds",
+          "placements",
+          "progress"
+        ],
+        "title": "BracketView",
+        "description": "A built bracket as the API sends it, with every match's stored details filled in."
       },
       "ChatMessageIn": {
         "properties": {
@@ -7390,6 +7522,241 @@
         ],
         "title": "CodTournamentOut",
         "description": "Validation class for the response payload information related to the /tournaments/{game} endpoint."
+      },
+      "CompleteMatch": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "round": {
+            "type": "integer",
+            "title": "Round"
+          },
+          "slot": {
+            "type": "integer",
+            "title": "Slot"
+          },
+          "bracket": {
+            "type": "string",
+            "enum": [
+              "losers",
+              "grand"
+            ],
+            "title": "Bracket"
+          },
+          "group": {
+            "type": "integer",
+            "title": "Group"
+          },
+          "matchId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matchid"
+          },
+          "bestOf": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bestof"
+          },
+          "readyAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readyat"
+          },
+          "completedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completedat"
+          },
+          "locked": {
+            "type": "boolean",
+            "title": "Locked"
+          },
+          "ruled": {
+            "type": "boolean",
+            "title": "Ruled"
+          },
+          "a": {
+            "type": "string",
+            "title": "A"
+          },
+          "b": {
+            "type": "string",
+            "title": "B"
+          },
+          "status": {
+            "type": "string",
+            "const": "complete",
+            "title": "Status"
+          },
+          "scoreA": {
+            "type": "integer",
+            "title": "Scorea"
+          },
+          "scoreB": {
+            "type": "integer",
+            "title": "Scoreb"
+          },
+          "forfeit": {
+            "type": "boolean",
+            "title": "Forfeit"
+          },
+          "winner": {
+            "type": "string",
+            "title": "Winner"
+          },
+          "loser": {
+            "type": "string",
+            "title": "Loser"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "round",
+          "slot",
+          "a",
+          "b",
+          "status",
+          "scoreA",
+          "scoreB",
+          "forfeit",
+          "winner",
+          "loser"
+        ],
+        "title": "CompleteMatch"
+      },
+      "DecisionResultView": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "scoreA": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scorea"
+          },
+          "scoreB": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scoreb"
+          },
+          "winner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Winner"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "scoreA",
+          "scoreB",
+          "winner"
+        ],
+        "title": "DecisionResultView"
+      },
+      "DecisionView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "matchId": {
+            "type": "string",
+            "title": "Matchid"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "before": {
+            "$ref": "#/components/schemas/DecisionResultView"
+          },
+          "after": {
+            "$ref": "#/components/schemas/DecisionResultView"
+          },
+          "reverted": {
+            "type": "boolean",
+            "title": "Reverted"
+          },
+          "canRevert": {
+            "type": "boolean",
+            "title": "Canrevert"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "matchId",
+          "action",
+          "by",
+          "at",
+          "before",
+          "after",
+          "reverted",
+          "canRevert"
+        ],
+        "title": "DecisionView"
       },
       "DefaultProfileUpdate": {
         "properties": {
@@ -8796,14 +9163,12 @@
           "viewerMatch": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/ViewerMatchView"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Viewermatch"
+            ]
           },
           "winner": {
             "anyOf": [
@@ -9166,6 +9531,101 @@
           "name"
         ],
         "title": "GameRef"
+      },
+      "Group": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "entrants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Entrants"
+          },
+          "rounds": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UndecidedMatch"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UnplayedMatch"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CompleteMatch"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rounds"
+          },
+          "standings": {
+            "items": {
+              "$ref": "#/components/schemas/GroupStandingsRow"
+            },
+            "type": "array",
+            "title": "Standings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "entrants",
+          "rounds",
+          "standings"
+        ],
+        "title": "Group",
+        "description": "One group of a group stage: a round robin between its entrants."
+      },
+      "GroupStandingsRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "place": {
+            "type": "integer",
+            "title": "Place"
+          },
+          "played": {
+            "type": "integer",
+            "title": "Played"
+          },
+          "wins": {
+            "type": "integer",
+            "title": "Wins"
+          },
+          "losses": {
+            "type": "integer",
+            "title": "Losses"
+          },
+          "diff": {
+            "type": "integer",
+            "title": "Diff"
+          },
+          "tied": {
+            "type": "boolean",
+            "title": "Tied"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "place",
+          "played",
+          "wins",
+          "losses",
+          "diff",
+          "tied"
+        ],
+        "title": "GroupStandingsRow",
+        "description": "One entrant's line in its group's standings. `diff` is maps won minus maps lost. `place` is\nshared by entrants the tiebreakers can't split, and those rows are `tied`."
       },
       "HTTPValidationError": {
         "properties": {
@@ -9988,6 +10448,29 @@
         ],
         "title": "ManualMoveIn"
       },
+      "MatchReportView": {
+        "properties": {
+          "scoreA": {
+            "type": "integer",
+            "title": "Scorea"
+          },
+          "scoreB": {
+            "type": "integer",
+            "title": "Scoreb"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scoreA",
+          "scoreB",
+          "at"
+        ],
+        "title": "MatchReportView"
+      },
       "MatchScore": {
         "properties": {
           "scoreA": {
@@ -10009,6 +10492,98 @@
           "scoreB"
         ],
         "title": "MatchScore"
+      },
+      "MatchView": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "reportedBy": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reportedby"
+          },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Issues"
+          },
+          "noShowUnlocksAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noshowunlocksat"
+          },
+          "disputeClosesAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disputeclosesat"
+          },
+          "canAct": {
+            "type": "boolean",
+            "title": "Canact"
+          },
+          "canReport": {
+            "type": "boolean",
+            "title": "Canreport"
+          },
+          "canReportNoShow": {
+            "type": "boolean",
+            "title": "Canreportnoshow"
+          },
+          "canDispute": {
+            "type": "boolean",
+            "title": "Candispute"
+          },
+          "chatId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chatid"
+          },
+          "reports": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MatchReportView"
+            },
+            "type": "object",
+            "title": "Reports"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "reportedBy",
+          "issues",
+          "noShowUnlocksAt",
+          "disputeClosesAt",
+          "canAct",
+          "canReport",
+          "canReportNoShow",
+          "canDispute"
+        ],
+        "title": "MatchView",
+        "description": "A match as the viewer sees it, and what they may do there."
       },
       "Me": {
         "properties": {
@@ -12394,6 +12969,44 @@
         ],
         "title": "StaffSharedPassCapacity"
       },
+      "StandingsRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "seed": {
+            "type": "integer",
+            "title": "Seed"
+          },
+          "played": {
+            "type": "integer",
+            "title": "Played"
+          },
+          "wins": {
+            "type": "integer",
+            "title": "Wins"
+          },
+          "losses": {
+            "type": "integer",
+            "title": "Losses"
+          },
+          "diff": {
+            "type": "integer",
+            "title": "Diff"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "seed",
+          "played",
+          "wins",
+          "losses",
+          "diff"
+        ],
+        "title": "StandingsRow"
+      },
       "TeamInviteCreate": {
         "properties": {
           "username": {
@@ -12616,6 +13229,268 @@
         "title": "TeamUpdate",
         "description": "PATCH /teams/{team_public_id}. `games` replaces the team's games (at least one)."
       },
+      "UndecidedMatch": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "round": {
+            "type": "integer",
+            "title": "Round"
+          },
+          "slot": {
+            "type": "integer",
+            "title": "Slot"
+          },
+          "bracket": {
+            "type": "string",
+            "enum": [
+              "losers",
+              "grand"
+            ],
+            "title": "Bracket"
+          },
+          "group": {
+            "type": "integer",
+            "title": "Group"
+          },
+          "matchId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matchid"
+          },
+          "bestOf": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bestof"
+          },
+          "readyAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readyat"
+          },
+          "completedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completedat"
+          },
+          "locked": {
+            "type": "boolean",
+            "title": "Locked"
+          },
+          "ruled": {
+            "type": "boolean",
+            "title": "Ruled"
+          },
+          "a": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A"
+          },
+          "b": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "B"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "ready"
+            ],
+            "title": "Status"
+          },
+          "winner": {
+            "type": "null",
+            "title": "Winner"
+          },
+          "loser": {
+            "type": "null",
+            "title": "Loser"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "round",
+          "slot",
+          "a",
+          "b",
+          "status",
+          "winner",
+          "loser"
+        ],
+        "title": "UndecidedMatch",
+        "description": "'pending' (waiting on an earlier match) or 'ready' (both sides known)."
+      },
+      "UnplayedMatch": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "round": {
+            "type": "integer",
+            "title": "Round"
+          },
+          "slot": {
+            "type": "integer",
+            "title": "Slot"
+          },
+          "bracket": {
+            "type": "string",
+            "enum": [
+              "losers",
+              "grand"
+            ],
+            "title": "Bracket"
+          },
+          "group": {
+            "type": "integer",
+            "title": "Group"
+          },
+          "matchId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matchid"
+          },
+          "bestOf": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bestof"
+          },
+          "readyAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readyat"
+          },
+          "completedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completedat"
+          },
+          "locked": {
+            "type": "boolean",
+            "title": "Locked"
+          },
+          "ruled": {
+            "type": "boolean",
+            "title": "Ruled"
+          },
+          "a": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A"
+          },
+          "b": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "B"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "bye",
+              "empty"
+            ],
+            "title": "Status"
+          },
+          "winner": {
+            "type": "string",
+            "title": "Winner"
+          },
+          "loser": {
+            "type": "string",
+            "title": "Loser"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "round",
+          "slot",
+          "a",
+          "b",
+          "status",
+          "winner",
+          "loser"
+        ],
+        "title": "UnplayedMatch",
+        "description": "'bye' (one side advances) or 'empty' (bye vs bye, so BYE is also the winner)."
+      },
       "UsernameUpdate": {
         "properties": {
           "username": {
@@ -12716,6 +13591,24 @@
         },
         "type": "object",
         "title": "VenueSettings"
+      },
+      "ViewerMatchView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "opponent": {
+            "type": "string",
+            "title": "Opponent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "opponent"
+        ],
+        "title": "ViewerMatchView"
       },
       "WagersOut": {
         "properties": {

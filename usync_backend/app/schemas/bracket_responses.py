@@ -4,6 +4,8 @@ from typing import Any, Literal
 from pydantic import ConfigDict, Field
 
 from app.schemas.responses import Out
+from app.services.bracket_sync import BracketView
+from app.services.brackets import MatchView, ViewerMatchView
 
 # Response bodies for /brackets, in the camelCase shape the bracket pages use. These models list
 # every field the API may send; anything not listed here never leaves the API.
@@ -56,11 +58,10 @@ class BracketOut(Out):
     status: Literal["draft", "published", "complete"]
     format: str
     seeds: list[str]
-    # The engine's bracket ({rounds, losersRounds?, grandFinal?, groups?, standings?, champion?,
-    # placements, progress}) with each match's details; drawn by the frontend as it is.
-    built: dict[str, Any]
+    # Drawn by the frontend as it is.
+    built: BracketView
     # Per playable match: the viewer's view of it (state, reports, timers, what they can do).
-    matches: dict[str, dict[str, Any]]
+    matches: dict[str, MatchView]
     # Groups + Double Elimination only (null otherwise): whether the playoff bracket is built
     # (group results then lock) and whether staff can still reset it (no playoff result yet).
     playoff: PlayoffStateOut | None
@@ -154,7 +155,7 @@ class EventSummary(Out):
     openIssues: int
     viewerEntrantId: str | None
     viewerEntrantName: str | None
-    viewerMatch: dict[str, Any] | None
+    viewerMatch: ViewerMatchView | None
     winner: str | None
     viewerPlace: int | None
     viewerPrizeCents: int | None = None
