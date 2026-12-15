@@ -1,10 +1,11 @@
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import TypedDict
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.models.brackets import (
     BracketEvents,
     BracketMatches,
@@ -47,10 +48,6 @@ class BracketView(engine.BuiltBracket):
 
     placements: list[str | None] | None
     progress: BracketProgress
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 def _uuid(value: str | None) -> uuid.UUID | None:
@@ -242,7 +239,7 @@ async def sync(
     playoff = await playoff_seeds_of(bracket, db)
     built = build(bracket.format, seeds, rows, event.group_count, playoff)
     by_code = {r.code: r for r in rows}
-    now = _now()
+    now = clock.now()
     newly_ready: list[BracketMatches] = []
     seen = set()
 
@@ -337,7 +334,7 @@ async def record_standings(
         ]
     )
     if event.prize_funding:
-        event.payout_due_at = _now() + PAYOUT_DELAY if wanted else None
+        event.payout_due_at = clock.now() + PAYOUT_DELAY if wanted else None
     await db.flush()
     return True
 

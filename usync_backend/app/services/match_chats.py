@@ -1,12 +1,13 @@
 import uuid
 from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import CompoundSelect, Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -37,10 +38,6 @@ from app.services import event_issues as issues
 
 GRACE = timedelta(minutes=15)
 WARN_BEFORE = timedelta(minutes=2)
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 async def _picked(
@@ -325,7 +322,7 @@ async def sweep(db: AsyncSession) -> int:
     commits. Returns how many chats closed.
     """
 
-    now = _now()
+    now = clock.now()
     closed = 0
     rows = (
         (

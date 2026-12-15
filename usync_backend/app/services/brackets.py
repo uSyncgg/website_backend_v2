@@ -1,6 +1,6 @@
 import uuid
 from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import NotRequired, TypedDict, overload
 
 from fastapi import HTTPException
@@ -9,6 +9,7 @@ from sqlalchemy import ColumnElement, and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -349,10 +350,6 @@ class DecisionView(TypedDict):
     canRevert: bool
 
 
-def _now() -> datetime:
-    return datetime.now(UTC)
-
-
 @overload
 def _iso(dt: datetime) -> str: ...
 @overload
@@ -466,7 +463,7 @@ async def _match_views(
         )
 
     chat_ids = await match_chats.open_chat_ids(event.id, db)
-    now = _now()
+    now = clock.now()
     out: dict[str, MatchView] = {}
     touched = {r.id for r in rows if r.status == "complete" or r.id in reports}
     for r in rows:
@@ -1069,7 +1066,7 @@ async def discover_events(
                 Brackets.status == "published",
                 and_(
                     or_(Brackets.id.is_(None), Brackets.status == "draft"),
-                    BracketEvents.starts_at >= _now() - DISCOVER_GRACE,
+                    BracketEvents.starts_at >= clock.now() - DISCOVER_GRACE,
                 ),
             )
         )
@@ -1443,7 +1440,7 @@ async def delay_start(
             "from": _iso(event.starts_at),
             "to": _iso(body.starts_at),
             "reason": body.reason.strip(),
-            "at": _iso(_now()),
+            "at": _iso(clock.now()),
         },
     ]
     event.starts_at = body.starts_at
@@ -1802,7 +1799,7 @@ async def request_auto_pay(
     team, registrant = await _entering_team(user_id, team_public_id, event, db)
     players = await _team_players(team, player_ids, 10, db)
     captain = await db.get(Profiles, registrant)
-    since = _now() - timedelta(days=1)
+    since = clock.now() - timedelta(days=1)
     for p in players:
         if str(p.account_id) == str(user_id):
             continue
@@ -2142,7 +2139,7 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
 
     _check_group_sizes(bracket, event, len(seeds))
 
-    bracket.status, bracket.published_at = "published", _now()
+    bracket.status, bracket.published_at = "published", clock.now()
     event.registration_open = False
     await db.flush()
     ready = await bsync.create_matches(event, bracket, db)
