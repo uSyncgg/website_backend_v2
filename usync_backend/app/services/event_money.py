@@ -6,12 +6,13 @@ from itertools import pairwise
 from typing import Literal, TypedDict, Unpack
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, and_, exists, func, or_, select, text
+from sqlalchemy import ColumnElement, NotNullable, and_, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
 from app.models.brackets import BracketEntries, BracketEntryPlayers, BracketEvents, Brackets
+from app.models.host_data import Events
 from app.models.users import Profiles
 from app.models.wallet import (
     EVENT_ACCOUNT_TYPES,
@@ -413,7 +414,7 @@ async def plan_charges(
         return []
     if pay_mode == "team":
         wallet = (await _lock_wallets([user_id], db)).get(str(user_id))
-        cents = fee * event.team_size
+        cents = fee * event_identity.facts_of(event).team_size
         if wallet is None:
             raise HTTPException(
                 status_code=409, detail="Make a player profile first: your wallet comes with it."
@@ -502,7 +503,7 @@ async def apply_charges(
             "entry_fee_paid",
             {
                 "event_id": event.public_id,
-                "event_name": event.name,
+                "event_name": event_identity.facts_of(event).name,
                 "team_name": entry.name,
                 "amount_cents": cents,
             },
@@ -551,7 +552,7 @@ async def refund_payment(payment_id: uuid.UUID, event: BracketEvents, db: AsyncS
         "entry_refunded",
         {
             "event_id": event.public_id,
-            "event_name": event.name,
+            "event_name": event_identity.facts_of(event).name,
             "amount_cents": payment.amount_cents,
         },
     )
@@ -651,10 +652,11 @@ async def _guarantee_txn(
 
 
 async def host_account(event: BracketEvents, db: AsyncSession) -> uuid.UUID | None:
-    if event.host_profile_id is None:
+    host_profile_id = event.event.host_profile_id
+    if host_profile_id is None:
         return None
     return (
-        await db.execute(select(Profiles.account_id).where(Profiles.id == event.host_profile_id))
+        await db.execute(select(Profiles.account_id).where(Profiles.id == host_profile_id))
     ).scalar()
 
 
@@ -702,7 +704,7 @@ async def cancel(event: BracketEvents, reason: str, db: AsyncSession) -> None:
     second call does nothing. The caller has locked the event and commits.
     """
 
-    if event.cancelled_at is not None:
+    if access.is_cancelled(event):
         return
     if event.paid_out_at is not None:
         # The money has gone to the winners and the host; there's nothing left to refund.
@@ -727,7 +729,7 @@ async def cancel(event: BracketEvents, reason: str, db: AsyncSession) -> None:
         "event_cancelled",
         {
             "event_id": event.public_id,
-            "event_name": event.name,
+            "event_name": event_identity.facts_of(event).name,
             "reason": reason,
         },
     )
@@ -747,12 +749,13 @@ async def auto_cancel_due(db: AsyncSession) -> int:
     )
     due = (
         select(BracketEvents)
+        .join(BracketEvents.event)
         .where(BracketEvents.prize_funding.is_not(None))
-        .where(BracketEvents.cancelled_at.is_(None))
+        .where(~access.cancelled_clause())
         .where(BracketEvents.min_entrants.is_not(None))
-        .where(BracketEvents.starts_at <= clock.now())
+        .where(Events.starts_at <= clock.now())
         .where(~exists(published))
-        .order_by(BracketEvents.starts_at)
+        .order_by(Events.starts_at)
         .limit(AUTO_CANCEL_BATCH)
     )
     cancelled = 0
@@ -779,6 +782,7 @@ async def event_money_out(event: BracketEvents, db: AsyncSession) -> EventMoney:
     funded = bool(
         event.prize_funding == "guaranteed" and await _guarantee_txn(event, "guarantee_fund", db)
     )
+    cancelled_at = access.cancelled_at(event)
     return {
         "entryFeeCents": event.entry_fee_cents,
         "prizeFunding": event.prize_funding,
@@ -788,8 +792,8 @@ async def event_money_out(event: BracketEvents, db: AsyncSession) -> EventMoney:
         "payoutStructure": event.payout_structure,
         "platformFeeBps": event.platform_fee_bps,
         "poolCents": balances.get(POOL, 0),
-        "cancelledAt": event.cancelled_at.isoformat() if event.cancelled_at else None,
-        "cancelReason": event.cancel_reason,
+        "cancelledAt": cancelled_at.isoformat() if cancelled_at else None,
+        "cancelReason": event.event.cancel_reason,
         "payoutDueAt": event.payout_due_at.isoformat() if event.payout_due_at else None,
         "paidOutAt": event.paid_out_at.isoformat() if event.paid_out_at else None,
     }
@@ -827,7 +831,8 @@ async def entry_payments_out(
 def _unfinished() -> ColumnElement[bool]:
     """
     Events still running: not cancelled, and not done. A free event is done when its bracket is
-    complete; an event with money only once it has paid out (its prizes are owed until then).
+    complete; an event with money only once it has paid out (its prizes are owed until then). For
+    queries that join Events.
     """
 
     complete = (
@@ -836,9 +841,7 @@ def _unfinished() -> ColumnElement[bool]:
         .where(Brackets.status == "complete")
     )
     free_done = and_(BracketEvents.prize_funding.is_(None), exists(complete))
-    return and_(
-        BracketEvents.cancelled_at.is_(None), BracketEvents.paid_out_at.is_(None), ~free_done
-    )
+    return and_(~access.cancelled_clause(), BracketEvents.paid_out_at.is_(None), ~free_done)
 
 
 async def check_hosts_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
@@ -849,8 +852,9 @@ async def check_hosts_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSessio
     names = (
         (
             await db.execute(
-                select(BracketEvents.name)
-                .where(BracketEvents.host_profile_id.in_(profile_ids))
+                select(NotNullable(Events.name))
+                .join(BracketEvents, BracketEvents.event_id == Events.id)
+                .where(Events.host_profile_id.in_(profile_ids))
                 .where(_unfinished())
                 .limit(5)
             )
@@ -880,7 +884,10 @@ async def delete_free_hosted_events(
     """
 
     hosted = await event_identity.lock_events(
-        select(BracketEvents).where(BracketEvents.host_profile_id.in_(profile_ids)), db
+        select(BracketEvents)
+        .join(BracketEvents.event)
+        .where(Events.host_profile_id.in_(profile_ids)),
+        db,
     )
     held_money = await db.scalars(
         select(LedgerAccounts.event_id).where(
@@ -910,7 +917,8 @@ async def check_players_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSess
     names = (
         (
             await db.execute(
-                select(BracketEvents.name)
+                select(NotNullable(Events.name))
+                .join(BracketEvents, BracketEvents.event_id == Events.id)
                 .join(BracketEntryPlayers, BracketEntryPlayers.event_id == BracketEvents.id)
                 .where(BracketEntryPlayers.profile_id.in_(profile_ids))
                 .where(BracketEvents.prize_funding.is_not(None))
@@ -949,7 +957,8 @@ async def check_account_can_go(user_id: str, db: AsyncSession) -> None:
     names = (
         (
             await db.execute(
-                select(BracketEvents.name)
+                select(NotNullable(Events.name))
+                .join(BracketEvents, BracketEvents.event_id == Events.id)
                 .join(EntryPayments, EntryPayments.event_id == BracketEvents.id)
                 .join(Wallets, Wallets.id == EntryPayments.payer_wallet_id)
                 .where(Wallets.account_id == user_id)

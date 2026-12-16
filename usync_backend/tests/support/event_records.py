@@ -91,3 +91,15 @@ async def is_stored(event_id: uuid.UUID, public_id: str) -> tuple[bool, bool]:
             select(BracketEvents.id).where(BracketEvents.public_id == public_id)
         )
         return await db.get(Events, event_id) is not None, bracket is not None
+
+
+async def spoil_bracket_copies(bracket_id: uuid.UUID, **facts: Any) -> None:
+    """
+    Changes a bracket's own copies of shared facts without its event, which the app never does.
+    Whatever still reads the copies then shows it.
+    """
+
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(
+            update(BracketEvents).where(BracketEvents.id == bracket_id).values(**facts)
+        )

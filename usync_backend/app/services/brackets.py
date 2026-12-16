@@ -56,6 +56,7 @@ from app.services import event_identity, listed_brackets, lookups, match_chats, 
 from app.services import event_issues as issues
 from app.services import event_money as money
 from app.services import matches as play
+from app.services.event_identity import facts_of
 from app.services.naming import moderate_name, new_public_id
 from app.services.notifications import notify
 
@@ -1268,7 +1269,11 @@ async def create_event(
             status_code=403, detail="Bracket hosting is turned off for this profile."
         )
     count = (
-        await db.execute(select(func.count()).where(BracketEvents.host_profile_id == host.id))
+        await db.execute(
+            select(func.count(BracketEvents.id))
+            .join(BracketEvents.event)
+            .where(Events.host_profile_id == host.id)
+        )
     ).scalar_one()
     if count >= MAX_EVENTS_PER_HOST:
         raise HTTPException(
@@ -1388,7 +1393,7 @@ async def update_event(
             detail=f"{signed_up} are already signed up, so the maximum can't go below {signed_up}.",
         )
     if "ruleset" in values:
-        game = await db.get_one(Games, event.game_id)
+        game = await db.get_one(Games, facts_of(event).game_id)
         title = await db.get(GameTitles, event.game_title_id) if event.game_title_id else None
         ruleset = await lookups.resolve_ruleset(game, title, values.pop("ruleset"), db)
         values["ruleset_id"] = ruleset.id if ruleset else None
@@ -1475,7 +1480,7 @@ async def cancel_event(user_id: str, public_id: str, db: AsyncSession) -> Hosted
 
     event = await access.owned_event(user_id, public_id, db, allow_cancelled=True)
     bracket = await _bracket(event.id, db)
-    if event.cancelled_at is None and bracket and bracket.status == "complete":
+    if not access.is_cancelled(event) and bracket and bracket.status == "complete":
         raise HTTPException(
             status_code=409, detail="The event is finished, so it can't be cancelled."
         )
@@ -1506,7 +1511,7 @@ async def delay_start(
     event.delays = [
         *(event.delays or []),
         {
-            "from": _iso(event.starts_at),
+            "from": _iso(facts_of(event).starts_at),
             "to": _iso(body.starts_at),
             "reason": body.reason.strip(),
             "at": _iso(clock.now()),
@@ -1521,7 +1526,7 @@ async def delay_start(
         "event_delayed",
         {
             "event_id": event.public_id,
-            "event_name": event.name,
+            "event_name": facts_of(event).name,
             "starts_at": _iso(body.starts_at),
             "reason": body.reason.strip(),
         },
@@ -1580,14 +1585,14 @@ async def _refresh_and_notify(
     if bracket and bracket.status != "draft":
         return
     picked = await _picked_counts(event, db)
-    changes = _refresh_statuses(entries, picked, event.team_size)
+    changes = _refresh_statuses(entries, picked, facts_of(event).team_size)
     if not changes:
         return
     accounts = await access.entry_accounts([e for e, _ in changes], db)
     for entry, new in changes:
         data: NotificationData = {
             "event_id": event.public_id,
-            "event_name": event.name,
+            "event_name": facts_of(event).name,
             "team_name": entry.name,
         }
         if new == "signed_up":
@@ -1597,7 +1602,7 @@ async def _refresh_and_notify(
                 db,
                 accounts.get(entry.id, ()),
                 "team_pending",
-                {**data, "have": picked.get(entry.id, 0), "need": event.team_size},
+                {**data, "have": picked.get(entry.id, 0), "need": facts_of(event).team_size},
             )
 
 
@@ -1662,12 +1667,13 @@ async def _check_players(
         raise HTTPException(status_code=409, detail=f"{taken} is already playing in this event.")
     clash = (
         await db.execute(
-            select(Profiles.username, BracketEvents.name)
+            select(Profiles.username, Events.name)
             .join(BracketEntryPlayers, BracketEntryPlayers.profile_id == Profiles.id)
             .join(BracketEvents, BracketEvents.id == BracketEntryPlayers.event_id)
+            .join(BracketEvents.event)
             .where(BracketEntryPlayers.profile_id.in_(ids))
             .where(BracketEvents.id != event.id)
-            .where(BracketEvents.starts_at == event.starts_at)
+            .where(Events.starts_at == facts_of(event).starts_at)
         )
     ).first()
     if clash:
@@ -1728,11 +1734,11 @@ async def _entering_team(
         await db.execute(
             select(TeamGames.game_id)
             .where(TeamGames.team_id == team.id)
-            .where(TeamGames.game_id == event.game_id)
+            .where(TeamGames.game_id == facts_of(event).game_id)
         )
     ).first()
     if not plays:
-        game = await db.get_one(Games, event.game_id)
+        game = await db.get_one(Games, facts_of(event).game_id)
         raise HTTPException(
             status_code=409,
             detail=f"{team.name} doesn't play {game.name}. Add it to the team's games to enter.",
@@ -1802,14 +1808,14 @@ async def register(
     _check_signup(event, body)
     team, registrant = await _entering_team(user_id, body.team_id, event, db)
     entries = await access.entries_of(event.id, db)
-    solo = event.team_size == 1
+    solo = facts_of(event).team_size == 1
     if not solo and any(e.team_id == team.id for e in entries):
         raise HTTPException(
             status_code=409, detail=f"{team.name} is already entered in this event."
         )
     if event.max_entrants is not None and len(entries) >= event.max_entrants:
         raise HTTPException(status_code=409, detail="This event is currently full.")
-    chosen = await _full_roster(team, body.players, event.team_size, db)
+    chosen = await _full_roster(team, body.players, facts_of(event).team_size, db)
     await _check_players(event, chosen, db)
     pay_mode = body.pay_mode if event.entry_fee_cents else None
     # Checks every payer (and locks their wallets) before anything is written.
@@ -1863,7 +1869,7 @@ async def request_auto_pay(
     """
 
     event = await access.event_by_public_id(public_id, db)
-    if not event.entry_fee_cents or event.cancelled_at is not None:
+    if not event.entry_fee_cents or access.is_cancelled(event):
         raise HTTPException(status_code=409, detail="This event has no entry fee to pay.")
     team, registrant = await _entering_team(user_id, team_public_id, event, db)
     players = await _team_players(team, player_ids, 10, db)
@@ -1889,7 +1895,7 @@ async def request_auto_pay(
                 "auto_pay_requested",
                 {
                     "event_id": event.public_id,
-                    "event_name": event.name,
+                    "event_name": facts_of(event).name,
                     "team_name": team.name,
                     "from": captain.username if captain else "",
                     "amount_cents": event.entry_fee_cents,
@@ -1925,7 +1931,7 @@ async def set_players(
         raise HTTPException(
             status_code=403, detail="Only the team's owner or a captain can pick its players."
         )
-    chosen = await _full_roster(team, player_ids, event.team_size, db)
+    chosen = await _full_roster(team, player_ids, facts_of(event).team_size, db)
     await _check_players(event, chosen, db, entry)
     # Each Pays Own: whoever's newly picked pays now (checked before anything changes).
     charges = (
@@ -1948,7 +1954,7 @@ async def set_players(
             for p in chosen
         ]
     )
-    if event.team_size == 1:
+    if facts_of(event).team_size == 1:
         entry.name = chosen[0].username
     try:
         await db.flush()
@@ -1990,7 +1996,7 @@ async def unregister(
     entries = await access.entries_of(event.id, db)
     if entrant_id:
         entries = [e for e in entries if str(e.id) == entrant_id]
-    found = await access.viewer_entry(user_id, entries, db, solo=event.team_size == 1)
+    found = await access.viewer_entry(user_id, entries, db, solo=facts_of(event).team_size == 1)
     if not found:
         raise HTTPException(status_code=404, detail="You're not signed up.")
     if not found[1]:
@@ -2048,7 +2054,7 @@ async def sync_team(team_id: uuid.UUID, db: AsyncSession) -> None:
         if bracket and bracket.status != "draft":
             continue
         event = await db.get_one(BracketEvents, entry.event_id)
-        if event.team_size > 1:
+        if facts_of(event).team_size > 1:
             entry.name = team.name
         gone = delete(BracketEntryPlayers).where(BracketEntryPlayers.entry_id == entry.id)
         if members:
@@ -2255,7 +2261,7 @@ async def _drop_short_entries(
             "entry_dropped",
             {
                 "event_id": event.public_id,
-                "event_name": event.name,
+                "event_name": facts_of(event).name,
                 "team_name": entry.name,
             },
         )
@@ -2526,7 +2532,11 @@ async def respond_admin_invite(
             db,
             [event.event.user_id],
             "admin_joined",
-            {"event_id": event.public_id, "event_name": event.name, "player": me.username},
+            {
+                "event_id": event.public_id,
+                "event_name": facts_of(event).name,
+                "player": me.username,
+            },
         )
     else:
         await db.delete(invite)

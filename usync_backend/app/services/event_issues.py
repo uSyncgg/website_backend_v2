@@ -19,6 +19,7 @@ from app.models.brackets import (
 )
 from app.models.users import Profiles
 from app.services import bracket_access as access
+from app.services.event_identity import facts_of
 from app.services.notifications import notify
 
 # The per-event admin queue. Anything that needs the host or an admin - a disputed score, a
@@ -122,7 +123,7 @@ async def open_issue(
         "issue_opened",
         {
             "event_id": event.public_id,
-            "event_name": event.name,
+            "event_name": facts_of(event).name,
             "issue_type": type_,
             "label": LABELS[type_],
             "match_id": match.code,
@@ -293,8 +294,8 @@ async def acting_profile(user_id: str, event: BracketEvents, db: AsyncSession) -
 
     mine = await access.my_profile_ids(user_id, db)
     if access.owns_event(user_id, event):
-        if event.host_profile_id in mine:
-            return event.host_profile_id
+        if event.event.host_profile_id in mine:
+            return event.event.host_profile_id
         oldest = (
             select(Profiles.id)
             .where(Profiles.id.in_(mine))

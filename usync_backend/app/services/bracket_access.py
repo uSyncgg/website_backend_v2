@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import Iterable
+from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, select
@@ -15,7 +16,7 @@ from app.models.brackets import (
 from app.models.host_data import Events
 from app.models.teams import TeamMembers, Teams
 from app.models.users import Profiles
-from app.services.event_identity import lock_events
+from app.services.event_identity import facts_of, lock_events
 from app.services.naming import account_profile_ids
 
 # Who can see and do what in a bracket event, and the lookups every bracket service needs. This
@@ -49,7 +50,7 @@ async def event_by_public_id(
     event = next(iter(await lock_events(query, db)), None) if lock else await db.scalar(query)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
-    if lock and event.cancelled_at is not None and not allow_cancelled:
+    if lock and is_cancelled(event) and not allow_cancelled:
         raise HTTPException(status_code=409, detail="This event was cancelled.")
     if lock and event.paid_out_at is not None:
         raise HTTPException(
@@ -123,6 +124,12 @@ def cancelled_clause() -> ColumnElement[bool]:
     """is_cancelled as a SQL condition, for queries that join Events."""
 
     return Events.cancel_reason.is_not(None)
+
+
+def cancelled_at(event: BracketEvents) -> datetime | None:
+    """When the bracket was cancelled, or None if it isn't."""
+
+    return event.event.cancelled_at if is_cancelled(event) else None
 
 
 def refuse_for_listed_lan_bracket(event: BracketEvents, detail: str) -> None:
@@ -400,7 +407,9 @@ async def staff_accounts(event: BracketEvents, db: AsyncSession) -> set[str]:
     """
 
     host = (
-        await db.execute(select(Profiles.account_id).where(Profiles.id == event.host_profile_id))
+        await db.execute(
+            select(Profiles.account_id).where(Profiles.id == event.event.host_profile_id)
+        )
     ).scalar()
     admins = (
         (
@@ -484,7 +493,9 @@ async def acting_entry(
     if among is not None:
         among = {str(a) for a in among if a}
         entries = [e for e in entries if str(e.id) in among]
-    found = await viewer_entry(user_id, entries, db, solo=event.team_size == 1, players_act=True)
+    found = await viewer_entry(
+        user_id, entries, db, solo=facts_of(event).team_size == 1, players_act=True
+    )
     if not found or not found[1]:
         raise HTTPException(
             status_code=403,
