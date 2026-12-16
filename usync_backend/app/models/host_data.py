@@ -4,8 +4,10 @@ from typing import Literal
 
 from sqlalchemy import (
     CheckConstraint,
+    Computed,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     SmallInteger,
     String,
@@ -137,6 +139,8 @@ class Events(Base):
             " OR (entry_fee_cents IS NULL AND prize_cents IS NULL AND fee_details = '{}'))",
             name="ck_events_listed_money",
         ),
+        # Only for tournament_events' foreign key, as id is already unique.
+        UniqueConstraint("id", "event_type", "hosting", name="uq_events_id_event_type_hosting"),
         Index(
             "uq_events_lan_path", "path", unique=True, postgresql_where=text("event_type = 'lan'")
         ),
@@ -174,6 +178,74 @@ class LanEvents(Base):
     usync_pass: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
     event: Mapped[Events] = relationship(lazy="raise")
+
+
+class TournamentEvents(Base):
+    """
+    SQL Alchemy model describing the tournament_events table: a listed tournament's match settings.
+    A hosted tournament's are on bracket_events. Converting a tournament to hosted has to delete
+    its row here before changing `hosting`, or the database refuses the change.
+    """
+
+    __tablename__ = "tournament_events"
+
+    event_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    # Always these values, so the foreign key only accepts a listed tournament.
+    event_type: Mapped[str] = mapped_column(Computed("'tournament'", persisted=True))
+    hosting: Mapped[Hosting] = mapped_column(String, Computed("'listed'", persisted=True))
+    best_of: Mapped[int] = mapped_column()
+    # A title only exists for some games.
+    game_title_id: Mapped[int | None] = mapped_column(
+        ForeignKey("game_titles.id", ondelete="RESTRICT")
+    )
+    game_mode_id: Mapped[int | None] = mapped_column(
+        ForeignKey("game_modes.id", ondelete="RESTRICT")
+    )
+    region: Mapped[str] = mapped_column()
+    platform: Mapped[str] = mapped_column(default="pc_allowed", server_default=text("'pc_allowed'"))
+    skill: Mapped[str] = mapped_column()
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["event_id", "event_type", "hosting"],
+            ["events.id", "events.event_type", "events.hosting"],
+            name="tournament_events_listed_tournament_fkey",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "best_of BETWEEN 1 AND 9 AND best_of % 2 = 1", name="ck_tournament_events_best_of"
+        ),
+        CheckConstraint(
+            "platform IN ('pc_allowed', 'console_only')", name="ck_tournament_events_platform"
+        ),
+        CheckConstraint("btrim(region) <> ''", name="ck_tournament_events_region"),
+        CheckConstraint("btrim(skill) <> ''", name="ck_tournament_events_skill"),
+    )
+
+
+class EventDrafts(Base):
+    """
+    SQL Alchemy model describing the event_drafts table: events their owner hasn't published yet.
+    They aren't in `events`, so no listing can show one by mistake (ADR 0002).
+    """
+
+    __tablename__ = "event_drafts"
+
+    # Becomes the event's id when it's published.
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # Whatever the host has filled in so far, so nothing in it can be relied on.
+    form: Mapped[dict[str, object]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("jsonb_typeof(form) = 'object'", name="ck_event_drafts_form"),
+    )
 
 
 class LeagueParentEvents(Base):
