@@ -1,6 +1,5 @@
 from collections import defaultdict
 from collections.abc import Sequence
-from typing import Literal, overload
 
 from fastapi import HTTPException
 from sqlalchemy import Select, select
@@ -20,15 +19,15 @@ from app.models.host_data import (
 from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
 from app.services import GAMES
 from app.services.listed_lans import lan_page, listed_lan_at, listed_lans, listed_lans_of
+from app.services.listed_leagues import league_page, listed_leagues, listed_leagues_of
 
-type EventUnion = LansOut | LeagueEvents | WagerEvents | XpEvents
+type EventUnion = LansOut | LeaguesOut | WagerEvents | XpEvents
 type EventOut = LansOut | LeaguesOut | WagersOut | XpsOut
 type ListedEventView = ListedEvent | EventOut | LeagueParentsOut
 
-type EventTable = type[LeagueEvents | WagerEvents | XpEvents]
+type EventTable = type[WagerEvents | XpEvents]
 
 EVENT_TYPE_LOOKUP: dict[str, EventTable] = {
-    "leagues": LeagueEvents,
     "wagers": WagerEvents,
     "head-to-head": XpEvents,
 }
@@ -40,15 +39,12 @@ EVENT_TYPE_STRING_LOOKUP = {
     "head-to-head": "xp_events",
 }
 
-TABLE_NAME_LOOKUP: dict[str, type[ListedEvent]] = {
-    "league_parent_events": LeagueParentEvents,
-    "league_events": LeagueEvents,
+TABLE_NAME_LOOKUP: dict[str, EventTable] = {
     "wager_events": WagerEvents,
     "xp_events": XpEvents,
 }
 
-OUT_SCHEMA_LOOKUP: dict[type[Base], type[LeaguesOut] | type[WagersOut] | type[XpsOut]] = {
-    LeagueEvents: LeaguesOut,
+OUT_SCHEMA_LOOKUP: dict[type[Base], type[WagersOut] | type[XpsOut]] = {
     WagerEvents: WagersOut,
     XpEvents: XpsOut,
 }
@@ -109,8 +105,8 @@ def withhold_details(
 
 
 def league_nesting(
-    leagues: Sequence[LeagueEvents], league_parents: Sequence[LeagueParentEvents]
-) -> Sequence[LeagueEvents | LeagueParentsOut]:
+    leagues: Sequence[LeaguesOut], league_parents: Sequence[LeagueParentEvents]
+) -> Sequence[LeaguesOut | LeagueParentsOut]:
     """
     Modify the Sequence of leagues to have nested leagues specifically for those with matching groups.
 
@@ -136,7 +132,7 @@ def league_nesting(
             verified=parent.verified,
             path=parent.path,
             game=parent.game,
-            leagues=[LeaguesOut.model_validate(league) for league in grouped[parent.name]],
+            leagues=grouped[parent.name],
             is_hs=parent.is_hs,
             is_college=parent.is_college,
             seo_title=parent.seo_title,
@@ -152,47 +148,41 @@ def league_nesting(
     return fin_list
 
 
-@overload
-async def get_league_information(
-    path: str, game: str, db: AsyncSession, parent: Literal[True] = True
-) -> LeagueParentEvents | None: ...
-
-
-@overload
-async def get_league_information(
-    path: str, game: str, db: AsyncSession, parent: Literal[False]
-) -> LeagueEvents: ...
-
-
-async def get_league_information(
-    path: str, game: str, db: AsyncSession, parent: bool = True
-) -> LeagueEvents | LeagueParentEvents | None:
+async def get_league_parent(path: str, game: str, db: AsyncSession) -> LeagueParentEvents | None:
     """
-    Asynchronous function to get league or league parent information based on provided params.
+    Asynchronous function to get a league parent based on provided params.
 
-    ::param path the string param containing the path for the event
-    ::param game the string containing the game of the event
+    ::param path the string param containing the path as stored, so without a slash added
+    ::param game the string containing the game of the league parent
     ::param db the Asynchronous database Session
-    ::param parent a bool indicating whther we are looking for the parent or child information
 
-    ::return the league parent or None if there is none, or the league (404 if there is none)
+    ::return the league parent or None if there is none
     """
 
-    if parent is False:
-        path = f"/{path}"
+    stmt = select(LeagueParentEvents).where(
+        LeagueParentEvents.path == path, LeagueParentEvents.game == game
+    )
 
-    table: type[LeagueEvents | LeagueParentEvents] = LeagueParentEvents if parent else LeagueEvents
+    return (await db.scalars(stmt)).first()
 
-    query: Select[tuple[LeagueEvents | LeagueParentEvents]] = select(table)
-    stmt = query.where(table.path == path, table.game == game, table.status != "pending")
 
-    result = await db.execute(stmt)
-    event = result.scalars().first()
+async def get_league_information(path: str, game: str, db: AsyncSession) -> LeaguesOut:
+    """
+    Asynchronous function to get league information based on provided params.
 
-    if event is None and parent is False:
-        raise HTTPException(status_code=404, detail=f"Event not found: {path}")
+    ::param path the string param containing the path for the league
+    ::param game the string containing the game of the league
+    ::param db the Asynchronous database Session
 
-    return event
+    ::return the listed league (404 if there is none)
+    """
+
+    league = (await db.scalars(listed_leagues_of(game).where(Events.path == f"/{path}"))).first()
+
+    if league is None:
+        raise HTTPException(status_code=404, detail=f"Event not found: /{path}")
+
+    return league_page(league)
 
 
 async def get_lan_information(path: str, db: AsyncSession) -> LansOut:
@@ -232,13 +222,16 @@ async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSess
             raise HTTPException(status_code=404, detail=f"Event not found: /{path}")
         return lan_page(lan)
 
+    if event_type == "leagues":
+        return await get_league_information(path, game, db)
+
     event_class = EVENT_TYPE_LOOKUP.get(event_type)
     path = f"/{path}"
 
     if event_class is None:
         raise HTTPException(status_code=404, detail=f"Unknown event type: {event_type}")
 
-    query: Select[tuple[LeagueEvents | WagerEvents | XpEvents]] = select(event_class)
+    query: Select[tuple[WagerEvents | XpEvents]] = select(event_class)
     stmt = query.where(event_class.path == path, event_class.game == game)
 
     result = await db.execute(stmt)
@@ -262,7 +255,7 @@ async def get_league_parents(game: str, db: AsyncSession) -> Sequence[LeaguePare
 
     stmt = (
         select(LeagueParentEvents)
-        .where(LeagueParentEvents.status != "pending", LeagueParentEvents.game == game)
+        .where(LeagueParentEvents.game == game)
         .order_by(LeagueParentEvents.verified.desc())
     )
 
@@ -270,7 +263,7 @@ async def get_league_parents(game: str, db: AsyncSession) -> Sequence[LeaguePare
     return result.scalars().all()
 
 
-async def get_league_children(game: str, parent: str, db: AsyncSession) -> Sequence[LeagueEvents]:
+async def get_league_children(game: str, parent: str, db: AsyncSession) -> Sequence[LeaguesOut]:
     """
     Asynchronous function to get all league children based on a parent.
 
@@ -278,40 +271,29 @@ async def get_league_children(game: str, parent: str, db: AsyncSession) -> Seque
     ::param parent the string containing the parent
     ::param db the Asynchronous database Session
 
-    ::return a sequence containing league events validated by the LeagueEvents schema
+    ::return the league parent's divisions (404 if it has none)
     """
 
-    stmt = select(LeagueEvents).where(
-        LeagueEvents.status != "pending", LeagueEvents.game == game, LeagueEvents.group == parent
-    )
+    leagues = (await db.scalars(listed_leagues_of(game).where(LeagueEvents.group == parent))).all()
 
-    result = await db.execute(stmt)
-    events = result.scalars().all()
-
-    if len(events) == 0:
+    if len(leagues) == 0:
         raise HTTPException(status_code=404, detail=f"Parent does not exist: {parent}")
 
-    return events
+    return [league_page(league) for league in leagues]
 
 
-async def get_leagues(game: str, db: AsyncSession) -> Sequence[LeagueEvents]:
+async def get_leagues(game: str, db: AsyncSession) -> Sequence[LeaguesOut]:
     """
     Asynchronous function to get all league events based on the game.
 
     ::param game the string containing the game
     ::param db the Asynchronous database Session
 
-    ::return all league events validated by the LeagueEvents schema
+    ::return the game's listed leagues, divisions included
     """
 
-    stmt = (
-        select(LeagueEvents)
-        .where(LeagueEvents.status != "pending", LeagueEvents.game == game)
-        .order_by(LeagueEvents.verified.desc())
-    )
-
-    result = await db.execute(stmt)
-    return result.scalars().all()
+    leagues = await db.scalars(listed_leagues_of(game).order_by(Events.verified.desc()))
+    return [league_page(league) for league in leagues]
 
 
 async def get_lans(game: str, db: AsyncSession) -> Sequence[LansOut]:
@@ -356,11 +338,7 @@ async def get_wagers(game: str, db: AsyncSession) -> Sequence[WagerEvents]:
     ::return all wager events validated by the WagerEvents schema
     """
 
-    stmt = (
-        select(WagerEvents)
-        .where(WagerEvents.status != "pending", WagerEvents.game == game)
-        .order_by(WagerEvents.verified.desc())
-    )
+    stmt = select(WagerEvents).where(WagerEvents.game == game).order_by(WagerEvents.verified.desc())
 
     result = await db.execute(stmt)
     return result.scalars().all()
@@ -378,33 +356,37 @@ async def get_xps(game: str, db: AsyncSession) -> Sequence[XpEvents]:
     NOTE: XP events = Head-to-Head events
     """
 
-    stmt = (
-        select(XpEvents)
-        .where(XpEvents.status != "pending", XpEvents.game == game)
-        .order_by(XpEvents.verified.desc())
-    )
+    stmt = select(XpEvents).where(XpEvents.game == game).order_by(XpEvents.verified.desc())
 
     result = await db.execute(stmt)
     return result.scalars().all()
 
 
-def _without_parents(
-    events: Sequence[ListedEvent], parent_names: set[str]
-) -> Sequence[ListedEvent]:
+async def _verified_leagues(
+    leagues: Select[tuple[LeagueEvents]], parent_names: set[str], db: AsyncSession
+) -> Sequence[LeaguesOut]:
     """
-    Drop the leagues whose parent is already listed.
+    The verified ones, without the divisions of a league parent that is already listed.
     """
 
-    return [
-        event
-        for event in events
-        if not (isinstance(event, LeagueEvents) and event.group in parent_names)
-    ]
+    rows = await db.scalars(leagues.where(Events.verified.is_(True)))
+    return [league_page(league) for league in rows if league.group not in parent_names]
 
 
 async def _verified_lans(lans: Select[tuple[LanEvents]], db: AsyncSession) -> Sequence[LansOut]:
     rows = await db.scalars(lans.where(Events.verified.is_(True)))
     return [lan_page(lan) for lan in rows]
+
+
+async def _verified_rows[Listing: ListedEvent](
+    table: type[Listing], db: AsyncSession, game: str | None = None
+) -> Sequence[Listing]:
+    """The verified listings of a table that keeps its own facts, from every game unless given one."""
+
+    stmt = select(table).where(table.verified.is_(True))
+    if game is not None:
+        stmt = stmt.where(table.game == game)
+    return (await db.scalars(stmt)).all()
 
 
 async def _build_verified_event(db: AsyncSession, game: str) -> VerifiedEvents:
@@ -417,33 +399,16 @@ async def _build_verified_event(db: AsyncSession, game: str) -> VerifiedEvents:
     ::return a dictionary where the key is the table name and the value are the verified events from that table
     """
 
-    verified_events: VerifiedEvents = {}
-    parent_names: set[str] = set()
+    parents = await _verified_rows(LeagueParentEvents, db, game)
+    parent_names = {parent.name for parent in parents}
 
-    for table_name in [
-        "league_parent_events",
-        "league_events",
-        "wager_events",
-        "xp_events",
-    ]:
-        table = TABLE_NAME_LOOKUP[table_name]
-
-        query: Select[tuple[ListedEvent]] = select(table)
-        stmt = query.where(table.status != "pending", table.game == game, table.verified.is_(True))
-
-        result = await db.execute(stmt)
-        events = result.scalars().all()
-
-        if table_name == "league_parent_events":
-            parent_names.update(event.name for event in events)
-        elif table_name == "league_events":
-            events = _without_parents(events, parent_names)
-
-        verified_events[table_name] = events
-
-    verified_events["lan_events"] = await _verified_lans(listed_lans_of(game), db)
-
-    return verified_events
+    return {
+        "league_parent_events": parents,
+        "league_events": await _verified_leagues(listed_leagues_of(game), parent_names, db),
+        "wager_events": await _verified_rows(WagerEvents, db, game),
+        "xp_events": await _verified_rows(XpEvents, db, game),
+        "lan_events": await _verified_lans(listed_lans_of(game), db),
+    }
 
 
 async def invalidate_verified_events_cache(cache: VerifiedEventsCache, game: str) -> None:
@@ -492,16 +457,6 @@ async def populate_verified_events_cache(db: AsyncSession, cache: VerifiedEvents
         await get_verified_events(game, db, cache)
 
 
-async def _query_table(db: AsyncSession, table_name: str) -> Sequence[ListedEvent]:
-    table = TABLE_NAME_LOOKUP[table_name]
-
-    query: Select[tuple[ListedEvent]] = select(table)
-    stmt = query.where(table.status != "pending", table.verified.is_(True))
-
-    result = await db.execute(stmt)
-    return result.scalars().all()
-
-
 async def _build_verified_event_type(db: AsyncSession, table_name: str) -> VerifiedEvents:
     """
     Asynchronous function to build all verified events based on the event type.
@@ -515,21 +470,12 @@ async def _build_verified_event_type(db: AsyncSession, table_name: str) -> Verif
     if table_name == "lan_events":
         return {table_name: await _verified_lans(listed_lans(), db)}
 
-    verified_events: VerifiedEvents = {}
-    parent_names: set[str] = set()
-
     if table_name == "league_events":
-        parent_events = await _query_table(db, "league_parent_events")
-        parent_names.update(event.name for event in parent_events)
+        parents = await _verified_rows(LeagueParentEvents, db)
+        parent_names = {parent.name for parent in parents}
+        return {table_name: await _verified_leagues(listed_leagues(), parent_names, db)}
 
-        events = await _query_table(db, table_name)
-        events = _without_parents(events, parent_names)
-    else:
-        events = await _query_table(db, table_name)
-
-    verified_events[table_name] = events
-
-    return verified_events
+    return {table_name: await _verified_rows(TABLE_NAME_LOOKUP[table_name], db)}
 
 
 async def invalidate_verified_events_type_cache(

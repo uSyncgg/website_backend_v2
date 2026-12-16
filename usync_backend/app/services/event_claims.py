@@ -12,7 +12,6 @@ from supabase import AsyncClient
 from app.models.event_claims import EventClaims
 from app.models.host_data import (
     Events,
-    LeagueEvents,
     LeagueParentEvents,
     WagerEvents,
     XpEvents,
@@ -22,6 +21,7 @@ from app.schemas.event_claims import ClaimTargetOut, EventClaimIn
 from app.services.email import send_event_claim_notification
 from app.services.images import read_image_upload
 from app.services.listed_lans import lan_page, listed_lan
+from app.services.listed_leagues import league_page, listed_league
 
 logger = logging.getLogger(__name__)
 
@@ -32,10 +32,9 @@ PROOF_MAX_SIDE = 2048
 # How long the proof link in the team's notification email works.
 PROOF_LINK_SECONDS = 7 * 24 * 60 * 60
 
-# The listings a host can claim besides LANs, and the type name the API reports for each.
+# The listings a host can claim besides LANs and leagues, and the type name the API reports for each.
 _CLAIMABLE = (
     (LeagueParentEvents, LeagueParentEvents.id, "league"),
-    (LeagueEvents, LeagueEvents.event_id, "league"),
     (WagerEvents, WagerEvents.event_id, "wager"),
     (XpEvents, XpEvents.event_id, "head-to-head"),
 )
@@ -68,6 +67,10 @@ async def _find_event(event_id: uuid.UUID, db: AsyncSession) -> tuple[str, str, 
     lan = await listed_lan(event_id, db)
     if lan is not None:
         return lan_page(lan).name, "lan", lan.event.user_id
+
+    league = await listed_league(event_id, db)
+    if league is not None:
+        return league_page(league).name, "league", league.event.user_id
 
     listings = union_all(
         *(
