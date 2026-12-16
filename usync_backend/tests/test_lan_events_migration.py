@@ -6,34 +6,13 @@ from typing import Any
 import pytest
 
 from tests.support.migrations import MigrationDatabase, Row, database_at
+from tests.support.old_listings import OLD_LAN
 
 # The migration that moves what a listed LAN shares with every event onto its `events` row.
 
 BEFORE = "b81c4e2f9d63"
 AFTER = "d41f6b8c2e07"
 DATES_FILE = f"{AFTER}_lan_dates.csv"
-
-OLD_LAN: dict[str, Any] = {
-    "name": "Frag Fest",
-    "date": "Oct 30th - Nov 1st, 2026",
-    "location": "Columbus, OH",
-    "details": ["Double elimination", "Bring your own controller"],
-    "fee_details": ["$120 per team"],
-    "url": "https://fragfest.example.com",
-    "header_img": "https://images.example.com/header.png",
-    "banner_img": "pending",
-    "status": "approved",
-    "verified": True,
-    "archived": True,
-    "game": "Halo",
-    "path": "/frag-fest",
-    "lat": 39.96,
-    "long": -82.99,
-    "updated_at": datetime(2026, 1, 2, 3, 4, 5),
-    "seo_title": "Frag Fest | uSync",
-    "seo_description": None,
-    "usync_pass": True,
-}
 
 
 @pytest.fixture
