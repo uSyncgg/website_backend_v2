@@ -606,7 +606,7 @@ def _free_name(name: str, taken: set[str]) -> str:
 
 
 def _gamertags(player_info: list[PassPlayer]) -> list[str]:
-    """The buyer's gamertags. Pass order players aren't validated, so skip any that aren't text."""
+    """The buyer's gamertags. Older orders weren't validated, so skip any that aren't text."""
 
     gamertags: list[str] = []
     for player in player_info if isinstance(player_info, list) else []:
