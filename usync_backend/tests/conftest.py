@@ -3,6 +3,7 @@ import subprocess
 from collections.abc import AsyncIterator
 
 import httpx
+import psycopg2
 import pytest
 from cachetools import TTLCache
 from openai import AsyncOpenAI
@@ -14,7 +15,7 @@ from app.core.limiter import limiter
 from main import app
 from tests.support.fake_resend import FakeResend
 from tests.support.fake_stripe import FakeStripe
-from tests.support.local_database import migrate, wipe
+from tests.support.local_database import migrate, wipe, wipe_if_migrated
 from tests.support.login import LoginKeys
 from tests.support.outside_services import OutsideServices, finish_background_tasks
 
@@ -22,8 +23,10 @@ from tests.support.outside_services import OutsideServices, finish_background_ta
 @pytest.fixture(scope="session", autouse=True)
 def migrated_database() -> None:
     try:
+        # A run killed during a migration test can leave rows that a migration refuses.
+        wipe_if_migrated()
         migrate()
-    except subprocess.CalledProcessError:
+    except (subprocess.CalledProcessError, psycopg2.OperationalError):
         pytest.exit("Couldn't migrate the local database. Is `supabase start` running?", 1)
 
 
