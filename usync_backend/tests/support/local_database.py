@@ -27,8 +27,8 @@ REFERENCE_TABLES = (
 )
 
 # Postgres stops at 1600 columns per table, and still counts dropped ones. Every migration test adds
-# some again, about 700 to `events` in a full run, so a run has to start well below the limit.
-COLUMNS_FOR_A_RUN = 800
+# some again, about 800 to `events` in a full run, so a run has to start well below the limit.
+COLUMNS_FOR_A_RUN = 1000
 MAX_COLUMNS = 1600
 
 # replica turns every trigger off, foreign keys included, until this transaction ends.
@@ -106,12 +106,21 @@ def wipe_if_migrated() -> None:
             cursor.execute(WIPE)
 
 
+# Set for the rest of a run, and for any pytest its tests start (test_setup.py does).
+IN_A_RUN = "USYNC_TEST_RUN"
+
+
 def reset_if_columns_run_out() -> None:
     """
     Recreates the local Supabase database if a full run could reach Postgres's column limit, as
     nothing else gives dropped columns back. Unlike wiping, this also empties the schemas that
-    aren't ours, so local logins and stored files go too.
+    aren't ours, so local logins and stored files go too. Only does anything at the start of a run,
+    as a pytest started by a test would reset the database that test is using.
     """
+
+    if IN_A_RUN in os.environ:
+        return
+    os.environ[IN_A_RUN] = "yes"
 
     with closing(connect()) as connection, connection.cursor() as cursor:
         cursor.execute(
