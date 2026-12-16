@@ -311,6 +311,22 @@ def test_the_downgrade_copies_back_what_changed_after_the_upgrade(database: Migr
     }
 
 
+def test_the_downgrade_gives_a_path_back_to_the_lan_that_has_it_now(database: MigrationDatabase):
+    first, second = add_lan(database, path="/first"), add_lan(database, path="/second")
+    review_dates(
+        database,
+        f"{first},Frag Fest,2026-10-30,2026-11-01,America/New_York,",
+        f"{second},Frag Fest,2026-10-30,2026-11-01,America/New_York,",
+    )
+    database.upgrade(AFTER)
+    for lan_id, path in ((first, "/swapping"), (second, "/first"), (first, "/second")):
+        database.execute("UPDATE public.events SET path = %s WHERE id = %s", [path, lan_id])
+
+    database.downgrade(BEFORE)
+
+    assert (lan(database, first)["path"], lan(database, second)["path"]) == ("/second", "/first")
+
+
 @pytest.mark.parametrize(
     ("start", "end", "shown"),
     [
