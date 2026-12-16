@@ -26,6 +26,11 @@ REFERENCE_TABLES = (
     "rulesets",
 )
 
+# Postgres stops at 1600 columns per table, and still counts dropped ones. Every migration test adds
+# some again, about 700 to `events` in a full run, so a run has to start well below the limit.
+COLUMNS_FOR_A_RUN = 800
+MAX_COLUMNS = 1600
+
 # replica turns every trigger off, foreign keys included, until this transaction ends.
 WIPE = f"""
 DO $$
@@ -99,6 +104,30 @@ def wipe_if_migrated() -> None:
         cursor.execute("SELECT to_regclass('public.alembic_version') IS NOT NULL")
         if cursor.fetchone() == (True,):
             cursor.execute(WIPE)
+
+
+def reset_if_columns_run_out() -> None:
+    """
+    Recreates the local Supabase database if a full run could reach Postgres's column limit, as
+    nothing else gives dropped columns back. Unlike wiping, this also empties the schemas that
+    aren't ours, so local logins and stored files go too.
+    """
+
+    with closing(connect()) as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT coalesce(max(attnum), 0) FROM pg_attribute"
+            " JOIN pg_class ON pg_class.oid = attrelid"
+            " WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'"
+        )
+        [columns] = cursor.fetchone() or (0,)
+    if columns > MAX_COLUMNS - COLUMNS_FOR_A_RUN:
+        subprocess.run(
+            ["supabase", "db", "reset", "--local"],
+            cwd=BACKEND_DIR,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
 
 
 async def wipe(engine: AsyncEngine) -> None:

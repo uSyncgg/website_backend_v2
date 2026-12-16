@@ -16,13 +16,23 @@ from main import app
 from tests.support.fake_realtime import FakeRealtime
 from tests.support.fake_resend import FakeResend
 from tests.support.fake_stripe import FakeStripe
-from tests.support.local_database import migrate, wipe, wipe_if_migrated
+from tests.support.local_database import migrate, reset_if_columns_run_out, wipe, wipe_if_migrated
 from tests.support.login import LoginKeys
 from tests.support.outside_services import OutsideServices, finish_background_tasks
 
 
 @pytest.fixture(scope="session", autouse=True)
 def migrated_database() -> None:
+    try:
+        reset_if_columns_run_out()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        pytest.exit(
+            "The local database has nearly reached Postgres's column limit, which migration tests"
+            " use up, and couldn't be reset. Run `supabase db reset --local`, then try again.",
+            1,
+        )
+    except psycopg2.OperationalError:
+        pytest.exit("Couldn't reach the local database. Is `supabase start` running?", 1)
     try:
         # A run killed during a migration test can leave rows that a migration refuses.
         wipe_if_migrated()
