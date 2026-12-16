@@ -871,10 +871,13 @@ async def check_hosts_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSessio
         )
 
 
-async def delete_free_hosted_events(profile_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
+async def delete_free_hosted_events(
+    user_id: str, profile_ids: Collection[uuid.UUID], db: AsyncSession
+) -> None:
     """
     Events the profiles host that never held money go with them (as they always have); events
-    that held money stay, hostless, so their ledger history stays whole. So do events with passes.
+    that held money stay, hostless, so their ledger history stays whole. So do events with passes,
+    and events another account owns.
 
     Deleting a profile then takes it off the events that stay, so all of them are locked here
     first: Postgres would lock each one's bracket before its event.
@@ -892,7 +895,11 @@ async def delete_free_hosted_events(profile_ids: Collection[uuid.UUID], db: Asyn
         )
     )
     kept = {*held_money, *await event_identity.hosted_with_passes(hosted, db)}
-    free = [event for event in hosted if kept.isdisjoint({event.id, event.event_id})]
+    free = [
+        event
+        for event in hosted
+        if access.owns_event(user_id, event) and kept.isdisjoint({event.id, event.event_id})
+    ]
     await event_identity.delete_events(free, db)
 
 
