@@ -15,9 +15,7 @@ from app.services import PassOrderStatus
 class StaffPassEventHeader(BaseModel):
     id: UUID
     name: str
-    date: str = Field(
-        description="Free text as the listing stores it; listed LANs have no real date column."
-    )
+    date: str = Field(description='The dates at the venue, as text, e.g. "Dec 12 - 13, 2026".')
     path: str = Field(
         description='With its leading slash, e.g. "/basai-crown-series". '
         "The public pass page is /passes{path}."

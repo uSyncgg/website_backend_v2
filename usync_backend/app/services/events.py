@@ -6,9 +6,10 @@ from fastapi import HTTPException
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import LoginClaims, VerifiedEventsCache
+from app.core.dependencies import LoginClaims, VerifiedEvents, VerifiedEventsCache
 from app.models.base import Base
 from app.models.host_data import (
+    Events,
     LanEvents,
     LeagueEvents,
     LeagueParentEvents,
@@ -18,17 +19,17 @@ from app.models.host_data import (
 )
 from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
 from app.services import GAMES
+from app.services.listed_lans import lan_page, listed_lan_at, listed_lans, listed_lans_of
 
-type EventUnion = LanEvents | LeagueEvents | WagerEvents | XpEvents
+type EventUnion = LansOut | LeagueEvents | WagerEvents | XpEvents
 type EventOut = LansOut | LeaguesOut | WagersOut | XpsOut
 type ListedEventView = ListedEvent | EventOut | LeagueParentsOut
 
-type EventTable = type[LanEvents | LeagueEvents | WagerEvents | XpEvents]
+type EventTable = type[LeagueEvents | WagerEvents | XpEvents]
 
 EVENT_TYPE_LOOKUP: dict[str, EventTable] = {
     "leagues": LeagueEvents,
     "wagers": WagerEvents,
-    "lans": LanEvents,
     "head-to-head": XpEvents,
 }
 
@@ -43,15 +44,11 @@ TABLE_NAME_LOOKUP: dict[str, type[ListedEvent]] = {
     "league_parent_events": LeagueParentEvents,
     "league_events": LeagueEvents,
     "wager_events": WagerEvents,
-    "lan_events": LanEvents,
     "xp_events": XpEvents,
 }
 
-OUT_SCHEMA_LOOKUP: dict[
-    type[Base], type[LansOut] | type[LeaguesOut] | type[WagersOut] | type[XpsOut]
-] = {
+OUT_SCHEMA_LOOKUP: dict[type[Base], type[LeaguesOut] | type[WagersOut] | type[XpsOut]] = {
     LeagueEvents: LeaguesOut,
-    LanEvents: LansOut,
     WagerEvents: WagersOut,
     XpEvents: XpsOut,
 }
@@ -198,27 +195,22 @@ async def get_league_information(
     return event
 
 
-async def get_lan_information(path: str, db: AsyncSession) -> LanEvents:
+async def get_lan_information(path: str, db: AsyncSession) -> LansOut:
     """
     Asynchronous function to get lan information based on provided params.
 
     ::param path the string containing the path of the lan
     ::param db the Asynchronous database Session
 
-    ::return a lan event validated by the LanEvents schema
+    ::return the listed lan (404 if there is none)
     """
 
-    path = f"/{path}"
+    lan = await listed_lan_at(path, db)
 
-    stmt = select(LanEvents).where(LanEvents.path == path)
+    if lan is None:
+        raise HTTPException(status_code=404, detail=f"Event not found: /{path}")
 
-    result = await db.execute(stmt)
-    event = result.scalars().first()
-
-    if event is None:
-        raise HTTPException(status_code=404, detail=f"Event not found: {path}")
-
-    return event
+    return lan_page(lan)
 
 
 async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSession) -> EventUnion:
@@ -233,13 +225,20 @@ async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSess
     ::return an event validated by its respective schema in the EventUnion
     """
 
+    if event_type == "lans":
+        lans = await db.scalars(listed_lans_of(game).where(Events.path == f"/{path}"))
+        lan = lans.first()
+        if lan is None:
+            raise HTTPException(status_code=404, detail=f"Event not found: /{path}")
+        return lan_page(lan)
+
     event_class = EVENT_TYPE_LOOKUP.get(event_type)
     path = f"/{path}"
 
     if event_class is None:
         raise HTTPException(status_code=404, detail=f"Unknown event type: {event_type}")
 
-    query: Select[tuple[EventUnion]] = select(event_class)
+    query: Select[tuple[LeagueEvents | WagerEvents | XpEvents]] = select(event_class)
     stmt = query.where(event_class.path == path, event_class.game == game)
 
     result = await db.execute(stmt)
@@ -315,43 +314,36 @@ async def get_leagues(game: str, db: AsyncSession) -> Sequence[LeagueEvents]:
     return result.scalars().all()
 
 
-async def get_lans(game: str, db: AsyncSession) -> Sequence[LanEvents]:
+async def get_lans(game: str, db: AsyncSession) -> Sequence[LansOut]:
     """
     Asynchronous function to get all lans based on the game.
 
     ::param game the string containing the game
     ::param db the Asynchronous database Session
 
-    ::return all lan events validated by the LanEvents schema
+    ::return the game's listed lans, or the conventions
     """
 
-    stmt = (
-        select(LanEvents)
-        .where(LanEvents.status != "pending", LanEvents.archived.is_(False), LanEvents.game == game)
-        .order_by(LanEvents.verified.desc())
-    )
-
-    result = await db.execute(stmt)
-    return result.scalars().all()
+    return await _current_lans(listed_lans_of(game), db)
 
 
-async def get_all_lans(db: AsyncSession) -> Sequence[LanEvents]:
+async def _current_lans(lans: Select[tuple[LanEvents]], db: AsyncSession) -> Sequence[LansOut]:
+    """The ones that aren't archived, verified first."""
+
+    rows = await db.scalars(lans.where(Events.archived.is_(False)).order_by(Events.verified.desc()))
+    return [lan_page(lan) for lan in rows]
+
+
+async def get_all_lans(db: AsyncSession) -> Sequence[LansOut]:
     """
     Asynchronous function to get all non-archived lans stored in the db.
 
     ::param db the Asynchronous database Session
 
-    ::return all lan events validated by the LanEvents schema
+    ::return all listed lans, conventions included
     """
 
-    stmt = (
-        select(LanEvents)
-        .where(LanEvents.status != "pending", LanEvents.archived.is_(False))
-        .order_by(LanEvents.verified.desc())
-    )
-
-    result = await db.execute(stmt)
-    return result.scalars().all()
+    return await _current_lans(listed_lans(), db)
 
 
 async def get_wagers(game: str, db: AsyncSession) -> Sequence[WagerEvents]:
@@ -410,7 +402,12 @@ def _without_parents(
     ]
 
 
-async def _build_verified_event(db: AsyncSession, game: str) -> dict[str, Sequence[ListedEvent]]:
+async def _verified_lans(lans: Select[tuple[LanEvents]], db: AsyncSession) -> Sequence[LansOut]:
+    rows = await db.scalars(lans.where(Events.verified.is_(True)))
+    return [lan_page(lan) for lan in rows]
+
+
+async def _build_verified_event(db: AsyncSession, game: str) -> VerifiedEvents:
     """
     Asynchronous function to build all verified events based on the game.
 
@@ -420,7 +417,7 @@ async def _build_verified_event(db: AsyncSession, game: str) -> dict[str, Sequen
     ::return a dictionary where the key is the table name and the value are the verified events from that table
     """
 
-    verified_events: dict[str, Sequence[ListedEvent]] = {}
+    verified_events: VerifiedEvents = {}
     parent_names: set[str] = set()
 
     for table_name in [
@@ -428,7 +425,6 @@ async def _build_verified_event(db: AsyncSession, game: str) -> dict[str, Sequen
         "league_events",
         "wager_events",
         "xp_events",
-        "lan_events",
     ]:
         table = TABLE_NAME_LOOKUP[table_name]
 
@@ -444,6 +440,8 @@ async def _build_verified_event(db: AsyncSession, game: str) -> dict[str, Sequen
             events = _without_parents(events, parent_names)
 
         verified_events[table_name] = events
+
+    verified_events["lan_events"] = await _verified_lans(listed_lans_of(game), db)
 
     return verified_events
 
@@ -461,7 +459,7 @@ async def invalidate_verified_events_cache(cache: VerifiedEventsCache, game: str
 
 async def get_verified_events(
     game: str, db: AsyncSession, cache: VerifiedEventsCache
-) -> dict[str, Sequence[ListedEvent]]:
+) -> VerifiedEvents:
     """
     Asynchronous function to get all verified events based on a game.
 
@@ -504,9 +502,7 @@ async def _query_table(db: AsyncSession, table_name: str) -> Sequence[ListedEven
     return result.scalars().all()
 
 
-async def _build_verified_event_type(
-    db: AsyncSession, table_name: str
-) -> dict[str, Sequence[ListedEvent]]:
+async def _build_verified_event_type(db: AsyncSession, table_name: str) -> VerifiedEvents:
     """
     Asynchronous function to build all verified events based on the event type.
 
@@ -516,7 +512,10 @@ async def _build_verified_event_type(
     ::return a dictionary where the key is the table name and the value are the verified events from that table
     """
 
-    verified_events: dict[str, Sequence[ListedEvent]] = {}
+    if table_name == "lan_events":
+        return {table_name: await _verified_lans(listed_lans(), db)}
+
+    verified_events: VerifiedEvents = {}
     parent_names: set[str] = set()
 
     if table_name == "league_events":
@@ -548,7 +547,7 @@ async def invalidate_verified_events_type_cache(
 
 async def get_verified_events_type(
     event_type: str, db: AsyncSession, cache: VerifiedEventsCache
-) -> dict[str, Sequence[ListedEvent]]:
+) -> VerifiedEvents:
     """
     Asynchronous function to get all verified events based on event type.
 

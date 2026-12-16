@@ -18,6 +18,7 @@ from app.core.settings import required_setting
 from app.models.admin import AdminAuditLog, Admins
 from app.models.host_data import ListedEvent
 from app.models.users import UsersParent
+from app.schemas.events import LansOut
 
 from .db import AsyncSessionLocal
 
@@ -37,8 +38,10 @@ class LoginClaims(TypedDict):
 
 
 type SitemapCache = TTLCache[str, bytes]
-# { game or table name: { table name: its verified events } }
-type VerifiedEventsCache = TTLCache[str, dict[str, Sequence[ListedEvent]]]
+# { table name: its verified events }
+type VerifiedEvents = dict[str, Sequence[ListedEvent | LansOut]]
+# By game or table name.
+type VerifiedEventsCache = TTLCache[str, VerifiedEvents]
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

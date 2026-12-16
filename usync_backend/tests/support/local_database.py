@@ -1,8 +1,10 @@
 import os
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
+import psycopg2
 from sqlalchemy import URL, make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -57,17 +59,46 @@ def require_local(url: URL) -> None:
         )
 
 
-def migrate(url: str = MIGRATIONS_URL) -> None:
+def run_alembic(
+    *arguments: str, url: str = MIGRATIONS_URL, config: Path = BACKEND_DIR / "alembic.ini"
+) -> subprocess.CompletedProcess[str]:
+    """Runs Alembic on the local database. The caller checks whether it worked."""
+
     require_local(make_url(url))
     # PGHOSTADDR and friends would override the host in the URL.
     environment = {name: value for name, value in os.environ.items() if not name.startswith("PG")}
     # A separate process, because Alembic's logging setup silences the app's loggers.
-    subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", str(config), *arguments],
         cwd=BACKEND_DIR,
         env=environment | {"SUPABASE_CONNECTION_URL": url, "PYTHON_DOTENV_DISABLED": "1"},
-        check=True,
+        capture_output=True,
+        text=True,
+        check=False,
     )
+
+
+def migrate(url: str = MIGRATIONS_URL) -> None:
+    completed = run_alembic("upgrade", "head", url=url)
+    if completed.returncode != 0:
+        print(completed.stderr, file=sys.stderr)
+    completed.check_returncode()
+
+
+def connect() -> psycopg2.extensions.connection:
+    """For raw SQL at any schema revision. Each statement commits on its own."""
+
+    # hostaddr, so PGHOSTADDR can't send this to another server.
+    connection = psycopg2.connect(MIGRATIONS_URL, hostaddr=HOST)
+    connection.autocommit = True
+    return connection
+
+
+def wipe_if_migrated() -> None:
+    with closing(connect()) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass('public.alembic_version') IS NOT NULL")
+        if cursor.fetchone() == (True,):
+            cursor.execute(WIPE)
 
 
 async def wipe(engine: AsyncEngine) -> None:

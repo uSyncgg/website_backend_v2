@@ -1,0 +1,38 @@
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+from app.models.host_data import Events
+
+
+def venue_dates(starts_at: datetime, end_date: date, timezone: str) -> str:
+    """
+    An event's dates as text, as they are at the venue: "Aug 9, 2026", "Sep 4 - 6, 2026",
+    "Oct 30 - Nov 1, 2026" or "Dec 31, 2026 - Jan 2, 2027".
+
+    ::param starts_at when the event starts
+    ::param end_date its last day at the venue
+    ::param timezone the venue's timezone, such as "America/New_York"
+
+    ::return the dates
+    """
+
+    first_day = starts_at.astimezone(ZoneInfo(timezone)).date()
+    if first_day == end_date:
+        return _day(end_date)
+    if first_day.year != end_date.year:
+        return f"{_day(first_day)} - {_day(end_date)}"
+    if first_day.month != end_date.month:
+        return f"{first_day:%b} {first_day.day} - {_day(end_date)}"
+    return f"{first_day:%b} {first_day.day} - {end_date.day}, {end_date.year}"
+
+
+def _day(day: date) -> str:
+    return f"{day:%b} {day.day}, {day.year}"
+
+
+def listed_lan_dates(event: Events) -> str:
+    """venue_dates for a listed LAN's event, which always has all three facts."""
+
+    if event.starts_at is None or event.end_date is None or event.timezone is None:
+        raise ValueError(f"Event {event.id} has no dates, so it isn't a listed LAN")
+    return venue_dates(event.starts_at, event.end_date, event.timezone)

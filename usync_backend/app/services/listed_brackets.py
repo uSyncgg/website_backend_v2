@@ -12,7 +12,7 @@ from app.models.brackets import (
     BracketSeeds,
 )
 from app.models.games import Games, GameTitles, Rulesets
-from app.models.host_data import LanEvents
+from app.models.host_data import Events, LanEvents
 from app.models.pass_orders import EventPassTiers, PassOrders, PassPlayer
 from app.models.users import Profiles
 from app.schemas.events import LanBracketOut
@@ -27,7 +27,8 @@ from app.schemas.staff_passes import (
 )
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
-from app.services import events, lookups
+from app.services import lookups
+from app.services.listed_lans import CONVENTIONS, listed_lan_at, listed_lans
 from app.services.naming import canonical_username, new_public_id
 
 # The bracket uSync staff build for a listed LAN's main event (spec #148). It's a hosted event
@@ -72,7 +73,9 @@ async def published_bracket(lan_path: str, db: AsyncSession) -> LanBracketOut | 
     ::return the bracket, None if it has none published yet, or 404 for an unknown LAN
     """
 
-    lan = await events.get_lan_information(lan_path, db)
+    lan = await listed_lan_at(lan_path, db)
+    if lan is None:
+        raise HTTPException(status_code=404, detail=f"Event not found: /{lan_path}")
     row = await _bracket_row(lan.event_id, db)
     if row is None or row[1] not in ("published", "complete"):
         return None
@@ -112,9 +115,12 @@ async def create_listed_bracket(
     """
 
     has_tiers = select(EventPassTiers.id).where(EventPassTiers.event_id == LanEvents.event_id)
-    # The lock makes a second, concurrent create wait and then see the first bracket.
+    # The lock makes a second, concurrent create wait and then see the first bracket. key_share, so
+    # it doesn't hold up pass orders, whose foreign key check locks the event too.
     lan = await db.scalar(
-        select(LanEvents).where(LanEvents.event_id == lan_id, has_tiers.exists()).with_for_update()
+        listed_lans()
+        .where(LanEvents.event_id == lan_id, has_tiers.exists())
+        .with_for_update(of=Events, key_share=True)
     )
     if lan is None:
         raise HTTPException(status_code=404, detail="No listed LAN with pass tiers has this id.")
@@ -122,7 +128,7 @@ async def create_listed_bracket(
         raise HTTPException(status_code=409, detail="This listed LAN already has a bracket.")
 
     team_size = await _competitor_team_size(lan_id, db)
-    game = await _game_of(lan, db)
+    game = _game_of(lan)
     title_id, ruleset_id = await _title_and_ruleset(game, db)
     bracket_format = await lookups.bracket_format(body.format, db)
     final_best_of = body.final_best_of if bracket_format.has_final else None
@@ -135,7 +141,7 @@ async def create_listed_bracket(
         id=uuid.uuid4(),
         public_id=new_public_id("evt-"),
         host_profile_id=host.id,
-        name=lan.name,
+        name=lan.event.name,
         event_type="lan",
         game_id=game.id,
         game_title_id=title_id,
@@ -203,15 +209,13 @@ async def _competitor_team_size(lan_id: uuid.UUID, db: AsyncSession) -> int:
     return sizes[0]
 
 
-async def _game_of(lan: LanEvents, db: AsyncSession) -> Games:
-    """The listed LAN's game is free text; it has to name one of uSync's games."""
-
-    game = await db.scalar(select(Games).where(func.lower(Games.name) == lan.game.strip().lower()))
-    if game is None:
+def _game_of(lan: LanEvents) -> Games:
+    if lan.event.game is None:
         raise HTTPException(
-            status_code=409, detail=f"Brackets don't support this listed LAN's game, {lan.game}."
+            status_code=409,
+            detail=f"Brackets don't support this listed LAN's game, {CONVENTIONS}.",
         )
-    return game
+    return lan.event.game
 
 
 async def _title_and_ruleset(game: Games, db: AsyncSession) -> tuple[int | None, int | None]:

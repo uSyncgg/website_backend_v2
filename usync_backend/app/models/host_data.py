@@ -1,57 +1,179 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 
-from sqlalchemy import ForeignKey, String, UniqueConstraint, func, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    SmallInteger,
+    String,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
+from app.models.games import Games
+
+# Which kind an event is. Null for what isn't an event: listed platforms and league parents.
+Hosting = Literal["listed", "hosted"]
 
 
-class EventFormParent(Base):
+class Events(Base):
     """
-    SQL Alchemy model describing the events table.
+    SQL Alchemy model describing the events table: every event's identity, and the facts listed and
+    hosted events share (ADR 0002). Listed platforms, league parents and leagues still keep theirs
+    in their own tables, so for them everything but the id, owner and type is empty. The checks
+    say what each kind of event must have.
     """
 
     __tablename__ = "events"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, unique=True, default=uuid.uuid4)
+    # The event owner: the account that can manage the event. Null until someone claims a listing.
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), index=True, default=None
     )
     event_type: Mapped[str] = mapped_column()
+    hosting: Mapped[Hosting | None] = mapped_column(String)
+    name: Mapped[str | None] = mapped_column()
+    # The profile shown as the host. Unlike the owner, it gives nobody access.
+    host_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("profiles.id", ondelete="SET NULL"), index=True
+    )
+    # Null for a convention.
+    game_id: Mapped[int | None] = mapped_column(
+        SmallInteger, ForeignKey("games.id", ondelete="RESTRICT"), index=True
+    )
+    # With its leading slash.
+    path: Mapped[str | None] = mapped_column()
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The last day at the venue, in `timezone` (an IANA name, such as America/New_York).
+    end_date: Mapped[date | None] = mapped_column()
+    timezone: Mapped[str | None] = mapped_column()
+    team_size: Mapped[int | None] = mapped_column()
+    description: Mapped[str] = mapped_column(default="", server_default=text("''"))
+    details: Mapped[list[str]] = mapped_column(
+        ARRAY(String), default=list, server_default=text("'{}'")
+    )
+    external_url: Mapped[str | None] = mapped_column()
+    header_img: Mapped[str] = mapped_column(default="pending", server_default=text("'pending'"))
+    banner_img: Mapped[str] = mapped_column(default="pending", server_default=text("'pending'"))
+    seo_title: Mapped[str | None] = mapped_column()
+    seo_description: Mapped[str | None] = mapped_column()
+    verified: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    archived: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[str | None] = mapped_column()
+    # What a listed event's page says it costs and pays. Hosted events' money is on bracket_events.
+    entry_fee_cents: Mapped[int | None] = mapped_column()
+    prize_cents: Mapped[int | None] = mapped_column()
+    prize_basis: Mapped[str | None] = mapped_column()
+    fee_details: Mapped[list[str]] = mapped_column(
+        ARRAY(String), default=list, server_default=text("'{}'")
+    )
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+    # "raise", because a query that forgot to load it can't fetch it later in async code.
+    game: Mapped[Games | None] = relationship(lazy="raise")
+
+    __table_args__ = (
+        CheckConstraint(
+            "(event_type IN ('league', 'lan', 'tournament')) = (hosting IS NOT NULL)"
+            " AND (hosting IS NULL OR hosting IN ('listed', 'hosted'))",
+            name="ck_events_hosting",
+        ),
+        CheckConstraint(
+            "hosting IS NULL OR coalesce(btrim(name), '') <> ''", name="ck_events_name"
+        ),
+        CheckConstraint(
+            "hosting IS NULL OR (path IS NOT NULL AND path LIKE '/_%'"
+            " AND lower(btrim(path, '/')) NOT IN ('all', 'call-of-duty-tournaments'))",
+            name="ck_events_path",
+        ),
+        CheckConstraint(
+            "hosting IS NULL OR game_id IS NOT NULL OR (event_type = 'lan' AND hosting = 'listed')",
+            name="ck_events_game",
+        ),
+        CheckConstraint(
+            "hosting IS NULL OR (hosting = 'listed' AND coalesce(btrim(external_url), '') <> '')"
+            " OR (hosting = 'hosted' AND external_url IS NULL)",
+            name="ck_events_external_url",
+        ),
+        CheckConstraint(
+            "hosting IS NULL OR ("
+            "(starts_at IS NOT NULL OR (event_type = 'league' AND hosting = 'listed'))"
+            " AND (event_type <> 'lan' OR hosting = 'hosted'"
+            " OR (end_date IS NOT NULL AND timezone IS NOT NULL)))",
+            name="ck_events_dates",
+        ),
+        CheckConstraint(
+            "starts_at IS NULL OR end_date IS NULL"
+            " OR (timezone IS NOT NULL AND end_date >= (starts_at AT TIME ZONE timezone)::date)",
+            name="ck_events_end_date",
+        ),
+        CheckConstraint(
+            "(team_size IS NULL OR team_size BETWEEN 1 AND 10)"
+            " AND (hosting IS DISTINCT FROM 'hosted' OR team_size IS NOT NULL)",
+            name="ck_events_team_size",
+        ),
+        CheckConstraint(
+            "(cancel_reason IS NULL OR cancel_reason IN ('host', 'min_entrants', 'admin'))"
+            " AND (cancel_reason IS NULL OR cancelled_at IS NOT NULL)"
+            " AND (hosting IS DISTINCT FROM 'hosted'"
+            " OR (cancelled_at IS NULL) = (cancel_reason IS NULL))",
+            name="ck_events_cancelled",
+        ),
+        CheckConstraint(
+            "(entry_fee_cents IS NULL OR entry_fee_cents >= 0)"
+            " AND (prize_cents IS NULL OR prize_cents >= 0)"
+            " AND (prize_cents IS NULL) = (prize_basis IS NULL)"
+            " AND (prize_basis IS NULL OR prize_basis IN ('guaranteed', 'entrant_based'))"
+            " AND (hosting IS DISTINCT FROM 'hosted'"
+            " OR (entry_fee_cents IS NULL AND prize_cents IS NULL AND fee_details = '{}'))",
+            name="ck_events_listed_money",
+        ),
+        Index(
+            "uq_events_lan_path", "path", unique=True, postgresql_where=text("event_type = 'lan'")
+        ),
+        Index(
+            "uq_events_tournament_path",
+            "path",
+            unique=True,
+            postgresql_where=text("event_type = 'tournament'"),
+        ),
+        Index(
+            "uq_events_league_game_path",
+            "game_id",
+            "path",
+            unique=True,
+            postgresql_where=text("event_type = 'league'"),
+        ),
+    )
 
 
 class LanEvents(Base):
     """
-    SQL Alchemy model describing the lan_events table.
+    SQL Alchemy model describing the lan_events table: what only a LAN has. Everything else is on
+    its event; the table's old copies of that are no longer read or written, and get dropped later.
     """
 
     __tablename__ = "lan_events"
 
     event_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("events.id"), primary_key=True, unique=True, default=uuid.uuid4
+        ForeignKey("events.id"), primary_key=True, unique=True
     )
-    name: Mapped[str] = mapped_column()
-    date: Mapped[str] = mapped_column()
     location: Mapped[str] = mapped_column()
-    details: Mapped[list[str]] = mapped_column(ARRAY(String), default=[])
-    fee_details: Mapped[list[str]] = mapped_column(ARRAY(String), default=[])
-    url: Mapped[str] = mapped_column()
-    header_img: Mapped[str] = mapped_column(default="pending")
-    banner_img: Mapped[str] = mapped_column(default="pending")
-    status: Mapped[str] = mapped_column(default="pending")
-    verified: Mapped[bool] = mapped_column(default=False)
-    archived: Mapped[bool] = mapped_column(default=False)
-    game: Mapped[str] = mapped_column()
     drop_val: Mapped[bool] = mapped_column(server_default=text("true"))
-    path: Mapped[str] = mapped_column(unique=True)
-    lat: Mapped[float] = mapped_column(default=0.0, server_default=text("0.0"))
-    long: Mapped[float] = mapped_column(default=0.0, server_default=text("0.0"))
-    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
-    seo_title: Mapped[str | None] = mapped_column()
-    seo_description: Mapped[str | None] = mapped_column()
+    lat: Mapped[float | None] = mapped_column()
+    long: Mapped[float | None] = mapped_column()
     usync_pass: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+
+    event: Mapped[Events] = relationship(lazy="raise")
 
 
 class LeagueParentEvents(Base):
@@ -171,4 +293,5 @@ class WagerEvents(Base):
     seo_description: Mapped[str | None] = mapped_column()
 
 
-type ListedEvent = LanEvents | LeagueEvents | LeagueParentEvents | WagerEvents | XpEvents
+# Listings that keep all their facts in their own table.
+type ListedEvent = LeagueEvents | LeagueParentEvents | WagerEvents | XpEvents

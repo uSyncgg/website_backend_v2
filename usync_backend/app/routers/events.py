@@ -4,13 +4,14 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import (
+    VerifiedEvents,
     VerifiedEventsCache,
     get_db,
     get_verified_cache,
     verify_sitemap_token,
 )
 from app.core.limiter import limiter
-from app.models.host_data import LanEvents, LeagueEvents, ListedEvent, WagerEvents, XpEvents
+from app.models.host_data import LeagueEvents, WagerEvents, XpEvents
 from app.schemas.events import (
     LanBracketOut,
     LansOut,
@@ -104,7 +105,7 @@ async def leagues(
 
 
 @router.get("/lans/{game}", response_model=list[LansOut])
-async def lans(game: str, db: AsyncSession = Depends(get_db)) -> Sequence[LanEvents]:
+async def lans(game: str, db: AsyncSession = Depends(get_db)) -> Sequence[LansOut]:
     """
     Calls functionality to return all lans related to the provided game.
 
@@ -118,7 +119,7 @@ async def lans(game: str, db: AsyncSession = Depends(get_db)) -> Sequence[LanEve
 
 
 @router.get("/all_lans", response_model=list[LansOut])
-async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LanEvents]:
+async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LansOut]:
     """
     Calls functionality to return all non-archived lans.
 
@@ -131,7 +132,7 @@ async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LanEvents]:
 
 
 @router.get("/lans/{path}/information", response_model=EventModel)
-async def lan_information(path: str, db: AsyncSession = Depends(get_db)) -> LanEvents:
+async def lan_information(path: str, db: AsyncSession = Depends(get_db)) -> LansOut:
     """
     GET route to get a lan event's information.
 
@@ -208,7 +209,7 @@ async def verified_events(
     game: str,
     db: AsyncSession = Depends(get_db),
     cache: VerifiedEventsCache = Depends(get_verified_cache),
-) -> dict[str, Sequence[ListedEvent]]:
+) -> VerifiedEvents:
     """
     GET route to fetch all verified events for a specific game.
 
@@ -230,7 +231,7 @@ async def verified_events_type(
     event_type: str,
     db: AsyncSession = Depends(get_db),
     cache: VerifiedEventsCache = Depends(get_verified_cache),
-) -> dict[str, Sequence[ListedEvent]]:
+) -> VerifiedEvents:
     """
     GET route to fetch all verified events for a specific event type.
 

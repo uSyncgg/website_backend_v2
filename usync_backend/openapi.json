@@ -12943,7 +12943,7 @@
           "date": {
             "type": "string",
             "title": "Date",
-            "description": "Free text as the listing stores it; listed LANs have no real date column."
+            "description": "The dates at the venue, as text, e.g. \"Dec 12 - 13, 2026\"."
           },
           "path": {
             "type": "string",
@@ -13030,7 +13030,7 @@
           "date": {
             "type": "string",
             "title": "Date",
-            "description": "Free text as the listing stores it; listed LANs have no real date column."
+            "description": "The dates at the venue, as text, e.g. \"Dec 12 - 13, 2026\"."
           },
           "path": {
             "type": "string",
