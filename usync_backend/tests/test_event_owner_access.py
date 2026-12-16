@@ -1,0 +1,467 @@
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from app.core.db import AsyncSessionLocal
+from app.models.brackets import BracketEvents
+from app.models.wallet import LedgerAccounts
+from app.services.sweeper import sweep_once
+from tests.support.accounts import Account, add_player_profile, create_account, create_staff
+from tests.support.completed_events import complete_event, remove_profile
+from tests.support.event_records import is_stored, stored_event
+from tests.support.hosted_events import (
+    HostedEvent,
+    add_entry,
+    add_event_admin,
+    create_event,
+    create_team,
+    event_page,
+    live_event,
+    report_score,
+)
+from tests.support.listed_brackets import create_bracket
+from tests.support.passes import Lan, add_tier, create_lan
+from tests.support.wallets import WalletBalances, wallet_balances
+
+# Whoever owns an event runs it. The profile shown as its host gives nobody access.
+
+
+async def give_to(event: HostedEvent, owner: Account) -> None:
+    """Changes the event's owner, but not the host it shows."""
+
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(BracketEvents, event.id)).event.user_id = owner.id
+
+
+async def show_as_host(event: HostedEvent, host: Account) -> None:
+    """Changes the host the event shows, but not its owner."""
+
+    async with AsyncSessionLocal.begin() as db:
+        bracket = await db.get_one(BracketEvents, event.id)
+        bracket.host_profile_id = bracket.event.host_profile_id = host.profile_id
+
+
+async def event_without_its_host_profile() -> HostedEvent:
+    """Its owner is the host's account, which has only a player profile left."""
+
+    event = await create_event()
+    await add_player_profile(event.host)
+    await remove_profile(event.host)
+    return event
+
+
+async def access_shown(
+    client: httpx.AsyncClient, public_id: str, account: Account
+) -> tuple[bool, bool]:
+    """Whether the event's page offers the account the manager's and the owner's buttons."""
+
+    page = await event_page(client, public_id, account)
+    return page["canManage"], page["isHost"]
+
+
+async def dashboard(client: httpx.AsyncClient, account: Account) -> list[tuple[str, bool, bool]]:
+    response = await client.get("/brackets/hosting", headers=account.headers)
+    assert response.status_code == 200, response.text
+    return [(e["id"], e["canManage"], e["isHost"]) for e in response.json()["events"]]
+
+
+async def edit(client: httpx.AsyncClient, public_id: str, account: Account) -> httpx.Response:
+    return await client.patch(f"/brackets/{public_id}", json={"bestOf": 5}, headers=account.headers)
+
+
+async def delay(client: httpx.AsyncClient, public_id: str, account: Account) -> httpx.Response:
+    return await client.post(
+        f"/brackets/{public_id}/delays",
+        json={"startsAt": "2030-01-01T19:00:00Z"},
+        headers=account.headers,
+    )
+
+
+async def invite(
+    client: httpx.AsyncClient, public_id: str, account: Account, admin: Account
+) -> httpx.Response:
+    return await client.post(
+        f"/brackets/{public_id}/admins",
+        json={"profile": admin.profile_public_id},
+        headers=account.headers,
+    )
+
+
+async def remove_admin(
+    client: httpx.AsyncClient, public_id: str, account: Account, admin_id: str
+) -> httpx.Response:
+    return await client.delete(f"/brackets/{public_id}/admins/{admin_id}", headers=account.headers)
+
+
+async def cancel(client: httpx.AsyncClient, public_id: str, account: Account) -> httpx.Response:
+    return await client.post(f"/brackets/{public_id}/cancel", headers=account.headers)
+
+
+async def delete(client: httpx.AsyncClient, public_id: str, account: Account) -> httpx.Response:
+    return await client.delete(f"/brackets/{public_id}", headers=account.headers)
+
+
+async def notifications(client: httpx.AsyncClient, account: Account) -> list[str]:
+    response = await client.get("/notifications", headers=account.headers)
+    assert response.status_code == 200, response.text
+    return [notification["type"] for notification in response.json()]
+
+
+# ---- hosted events ---------------------------------------------------------------
+
+
+async def test_an_owner_runs_their_event_once_its_host_profile_is_gone(
+    client: httpx.AsyncClient,
+):
+    event = await event_without_its_host_profile()
+    owner, public_id = event.host, event.public_id
+
+    assert await access_shown(client, public_id, owner) == (True, True)
+    assert await dashboard(client, owner) == [(public_id, True, True)]
+    assert (await edit(client, public_id, owner)).json()["bestOf"] == 5
+    assert (await delay(client, public_id, owner)).status_code == 200
+    admin = await create_account()
+    invited = await invite(client, public_id, owner, admin)
+    assert invited.status_code == 200, invited.text
+    removed = await remove_admin(client, public_id, owner, invited.json()["admins"][0]["id"])
+    assert (removed.status_code, removed.json()["admins"]) == (200, [])
+    cancelled = await cancel(client, public_id, owner)
+    assert (cancelled.status_code, cancelled.json()["stage"]) == (200, "cancelled")
+
+
+async def test_an_owner_can_delete_their_event_once_its_host_profile_is_gone(
+    client: httpx.AsyncClient,
+):
+    event = await event_without_its_host_profile()
+    event_id = (await stored_event(event.public_id)).id
+
+    assert (await delete(client, event.public_id, event.host)).status_code == 204
+
+    assert await is_stored(event_id, event.public_id) == (False, False)
+
+
+@pytest.mark.parametrize("who", ["shown host", "staff", "stranger"])
+async def test_an_account_that_isnt_the_owner_cant_run_the_event(
+    client: httpx.AsyncClient, who: str
+):
+    event, owner = await create_event(), await create_account("host")
+    await give_to(event, owner)
+    invited = await invite(client, event.public_id, owner, await create_account())
+    admin_id = invited.json()["admins"][0]["id"]
+    accounts = {"shown host": event.host, "staff": await create_staff()}
+    account = accounts.get(who) or await create_account("host")
+    public_id = event.public_id
+
+    assert await access_shown(client, public_id, account) == (False, False)
+    assert await dashboard(client, account) == []
+    admin = await create_account()
+    refused = [
+        await edit(client, public_id, account),
+        await delay(client, public_id, account),
+        await invite(client, public_id, account, admin),
+        await remove_admin(client, public_id, account, admin_id),
+        await cancel(client, public_id, account),
+        await delete(client, public_id, account),
+    ]
+    assert [response.status_code for response in refused] == [404] * 6
+    page = await event_page(client, public_id, owner)
+    assert (page["bestOf"], page["stage"]) == (3, "registration")
+    assert [admin["id"] for admin in page["admins"]] == [admin_id]
+    assert page["hostProfile"] == event.host.profile_public_id
+    assert await dashboard(client, owner) == [(public_id, True, True)]
+
+
+async def test_an_event_admin_runs_the_event_but_cant_cancel_delete_or_invite(
+    client: httpx.AsyncClient,
+):
+    event = await create_event()
+    admin = await add_event_admin(client, event)
+    public_id = event.public_id
+
+    assert await access_shown(client, public_id, admin) == (True, False)
+    assert await dashboard(client, admin) == [(public_id, True, False)]
+    assert (await edit(client, public_id, admin)).status_code == 200
+    assert (await delay(client, public_id, admin)).status_code == 200
+    refused = [
+        await invite(client, public_id, admin, await create_account()),
+        await cancel(client, public_id, admin),
+        await delete(client, public_id, admin),
+    ]
+    assert [response.status_code for response in refused] == [404] * 3
+
+
+# ---- a listed LAN's staff-built bracket ------------------------------------------
+
+
+async def staff_built_bracket(
+    client: httpx.AsyncClient, staff: Account, **lan: Any
+) -> tuple[Lan, str]:
+    """A bracket with 2 entrants that staff built for a listed LAN, still a draft."""
+
+    listed = await create_lan(**lan)
+    await add_tier(listed, requires_team=True, team_size=2)
+    created = await create_bracket(client, staff, listed)
+    assert created.status_code == 201, created.text
+    for name in ("Alpha", "Bravo"):
+        added = await client.post(
+            f"/admin/passes/events/{listed.event_id}/bracket/entrants",
+            json={"name": name, "gamertags": []},
+            headers=staff.headers,
+        )
+        assert added.status_code == 201, added.text
+    return listed, created.json()["public_id"]
+
+
+async def run_bracket(
+    client: httpx.AsyncClient, public_id: str, account: Account
+) -> list[httpx.Response]:
+    """Changes its best of, delays it, seeds it, publishes it and enters a result."""
+
+    page = await event_page(client, public_id, account)
+    url = f"/brackets/{public_id}"
+    seeds = {"seeds": [entrant["id"] for entrant in page["entrants"]]}
+    award = {"action": "award", "scoreA": 3, "scoreB": 1}
+    headers = account.headers
+    return [
+        await edit(client, public_id, account),
+        await delay(client, public_id, account),
+        await client.put(f"{url}/bracket", json=seeds, headers=headers),
+        await client.post(f"{url}/bracket/publish", headers=headers),
+        await client.post(f"{url}/matches/r0m0/ruling", json=award, headers=headers),
+    ]
+
+
+@pytest.mark.parametrize("shown_as_host", [True, False], ids=["shown as host", "no host shown"])
+async def test_a_listed_lans_owner_runs_its_staff_built_bracket(
+    client: httpx.AsyncClient, shown_as_host: bool
+):
+    # Basai Crown Series' owner is its host. A claimed LAN has an owner but shows no host.
+    owner, staff = await create_account("host"), await create_staff(can_manage_money=False)
+    lan, public_id = await staff_built_bracket(
+        client, staff, owner=owner, host=owner if shown_as_host else None
+    )
+
+    assert await access_shown(client, public_id, owner) == (True, True)
+    assert await dashboard(client, owner) == [(public_id, True, True)]
+    ran = await run_bracket(client, public_id, owner)
+    assert [response.status_code for response in ran] == [200] * 5, [r.text for r in ran]
+
+    assert (await delete(client, public_id, owner)).status_code == 204
+    assert await is_stored(lan.event_id, public_id) == (True, False)
+
+
+async def test_a_listed_lans_owner_can_cancel_its_staff_built_bracket(client: httpx.AsyncClient):
+    owner = await create_account("host")
+    _, public_id = await staff_built_bracket(client, await create_staff(), owner=owner)
+
+    cancelled = await cancel(client, public_id, owner)
+
+    assert (cancelled.status_code, cancelled.json()["stage"]) == (200, "cancelled")
+
+
+@pytest.mark.parametrize("owned", [True, False], ids=["with an owner", "with no owner"])
+async def test_staff_run_a_staff_built_bracket_but_cant_cancel_or_delete_it(
+    client: httpx.AsyncClient, owned: bool
+):
+    staff = await create_staff(can_manage_money=False)
+    owner = await create_account("host") if owned else None
+    _, public_id = await staff_built_bracket(client, staff, owner=owner)
+
+    assert await access_shown(client, public_id, staff) == (True, False)
+    ran = await run_bracket(client, public_id, staff)
+    assert [response.status_code for response in ran] == [200] * 5, [r.text for r in ran]
+    refused = [await cancel(client, public_id, staff), await delete(client, public_id, staff)]
+    assert [response.status_code for response in refused] == [404, 404]
+
+
+async def test_nobody_else_runs_a_staff_built_bracket(client: httpx.AsyncClient):
+    _, public_id = await staff_built_bracket(client, await create_staff())
+    stranger = await create_account("host")
+
+    assert await access_shown(client, public_id, stranger) == (False, False)
+    assert await dashboard(client, stranger) == []
+    refused = [
+        *await run_bracket(client, public_id, stranger),
+        await cancel(client, public_id, stranger),
+        await delete(client, public_id, stranger),
+    ]
+    assert [response.status_code for response in refused] == [404] * 7
+
+
+@pytest.mark.parametrize("owned", [True, False], ids=["with an owner", "with no owner"])
+async def test_staff_with_money_access_control_a_staff_built_bracket(
+    client: httpx.AsyncClient, owned: bool
+):
+    staff, admin = await create_staff(), await create_account()
+    owner = await create_account("host") if owned else None
+    lan, public_id = await staff_built_bracket(client, staff, owner=owner)
+
+    # isHost stays the owner's: the host's own cancel button isn't for staff.
+    assert await access_shown(client, public_id, staff) == (True, False)
+    invited = await invite(client, public_id, staff, admin)
+    assert invited.status_code == 200, invited.text
+    [pending] = (await client.get("/brackets/admin-invites", headers=admin.headers)).json()
+    accepted = await client.post(
+        f"/brackets/admin-invites/{pending['id']}", json={"accept": True}, headers=admin.headers
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert await access_shown(client, public_id, admin) == (True, False)
+    ran = await run_bracket(client, public_id, admin)
+    assert [response.status_code for response in ran] == [200] * 5, [r.text for r in ran]
+    refused = [
+        await invite(client, public_id, admin, await create_account()),
+        await cancel(client, public_id, admin),
+        await delete(client, public_id, admin),
+    ]
+    assert [response.status_code for response in refused] == [404] * 3
+
+    removed = await remove_admin(client, public_id, staff, pending["id"])
+    assert (removed.status_code, removed.json()["admins"]) == (200, [])
+    assert await access_shown(client, public_id, admin) == (False, False)
+    assert (await delete(client, public_id, staff)).status_code == 204
+    assert await is_stored(lan.event_id, public_id) == (True, False)
+
+
+async def test_staff_with_money_access_cancel_a_staff_built_bracket_their_own_way(
+    client: httpx.AsyncClient,
+):
+    staff = await create_staff()
+    _, public_id = await staff_built_bracket(client, staff)
+
+    as_host = await cancel(client, public_id, staff)
+    as_staff = await client.post(
+        f"/admin/events/{public_id}/cancel", json={"reason": "Called off"}, headers=staff.headers
+    )
+
+    assert (as_host.status_code, as_staff.status_code) == (404, 200)
+    assert (await stored_event(public_id)).cancel_reason == "admin"
+
+
+async def test_staff_cant_delete_a_staff_built_bracket_that_held_money(client: httpx.AsyncClient):
+    staff = await create_staff()
+    lan, public_id = await staff_built_bracket(client, staff)
+    async with AsyncSessionLocal.begin() as db:
+        bracket_id = await db.scalar(
+            select(BracketEvents.id).where(BracketEvents.public_id == public_id)
+        )
+        db.add(LedgerAccounts(type="event_pool", event_id=bracket_id))
+
+    assert (await delete(client, public_id, staff)).status_code == 409
+
+    assert await is_stored(lan.event_id, public_id) == (True, True)
+
+
+async def test_only_the_owner_and_money_staff_change_a_staff_built_brackets_admins(
+    client: httpx.AsyncClient,
+):
+    owner, player = await create_account("host"), await create_account()
+    other_staff = await create_staff(can_manage_money=False)
+    stranger = await create_account("host")
+    _, public_id = await staff_built_bracket(client, other_staff, owner=owner)
+    invited = await invite(client, public_id, owner, player)
+    assert invited.status_code == 200, invited.text
+    admin_id = invited.json()["admins"][0]["id"]
+
+    for account in (other_staff, stranger):
+        refused = [
+            await invite(client, public_id, account, await create_account()),
+            await remove_admin(client, public_id, account, admin_id),
+        ]
+        assert [response.status_code for response in refused] == [404, 404]
+
+    assert (await remove_admin(client, public_id, owner, admin_id)).status_code == 200
+
+
+# ---- what else follows from owning or hosting ------------------------------------
+
+
+@pytest.mark.parametrize("who", ["owner", "shown host"])
+async def test_neither_the_owner_nor_the_shown_host_can_play(client: httpx.AsyncClient, who: str):
+    event, team = await create_event(), await create_team(players=2)
+    if who == "owner":
+        await give_to(event, team.captain)
+    else:
+        await show_as_host(event, team.captain)
+
+    entered = await client.post(
+        f"/brackets/{event.public_id}/registration",
+        json={
+            "teamId": team.public_id,
+            "players": [player.profile_public_id for player in team.players],
+            "email": team.captain.email,
+        },
+        headers=team.captain.headers,
+    )
+
+    assert entered.status_code == 409, entered.text
+    assert "helping run this event" in entered.json()["detail"]
+
+
+async def test_the_owner_not_the_shown_host_hears_about_the_event(client: httpx.AsyncClient):
+    event, entries = await live_event(client)
+    owner = await create_account()
+    await give_to(event, owner)
+
+    invited = await invite(client, event.public_id, owner, admin := await create_account())
+    assert invited.status_code == 200, invited.text
+    itself = await invite(client, event.public_id, owner, owner)
+    accepted = await client.post(
+        f"/brackets/admin-invites/{invited.json()['admins'][0]['id']}",
+        json={"accept": True},
+        headers=admin.headers,
+    )
+    assert accepted.status_code == 200, accepted.text
+    await report_score(client, event, entries[0], 2, 1)
+    await report_score(client, event, entries[3], 0, 2)
+
+    assert (itself.status_code, itself.json()["detail"]) == (409, "You already run this event.")
+    assert sorted(await notifications(client, owner)) == ["admin_joined", "issue_opened"]
+    assert await notifications(client, event.host) == []
+
+
+@pytest.mark.usefixtures("fake_realtime")
+async def test_an_owner_without_a_host_profile_settles_matches_as_their_other_profile(
+    client: httpx.AsyncClient,
+):
+    event, entries = await live_event(client)
+    await add_player_profile(event.host)
+    await remove_profile(event.host)
+    await report_score(client, event, entries[0], 2, 1)
+    await report_score(client, event, entries[3], 0, 2)
+    headers, url = event.host.headers, f"/brackets/{event.public_id}"
+
+    joined = await client.post(f"{url}/matches/r0m0/chat/join", headers=headers)
+    [issue] = (await client.get(f"{url}/issues", headers=headers)).json()["open"]
+    dismissed = await client.post(f"{url}/issues/{issue['id']}/dismiss", headers=headers)
+
+    assert joined.status_code == 200, joined.text
+    assert dismissed.status_code == 200, dismissed.text
+    assert dismissed.json()["closed"][0]["closedBy"] is not None
+
+
+async def test_the_hosts_share_is_still_paid_to_the_shown_host(client: httpx.AsyncClient):
+    event = await create_event(team_size=1, entry_fee_cents=1000, host_cut_bps=1000)
+    owner = await create_account("host")
+    entries = [await add_entry(event, await create_team(1)) for _ in range(2)]
+    await complete_event(event, entries)
+    await give_to(event, owner)
+
+    await sweep_once()
+
+    assert await wallet_balances(client, event.host) == WalletBalances(earnings=190)
+    assert await wallet_balances(client, owner) == WalletBalances()
+
+
+async def test_deleting_the_shown_host_keeps_another_accounts_event(client: httpx.AsyncClient):
+    event, owner = await create_event(), await create_account("host")
+    await add_player_profile(event.host)
+    await give_to(event, owner)
+    assert (await cancel(client, event.public_id, owner)).status_code == 200
+
+    deleted = await client.delete("/users/me/profiles/host", headers=event.host.headers)
+
+    assert deleted.status_code == 200, deleted.text
+    assert await access_shown(client, event.public_id, owner) == (True, True)
+    assert (await stored_event(event.public_id)).host_profile_id is None

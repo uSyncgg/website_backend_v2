@@ -13,6 +13,7 @@ from supabase import acreate_client
 from app.core.db import engine
 from app.core.limiter import limiter
 from main import app
+from tests.support.fake_realtime import FakeRealtime
 from tests.support.fake_resend import FakeResend
 from tests.support.fake_stripe import FakeStripe
 from tests.support.local_database import migrate, wipe, wipe_if_migrated
@@ -71,6 +72,13 @@ def fake_stripe(outside_services: OutsideServices) -> FakeStripe:
 @pytest.fixture
 def fake_resend(outside_services: OutsideServices) -> FakeResend:
     return outside_services.resend
+
+
+@pytest.fixture
+def fake_realtime(outside_services: OutsideServices) -> None:
+    """For tests that post in a chat. Others aren't allowed to broadcast."""
+
+    outside_services.allow("supabase.invalid", FakeRealtime())
 
 
 @pytest.fixture

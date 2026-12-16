@@ -42,6 +42,11 @@ class OutsideServices:
             self._replace_transports(library, monkeypatch)
         self._guard_sockets(monkeypatch)
 
+    def allow(self, host: str, fake: FakeService) -> None:
+        """Answers calls to another host, in this test only."""
+
+        self._fakes[host] = fake
+
     def fail_if_unexpected(self) -> None:
         if self.unexpected_calls:
             pytest.fail(f"Unexpected outside calls: {', '.join(self.unexpected_calls)}")

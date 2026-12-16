@@ -92,9 +92,11 @@ async def create_lan(
 ) -> Lan:
     """
     A listed LAN with no pass tiers yet, lasting one day unless given a last one. `start_time` is
-    at the venue. `game` is the name of one of uSync's games, or "Conventions".
+    at the venue. `game` is the name of one of uSync's games, or "Conventions". A LAN with a host
+    is owned by the host's account, unless given another owner.
     """
 
+    owner = owner or host
     path = path or f"/lan-{uuid.uuid4().hex[:12]}"
     lan = Lan(event_id=uuid.uuid4(), slug=path.removeprefix("/"))
     async with AsyncSessionLocal.begin() as db:
