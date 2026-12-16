@@ -7944,9 +7944,7 @@
             "title": "Noshowminutes"
           },
           "payments": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Payments"
+            "$ref": "#/components/schemas/PaymentsData"
           },
           "signupForm": {
             "$ref": "#/components/schemas/SignupForm"
@@ -8544,14 +8542,45 @@
           },
           "player_info": {
             "items": {
-              "additionalProperties": true,
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    },
+                    "type": "object"
+                  }
+                ]
+              },
               "type": "object"
             },
             "type": "array",
             "title": "Player Info"
           },
           "custom_fields": {
-            "additionalProperties": true,
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "type": "object",
             "title": "Custom Fields"
           },
@@ -10223,6 +10252,24 @@
         ],
         "title": "OrgSettings"
       },
+      "PassTierData": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price"
+          },
+          "capacity": {
+            "type": "string",
+            "title": "Capacity"
+          }
+        },
+        "type": "object",
+        "title": "PassTierData"
+      },
       "PaymentIntentOut": {
         "properties": {
           "client_secret": {
@@ -10241,6 +10288,28 @@
         ],
         "title": "PaymentIntentOut",
         "description": "Validation class for the PaymentIntent information being sent to the frontend."
+      },
+      "PaymentsData": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "notifyEmail": {
+            "type": "string",
+            "title": "Notifyemail"
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/PassTierData"
+            },
+            "type": "array",
+            "title": "Tiers"
+          }
+        },
+        "type": "object",
+        "title": "PaymentsData",
+        "description": "The passes a host sells for an event."
       },
       "PlayerPublic": {
         "properties": {

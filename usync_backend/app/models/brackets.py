@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal, NotRequired, TypedDict
 
+from pydantic import StrictBool
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -46,7 +47,8 @@ class PaymentsData(TypedDict, total=False):
     The passes a host sells for an event.
     """
 
-    enabled: bool
+    # Strict, or Pydantic would turn 1 and "yes" into true.
+    enabled: StrictBool
     notifyEmail: str
     tiers: list[PassTierData]
 

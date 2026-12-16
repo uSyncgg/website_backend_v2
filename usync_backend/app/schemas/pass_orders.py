@@ -3,6 +3,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from app.models.pass_orders import PassAnswer, PassPlayer
+
 
 class EventPassesOut(BaseModel):
     """
@@ -33,8 +35,9 @@ class EventSubmissionIn(BaseModel):
     team_name: str | None
     contact_username: str | None
     contact_email: str
-    player_info: list[dict[str, Any]]
-    custom_fields: dict[str, Any]
+    player_info: list[PassPlayer]
+    # null is an unanswered question.
+    custom_fields: dict[str, PassAnswer | None]
     org_twitter: str | None
 
 
