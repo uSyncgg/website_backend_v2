@@ -1055,7 +1055,7 @@ def _after_soonest(cursor: str | None) -> ColumnElement[bool] | None:
         at, eid = datetime.fromisoformat(at_text), uuid.UUID(id_text)
     except ValueError:
         raise HTTPException(status_code=422, detail="Bad cursor.")
-    # The first condition follows from the second, but only it can narrow the index scan.
+    # Its own condition, not `>` or `==` inside the or_, so the index scan can start from it.
     return and_(
         Events.starts_at >= at,
         or_(Events.starts_at > at, BracketEvents.id > eid),
