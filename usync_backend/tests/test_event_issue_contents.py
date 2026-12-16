@@ -5,22 +5,10 @@ from sqlalchemy import update
 
 from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketEvents
-from tests.support.hosted_events import Entry, HostedEvent
-from tests.test_bracket_response_contents import live_event
+from tests.support.hosted_events import HostedEvent, live_event, report_score
 
 # The API drops any field its response types leave out, without an error. So these check exactly
-# what the event's admin queue contains.
-
-
-async def report(
-    client: httpx.AsyncClient, event: HostedEvent, entry: Entry, score_a: int, score_b: int
-) -> None:
-    response = await client.post(
-        f"/brackets/{event.public_id}/matches/r0m0/reports",
-        json={"scoreA": score_a, "scoreB": score_b},
-        headers=entry.team.captain.headers,
-    )
-    assert response.status_code == 200, response.text
+# what the Event Issue Queue contains.
 
 
 async def test_a_disputed_score_shows_the_host_both_reports_open_and_closed(
@@ -28,8 +16,8 @@ async def test_a_disputed_score_shows_the_host_both_reports_open_and_closed(
 ):
     event, entries = await live_event(client)
     first, second = entries[0], entries[3]
-    await report(client, event, first, 2, 1)
-    await report(client, event, second, 0, 2)
+    await report_score(client, event, first, 2, 1)
+    await report_score(client, event, second, 0, 2)
     url = f"/brackets/{event.public_id}/issues"
 
     queue = await client.get(url, headers=event.host.headers)

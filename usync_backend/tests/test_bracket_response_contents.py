@@ -8,7 +8,13 @@ import httpx
 import pytest
 
 from tests.support.accounts import Account, create_account, create_staff
-from tests.support.hosted_events import Entry, HostedEvent, add_entry, create_event, create_team
+from tests.support.hosted_events import (
+    add_event_admin,
+    event_page,
+    live_event,
+    report_score,
+    seed_and_publish,
+)
 from tests.support.listed_brackets import create_bracket, create_usync_host
 from tests.support.passes import add_tier, create_lan
 
@@ -36,17 +42,6 @@ SCORE_KEYS = {"scoreA", "scoreB", "forfeit"}
 A_WINS = {"action": "award", "scoreA": 2, "scoreB": 0}
 
 
-async def event_page(
-    client: httpx.AsyncClient, public_id: str, account: Account | None = None
-) -> dict[str, Any]:
-    response = await client.get(
-        f"/brackets/{public_id}", headers=account.headers if account else None
-    )
-    assert response.status_code == 200, response.text
-    page: dict[str, Any] = response.json()
-    return page
-
-
 async def rule(
     client: httpx.AsyncClient, public_id: str, code: str, ruling: dict[str, Any], account: Account
 ) -> dict[str, Any]:
@@ -56,19 +51,6 @@ async def rule(
     assert response.status_code == 200, response.text
     page: dict[str, Any] = response.json()
     return page
-
-
-async def seed_and_publish(
-    client: httpx.AsyncClient, public_id: str, seeds: list[str], manager: Account
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The manager's event page with the draft, then with the published bracket."""
-
-    url = f"/brackets/{public_id}/bracket"
-    draft = await client.put(url, json={"seeds": seeds}, headers=manager.headers)
-    assert draft.status_code == 200, draft.text
-    published = await client.post(f"{url}/publish", headers=manager.headers)
-    assert published.status_code == 200, published.text
-    return draft.json(), published.json()
 
 
 # ---- every Format ----------------------------------------------------------------
@@ -127,7 +109,9 @@ async def play_ready_matches(
     """Awards each ready match to its first side until none is left, with the page after each."""
 
     page = await event_page(client, bracket.public_id, bracket.staff)
-    while ready := [c for c, m in page["bracket"]["matches"].items() if m["state"] == "ready"]:
+    while ready := [
+        code for code, match in page["bracket"]["matches"].items() if match["state"] == "ready"
+    ]:
         page = await rule(client, bracket.public_id, ready[0], A_WINS, bracket.staff)
         yield page
 
@@ -313,47 +297,16 @@ async def test_groups_have_their_entrants_and_standings(client: httpx.AsyncClien
 # ---- what each viewer gets -------------------------------------------------------
 
 
-async def live_event(client: httpx.AsyncClient) -> tuple[HostedEvent, list[Entry]]:
-    """A hosted event in play: r0m0 is the 1st against the 4th entry, r0m1 the 2nd and 3rd."""
-
-    event = await create_event(team_size=2)
-    entries = [await add_entry(event, await create_team(players=2)) for _ in range(4)]
-    await seed_and_publish(client, event.public_id, [str(e.id) for e in entries], event.host)
-    return event, entries
-
-
-async def add_event_admin(client: httpx.AsyncClient, event: HostedEvent) -> Account:
-    admin = await create_account()
-    invited = await client.post(
-        f"/brackets/{event.public_id}/admins",
-        json={"profile": admin.profile_public_id},
-        headers=event.host.headers,
-    )
-    assert invited.status_code == 200, invited.text
-    accepted = await client.post(
-        f"/brackets/admin-invites/{invited.json()['admins'][0]['id']}",
-        json={"accept": True},
-        headers=admin.headers,
-    )
-    assert accepted.status_code == 200, accepted.text
-    return admin
-
-
 async def test_reports_and_the_chat_link_reach_only_managers_and_the_matchs_sides(
     client: httpx.AsyncClient,
 ):
     event, entries = await live_event(client)
     admin = await add_event_admin(client, event)
     reporter, other_side = entries[0], entries[3]
-    reported = await client.post(
-        f"/brackets/{event.public_id}/matches/r0m0/reports",
-        json={"scoreA": 2, "scoreB": 1},
-        headers=reporter.team.captain.headers,
-    )
-    assert reported.status_code == 200, reported.text
+    await report_score(client, event, reporter, 2, 1)
 
     async def match_seen_by(account: Account | None) -> dict[str, Any]:
-        page = await event_page(client, event.public_id, account)
+        page = await event_page(client, event, account)
         match: dict[str, Any] = page["bracket"]["matches"]["r0m0"]
         return match
 

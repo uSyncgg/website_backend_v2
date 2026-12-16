@@ -12,11 +12,12 @@ from tests.support.completed_events import complete_event
 from tests.support.hosted_events import (
     HostedEvent,
     add_entry,
+    add_event_admin,
     cancel_as_staff,
     create_event,
     create_team,
+    event_page,
 )
-from tests.test_bracket_response_contents import add_event_admin, event_page
 
 # The API drops any field its response types leave out, without an error. So these check exactly
 # what an event's details and money contain.
@@ -103,13 +104,13 @@ async def test_an_event_with_nothing_set_up_has_empty_details(client: httpx.Asyn
     event = await create_event()
 
     for viewer in (event.host, None):
-        page = await event_page(client, event.public_id, viewer)
+        page = await event_page(client, event, viewer)
         assert page["ruleset"] is None
         assert page["signupForm"] == {"playerFields": [], "questions": []}
         assert page["delays"] == []
         assert page["standings"] == []
-    assert (await event_page(client, event.public_id, event.host))["payments"] == {"enabled": False}
-    assert (await event_page(client, event.public_id))["payments"] == {
+    assert (await event_page(client, event, event.host))["payments"] == {"enabled": False}
+    assert (await event_page(client, event))["payments"] == {
         "enabled": False,
         "tiers": [],
     }
@@ -126,7 +127,7 @@ async def test_a_delayed_event_lists_each_delay(client: httpx.AsyncClient):
         )
         assert delayed.status_code == 200, delayed.text
 
-    delays = (await event_page(client, event.public_id))["delays"]
+    delays = (await event_page(client, event))["delays"]
 
     assert [
         {
@@ -170,7 +171,7 @@ async def test_the_notification_email_reaches_only_the_host_and_event_admins(
     entrant = (await add_entry(event, await create_team(2))).team.captain
 
     async def payments_seen_by(account: Account | None) -> Any:
-        return (await event_page(client, event.public_id, account))["payments"]
+        return (await event_page(client, event, account))["payments"]
 
     for manager in (event.host, admin):
         assert await payments_seen_by(manager) == stored
@@ -186,7 +187,7 @@ async def test_a_badly_stored_pass_setup_fails_instead_of_hiding_the_hosts_notif
     event = await create_event(payments=PASS_SETUP | {"tiers": [tier]})
 
     with pytest.raises(ResponseValidationError):
-        await event_page(client, event.public_id, event.host)
+        await event_page(client, event, event.host)
 
 
 # ---- money -----------------------------------------------------------------------
@@ -195,7 +196,7 @@ async def test_a_badly_stored_pass_setup_fails_instead_of_hiding_the_hosts_notif
 async def test_a_free_events_money_is_empty(client: httpx.AsyncClient):
     event = await create_event()
 
-    assert (await event_page(client, event.public_id))["money"] == FREE
+    assert (await event_page(client, event))["money"] == FREE
 
 
 async def test_an_event_with_an_entry_fee_shows_its_money_settings_and_pool(
@@ -204,7 +205,7 @@ async def test_an_event_with_an_entry_fee_shows_its_money_settings_and_pool(
     event = await create_entry_funded_event()
     await add_entry(event, await create_team(1))
 
-    page = await event_page(client, event.public_id)
+    page = await event_page(client, event)
 
     assert page["money"] == ENTRY_FUNDED | {"poolCents": 1000}
 
@@ -212,7 +213,7 @@ async def test_an_event_with_an_entry_fee_shows_its_money_settings_and_pool(
 async def test_a_guaranteed_event_shows_its_funded_guarantee(client: httpx.AsyncClient):
     event = await create_event(guarantee_cents=20_000)
 
-    page = await event_page(client, event.public_id)
+    page = await event_page(client, event)
 
     assert page["money"] == FREE | {
         "prizeFunding": "guaranteed",
@@ -228,7 +229,7 @@ async def test_a_paid_out_event_has_its_placements_and_prizes(client: httpx.Asyn
     await complete_event(event, [winner, runner_up])
 
     async def standings_and_money() -> tuple[Any, Any]:
-        page = await event_page(client, event.public_id)
+        page = await event_page(client, event)
         return page["standings"], page["money"]
 
     def placed(prizes: tuple[int | None, int | None]) -> list[dict[str, Any]]:
@@ -263,7 +264,7 @@ async def test_staff_cancelling_an_event_get_when_it_was_cancelled(client: httpx
     assert cancelled.json() == {"id": event.public_id, "cancelledAt": ANY}
     cancelled_at = cancelled.json()["cancelledAt"]
     assert datetime.fromisoformat(cancelled_at)
-    page = await event_page(client, event.public_id)
+    page = await event_page(client, event)
     assert page["money"] == ENTRY_FUNDED | {"cancelledAt": cancelled_at, "cancelReason": "admin"}
 
 

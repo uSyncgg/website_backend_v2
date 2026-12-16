@@ -7,9 +7,15 @@ from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.completed_events import complete_event
 from tests.support.fake_stripe import FakeStripe, send_webhook
-from tests.support.hosted_events import add_entry, cancel_as_staff, create_event, create_team
+from tests.support.hosted_events import (
+    add_entry,
+    cancel_as_staff,
+    create_event,
+    create_team,
+    live_event,
+    report_score,
+)
 from tests.support.money import fund_wallet
-from tests.test_bracket_response_contents import live_event
 
 # The API drops any field its response types leave out, without an error. So these check exactly
 # what each notification contains, and that keys its type doesn't use are absent.
@@ -29,13 +35,8 @@ async def notifications(client: httpx.AsyncClient, account: Account) -> dict[str
 async def test_a_disputed_match_tells_both_sides_and_the_host(client: httpx.AsyncClient):
     event, entries = await live_event(client)
     first, second = entries[0], entries[3]
-    for entry, score_a, score_b in ((first, 2, 1), (second, 0, 2)):
-        reported = await client.post(
-            f"/brackets/{event.public_id}/matches/r0m0/reports",
-            json={"scoreA": score_a, "scoreB": score_b},
-            headers=entry.team.captain.headers,
-        )
-        assert reported.status_code == 200, reported.text
+    await report_score(client, event, first, 2, 1)
+    await report_score(client, event, second, 0, 2)
 
     about_event = {"event_id": event.public_id, "event_name": f"event-{event.public_id}"}
     about_match = about_event | {"match_id": "r0m0"}
