@@ -223,6 +223,31 @@ class TournamentEvents(Base):
     )
 
 
+class EventDrafts(Base):
+    """
+    SQL Alchemy model describing the event_drafts table: events their owner hasn't published yet.
+    They aren't in `events`, so no listing can show one by mistake (ADR 0002).
+    """
+
+    __tablename__ = "event_drafts"
+
+    # Becomes the event's id when it's published.
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # Whatever the host has filled in so far, so nothing in it can be relied on.
+    form: Mapped[dict[str, object]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("jsonb_typeof(form) = 'object'", name="ck_event_drafts_form"),
+    )
+
+
 class LeagueParentEvents(Base):
     """
     SQL Alchemy model describing the league_parent_events table.

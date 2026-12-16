@@ -22,6 +22,7 @@ from app.models.event_claims import EventClaims
 from app.models.form_data import FormParent, GeneralForm
 from app.models.games import GameModes, Games, GameTitleModes, GameTitles, Rulesets
 from app.models.host_data import (
+    EventDrafts,
     Events,
     LanEvents,
     LeagueEvents,

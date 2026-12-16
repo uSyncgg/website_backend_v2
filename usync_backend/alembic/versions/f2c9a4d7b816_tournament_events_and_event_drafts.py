@@ -11,6 +11,9 @@ so, and its foreign key matches them with the event's own, so the database also 
 the type or hosting of an event that still has a row here. Converting one to hosted (#171) deletes
 its row first, in the same transaction.
 
+event_drafts holds unfinished events. A draft event's id becomes its event's id when it's published.
+Deleting an account deletes its draft events, unlike its events, which only lose their owner.
+
 Both tables get RLS and no policies. c4a1d7e09b52 already stopped new tables from giving the API
 roles any privileges (ADR 0001).
 
@@ -61,7 +64,29 @@ def upgrade() -> None:
     )
     op.execute("ALTER TABLE public.tournament_events ENABLE ROW LEVEL SECURITY")
 
+    op.execute(
+        """
+        CREATE TABLE public.event_drafts (
+            id uuid CONSTRAINT event_drafts_pkey PRIMARY KEY,
+            user_id uuid NOT NULL
+                CONSTRAINT event_drafts_user_id_fkey
+                REFERENCES public.users (id) ON DELETE CASCADE,
+            form jsonb NOT NULL,
+            created_at timestamp with time zone NOT NULL DEFAULT now(),
+            updated_at timestamp with time zone NOT NULL DEFAULT now(),
+            CONSTRAINT ck_event_drafts_form CHECK (jsonb_typeof(form) = 'object')
+        )
+        """
+    )
+    op.execute("CREATE INDEX ix_event_drafts_user_id ON public.event_drafts (user_id)")
+    op.execute(
+        "CREATE TRIGGER trg_event_drafts_updated_at BEFORE UPDATE ON public.event_drafts"
+        " FOR EACH ROW EXECUTE FUNCTION public.set_updated_at()"
+    )
+    op.execute("ALTER TABLE public.event_drafts ENABLE ROW LEVEL SECURITY")
+
 
 def downgrade() -> None:
+    op.execute("DROP TABLE public.event_drafts")
     op.execute("DROP TABLE public.tournament_events")
     op.execute("ALTER TABLE public.events DROP CONSTRAINT uq_events_id_event_type_hosting")
