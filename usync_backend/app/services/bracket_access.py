@@ -91,6 +91,21 @@ def listed_lan_bracket_clause() -> ColumnElement[bool]:
     return BracketEvents.event.has(Events.hosting == "listed")
 
 
+def is_cancelled(event: BracketEvents) -> bool:
+    """
+    Whether the event's bracket is cancelled. A listed LAN can also be cancelled on its own, with no
+    cancel_reason, and then its bracket still runs.
+    """
+
+    return event.event.cancel_reason is not None
+
+
+def cancelled_clause() -> ColumnElement[bool]:
+    """is_cancelled as a SQL condition, for queries that join Events."""
+
+    return Events.cancel_reason.is_not(None)
+
+
 def refuse_for_listed_lan_bracket(event: BracketEvents, detail: str) -> None:
     """409 with the detail for a manage endpoint a listed LAN's bracket doesn't use."""
 

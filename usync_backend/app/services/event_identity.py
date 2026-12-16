@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Collection
 from datetime import datetime
-from typing import TypedDict, Unpack
+from typing import NamedTuple, TypedDict, Unpack
 
 from sqlalchemy import Select, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -37,6 +37,45 @@ class SharedFacts(TypedDict, total=False):
     cancelled_at: datetime
     cancel_reason: str
     venue: str  # Of a LAN. Other events have none.
+
+
+class BracketFacts(NamedTuple):
+    """
+    The shared facts every event with a bracket has. On `events` they can be null, as some listed
+    events don't have them all.
+    """
+
+    name: str
+    game_id: int
+    starts_at: datetime
+    team_size: int
+
+
+def facts_of(bracket: BracketEvents) -> BracketFacts:
+    """The facts as stored on the bracket's event."""
+
+    event = bracket.event
+    if (
+        event.name is None
+        or event.game_id is None
+        or event.starts_at is None
+        or event.team_size is None
+    ):
+        raise ValueError(f"Event {event.id} has a bracket, but no name, game, start or team size")
+    return BracketFacts(event.name, event.game_id, event.starts_at, event.team_size)
+
+
+async def venues_of(brackets: Collection[BracketEvents], db: AsyncSession) -> dict[uuid.UUID, str]:
+    """{ bracket id: venue }. A LAN's is its location; other events keep theirs on the bracket."""
+
+    lan_ids = [bracket.event_id for bracket in brackets if bracket.event.event_type == "lan"]
+    locations: dict[uuid.UUID, str] = {}
+    if lan_ids:
+        rows = await db.execute(
+            select(LanEvents.event_id, LanEvents.location).where(LanEvents.event_id.in_(lan_ids))
+        )
+        locations = dict(rows.tuples().all())
+    return {bracket.id: locations.get(bracket.event_id, bracket.venue) for bracket in brackets}
 
 
 async def add_hosted_event(event: BracketEvents, owner_id: uuid.UUID, db: AsyncSession) -> None:
