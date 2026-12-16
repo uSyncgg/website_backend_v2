@@ -1,6 +1,6 @@
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, TypedDict, Unpack
 
 import httpx
@@ -17,6 +17,7 @@ from app.models.pass_orders import (
 )
 from app.services.pass_holds import expire_stale_holds
 from main import app
+from tests.support.accounts import Account
 from tests.support.fake_stripe import FakeStripe, send_webhook
 
 
@@ -54,6 +55,21 @@ class OrderDetails(TypedDict, total=False):
     org_twitter: str | None
 
 
+class LanPage(TypedDict, total=False):
+    """What else a listed LAN's page shows. Anything left out is empty."""
+
+    details: list[str]
+    fee_details: list[str]
+    header_img: str
+    banner_img: str
+    verified: bool
+    lat: float
+    long: float
+    seo_title: str | None
+    seo_description: str | None
+    usync_pass: bool
+
+
 async def create_lan(
     *,
     name: str = "Test LAN",
@@ -61,24 +77,37 @@ async def create_lan(
     status: str = "approved",
     archived: bool = False,
     game: str = "Halo",
+    path: str | None = None,
+    location: str = "Testville",
+    url: str = "https://example.com",
+    owner: Account | None = None,
+    updated_at: datetime | None = None,
+    **page: Unpack[LanPage],
 ) -> Lan:
     """A listed LAN with no pass tiers yet."""
 
-    lan = Lan(event_id=uuid.uuid4(), slug=f"lan-{uuid.uuid4().hex[:12]}")
+    path = path or f"/lan-{uuid.uuid4().hex[:12]}"
+    lan = Lan(event_id=uuid.uuid4(), slug=path.removeprefix("/"))
     async with AsyncSessionLocal.begin() as db:
-        db.add(EventFormParent(id=lan.event_id, event_type="lan_events"))
+        db.add(
+            EventFormParent(
+                id=lan.event_id, event_type="lan_events", user_id=owner.id if owner else None
+            )
+        )
         await db.flush()
         db.add(
             LanEvents(
                 event_id=lan.event_id,
                 name=name,
                 date=date,
-                location="Testville",
-                url="https://example.com",
+                location=location,
+                url=url,
                 status=status,
                 archived=archived,
                 game=game,
-                path=f"/{lan.slug}",
+                path=path,
+                updated_at=updated_at or datetime.now(UTC).replace(tzinfo=None),
+                **page,
             )
         )
     return lan
