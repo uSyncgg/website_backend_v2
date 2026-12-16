@@ -10,7 +10,7 @@ from tests.support.migrations import MigrationDatabase, Row, database_at
 # The migration that moves what a league shares with every event onto its `events` row, and ends
 # `pending` for every other listing.
 
-BEFORE = "d41f6b8c2e07"
+BEFORE = "f2c9a4d7b816"
 AFTER = "c7a93e5d1b84"
 
 # What every listing other than a LAN stores.

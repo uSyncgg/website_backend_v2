@@ -1,7 +1,7 @@
 """Move what leagues share with every event onto events, and end pending for every listing
 
 Revision ID: c7a93e5d1b84
-Revises: d41f6b8c2e07
+Revises: f2c9a4d7b816
 Create Date: 2026-12-16
 
 Home repo spec #168 / ADR 0002: a league's shared facts move to its events row, as listed LANs' did.
@@ -29,7 +29,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c7a93e5d1b84"
-down_revision: str | Sequence[str] | None = "d41f6b8c2e07"
+down_revision: str | Sequence[str] | None = "f2c9a4d7b816"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
