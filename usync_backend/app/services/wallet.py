@@ -15,6 +15,7 @@ from app.core.dependencies import LoginClaims
 from app.core.results import affected_rows
 from app.models.admin import AdminAuditLog, MoneyRecord
 from app.models.brackets import BracketEvents
+from app.models.host_data import Events
 from app.models.users import UsersParent
 from app.models.wallet import Deposits, LedgerAccounts, LedgerLines, LedgerTransactions, Wallets
 from app.services import (
@@ -29,6 +30,8 @@ from app.services import (
     STRIPE_PAYMENT_METHOD_TYPES,
     ledger,
 )
+from app.services import bracket_access as access
+from app.services.event_identity import facts_of
 from app.services.money_alerts import format_money, send_money_alert
 from app.services.notifications import notify
 from app.services.stripe_events import StripeEventObject
@@ -168,11 +171,12 @@ async def history(
             LedgerTransactions,
             LedgerAccounts.type,
             BracketEvents.public_id,
-            BracketEvents.name,
+            Events.name,
         )
         .join(LedgerTransactions, LedgerTransactions.id == LedgerLines.transaction_id)
         .join(LedgerAccounts, LedgerAccounts.id == LedgerLines.ledger_account_id)
         .outerjoin(BracketEvents, BracketEvents.id == LedgerTransactions.event_id)
+        .outerjoin(Events, Events.id == BracketEvents.event_id)
         .where(LedgerAccounts.wallet_id == wallet.id)
         .where(
             or_(
@@ -610,12 +614,13 @@ async def admin_cancel_event(
         db,
         admin,
         "event_cancel",
-        {"event_id": public_id, "event_name": event.name, "reason": reason},
+        {"event_id": public_id, "event_name": facts_of(event).name, "reason": reason},
     )
     await db.commit()
+    cancelled_at = access.cancelled_at(event)
     return {
         "id": event.public_id,
-        "cancelledAt": event.cancelled_at.isoformat() if event.cancelled_at else None,
+        "cancelledAt": cancelled_at.isoformat() if cancelled_at else None,
     }
 
 

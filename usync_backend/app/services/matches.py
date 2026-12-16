@@ -27,6 +27,7 @@ from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
 from app.services import match_chats
+from app.services.event_identity import facts_of
 from app.services.notifications import notify
 
 # Playing the bracket: reports, no-shows, disputes and the host's / admins' rulings.
@@ -114,7 +115,7 @@ def no_show_unlocks_at(event: BracketEvents, match: BracketMatches) -> datetime 
 
     if event.no_show_minutes is None or not match.ready_at:
         return None
-    return max(event.starts_at, match.ready_at) + timedelta(minutes=event.no_show_minutes)
+    return max(facts_of(event).starts_at, match.ready_at) + timedelta(minutes=event.no_show_minutes)
 
 
 def dispute_closes_at(match: BracketMatches) -> datetime | None:
@@ -159,7 +160,7 @@ async def notify_ready(db: AsyncSession, event: BracketEvents, ready: list[Brack
                     "match_ready",
                     {
                         "event_id": event.public_id,
-                        "event_name": event.name,
+                        "event_name": facts_of(event).name,
                         "match_id": m.code,
                         "opponent": entries[other].name if other in entries else "",
                     },
@@ -252,7 +253,7 @@ async def report(
     theirs = reports.get(opponent.id)
     data: NotificationData = {
         "event_id": event.public_id,
-        "event_name": event.name,
+        "event_name": facts_of(event).name,
         "match_id": match.code,
     }
 
@@ -329,7 +330,7 @@ async def report_no_show(
         "no_show_reported",
         {
             "event_id": event.public_id,
-            "event_name": event.name,
+            "event_name": facts_of(event).name,
             "match_id": match.code,
             "opponent": me.name,
         },
@@ -690,7 +691,9 @@ async def flag_stalled_matches(db: AsyncSession) -> int:
     raised = 0
     for match, event, ready_at in candidates:
         minutes = (
-            STALLED_LEAGUE_MATCH_MINUTES if event.event_type == "league" else STALLED_MATCH_MINUTES
+            STALLED_LEAGUE_MATCH_MINUTES
+            if event.event.event_type == "league"
+            else STALLED_MATCH_MINUTES
         )
         if ready_at > now - timedelta(minutes=minutes):
             continue
@@ -698,7 +701,9 @@ async def flag_stalled_matches(db: AsyncSession) -> int:
         names = " vs ".join(
             sides[e].name for e in (match.entry_a_id, match.entry_b_id) if e in sides
         )
-        waited = "7 days" if event.event_type == "league" else f"{STALLED_MATCH_MINUTES} minutes"
+        waited = (
+            "7 days" if event.event.event_type == "league" else f"{STALLED_MATCH_MINUTES} minutes"
+        )
         if await issues.open_issue(
             db,
             event,

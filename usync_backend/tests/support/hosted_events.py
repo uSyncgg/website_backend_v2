@@ -245,10 +245,13 @@ async def seed_and_publish(
     return draft.json(), published.json()
 
 
-async def live_event(client: httpx.AsyncClient) -> tuple[HostedEvent, list[Entry]]:
-    """A hosted event in play: r0m0 is the 1st against the 4th entry, r0m1 the 2nd and 3rd."""
+async def live_event(client: httpx.AsyncClient, **columns: Any) -> tuple[HostedEvent, list[Entry]]:
+    """
+    A hosted event in play: r0m0 is the 1st against the 4th entry, r0m1 the 2nd and 3rd.
+    `columns` are create_event's.
+    """
 
-    event = await create_event(team_size=2)
+    event = await create_event(team_size=2, **columns)
     entries = [await add_entry(event, await create_team(players=2)) for _ in range(4)]
     await seed_and_publish(
         client, event.public_id, [str(entry.id) for entry in entries], event.host

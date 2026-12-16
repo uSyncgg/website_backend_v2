@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY
 
 import httpx
@@ -5,6 +6,8 @@ from sqlalchemy import update
 
 from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketEvents
+from app.models.host_data import Events
+from tests.support.event_records import stored_event
 from tests.support.hosted_events import HostedEvent, live_event, report_score
 
 # The API drops any field its response types leave out, without an error. So these check exactly
@@ -85,9 +88,13 @@ async def test_the_api_schema_describes_an_event_issues_data(client: httpx.Async
 async def let_no_shows_be_reported(event: HostedEvent) -> None:
     """Moves the event's start far enough back, with no wait once a match is ready."""
 
+    event_id = (await stored_event(event.public_id)).id
     async with AsyncSessionLocal.begin() as db:
         await db.execute(
-            update(BracketEvents)
-            .where(BracketEvents.id == event.id)
-            .values(starts_at=BracketEvents.created_at, no_show_minutes=0)
+            update(Events)
+            .where(Events.id == event_id)
+            .values(starts_at=datetime.now(UTC) - timedelta(hours=1))
+        )
+        await db.execute(
+            update(BracketEvents).where(BracketEvents.id == event.id).values(no_show_minutes=0)
         )

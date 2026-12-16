@@ -27,7 +27,7 @@ from app.schemas.staff_passes import (
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import lookups
-from app.services.event_identity import add_listed_lan_bracket, lock_events
+from app.services.event_identity import add_listed_lan_bracket, facts_of, lock_events
 from app.services.listed_lans import CONVENTIONS, listed_lan_at, listed_lans
 from app.services.naming import new_public_id
 
@@ -271,7 +271,7 @@ async def add_entrant(
     """
 
     event = await _editable_event(lan_id, db)
-    gamertags = _checked_gamertags(body.gamertags, event.team_size)
+    gamertags = _checked_gamertags(body.gamertags, facts_of(event).team_size)
     await _check_name_free(event, body.name, None, db)
     db.add(
         BracketEntries(
@@ -310,7 +310,7 @@ async def change_entrant(
         await _check_name_free(event, body.name, entry.id, db)
         entry.name = body.name
     if body.gamertags is not None:
-        entry.gamertags = _checked_gamertags(body.gamertags, event.team_size)
+        entry.gamertags = _checked_gamertags(body.gamertags, facts_of(event).team_size)
     if body.excluded is not None and body.excluded != entry.excluded:
         if entry.source != PASS_ORDER:
             raise HTTPException(
@@ -441,7 +441,7 @@ async def _entrants_out(
     )
     return StaffPassEntrantsOut(
         bracket=bracket,
-        team_size=event.team_size,
+        team_size=facts_of(event).team_size,
         entrants=[
             StaffPassEntrant.model_validate(
                 {

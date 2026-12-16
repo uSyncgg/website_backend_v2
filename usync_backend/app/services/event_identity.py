@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Collection
 from datetime import datetime
-from typing import TypedDict, Unpack
+from typing import NamedTuple, TypedDict, Unpack
 
 from sqlalchemy import Select, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -37,6 +37,29 @@ class SharedFacts(TypedDict, total=False):
     cancelled_at: datetime
     cancel_reason: str
     venue: str  # Of a LAN. Other events have none.
+
+
+class BracketFacts(NamedTuple):
+    """The shared facts every event with a bracket has, though some other events don't."""
+
+    name: str
+    game_id: int
+    starts_at: datetime
+    team_size: int
+
+
+def facts_of(bracket: BracketEvents) -> BracketFacts:
+    """Those facts of the bracket's event, as they are now."""
+
+    event = bracket.event
+    if (
+        event.name is None
+        or event.game_id is None
+        or event.starts_at is None
+        or event.team_size is None
+    ):
+        raise ValueError(f"Event {event.id} has a bracket, but no name, game, start or team size")
+    return BracketFacts(event.name, event.game_id, event.starts_at, event.team_size)
 
 
 async def add_hosted_event(event: BracketEvents, owner_id: uuid.UUID, db: AsyncSession) -> None:
