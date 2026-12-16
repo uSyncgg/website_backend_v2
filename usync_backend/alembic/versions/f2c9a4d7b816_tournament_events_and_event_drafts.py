@@ -49,16 +49,24 @@ def upgrade() -> None:
             game_mode_id integer
                 CONSTRAINT tournament_events_game_mode_id_fkey
                 REFERENCES public.game_modes (id) ON DELETE RESTRICT,
-            region text NOT NULL,
+            regions text[] NOT NULL,
             platform text NOT NULL DEFAULT 'pc_allowed',
-            skill text NOT NULL,
+            skills text[] NOT NULL,
             CONSTRAINT tournament_events_listed_tournament_fkey
                 FOREIGN KEY (event_id, event_type, hosting)
                 REFERENCES public.events (id, event_type, hosting) ON DELETE CASCADE,
             CONSTRAINT ck_tournament_events_best_of CHECK (best_of BETWEEN 1 AND 9 AND best_of % 2 = 1),
             CONSTRAINT ck_tournament_events_platform CHECK (platform IN ('pc_allowed', 'console_only')),
-            CONSTRAINT ck_tournament_events_region CHECK (btrim(region) <> ''),
-            CONSTRAINT ck_tournament_events_skill CHECK (btrim(skill) <> '')
+            CONSTRAINT ck_tournament_events_regions CHECK (
+                regions <@ ARRAY['ALL', 'NA', 'USA', 'EU', 'UK', 'APAC', 'OCE', 'SA', 'ME']
+                AND cardinality(regions) > 0
+                AND ('ALL' <> ALL (regions) OR cardinality(regions) = 1)
+            ),
+            CONSTRAINT ck_tournament_events_skills CHECK (
+                cardinality(skills) > 0
+                AND array_position(skills, NULL) IS NULL
+                AND '' <> ALL (skills)
+            )
         )
         """
     )
