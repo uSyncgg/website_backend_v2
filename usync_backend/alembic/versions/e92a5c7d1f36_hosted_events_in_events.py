@@ -1,7 +1,7 @@
 """Give every hosted event its events row
 
 Revision ID: e92a5c7d1f36
-Revises: d41f6b8c2e07
+Revises: f2c9a4d7b816
 Create Date: 2026-12-16
 
 Home repo spec #168 / ADR 0002: events is the one identity of every event, and bracket_events.event_id
@@ -36,7 +36,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e92a5c7d1f36"
-down_revision: str | Sequence[str] | None = "d41f6b8c2e07"
+down_revision: str | Sequence[str] | None = "f2c9a4d7b816"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

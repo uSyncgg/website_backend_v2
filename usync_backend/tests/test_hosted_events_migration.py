@@ -10,7 +10,7 @@ from tests.support.migrations import MigrationDatabase, Row, database_at
 
 # The migration that gives every hosted event its `events` row.
 
-BEFORE = "d41f6b8c2e07"
+BEFORE = "f2c9a4d7b816"
 AFTER = "e92a5c7d1f36"
 
 STARTS_AT = datetime(2026, 10, 30, 22, tzinfo=UTC)
@@ -201,9 +201,9 @@ def test_an_event_whose_host_profile_is_gone_has_no_owner(database: MigrationDat
 def test_every_event_gets_its_own_path(database: MigrationDatabase):
     add_listed_lan(database, "/frag-fest")
     database.execute(
-        "INSERT INTO public.events (id, event_type) SELECT gen_random_uuid(), 'LEAGUE'"
+        "INSERT INTO public.events (id, event_type) SELECT gen_random_uuid(), 'league_parent'"
     )
-    [parent] = database.rows("SELECT id FROM public.events WHERE event_type = 'LEAGUE'")
+    [parent] = database.rows("SELECT id FROM public.events WHERE event_type = 'league_parent'")
     database.insert(
         "league_parent_events",
         id=parent["id"],
