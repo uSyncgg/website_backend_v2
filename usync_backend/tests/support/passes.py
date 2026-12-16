@@ -86,6 +86,7 @@ async def create_lan(
     location: str = "Testville",
     url: str = "https://example.com",
     owner: Account | None = None,
+    host: Account | None = None,
     updated_at: datetime | None = None,
     **page: Unpack[LanPage],
 ) -> Lan:
@@ -109,6 +110,7 @@ async def create_lan(
                 event_type="lan",
                 hosting="listed",
                 user_id=owner.id if owner else None,
+                host_profile_id=host.profile_id if host else None,
                 name=name,
                 game_id=game_id,
                 path=path,

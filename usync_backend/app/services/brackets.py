@@ -1018,7 +1018,7 @@ async def profile_events(
 ) -> EventSummaryListView:
     """
     Events a host or venue profile runs, for its public profile page. Listed LAN brackets are
-    left out: they're uSync's, run on its MattRando profile.
+    left out: they aren't hosted events, and the LAN has its own page.
     """
 
     host = select(Profiles.id).where(Profiles.public_id == public_id)
@@ -1310,7 +1310,7 @@ async def create_event(
     )
     await event_identity.add_hosted_event(event, host.account_id, db)
     for profile_public_id in dict.fromkeys(body.admins):
-        await _invite_admin(event, host, profile_public_id, db)
+        await _invite_admin(event, host.account_id, profile_public_id, db)
     if event.registration_open:
         await money.fund_guarantee(event, db)
     await db.commit()
@@ -2319,7 +2319,7 @@ async def _assert_not_playing(
 
 
 async def _invite_admin(
-    event: BracketEvents, host: Profiles, profile_public_id: str, db: AsyncSession
+    event: BracketEvents, host_account: uuid.UUID | None, profile_public_id: str, db: AsyncSession
 ) -> None:
     profile = (
         (await db.execute(select(Profiles).where(Profiles.public_id == profile_public_id)))
@@ -2328,7 +2328,7 @@ async def _invite_admin(
     )
     if not profile or profile.type != "player":
         raise HTTPException(status_code=404, detail="Player not found.")
-    if profile.account_id == host.account_id:
+    if profile.account_id == host_account:
         raise HTTPException(status_code=409, detail="You already run this event.")
     existing = (
         (
@@ -2368,8 +2368,7 @@ async def invite_admin(
     user_id: str, public_id: str, body: AdminInvite, db: AsyncSession
 ) -> HostedEventView:
     event = await access.owned_event(user_id, public_id, db, lock=True)
-    host = await db.get_one(Profiles, event.host_profile_id)
-    await _invite_admin(event, host, body.profile, db)
+    await _invite_admin(event, await money.host_account(event, db), body.profile, db)
     await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -2401,13 +2400,19 @@ async def remove_admin(
     return await _event_out(event, user_id, db)
 
 
+def _no_host_ref(event: BracketEvents) -> ProfileRefView:
+    """Stands in as who sent an invite when the event has no host: the frontend needs a name."""
+
+    return {"type": "host", "username": event.name, "public_id": "", "profile_picture": None}
+
+
 async def my_admin_invites(user_id: str, db: AsyncSession) -> list[AdminInviteView]:
     rows = (
         (
             await db.execute(
                 select(BracketEventAdmins, BracketEvents, Profiles, Games.name)
                 .join(BracketEvents, BracketEvents.id == BracketEventAdmins.event_id)
-                .join(Profiles, Profiles.id == BracketEvents.host_profile_id)
+                .outerjoin(Profiles, Profiles.id == BracketEvents.host_profile_id)
                 .join(Games, Games.id == BracketEvents.game_id)
                 .where(
                     BracketEventAdmins.profile_id.in_(
@@ -2428,7 +2433,7 @@ async def my_admin_invites(user_id: str, db: AsyncSession) -> list[AdminInviteVi
             "eventName": e.name,
             "game": game,
             "startsAt": _iso(e.starts_at),
-            "host": _profile_ref(h),
+            "host": _profile_ref(h) if h else _no_host_ref(e),
         }
         for a, e, h, game in rows
     ]

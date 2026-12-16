@@ -193,8 +193,9 @@ async def staffCreateListedBracket(
     db: AsyncSession = Depends(get_db),
 ) -> StaffPassBracket:
     """
-    Creates the bracket for a listed LAN's main event: a hidden hosted event, hosted by MattRando,
-    free and closed to sign-ups. 409 if the LAN already has one.
+    Creates the bracket for a listed LAN's main event: hosted by the LAN's host, if it has one,
+    free and closed to sign-ups. The LAN starts when its bracket does. 409 if the LAN already has
+    one, 422 if it would start after the LAN ends.
     """
 
     return await create_listed_bracket(event_id, body, db)

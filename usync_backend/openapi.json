@@ -1864,7 +1864,7 @@
           "Admin"
         ],
         "summary": "Staffcreatelistedbracket",
-        "description": "Creates the bracket for a listed LAN's main event: a hidden hosted event, hosted by MattRando,\nfree and closed to sign-ups. 409 if the LAN already has one.",
+        "description": "Creates the bracket for a listed LAN's main event: hosted by the LAN's host, if it has one,\nfree and closed to sign-ups. The LAN starts when its bracket does. 409 if the LAN already has\none, 422 if it would start after the LAN ends.",
         "operationId": "staffCreateListedBracket_admin_passes_events__event_id__bracket_post",
         "security": [
           {

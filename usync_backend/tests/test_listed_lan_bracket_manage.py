@@ -6,7 +6,7 @@ import pytest
 
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.hosted_events import add_entry, create_event, create_team
-from tests.support.listed_brackets import create_bracket, create_usync_host
+from tests.support.listed_brackets import create_bracket
 from tests.support.passes import Lan, add_tier, create_lan
 
 # uSync staff pass the manager check of a listed LAN's bracket, but only to seed, publish,
@@ -28,7 +28,6 @@ async def listed_bracket(client: httpx.AsyncClient) -> ListedBracket:
     """A listed LAN with a 2-player competitor tier, whose bracket staff have created."""
 
     staff = await create_staff(can_manage_money=False)
-    await create_usync_host()
     lan = await create_lan(name="Basai Crown Series")
     await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
     created = await create_bracket(client, staff, lan, format="double_elim", final_best_of=3)
