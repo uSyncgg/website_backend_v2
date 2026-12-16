@@ -138,13 +138,15 @@ EVENTS_SQL = text("""
         FROM lan_events lan JOIN events event ON event.id = lan.event_id LEFT JOIN games ON games.id = event.game_id
         WHERE event.hosting = 'listed' AND NOT event.archived
         UNION ALL
-        SELECT id, name, 'LEAGUE_GROUP', game, path, status, verified, updated_at FROM league_parent_events
+        SELECT id, name, 'LEAGUE_GROUP', game, path, 'approved', verified, updated_at FROM league_parent_events
         UNION ALL
-        SELECT event_id, name, 'LEAGUE', game, path, status, verified, updated_at FROM league_events
+        SELECT league.event_id, event.name, 'LEAGUE', games.name, event.path, 'approved', event.verified, event.updated_at
+        FROM league_events league JOIN events event ON event.id = league.event_id JOIN games ON games.id = event.game_id
+        WHERE event.hosting = 'listed'
         UNION ALL
-        SELECT event_id, name, 'WAGER', game, path, status, verified, updated_at FROM wager_events
+        SELECT event_id, name, 'WAGER', game, path, 'approved', verified, updated_at FROM wager_events
         UNION ALL
-        SELECT event_id, name, 'XP', game, path, status, verified, updated_at FROM xp_events
+        SELECT event_id, name, 'XP', game, path, 'approved', verified, updated_at FROM xp_events
     ) c
     LEFT JOIN events e ON e.id = c.id
     ORDER BY c.updated_at DESC

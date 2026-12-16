@@ -7,16 +7,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import SitemapCache
 from app.models.host_data import (
-    LeagueEvents,
     LeagueParentEvents,
     ListedEvent,
     WagerEvents,
     XpEvents,
 )
 from app.services.listed_lans import lan_page, listed_lans
+from app.services.listed_leagues import league_page, listed_leagues
 
 EVENT_TYPE_LOOKUP: dict[str, type[ListedEvent]] = {
-    "leagues": LeagueEvents,
     "wagers": WagerEvents,
     "head-to-head": XpEvents,
     "league-parents": LeagueParentEvents,
@@ -88,11 +87,19 @@ async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[ListedPag
             for lan in lans
         ]
 
+    if event == "leagues":
+        leagues = (await db.scalars(listed_leagues())).all()
+        return [
+            {
+                "path": (league_out := league_page(league)).path,
+                "updated_at": league.event.updated_at,
+                "game": league_out.game,
+            }
+            for league in leagues
+        ]
+
     table = EVENT_TYPE_LOOKUP[event]
-
-    stmt = select(table.path, table.updated_at, table.game).where(table.status != "pending")
-
-    result = await db.execute(stmt)
+    result = await db.execute(select(table.path, table.updated_at, table.game))
     return [
         {"path": path, "updated_at": updated_at, "game": game}
         for path, updated_at, game in result.tuples()
