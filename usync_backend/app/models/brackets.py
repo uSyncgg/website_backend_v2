@@ -123,7 +123,9 @@ class BracketFormats(Base):
 class BracketEvents(Base):
     """
     SQL Alchemy model describing the bracket_events table: an event a host or venue profile runs
-    on uSync (a league, LAN or tournament) with its sign-ups and bracket.
+    on uSync (a league, LAN or tournament) with its sign-ups and bracket. Its identity is its
+    `events` row (event_id). The facts every event has are kept there and, until nothing reads
+    these copies, here too: only app.services.event_identity writes them.
 
     Money (see GLOSSARY.md): entry_fee_cents is what one player pays (null = free); prize_funding
     is 'guaranteed' (the host pays guarantee_cents when sign-ups open) or 'entry_funded' (the prize
@@ -141,6 +143,10 @@ class BracketEvents(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     public_id: Mapped[str] = mapped_column()
+    # Deleting the event deletes its bracket. Null only for a listed LAN's bracket, for now.
+    event_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("events.id", ondelete="CASCADE"), nullable=True
+    )
     host_profile_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -221,7 +227,11 @@ class BracketEvents(Base):
 
     __table_args__ = (
         UniqueConstraint("public_id", name="uq_bracket_events_public_id"),
+        UniqueConstraint("event_id", name="uq_bracket_events_event_id"),
         UniqueConstraint("listed_lan_id", name="uq_bracket_events_listed_lan_id"),
+        CheckConstraint(
+            "event_id IS NOT NULL OR listed_lan_id IS NOT NULL", name="ck_bracket_events_event"
+        ),
         CheckConstraint(
             "event_type IN ('league', 'lan', 'tournament')", name="ck_bracket_events_type"
         ),
