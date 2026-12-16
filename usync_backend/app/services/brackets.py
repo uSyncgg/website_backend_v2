@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core import clock
+from app.models.admin import AdminAuditLog
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -36,7 +37,7 @@ from app.models.brackets import (
 from app.models.games import GameModes, Games, GameTitles, Rulesets
 from app.models.host_data import Events
 from app.models.teams import TeamGames, TeamMembers, Teams
-from app.models.users import Profiles, ProfileType
+from app.models.users import Profiles, ProfileType, UsersParent
 from app.models.wallet import LedgerAccounts
 from app.schemas.brackets import (
     AdminInvite,
@@ -1424,10 +1425,34 @@ async def update_event(
     return await _event_out(event, user_id, db)
 
 
+async def _log_if_staff(
+    user_id: str, event: BracketEvents, action: str, db: AsyncSession, player: str | None = None
+) -> None:
+    """
+    Writes a change only an event's owner or uSync staff can make to the admin audit log, unless
+    its owner made it. The caller has checked access, and commits.
+
+    ::param action what they did, such as "event_delete"
+    ::param player whose admin role or invite it changed
+    """
+
+    if access.owns_event(user_id, event):
+        return
+    account_id = uuid.UUID(user_id)
+    email = (
+        await db.execute(select(UsersParent.email).where(UsersParent.id == account_id))
+    ).scalar_one()
+    details = {"event_id": event.public_id, "event_name": event_identity.facts_of(event).name}
+    if player is not None:
+        details["player"] = player
+    db.add(AdminAuditLog(admin_id=account_id, admin_email=email, action=action, details=details))
+
+
 async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
     """
     Deletes an event that never held money. One that did is cancelled instead (cancel_event),
-    so its ledger history stays; Postgres refuses the delete anyway (RESTRICT).
+    so its ledger history stays; Postgres refuses the delete anyway (RESTRICT). Audit logged when
+    uSync staff do it.
     """
 
     event = await access.controlled_event(user_id, public_id, db)
@@ -1441,6 +1466,7 @@ async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
             status_code=409,
             detail="This event has passes, so it can't be deleted. Cancel it instead.",
         )
+    await _log_if_staff(user_id, event, "event_delete", db)
     await event_identity.delete_events([event], db)
     await db.commit()
 
@@ -2335,7 +2361,9 @@ async def _assert_not_playing(
         raise HTTPException(status_code=409, detail=message)
 
 
-async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncSession) -> None:
+async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncSession) -> str:
+    """Invites the player profile to help run the event, and returns its username."""
+
     profile = (
         (await db.execute(select(Profiles).where(Profiles.public_id == profile_public_id)))
         .scalars()
@@ -2377,13 +2405,15 @@ async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncS
             id=uuid.uuid4(), event_id=event.id, profile_id=profile.id, status="pending"
         )
     )
+    return profile.username
 
 
 async def invite_admin(
     user_id: str, public_id: str, body: AdminInvite, db: AsyncSession
 ) -> HostedEventView:
     event = await access.controlled_event(user_id, public_id, db)
-    await _invite_admin(event, body.profile, db)
+    player = await _invite_admin(event, body.profile, db)
+    await _log_if_staff(user_id, event, "event_admin_invite", db, player)
     await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -2413,6 +2443,9 @@ async def remove_admin(
         admin.profile_id in mine or await access.controls_event(user_id, event, db)
     ):
         raise HTTPException(status_code=404, detail="Admin not found.")
+    if admin.profile_id not in mine:
+        player = (await db.get_one(Profiles, admin.profile_id)).username
+        await _log_if_staff(user_id, event, "event_admin_remove", db, player)
     await db.delete(admin)
     await db.commit()
     return await _event_out(event, user_id, db)
