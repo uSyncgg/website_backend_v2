@@ -9,6 +9,7 @@ from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketEvents, BracketMatches
 from app.models.games import Games
 from app.models.host_data import Events
+from app.services import brackets
 from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.completed_events import complete_event
@@ -224,6 +225,32 @@ async def test_a_host_cant_delete_their_account_with_an_unfinished_event(
     assert (by_host.status_code, by_payer.status_code) == (409, 409)
     assert f"hosting events that haven't finished: {name_of(event)}." in by_host.text
     assert f"fees for events that haven't finished: {name_of(event)}." in by_payer.text
+
+
+async def test_a_hosts_events_count_towards_how_many_they_can_have(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(brackets, "MAX_EVENTS_PER_HOST", 1)
+    event = await create_event()
+    await spoil_bracket_copies(event.id, host_profile_id=None)
+
+    another = await client.post(
+        "/brackets",
+        json={
+            "hostProfile": event.host.profile_public_id,
+            "name": "Friday Cup",
+            "eventType": "tournament",
+            "game": "rocket_league",
+            "format": "single_elim",
+            "teamSize": "4v4",
+            "bestOf": 3,
+            "startsAt": "2030-01-01T18:00:00Z",
+        },
+        headers=event.host.headers,
+    )
+
+    assert another.status_code == 409, another.text
+    assert another.json()["detail"] == "A profile can have up to 1 events."
 
 
 # ---- matches -----------------------------------------------------------------------------

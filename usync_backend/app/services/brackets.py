@@ -1255,7 +1255,11 @@ async def create_event(
             status_code=403, detail="Bracket hosting is turned off for this profile."
         )
     count = (
-        await db.execute(select(func.count()).where(BracketEvents.host_profile_id == host.id))
+        await db.execute(
+            select(func.count(BracketEvents.id))
+            .join(BracketEvents.event)
+            .where(Events.host_profile_id == host.id)
+        )
     ).scalar_one()
     if count >= MAX_EVENTS_PER_HOST:
         raise HTTPException(
