@@ -8,7 +8,6 @@ from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketEventAdmins
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.completed_events import complete_event
-from tests.support.event_records import make_old_copies_wrong
 from tests.support.hosted_events import (
     HostedEvent,
     add_entry,
@@ -23,8 +22,7 @@ from tests.support.listed_brackets import create_bracket
 from tests.support.passes import add_tier, create_lan
 
 # Where hosted events are shown: their own page, the game pages (discover), dashboards, profiles and
-# admin invites. Each test makes the brackets' old copies of the shared facts wrong before it looks,
-# so it also checks that they come from `events`.
+# admin invites.
 
 SOON = datetime(2030, 1, 1, 18, tzinfo=UTC)
 
@@ -75,7 +73,6 @@ async def test_an_event_shows_the_same_facts_everywhere(client: httpx.AsyncClien
         db.add(BracketEventAdmins(event_id=event.id, profile_id=admin.profile_id, status="pending"))
     entry = await add_entry(event, await create_team(players=2))
     player = entry.team.captain
-    await make_old_copies_wrong()
 
     page = await event_page(client, event, event.host)
     [hosting] = (await client.get("/brackets/hosting", headers=event.host.headers)).json()["events"]
@@ -127,7 +124,6 @@ async def test_a_staff_built_brackets_page_shows_its_lans_facts(client: httpx.As
     await add_tier(lan, requires_team=True, team_size=4)
     created = await create_bracket(client, staff, lan, starts_at="2030-01-01T18:00:00Z")
     assert created.status_code == 201, created.text
-    await make_old_copies_wrong()
 
     page = await event_page(client, created.json()["public_id"])
 
@@ -142,7 +138,6 @@ async def test_a_staff_built_brackets_page_shows_its_lans_facts(client: httpx.As
 async def test_a_cancelled_event_shows_as_cancelled(client: httpx.AsyncClient):
     event = await create_event()
     assert (await cancel_as_host(client, event)).status_code == 200
-    await make_old_copies_wrong()
 
     page = await event_page(client, event)
     [hosting] = (await client.get("/brackets/hosting", headers=event.host.headers)).json()["events"]
@@ -157,7 +152,6 @@ async def test_discover_lists_soonest_first_and_breaks_ties_by_id(client: httpx.
     last = await create_event(starts_at=SOON + timedelta(days=1))
     tied = [await create_event(starts_at=SOON) for _ in range(5)]
     first = await create_event(starts_at=SOON - timedelta(microseconds=1))
-    await make_old_copies_wrong()
 
     expected = [first, *sorted(tied, key=lambda event: event.id), last]
     assert await discovered(client) == public_ids(expected)
@@ -165,7 +159,6 @@ async def test_discover_lists_soonest_first_and_breaks_ties_by_id(client: httpx.
 
 async def test_discover_carries_on_from_a_cursor_someone_already_has(client: httpx.AsyncClient):
     tied = sorted([await create_event(starts_at=SOON) for _ in range(3)], key=lambda e: e.id)
-    await make_old_copies_wrong()
 
     page = await client.get(
         "/brackets/discover",
@@ -190,7 +183,6 @@ async def test_discover_leaves_out_what_a_game_page_doesnt_list(client: httpx.As
     await complete_event(complete, [])
     cancelled = await create_event()
     assert (await cancel_as_host(client, cancelled)).status_code == 200
-    await make_old_copies_wrong()
 
     assert await discovered(client) == public_ids([live, just_started])
     assert await listed(client, "/brackets/discover", game="valorant", type="tournament") == []
@@ -212,7 +204,6 @@ async def test_dashboards_and_profiles_list_the_latest_start_first(client: httpx
             )
             for event in events[1:]
         )
-    await make_old_copies_wrong()
 
     tied = sorted(events[2:], key=lambda event: event.id, reverse=True)
     expected = public_ids([events[1], *tied, events[0]])
@@ -230,7 +221,6 @@ async def test_a_staff_built_bracket_is_only_on_its_hosts_dashboard(client: http
     lan = await create_lan(host=host)
     await add_tier(lan, requires_team=True)
     created = await create_bracket(client, staff, lan)
-    await make_old_copies_wrong()
 
     assert await listed(client, "/brackets/discover", game="halo", type="lan") == []
     assert await listed(client, f"/brackets/profile/{host.profile_public_id}") == []

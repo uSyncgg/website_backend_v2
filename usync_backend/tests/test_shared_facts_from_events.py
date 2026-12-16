@@ -3,18 +3,16 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import update
 
 from app.core.db import AsyncSessionLocal
-from app.models.brackets import BracketEvents, BracketMatches
-from app.models.games import Games
+from app.models.brackets import BracketMatches
 from app.models.host_data import Events
-from app.models.users import Profiles
 from app.services import brackets
 from app.services.sweeper import sweep_once
-from tests.support.accounts import Account, add_player_profile, create_account, create_staff
+from tests.support.accounts import Account, add_player_profile, create_staff
 from tests.support.completed_events import complete_event
-from tests.support.event_records import spoil_bracket_copies, stored_event
+from tests.support.event_records import stored_event
 from tests.support.hosted_events import (
     HostedEvent,
     Team,
@@ -32,12 +30,10 @@ from tests.support.money import fund_wallet
 from tests.support.passes import add_tier, create_lan
 from tests.support.wallets import WalletBalances, wallet_balances
 
-# Money, match play and the background jobs take an event's shared facts from `events`. Until
-# bracket_events loses its copies, each test makes them wrong first, so a read of one shows.
+# What money, match play and the background jobs do with an event's shared facts.
 
 NOW = datetime.now(UTC)
 PAST, FUTURE = NOW - timedelta(hours=1), NOW + timedelta(days=7)
-WRONG_NAME = "Wrong name"
 
 
 async def told(client: httpx.AsyncClient, account: Account) -> dict[str, Any]:
@@ -76,10 +72,6 @@ async def test_the_sweeper_cancels_by_the_events_start_time_and_cancellation(
     teams = [await create_team(), await create_team()]
     for event, team in zip((started, upcoming), teams, strict=True):
         await add_entry(event, team)
-    await spoil_bracket_copies(
-        started.id, name=WRONG_NAME, starts_at=FUTURE, cancelled_at=PAST, cancel_reason="host"
-    )
-    await spoil_bracket_copies(upcoming.id, starts_at=PAST)
 
     await sweep_once()
 
@@ -98,7 +90,6 @@ async def test_a_cancelled_event_is_read_only_and_cancelling_again_does_nothing(
     event, staff = await create_event(), await create_staff()
     first = await cancel_as_staff(client, event, staff)
     assert first.status_code == 200, first.text
-    await spoil_bracket_copies(event.id, cancelled_at=None, cancel_reason=None)
 
     again = await cancel_as_staff(client, event, staff)
     entered = await register(client, event, await create_team())
@@ -135,12 +126,6 @@ async def remove_host(event: HostedEvent) -> None:
         await db.execute(
             update(Events).where(Events.id == event_id).values(host_profile_id=None, user_id=None)
         )
-    await spoil_bracket_copies(event.id, host_profile_id=None)
-
-
-async def halo() -> int:
-    async with AsyncSessionLocal() as db:
-        return (await db.execute(select(Games.id).where(Games.key == "halo"))).scalar_one()
 
 
 # ---- the host shown --------------------------------------------------------------------
@@ -167,15 +152,6 @@ async def test_an_owners_actions_are_logged_under_the_events_host(client: httpx.
     await report_score(client, event, entries[0], 2, 1)
     await report_score(client, event, entries[3], 0, 2)
     await add_player_profile(event.host)
-    async with AsyncSessionLocal() as db:
-        other_profile = (
-            await db.execute(
-                select(Profiles.id)
-                .where(Profiles.account_id == event.host.id)
-                .where(Profiles.id != event.host.profile_id)
-            )
-        ).scalar_one()
-    await spoil_bracket_copies(event.id, host_profile_id=other_profile)
     url = f"/brackets/{event.public_id}/issues"
     [issue] = (await client.get(url, headers=event.host.headers)).json()["open"]
 
@@ -191,7 +167,6 @@ async def test_entering_charges_the_events_team_size_and_names_the_event(
     client: httpx.AsyncClient,
 ):
     event = await create_event(team_size=2, entry_fee_cents=1000)
-    await spoil_bracket_copies(event.id, name=WRONG_NAME, team_size=1, game_id=await halo())
     team = await create_team(2)
     await fund_wallet(team.captain, deposited_cents=5000)
 
@@ -211,7 +186,6 @@ async def test_a_player_cant_enter_two_events_with_the_same_start(client: httpx.
     later = await create_event(starts_at=FUTURE + timedelta(hours=1))
     team = await create_team(2)
     await add_entry(first, team)
-    await spoil_bracket_copies(first.id, name=WRONG_NAME, starts_at=FUTURE + timedelta(hours=1))
 
     clashing, entered = await register(client, second, team), await register(client, later, team)
 
@@ -224,20 +198,11 @@ async def test_the_events_host_is_paid_unless_the_event_is_cancelled(client: htt
     event = await create_event(team_size=1, entry_fee_cents=1000, host_cut_bps=1000)
     entries = [await add_entry(event, await create_team(1)) for _ in range(2)]
     await complete_event(event, entries)
-    wrong_host = await create_account("host")
-    await spoil_bracket_copies(
-        event.id,
-        name=WRONG_NAME,
-        host_profile_id=wrong_host.profile_id,
-        cancelled_at=PAST,
-        cancel_reason="host",
-    )
 
     await sweep_once()
 
     # The 2000 event pool, less uSync's 5%, then the host's 10%.
     assert await wallet_balances(client, event.host) == WalletBalances(earnings=190)
-    assert await wallet_balances(client, wrong_host) == WalletBalances()
     about = {"event_id": event.public_id, "event_name": name_of(event)}
     assert (await told(client, event.host))["host_payout"] == about | {"amount_cents": 190}
     winner = await told(client, entries[0].team.captain)
@@ -253,13 +218,6 @@ async def test_a_host_cant_delete_their_account_with_an_unfinished_event(
     event = await create_event(entry_fee_cents=1000)
     team = await create_team()
     await add_entry(event, team)
-    await spoil_bracket_copies(
-        event.id,
-        name=WRONG_NAME,
-        host_profile_id=None,
-        cancelled_at=PAST,
-        cancel_reason="host",
-    )
 
     by_host = await client.delete("/users/me", headers=event.host.headers)
     by_payer = await client.delete("/users/me", headers=team.captain.headers)
@@ -274,7 +232,6 @@ async def test_a_hosts_events_count_towards_how_many_they_can_have(
 ):
     monkeypatch.setattr(brackets, "MAX_EVENTS_PER_HOST", 1)
     event = await create_event()
-    await spoil_bracket_copies(event.id, host_profile_id=None)
 
     another = await client.post(
         "/brackets",
@@ -299,8 +256,7 @@ async def test_a_hosts_events_count_towards_how_many_they_can_have(
 
 
 async def test_match_play_names_the_event_and_waits_for_its_start(client: httpx.AsyncClient):
-    event, entries = await live_event(client)
-    await spoil_bracket_copies(event.id, name=WRONG_NAME, starts_at=PAST, no_show_minutes=0)
+    event, entries = await live_event(client, no_show_minutes=0)
     first, second = entries[0], entries[3]
 
     no_show = await client.post(
@@ -321,14 +277,11 @@ async def test_match_play_names_the_event_and_waits_for_its_start(client: httpx.
     assert [chat["subtitle"] for chat in chats.json()] == [f"{name_of(event)} · R0M0"]
 
 
-@pytest.mark.parametrize(
-    ("event_type", "wrong_type", "raised"), [("league", "lan", 0), ("tournament", "league", 2)]
-)
+@pytest.mark.parametrize(("event_type", "raised"), [("league", 0), ("tournament", 2)])
 async def test_a_leagues_matches_get_a_week_before_they_count_as_stalled(
-    client: httpx.AsyncClient, event_type: str, wrong_type: str, raised: int
+    client: httpx.AsyncClient, event_type: str, raised: int
 ):
     event, _ = await live_event(client, event_type=event_type)
-    await spoil_bracket_copies(event.id, event_type=wrong_type)
     async with AsyncSessionLocal.begin() as db:
         await db.execute(update(BracketMatches).values(ready_at=PAST - timedelta(hours=1)))
 
@@ -343,9 +296,6 @@ async def test_a_listed_lans_bracket_takes_the_events_team_size(client: httpx.As
     await add_tier(lan, requires_team=True, team_size=2)
     created = await create_bracket(client, staff, lan)
     assert created.status_code == 201, created.text
-    async with AsyncSessionLocal() as db:
-        bracket_id = (await db.execute(select(BracketEvents.id))).scalar_one()
-    await spoil_bracket_copies(bracket_id, team_size=1)
 
     added = await client.post(
         f"/admin/passes/events/{lan.event_id}/bracket/entrants",

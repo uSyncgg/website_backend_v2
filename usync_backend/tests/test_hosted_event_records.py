@@ -15,7 +15,7 @@ from app.models.pass_orders import EventPassTiers
 from app.models.wallet import LedgerAccounts
 from app.services.event_money import auto_cancel_due
 from tests.support.accounts import Account, add_player_profile, create_account, create_staff
-from tests.support.event_records import is_stored, stored_event, stored_lan
+from tests.support.event_records import is_stored, old_copies, stored_event, stored_lan
 from tests.support.hosted_events import (
     add_entry,
     cancel_as_host,
@@ -78,6 +78,36 @@ async def test_a_new_hosted_event_is_owned_by_the_hosts_account(client: httpx.As
     assert event.team_size == 4
     assert event.path == "/friday-cup"
     assert event.external_url is None
+
+
+async def test_the_facts_of_an_event_with_a_bracket_are_stored_once(client: httpx.AsyncClient):
+    host = await create_account("host")
+    hosted = await posted(client, host, eventType="lan")
+    edits = {"name": "Saturday Cup", "description": "Doors at 9.", "venue": "Toledo, OH"}
+    for method, url, body in (
+        ("PATCH", f"/brackets/{hosted}", edits),
+        ("POST", f"/brackets/{hosted}/delays", {"startsAt": "2030-01-02T18:00:00Z"}),
+        ("POST", f"/brackets/{hosted}/cancel", None),
+    ):
+        changed = await client.request(method, url, json=body, headers=host.headers)
+        assert changed.status_code == 200, changed.text
+    _, staff_built = await create_staff_built_bracket(client, host)
+
+    for public_id in (hosted, staff_built):
+        copies = await old_copies(public_id)
+        # The columns' defaults.
+        assert (copies.pop("description"), copies.pop("venue")) == ("", "")
+        assert set(copies.values()) == {None}
+
+
+async def test_a_leagues_venue_stays_on_its_bracket(client: httpx.AsyncClient):
+    event = await create_event(event_type="league", venue="Online")
+
+    edited = await client.patch(
+        f"/brackets/{event.public_id}", json={"venue": "Testville"}, headers=event.host.headers
+    )
+
+    assert (edited.status_code, edited.json()["venue"]) == (200, "Testville")
 
 
 async def test_a_hosted_lan_has_its_venue_but_no_coordinates(client: httpx.AsyncClient):
@@ -252,7 +282,7 @@ async def test_edits_and_delays_reach_the_event_but_keep_its_path(client: httpx.
     assert lan.location == "Toledo, OH"
 
 
-async def test_a_cancelled_event_is_cancelled_in_both_places(client: httpx.AsyncClient):
+async def test_a_cancelled_event_has_the_reason_on_its_event(client: httpx.AsyncClient):
     by_host = await create_event()
     by_staff = await create_event()
 
@@ -266,7 +296,7 @@ async def test_a_cancelled_event_is_cancelled_in_both_places(client: httpx.Async
     assert (await stored_event(by_staff.public_id)).cancel_reason == "admin"
 
 
-async def test_the_sweeper_cancels_in_both_places_but_skips_an_event_in_use(
+async def test_the_sweeper_cancels_an_event_but_skips_an_event_in_use(
     client: httpx.AsyncClient,
 ):
     event = await create_event(
