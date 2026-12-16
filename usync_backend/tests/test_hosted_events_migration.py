@@ -6,6 +6,14 @@ from typing import Any
 import pytest
 from psycopg2.extras import Json
 
+from tests.support.migration_events import (
+    CREATED_AT,
+    STARTS_AT,
+    add_bracket_event,
+    add_host,
+    add_listed_lan,
+    game_id,
+)
 from tests.support.migrations import MigrationDatabase, Row, database_at
 
 # The migration that gives every hosted event its `events` row.
@@ -13,8 +21,6 @@ from tests.support.migrations import MigrationDatabase, Row, database_at
 BEFORE = "c7a93e5d1b84"
 AFTER = "e92a5c7d1f36"
 
-STARTS_AT = datetime(2026, 10, 30, 22, tzinfo=UTC)
-CREATED_AT = datetime(2026, 9, 1, 12, tzinfo=UTC)
 CANCELLED_AT = datetime(2026, 9, 5, 12, tzinfo=UTC)
 PAID_OUT: dict[str, Any] = {
     "entry_fee_cents": 500,
@@ -29,72 +35,6 @@ PAID_OUT: dict[str, Any] = {
 def database() -> Iterator[MigrationDatabase]:
     with database_at(BEFORE) as database:
         yield database
-
-
-def add_host(database: MigrationDatabase) -> tuple[uuid.UUID, uuid.UUID]:
-    """A host profile, as (its id, its account's id)."""
-
-    profile_id, account_id = uuid.uuid4(), uuid.uuid4()
-    name = profile_id.hex[:12]
-    database.insert("users", id=account_id, email=f"{name}@example.com")
-    database.insert(
-        "profiles",
-        id=profile_id,
-        public_id=name,
-        account_id=account_id,
-        type="host",
-        username=name,
-        canonical_username=name,
-    )
-    return profile_id, account_id
-
-
-def game_id(database: MigrationDatabase, name: str = "Halo") -> int:
-    [game] = database.rows("SELECT id FROM public.games WHERE name = %s", [name])
-    return game["id"]
-
-
-def add_bracket_event(
-    database: MigrationDatabase, public_id: str, *, game: str = "Halo", **columns: Any
-) -> uuid.UUID:
-    bracket_id = uuid.uuid4()
-    values = {
-        "name": "Friday Cup",
-        "event_type": "tournament",
-        "format": "single_elim",
-        "team_size": 4,
-        "best_of": 3,
-        "starts_at": STARTS_AT,
-        "created_at": CREATED_AT,
-        "description": "Bring snacks.",
-    } | columns
-    database.insert(
-        "bracket_events",
-        id=bracket_id,
-        public_id=public_id,
-        game_id=game_id(database, game),
-        **values,
-    )
-    return bracket_id
-
-
-def add_listed_lan(database: MigrationDatabase, path: str) -> uuid.UUID:
-    event_id = uuid.uuid4()
-    database.insert(
-        "events",
-        id=event_id,
-        event_type="lan",
-        hosting="listed",
-        name="Frag Fest",
-        path=path,
-        game_id=game_id(database),
-        starts_at=STARTS_AT,
-        end_date="2026-11-01",
-        timezone="America/New_York",
-        external_url="https://fragfest.example.com",
-    )
-    database.insert("lan_events", event_id=event_id, location="Columbus, OH")
-    return event_id
 
 
 def event_of(database: MigrationDatabase, public_id: str) -> Row:
