@@ -167,6 +167,14 @@ class Events(Base):
             unique=True,
             postgresql_where=text("event_type = 'league'"),
         ),
+        # What a game's page lists (discover), soonest first.
+        Index(
+            "ix_events_discover",
+            "game_id",
+            "event_type",
+            "starts_at",
+            postgresql_where=text("hosting = 'hosted' AND cancel_reason IS NULL"),
+        ),
     )
 
 
