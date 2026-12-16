@@ -1299,27 +1299,19 @@ async def create_event(
     event = BracketEvents(
         id=uuid.uuid4(),
         public_id=_new_public_id(),
-        host_profile_id=host.id,
-        name=body.name.strip(),
-        event_type=body.event_type,
-        game_id=game.id,
         game_title_id=title.id if title else None,
         game_mode_id=mode.id if mode else None,
         ruleset_id=ruleset.id if ruleset else None,
         format=fmt.key,
-        team_size=int(size_a),
         best_of=body.best_of,
         final_best_of=body.final_best_of if fmt.has_final else None,
         max_entrants=body.max_entrants,
         min_entrants=body.min_entrants,
         platform=body.platform,
         restrictions=body.restrictions,
-        starts_at=body.starts_at,
         location_type=location_type,
-        venue=body.venue.strip() if location_type == "in_person" else "",
         entry_fee=body.entry_fee,
         prize=body.prize.strip(),
-        description=body.description,
         registration_open=body.registration_open,
         no_show_minutes=body.no_show_minutes,
         payments=body.payments,
@@ -1328,7 +1320,18 @@ async def create_event(
         platform_fee_bps=money.platform_fee_bps(),
         **settings,
     )
-    await event_identity.add_hosted_event(event, host.account_id, db)
+    facts = event_identity.NewEventFacts(
+        owner_id=host.account_id,
+        host_profile_id=host.id,
+        event_type=body.event_type,
+        name=body.name.strip(),
+        game_id=game.id,
+        starts_at=body.starts_at,
+        team_size=int(size_a),
+        description=body.description,
+        venue=body.venue.strip() if location_type == "in_person" else "",
+    )
+    await event_identity.add_hosted_event(event, facts, db)
     for profile_public_id in dict.fromkeys(body.admins):
         await _invite_admin(event, profile_public_id, db)
     if event.registration_open:

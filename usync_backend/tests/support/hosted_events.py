@@ -24,7 +24,7 @@ from app.models.wallet import (
     LedgerTransactions,
     Wallets,
 )
-from app.services.event_identity import add_hosted_event
+from app.services.event_identity import NewEventFacts, add_hosted_event
 from tests.support.accounts import Account, create_account
 from tests.support.money import fund_wallet, write_to_ledger
 
@@ -106,7 +106,8 @@ async def create_event(
     (entry-funded) or a guarantee (guaranteed, with or without an entry fee).
 
     The host starts with exactly the guarantee, from deposited funds unless told otherwise, and has
-    paid it in. `columns` sets any other bracket_events column, such as starts_at or min_entrants.
+    paid it in. `columns` sets any other fact or bracket_events column, such as starts_at or
+    min_entrants.
     """
 
     event = HostedEvent(
@@ -123,24 +124,25 @@ async def create_event(
         money = {"prize_funding": "entry_funded", "host_cut_bps": host_cut_bps}
     if money:
         money |= {"entry_fee_cents": entry_fee_cents, "payout_structure": list(payout_structure)}
-    defaults = {
+    facts = {
         "name": f"event-{event.public_id}",
         "event_type": "tournament",
-        "format": "single_elim",
-        "best_of": 3,
         "starts_at": datetime.now(UTC) + timedelta(days=7),
     }
+    for name in ("name", "event_type", "starts_at", "description", "venue"):
+        if name in columns:
+            facts[name] = columns.pop(name)
+    defaults = {"format": "single_elim", "best_of": 3}
     async with AsyncSessionLocal.begin() as db:
         await add_hosted_event(
-            BracketEvents(
-                id=event.id,
-                public_id=event.public_id,
+            BracketEvents(id=event.id, public_id=event.public_id, **(defaults | money | columns)),
+            NewEventFacts(
+                owner_id=event.host.id,
                 host_profile_id=event.host.profile_id,
                 game_id=await _call_of_duty(db),
                 team_size=team_size,
-                **(defaults | money | columns),
+                **facts,
             ),
-            event.host.id,
             db,
         )
     if guarantee_cents is not None:

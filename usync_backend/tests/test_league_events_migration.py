@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from tests.support.migrations import MigrationDatabase, Row, database_at
+from tests.support.old_listings import OLD_LEAGUE, OLD_PARENT, OLD_PLATFORM
 
 # The migration that moves what a league shares with every event onto its `events` row, and ends
 # `pending` for every other listing.
@@ -13,38 +14,6 @@ from tests.support.migrations import MigrationDatabase, Row, database_at
 BEFORE = "f2c9a4d7b816"
 AFTER = "c7a93e5d1b84"
 
-# What every listing other than a LAN stores.
-OLD_LISTING: dict[str, Any] = {
-    "name": "Ladder League",
-    "header_img": "https://images.example.com/header.png",
-    "banner_img": "pending",
-    "status": "approved",
-    "verified": True,
-    "game": "Halo",
-    "path": "/ladder-league",
-    "updated_at": datetime(2026, 1, 2, 3, 4, 5),
-    "seo_title": "Ladder League | uSync",
-    "seo_description": None,
-}
-OLD_LEAGUE: dict[str, Any] = OLD_LISTING | {
-    "details": ["8 week season", "Playoffs for the top 8"],
-    "fee_details": ["$40 per team"],
-    "url": "https://ladder.example.com",
-    "seasonality": "Fall 2026",
-    "region": "NA",
-    "team_size": "5v5",
-    "group": None,
-    "is_hs": False,
-    "is_college": True,
-}
-OLD_PARENT: dict[str, Any] = OLD_LISTING | {"name": "Scholars League", "path": "scholars-league"}
-OLD_PLATFORM: dict[str, Any] = OLD_LISTING | {
-    "details": ["Matches start within 5 minutes"],
-    "fee_details": [],
-    "url": "https://cash.example.com",
-    "restrictions": "{}",
-    "availability": ["PC"],
-}
 # Each other listing's table: its id column, its type in `events`, and what it stores.
 OTHER_LISTINGS: dict[str, tuple[str, str, dict[str, Any]]] = {
     "league_parent_events": ("id", "LEAGUE", OLD_PARENT),

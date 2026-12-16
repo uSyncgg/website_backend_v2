@@ -6,34 +6,13 @@ from typing import Any
 import pytest
 
 from tests.support.migrations import MigrationDatabase, Row, database_at
+from tests.support.old_listings import OLD_LAN
 
 # The migration that moves what a listed LAN shares with every event onto its `events` row.
 
 BEFORE = "b81c4e2f9d63"
 AFTER = "d41f6b8c2e07"
 DATES_FILE = f"{AFTER}_lan_dates.csv"
-
-OLD_LAN: dict[str, Any] = {
-    "name": "Frag Fest",
-    "date": "Oct 30th - Nov 1st, 2026",
-    "location": "Columbus, OH",
-    "details": ["Double elimination", "Bring your own controller"],
-    "fee_details": ["$120 per team"],
-    "url": "https://fragfest.example.com",
-    "header_img": "https://images.example.com/header.png",
-    "banner_img": "pending",
-    "status": "approved",
-    "verified": True,
-    "archived": True,
-    "game": "Halo",
-    "path": "/frag-fest",
-    "lat": 39.96,
-    "long": -82.99,
-    "updated_at": datetime(2026, 1, 2, 3, 4, 5),
-    "seo_title": "Frag Fest | uSync",
-    "seo_description": None,
-    "usync_pass": True,
-}
 
 
 @pytest.fixture
@@ -309,6 +288,22 @@ def test_the_downgrade_copies_back_what_changed_after_the_upgrade(database: Migr
         "details": ["Moved"],
         "updated_at": updated_at,
     }
+
+
+def test_the_downgrade_gives_a_path_back_to_the_lan_that_has_it_now(database: MigrationDatabase):
+    first, second = add_lan(database, path="/first"), add_lan(database, path="/second")
+    review_dates(
+        database,
+        f"{first},Frag Fest,2026-10-30,2026-11-01,America/New_York,",
+        f"{second},Frag Fest,2026-10-30,2026-11-01,America/New_York,",
+    )
+    database.upgrade(AFTER)
+    for lan_id, path in ((first, "/swapping"), (second, "/first"), (first, "/second")):
+        database.execute("UPDATE public.events SET path = %s WHERE id = %s", [path, lan_id])
+
+    database.downgrade(BEFORE)
+
+    assert (lan(database, first)["path"], lan(database, second)["path"]) == ("/second", "/first")
 
 
 @pytest.mark.parametrize(

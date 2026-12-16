@@ -145,16 +145,14 @@ async def create_listed_bracket(
         game_title_id=title_id,
         ruleset_id=ruleset_id,
         format=bracket_format.key,
-        team_size=team_size,
         best_of=body.best_of,
         final_best_of=final_best_of,
         group_count=body.group_count,
         group_best_of=body.group_best_of,
-        starts_at=body.starts_at,
         location_type="in_person",
         registration_open=False,
     )
-    await add_listed_lan_bracket(bracket, lan, db)
+    await add_listed_lan_bracket(bracket, lan, db, starts_at=body.starts_at, team_size=team_size)
     await db.commit()
     return StaffPassBracket(public_id=bracket.public_id, status="draft")
 

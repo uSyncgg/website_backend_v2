@@ -388,6 +388,9 @@ def downgrade() -> None:
 def copy_lans_back() -> None:
     # Off, or it would replace the updated_at values being copied.
     op.execute("ALTER TABLE public.lan_events DISABLE TRIGGER trg_lan_events_updated_at")
+    # Old paths go first: a LAN may now have the path another one had, and paths are checked row by
+    # row.
+    op.execute("UPDATE public.lan_events SET path = NULL")
     op.execute(
         """
         UPDATE public.lan_events AS lan
