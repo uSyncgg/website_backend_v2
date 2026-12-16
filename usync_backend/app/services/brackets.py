@@ -569,7 +569,7 @@ async def _event_out(
     )
     mine = await access.my_profile_ids(user_id, db)
     roles = await access.my_team_roles(user_id, db)
-    is_host = host_profile_id is not None and host_profile_id in mine
+    is_host = access.owns_event(user_id, event)
     paid = (
         await money.entry_payments_out([e.id for e in entries], db) if event.entry_fee_cents else {}
     )
@@ -872,7 +872,6 @@ async def _summaries(
         .scalars()
         .all()
     }
-    mine = await access.my_profile_ids(user_id, db)
     admin_of = await access.admin_event_ids(user_id, db)
     roles = await access.my_team_roles(user_id, db)
     open_counts = await issues.open_counts(ids, db)
@@ -893,7 +892,7 @@ async def _summaries(
         facts = event_identity.facts_of(event)
         host_profile_id = event.event.host_profile_id
         bracket = brackets.get(event.id)
-        is_host = host_profile_id is not None and host_profile_id in mine
+        is_host = access.owns_event(user_id, event)
         can_manage = is_host or event.id in admin_of
         entries = await access.entries_of(event.id, db) if user_id else []
         viewer = (
@@ -985,13 +984,11 @@ async def hosting_events(
     user_id: str, db: AsyncSession, cursor: str | None = None, limit: int = PAGE_SIZE
 ) -> EventSummaryListView:
     """
-    Events any of the signed in account's profiles run or are an admin of, latest start first.
+    Events the signed in account owns or is an admin of, latest start first.
     """
 
     admin_of = await access.admin_event_ids(user_id, db)
-    condition: ColumnElement[bool] = Events.host_profile_id.in_(
-        select(Profiles.id).where(Profiles.account_id == user_id)
-    )
+    condition = access.owned_by_clause(user_id)
     if admin_of:
         condition = condition | BracketEvents.id.in_(admin_of)
     return await _page(condition, user_id, db, cursor, limit)
@@ -1327,7 +1324,7 @@ async def create_event(
     )
     await event_identity.add_hosted_event(event, host.account_id, db)
     for profile_public_id in dict.fromkeys(body.admins):
-        await _invite_admin(event, host.account_id, profile_public_id, db)
+        await _invite_admin(event, profile_public_id, db)
     if event.registration_open:
         await money.fund_guarantee(event, db)
     await db.commit()
@@ -1428,7 +1425,7 @@ async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
     so its ledger history stays; Postgres refuses the delete anyway (RESTRICT).
     """
 
-    event = await access.owned_event(user_id, public_id, db, lock=True)
+    event = await access.controlled_event(user_id, public_id, db)
     if await money.has_money(event.id, db):
         raise HTTPException(
             status_code=409,
@@ -1445,16 +1442,12 @@ async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
 
 async def cancel_event(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
     """
-    The host calls the event off: every entry fee and the guarantee are refunded and the event is
+    The owner calls the event off: every entry fee and the guarantee are refunded and the event is
     kept, read-only. Not once the bracket is complete (the prizes are owed by then). Repeating it
     does nothing.
     """
 
-    event = await access.event_by_public_id(public_id, db, lock=True, allow_cancelled=True)
-    if event.host_profile_id is None or event.host_profile_id not in await access.my_profile_ids(
-        user_id, db
-    ):
-        raise HTTPException(status_code=404, detail="Event not found.")
+    event = await access.owned_event(user_id, public_id, db, allow_cancelled=True)
     bracket = await _bracket(event.id, db)
     if event.cancelled_at is None and bracket and bracket.status == "complete":
         raise HTTPException(
@@ -2307,9 +2300,10 @@ async def admin_reset_bracket(public_id: str, db: AsyncSession) -> None:
 
 # ---- admins ----------------------------------------------------------------------------
 #
-# The host (only the host) invites player profiles to help run an event. The pending invite is
-# the bell item (Accept / Decline). Once accepted they manage the event like the host, except
-# deleting it or changing admins. Someone signed up to play can't be invited; they withdraw first.
+# The owner invites player profiles to help run an event, as do uSync staff with money access for a
+# listed LAN's bracket (access.controls_event). The pending invite is the bell item (Accept /
+# Decline). Once accepted they manage the event like the owner, except cancelling or deleting it or
+# changing admins. Someone signed up to play can't be invited; they withdraw first.
 
 
 async def _assert_not_playing(
@@ -2335,9 +2329,7 @@ async def _assert_not_playing(
         raise HTTPException(status_code=409, detail=message)
 
 
-async def _invite_admin(
-    event: BracketEvents, host_account: uuid.UUID | None, profile_public_id: str, db: AsyncSession
-) -> None:
+async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncSession) -> None:
     profile = (
         (await db.execute(select(Profiles).where(Profiles.public_id == profile_public_id)))
         .scalars()
@@ -2345,7 +2337,7 @@ async def _invite_admin(
     )
     if not profile or profile.type != "player":
         raise HTTPException(status_code=404, detail="Player not found.")
-    if profile.account_id == host_account:
+    if access.owns_event(str(profile.account_id), event):
         raise HTTPException(status_code=409, detail="You already run this event.")
     existing = (
         (
@@ -2384,8 +2376,8 @@ async def _invite_admin(
 async def invite_admin(
     user_id: str, public_id: str, body: AdminInvite, db: AsyncSession
 ) -> HostedEventView:
-    event = await access.owned_event(user_id, public_id, db, lock=True)
-    await _invite_admin(event, await money.host_account(event, db), body.profile, db)
+    event = await access.controlled_event(user_id, public_id, db)
+    await _invite_admin(event, body.profile, db)
     await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -2394,7 +2386,8 @@ async def remove_admin(
     user_id: str, public_id: str, admin_id: uuid.UUID, db: AsyncSession
 ) -> HostedEventView:
     """
-    The host removes an admin (or cancels an invite), or an admin steps down.
+    The owner (or uSync staff, as for inviting) removes an admin or cancels an invite, or an admin
+    steps down.
     """
 
     event = await access.event_by_public_id(public_id, db, lock=True)
@@ -2410,7 +2403,9 @@ async def remove_admin(
         .first()
     )
     mine = await access.my_profile_ids(user_id, db)
-    if not admin or (event.host_profile_id not in mine and admin.profile_id not in mine):
+    if not admin or not (
+        admin.profile_id in mine or await access.controls_event(user_id, event, db)
+    ):
         raise HTTPException(status_code=404, detail="Admin not found.")
     await db.delete(admin)
     await db.commit()
@@ -2494,14 +2489,9 @@ async def respond_admin_invite(
             db,
         )
         invite.status = "accepted"
-        host = (
-            await db.execute(
-                select(Profiles.account_id).where(Profiles.id == event.host_profile_id)
-            )
-        ).scalar()
         notify(
             db,
-            [host],
+            [event.event.user_id],
             "admin_joined",
             {"event_id": event.public_id, "event_name": event.name, "player": me.username},
         )

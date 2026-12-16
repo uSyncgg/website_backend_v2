@@ -21,10 +21,14 @@ from app.services.naming import account_profile_ids
 # Who can see and do what in a bracket event, and the lookups every bracket service needs. This
 # module only reads; it imports no other bracket service, so they can all import it.
 #
-# - Managers: the host's account (any of its profiles) and accepted admins. They run the event.
+# - The owner: the account in events.user_id. The profile shown as the host gives nobody access, but
+#   the host's money still goes to and from its account (event_money.host_account).
+# - Managers: the owner and accepted admins. They run the event.
 # - uSync staff (the admins table) also manage the bracket of a listed LAN's main event (events
-#   whose hosting is listed), and no other event.
-# - Staff: the host and every invited admin, accepted or not. Staff can't play in the event.
+#   whose hosting is listed), and no other event. Those with money access can also delete it and
+#   change its admins.
+# - Staff: the owner, the host's account and every invited admin, accepted or not. Staff can't play
+#   in the event.
 # - An entrant can be acted for (reporting, unregistering, picking players) by its team's current
 #   owner or captain, or in a solo event also by the player - from the signed in account's own team role, never from
 #   whoever happened to register the team.
@@ -52,6 +56,21 @@ async def event_by_public_id(
             status_code=409, detail="This event has paid out its prizes, so it can't be changed."
         )
     return event
+
+
+def owns_event(user_id: str | None, event: BracketEvents) -> bool:
+    """
+    Whether the signed in account owns the event, so can do everything with it. Every owner check
+    goes through this or owned_by_clause. The API sends it as `isHost`.
+    """
+
+    return user_id is not None and event.event.user_id == uuid.UUID(user_id)
+
+
+def owned_by_clause(user_id: str) -> ColumnElement[bool]:
+    """owns_event as a SQL condition on bracket_events, for queries."""
+
+    return BracketEvents.event.has(Events.user_id == uuid.UUID(user_id))
 
 
 async def admin_event_ids(user_id: str | None, db: AsyncSession) -> set[uuid.UUID]:
@@ -122,6 +141,15 @@ async def is_usync_staff(user_id: str | None, db: AsyncSession) -> bool:
     return staff is not None
 
 
+async def is_money_staff(user_id: str, db: AsyncSession) -> bool:
+    """Whether the signed in account is uSync staff with money access."""
+
+    allowed = await db.scalar(
+        select(Admins.can_manage_money).where(Admins.user_id == uuid.UUID(user_id))
+    )
+    return allowed is True
+
+
 async def manages_as_usync_staff(
     user_id: str | None, event: BracketEvents, db: AsyncSession
 ) -> bool:
@@ -134,7 +162,7 @@ async def is_manager(user_id: str | None, event: BracketEvents, db: AsyncSession
     if not user_id:
         return False
     return (
-        event.host_profile_id in await my_profile_ids(user_id, db)
+        owns_event(user_id, event)
         or event.id in await admin_event_ids(user_id, db)
         or await manages_as_usync_staff(user_id, event, db)
     )
@@ -157,7 +185,7 @@ async def managed_event(
     user_id: str, public_id: str, db: AsyncSession, lock: bool = False
 ) -> BracketEvents:
     """
-    An event the signed in account hosts or is an accepted admin of, or a 404 (so it doesn't
+    An event the signed in account can manage (is_manager), or a 404 (so it doesn't
     reveal that an event someone can't manage exists in a manageable way).
     """
 
@@ -174,14 +202,35 @@ async def check_manager(user_id: str, event: BracketEvents, db: AsyncSession) ->
 
 
 async def owned_event(
-    user_id: str, public_id: str, db: AsyncSession, lock: bool = False
+    user_id: str, public_id: str, db: AsyncSession, *, allow_cancelled: bool = False
 ) -> BracketEvents:
     """
-    An event run by one of the signed in account's own profiles (not as an admin), else a 404.
+    An event the signed in account owns (not one it's only an admin of), locked, else a 404.
     """
 
-    event = await event_by_public_id(public_id, db, lock)
-    if event.host_profile_id not in await my_profile_ids(user_id, db):
+    event = await event_by_public_id(public_id, db, lock=True, allow_cancelled=allow_cancelled)
+    if not owns_event(user_id, event):
+        raise HTTPException(status_code=404, detail="Event not found.")
+    return event
+
+
+async def controls_event(user_id: str, event: BracketEvents, db: AsyncSession) -> bool:
+    """
+    Whether the signed in account may delete the event and change its admins: its owner, or for a
+    listed LAN's bracket uSync staff with money access. Those staff cancel one through their own
+    route, which logs it.
+    """
+
+    if owns_event(user_id, event):
+        return True
+    return is_listed_lan_bracket(event) and await is_money_staff(user_id, db)
+
+
+async def controlled_event(user_id: str, public_id: str, db: AsyncSession) -> BracketEvents:
+    """An event the signed in account controls (controls_event), locked, else a 404."""
+
+    event = await event_by_public_id(public_id, db, lock=True)
+    if not await controls_event(user_id, event, db):
         raise HTTPException(status_code=404, detail="Event not found.")
     return event
 
@@ -326,12 +375,9 @@ async def player_accounts(
 
 async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
     """
-    The host's account and every accepted admin's: who hears about the event's queue.
+    The owner and every accepted admin's account: who hears about the event's queue.
     """
 
-    host = (
-        await db.execute(select(Profiles.account_id).where(Profiles.id == event.host_profile_id))
-    ).scalar()
     admins = (
         (
             await db.execute(
@@ -344,12 +390,13 @@ async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
         .scalars()
         .all()
     )
-    return [str(a) for a in (host, *admins) if a]
+    return [str(a) for a in (event.event.user_id, *admins) if a]
 
 
 async def staff_accounts(event: BracketEvents, db: AsyncSession) -> set[str]:
     """
-    The host's account and every invited admin's (accepted or not). None of them can play.
+    The owner, the host's account and every invited admin's (accepted or not). None of them can
+    play.
     """
 
     host = (
@@ -366,7 +413,7 @@ async def staff_accounts(event: BracketEvents, db: AsyncSession) -> set[str]:
         .scalars()
         .all()
     )
-    return {str(a) for a in (host, *admins) if a}
+    return {str(a) for a in (event.event.user_id, host, *admins) if a}
 
 
 async def viewer_entry(
