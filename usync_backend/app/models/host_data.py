@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     SmallInteger,
     String,
+    Text,
     UniqueConstraint,
     func,
     text,
@@ -23,6 +24,9 @@ from app.models.games import Games
 
 # Which kind an event is. Null for what isn't an event: listed platforms and league parents.
 Hosting = Literal["listed", "hosted"]
+
+# Where a listed tournament's players can be from. ALL is never combined with another.
+Region = Literal["ALL", "NA", "USA", "EU", "UK", "APAC", "OCE", "SA", "ME"]
 # WAGER and XP (head-to-head) are listed platforms. db-tools writes them, in capitals.
 EventType = Literal["league", "lan", "tournament", "league_parent", "WAGER", "XP"]
 
@@ -207,9 +211,11 @@ class TournamentEvents(Base):
     game_mode_id: Mapped[int | None] = mapped_column(
         ForeignKey("game_modes.id", ondelete="RESTRICT")
     )
-    region: Mapped[str] = mapped_column()
+    # USA is for events only open to the United States; NA includes Canada.
+    regions: Mapped[list[Region]] = mapped_column(ARRAY(Text))
     platform: Mapped[str] = mapped_column(default="pc_allowed", server_default=text("'pc_allowed'"))
-    skill: Mapped[str] = mapped_column()
+    # In each site's own words, as every site names its skill levels differently.
+    skills: Mapped[list[str]] = mapped_column(ARRAY(Text))
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -224,8 +230,18 @@ class TournamentEvents(Base):
         CheckConstraint(
             "platform IN ('pc_allowed', 'console_only')", name="ck_tournament_events_platform"
         ),
-        CheckConstraint("btrim(region) <> ''", name="ck_tournament_events_region"),
-        CheckConstraint("btrim(skill) <> ''", name="ck_tournament_events_skill"),
+        CheckConstraint(
+            "regions <@ ARRAY['ALL', 'NA', 'USA', 'EU', 'UK', 'APAC', 'OCE', 'SA', 'ME']"
+            " AND cardinality(regions) > 0"
+            " AND ('ALL' <> ALL (regions) OR cardinality(regions) = 1)",
+            name="ck_tournament_events_regions",
+        ),
+        CheckConstraint(
+            "cardinality(skills) > 0"
+            " AND array_position(skills, NULL) IS NULL"
+            " AND '' <> ALL (skills)",
+            name="ck_tournament_events_skills",
+        ),
     )
 
 
