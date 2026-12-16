@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.db import AsyncSessionLocal
+from app.models.admin import AdminAuditLog
 from app.models.brackets import BracketEvents
 from app.models.wallet import LedgerAccounts
 from app.services.sweeper import sweep_once
@@ -322,6 +323,47 @@ async def test_staff_with_money_access_control_a_staff_built_bracket(
     assert await access_shown(client, public_id, admin) == (False, False)
     assert (await delete(client, public_id, staff)).status_code == 204
     assert await is_stored(lan.event_id, public_id) == (True, False)
+
+
+async def staff_changes_logged() -> list[tuple[str, str, Any]]:
+    """Who did what to events, oldest first, from the admin audit log."""
+
+    async with AsyncSessionLocal() as db:
+        rows = await db.scalars(
+            select(AdminAuditLog)
+            .where(AdminAuditLog.action.like("event_%"))
+            .order_by(AdminAuditLog.id)
+        )
+        return [(row.admin_email, row.action, row.details) for row in rows]
+
+
+async def test_staff_changes_to_a_staff_built_bracket_are_logged(client: httpx.AsyncClient):
+    staff, admin = await create_staff(), await create_account()
+    _, public_id = await staff_built_bracket(client, staff)
+    event = {"event_id": public_id, "event_name": (await stored_event(public_id)).name}
+
+    invited = await invite(client, public_id, staff, admin)
+    await remove_admin(client, public_id, staff, invited.json()["admins"][0]["id"])
+    assert (await delete(client, public_id, staff)).status_code == 204
+
+    assert await staff_changes_logged() == [
+        (staff.email, "event_admin_invite", event | {"player": admin.username}),
+        (staff.email, "event_admin_remove", event | {"player": admin.username}),
+        (staff.email, "event_delete", event),
+    ]
+
+
+async def test_only_staff_acting_as_staff_are_logged(client: httpx.AsyncClient):
+    staff, admin = await create_staff(), await create_account()
+    _, public_id = await staff_built_bracket(client, staff, owner=staff)
+
+    stepped_down = await invite(client, public_id, staff, admin)
+    await remove_admin(client, public_id, admin, stepped_down.json()["admins"][0]["id"])
+    removed = await invite(client, public_id, staff, admin)
+    await remove_admin(client, public_id, staff, removed.json()["admins"][0]["id"])
+    assert (await delete(client, public_id, staff)).status_code == 204
+
+    assert await staff_changes_logged() == []
 
 
 async def test_staff_with_money_access_cancel_a_staff_built_bracket_their_own_way(
