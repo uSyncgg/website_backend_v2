@@ -441,6 +441,9 @@ class BracketEntryPlayers(Base):
     )
 
 
+BracketStatus = Literal["draft", "published", "complete"]
+
+
 class Brackets(Base):
     """
     SQL Alchemy model describing the brackets table: an event's bracket. One per event; reseeding
@@ -458,7 +461,9 @@ class Brackets(Base):
         unique=True,
     )
     format: Mapped[str] = mapped_column(ForeignKey("bracket_formats.key", ondelete="RESTRICT"))
-    status: Mapped[str] = mapped_column(default="draft", server_default=text("'draft'"))
+    status: Mapped[BracketStatus] = mapped_column(
+        String, default="draft", server_default=text("'draft'")
+    )
     created_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
     )

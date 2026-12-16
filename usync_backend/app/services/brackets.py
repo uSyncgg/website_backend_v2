@@ -20,6 +20,7 @@ from app.models.brackets import (
     BracketMatches,
     Brackets,
     BracketSeeds,
+    BracketStatus,
     DecisionAction,
     EventDelayData,
     EventIssues,
@@ -153,7 +154,7 @@ class PlayoffStateView(TypedDict):
 
 
 class EventBracketView(TypedDict):
-    status: str
+    status: BracketStatus
     format: str
     seeds: list[str]
     built: bsync.BracketView

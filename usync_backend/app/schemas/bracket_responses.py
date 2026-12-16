@@ -1,9 +1,9 @@
 from datetime import datetime
-from typing import Literal
 
 from pydantic import ConfigDict, Field
 
 from app.models.brackets import (
+    BracketStatus,
     EventDelayData,
     IssueData,
     NotificationData,
@@ -70,7 +70,7 @@ class PlayoffStateOut(Out):
 
 
 class BracketOut(Out):
-    status: Literal["draft", "published", "complete"]
+    status: BracketStatus
     format: str
     seeds: list[str]
     # Drawn by the frontend as it is.
