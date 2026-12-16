@@ -17,8 +17,8 @@ HOSTED: dict[str, Any] = {"hosting": "hosted", "external_url": None, "team_size"
 SETTINGS: dict[str, Any] = {
     "best_of": 3,
     "platform": "console_only",
-    "region": "NA",
-    "skill": "Amateur",
+    "regions": ["NA"],
+    "skills": ["Novice", "Amateur"],
 }
 
 
@@ -58,6 +58,25 @@ async def test_a_listed_tournament_has_match_settings():
     await add_match_settings(event_id)
 
     assert await tournaments_with_match_settings() == [event_id]
+
+
+async def test_a_listed_tournament_is_for_one_or_more_skills():
+    event_id = await add_event("tournament", LISTED)
+
+    await add_match_settings(event_id, skills=["Novice", "Amateur"])
+
+    async with AsyncSessionLocal() as db:
+        assert (await db.get_one(TournamentEvents, event_id)).skills == ["Novice", "Amateur"]
+
+
+@pytest.mark.parametrize("regions", [["USA"], ["NA", "EU"], ["ALL"]])
+async def test_a_listed_tournament_is_open_to_one_or_more_regions(regions: list[str]):
+    event_id = await add_event("tournament", LISTED)
+
+    await add_match_settings(event_id, regions=regions)
+
+    async with AsyncSessionLocal() as db:
+        assert (await db.get_one(TournamentEvents, event_id)).regions == regions
 
 
 @pytest.mark.parametrize(
@@ -119,8 +138,13 @@ async def test_deleting_a_tournament_deletes_its_match_settings():
         ({"best_of": 4}, "best_of"),
         ({"best_of": 11}, "best_of"),
         ({"platform": "pc"}, "platform"),
-        ({"region": " "}, "region"),
-        ({"skill": ""}, "skill"),
+        ({"regions": []}, "regions"),
+        ({"regions": ["Canada"]}, "regions"),
+        ({"regions": ["NA", None]}, "regions"),
+        ({"regions": ["ALL", "NA"]}, "regions"),
+        ({"skills": []}, "skills"),
+        ({"skills": ["Novice", ""]}, "skills"),
+        ({"skills": ["Novice", None]}, "skills"),
     ],
 )
 async def test_impossible_match_settings_are_refused(changes: dict[str, Any], rule: str):

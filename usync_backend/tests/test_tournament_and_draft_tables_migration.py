@@ -36,7 +36,9 @@ def test_the_downgrade_removes_both_tables_and_keeps_the_events(database: Migrat
     before = database.snapshot()
 
     database.upgrade(AFTER)
-    database.insert("tournament_events", event_id=event_id, best_of=3, region="NA", skill="Open")
+    database.insert(
+        "tournament_events", event_id=event_id, best_of=3, regions=["NA"], skills=["Open"]
+    )
     database.insert("event_drafts", id=uuid.uuid4(), user_id=owner_id, form=Json({}))
     database.downgrade(BEFORE)
 
