@@ -1,0 +1,417 @@
+import asyncio
+import re
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from app.core.db import AsyncSessionLocal
+from app.models.brackets import BracketEvents
+from app.models.host_data import Events
+from app.models.pass_orders import EventPassTiers
+from app.models.users import Profiles
+from app.models.wallet import LedgerAccounts
+from app.services.event_money import auto_cancel_due
+from tests.support.accounts import Account, create_account, create_staff
+from tests.support.event_records import is_stored, stored_event, stored_lan
+from tests.support.hosted_events import (
+    add_entry,
+    cancel_as_host,
+    cancel_as_staff,
+    create_event,
+    create_team,
+)
+from tests.support.listed_brackets import create_bracket, create_usync_host
+from tests.support.listings import create_league_parent
+from tests.support.passes import Lan, add_tier, create_lan
+
+# Every hosted event is one event in `events`, next to its bracket. Nothing in the API shows its
+# path or its owner yet, so these tests read the stored rows.
+
+
+async def post_event(client: httpx.AsyncClient, host: Account, **settings: Any) -> httpx.Response:
+    body = {
+        "hostProfile": host.profile_public_id,
+        "name": "Friday Cup",
+        "eventType": "tournament",
+        "game": "rocket_league",
+        "format": "single_elim",
+        "teamSize": "4v4",
+        "bestOf": 3,
+        "startsAt": "2030-01-01T18:00:00Z",
+    } | settings
+    if body["eventType"] == "lan":
+        body.setdefault("venue", "Columbus, OH")
+    return await client.post("/brackets", json=body, headers=host.headers)
+
+
+async def posted(client: httpx.AsyncClient, host: Account, **settings: Any) -> str:
+    """The new event's public id."""
+
+    response = await post_event(client, host, **settings)
+    assert response.status_code == 200, response.text
+    return response.json()["id"]
+
+
+async def path_of(public_id: str) -> str:
+    path = (await stored_event(public_id)).path
+    assert path is not None
+    return path
+
+
+# ---- creating --------------------------------------------------------------------
+
+
+async def test_a_new_hosted_event_is_owned_by_the_hosts_account(client: httpx.AsyncClient):
+    host = await create_account("host")
+
+    public_id = await posted(client, host, description="Bring snacks.")
+
+    event = await stored_event(public_id)
+    assert event.user_id == host.id
+    assert event.host_profile_id == host.profile_id
+    assert (event.event_type, event.hosting) == ("tournament", "hosted")
+    assert (event.name, event.description) == ("Friday Cup", "Bring snacks.")
+    assert event.starts_at == datetime(2030, 1, 1, 18, tzinfo=UTC)
+    assert event.team_size == 4
+    assert event.path == "/friday-cup"
+    assert event.external_url is None
+
+
+async def test_a_hosted_lan_has_its_venue_but_no_coordinates(client: httpx.AsyncClient):
+    host = await create_account("host")
+
+    public_id = await posted(client, host, eventType="lan", venue="Columbus, OH")
+
+    lan = await stored_lan((await stored_event(public_id)).id)
+    assert lan is not None
+    assert (lan.location, lan.lat, lan.long) == ("Columbus, OH", None, None)
+
+
+async def test_hosted_events_arent_in_the_listings(client: httpx.AsyncClient):
+    host = await create_account("host")
+    staff = await create_staff()
+    for event_type in ("lan", "league", "tournament"):
+        await posted(client, host, eventType=event_type)
+
+    everywhere = [
+        await client.get(url, headers=staff.headers)
+        for url in (
+            "/events/lans/Rocket League",
+            "/events/all_lans",
+            "/events/leagues/Rocket League",
+            "/events/Rocket League/verified",
+            "/sitemap.xml",
+            "/admin/events",
+        )
+    ]
+
+    assert all(response.status_code == 200 for response in everywhere)
+    assert all("friday-cup" not in response.text.lower() for response in everywhere)
+    assert all("Friday Cup" not in response.text for response in everywhere)
+
+
+async def test_an_event_that_cant_be_created_leaves_nothing_behind(client: httpx.AsyncClient):
+    host = await create_account("host")
+
+    # The host's wallet can't cover the prize, which is only found out after the event is added.
+    refused = await post_event(
+        client, host, prizeFunding="guaranteed", guaranteeCents=10_000, payoutStructure=[10_000]
+    )
+
+    assert refused.status_code == 409, refused.text
+    async with AsyncSessionLocal() as db:
+        assert (await db.scalars(select(Events.id))).all() == []
+
+
+@pytest.mark.parametrize("name", [" ", "\t"])
+async def test_a_blank_name_is_refused(client: httpx.AsyncClient, name: str):
+    host = await create_account("host")
+    public_id = await posted(client, host)
+
+    created = await post_event(client, host, name=name)
+    renamed = await client.patch(
+        f"/brackets/{public_id}", json={"name": name}, headers=host.headers
+    )
+
+    assert (created.status_code, renamed.status_code) == (422, 422)
+
+
+# ---- paths -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "path"),
+    [
+        ("  Friday: Night -- Cup #3!  ", "/friday-night-cup-3"),
+        ("Café Décisif", "/cafe-decisif"),
+    ],
+)
+async def test_a_path_is_made_from_the_name(client: httpx.AsyncClient, name: str, path: str):
+    host = await create_account("host")
+
+    assert await path_of(await posted(client, host, name=name)) == path
+
+
+@pytest.mark.parametrize("event_type", ["tournament", "lan", "league"])
+async def test_a_second_event_with_the_same_name_gets_a_suffix(
+    client: httpx.AsyncClient, event_type: str
+):
+    host = await create_account("host")
+
+    first = await path_of(await posted(client, host, eventType=event_type))
+    second = await path_of(await posted(client, host, eventType=event_type))
+
+    assert first == "/friday-cup"
+    assert re.fullmatch(r"/friday-cup-[a-z0-9]{5}", second)
+
+
+async def test_events_with_the_same_name_can_be_created_at_the_same_time(
+    client: httpx.AsyncClient,
+):
+    hosts = [await create_account("host") for _ in range(4)]
+
+    public_ids = await asyncio.gather(*(posted(client, host) for host in hosts))
+
+    paths = [await path_of(public_id) for public_id in public_ids]
+    assert len(set(paths)) == 4
+    assert "/friday-cup" in paths
+
+
+async def test_a_hosted_lan_never_takes_a_listed_lans_path(client: httpx.AsyncClient):
+    host = await create_account("host")
+    await create_lan(path="/friday-cup")
+
+    path = await path_of(await posted(client, host, eventType="lan"))
+
+    assert path.startswith("/friday-cup-")
+
+
+@pytest.mark.parametrize("name", ["All", "Call of Duty Tournaments"])
+async def test_a_reserved_path_gets_a_suffix(client: httpx.AsyncClient, name: str):
+    host = await create_account("host")
+
+    path = await path_of(await posted(client, host, name=name))
+
+    assert re.fullmatch(r"/(all|call-of-duty-tournaments)-[a-z0-9]{5}", path)
+
+
+@pytest.mark.parametrize("name", ["🏆🏆", "!!!", "大会"])
+async def test_a_name_with_no_letters_for_a_path_still_gets_one(
+    client: httpx.AsyncClient, name: str
+):
+    host = await create_account("host")
+
+    path = await path_of(await posted(client, host, name=name))
+
+    assert re.fullmatch(r"/tournament-[a-z0-9]{5}", path)
+
+
+# Prod has both.
+@pytest.mark.parametrize("parent_path", ["friday-cup", "/friday-cup"])
+async def test_a_leagues_path_avoids_its_games_league_parents(
+    client: httpx.AsyncClient, parent_path: str
+):
+    host = await create_account("host")
+    await create_league_parent(name="Friday Leagues", game="Rocket League", path=parent_path)
+
+    clashing = await path_of(await posted(client, host, eventType="league"))
+    other_game = await path_of(await posted(client, host, eventType="league", game="valorant"))
+
+    assert clashing.startswith("/friday-cup-")
+    assert other_game == "/friday-cup"
+
+
+# ---- editing and cancelling ------------------------------------------------------
+
+
+async def test_edits_and_delays_reach_the_event_but_keep_its_path(client: httpx.AsyncClient):
+    host = await create_account("host")
+    public_id = await posted(client, host, eventType="lan")
+
+    edited = await client.patch(
+        f"/brackets/{public_id}",
+        json={"name": " Saturday Cup ", "description": " Doors at 9. ", "venue": "Toledo, OH"},
+        headers=host.headers,
+    )
+    delayed = await client.post(
+        f"/brackets/{public_id}/delays",
+        json={"startsAt": "2030-01-02T18:00:00Z"},
+        headers=host.headers,
+    )
+
+    assert (edited.status_code, delayed.status_code) == (200, 200)
+    event = await stored_event(public_id)
+    assert (event.name, event.description) == ("Saturday Cup", " Doors at 9. ")
+    assert event.starts_at == datetime(2030, 1, 2, 18, tzinfo=UTC)
+    assert event.path == "/friday-cup"
+    lan = await stored_lan(event.id)
+    assert lan is not None
+    assert lan.location == "Toledo, OH"
+
+
+async def test_a_cancelled_event_is_cancelled_in_both_places(client: httpx.AsyncClient):
+    by_host = await create_event()
+    by_staff = await create_event()
+
+    assert (await cancel_as_host(client, by_host)).status_code == 200
+    cancelled = await cancel_as_staff(client, by_staff, await create_staff())
+    assert cancelled.status_code == 200
+
+    event = await stored_event(by_host.public_id)
+    assert event.cancelled_at is not None
+    assert event.cancel_reason == "host"
+    assert (await stored_event(by_staff.public_id)).cancel_reason == "admin"
+
+
+async def test_the_sweeper_cancels_in_both_places_but_skips_an_event_in_use(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(
+        entry_fee_cents=500, min_entrants=2, starts_at=datetime.now(UTC) - timedelta(minutes=1)
+    )
+    stored = await stored_event(event.public_id)
+
+    async with AsyncSessionLocal() as request, AsyncSessionLocal() as sweeper:
+        await request.execute(
+            select(Events.id).where(Events.id == stored.id).with_for_update(key_share=True)
+        )
+        assert await auto_cancel_due(sweeper) == 0
+    async with AsyncSessionLocal.begin() as sweeper:
+        assert await auto_cancel_due(sweeper) == 1
+
+    assert (await stored_event(event.public_id)).cancel_reason == "min_entrants"
+
+
+# ---- deleting --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("event_type", ["lan", "tournament"])
+async def test_deleting_a_hosted_event_deletes_all_of_it(
+    client: httpx.AsyncClient, event_type: str
+):
+    host = await create_account("host")
+    public_id = await posted(client, host, eventType=event_type)
+    event_id = (await stored_event(public_id)).id
+
+    deleted = await client.delete(f"/brackets/{public_id}", headers=host.headers)
+
+    assert deleted.status_code == 204, deleted.text
+    assert await is_stored(event_id, public_id) == (False, False)
+    assert await stored_lan(event_id) is None
+
+
+async def test_an_event_with_ledger_entries_cant_be_deleted(client: httpx.AsyncClient):
+    event = await create_event(entry_fee_cents=500)
+    await add_entry(event, await create_team())
+    event_id = (await stored_event(event.public_id)).id
+
+    refused = await client.delete(f"/brackets/{event.public_id}", headers=event.host.headers)
+
+    assert refused.status_code == 409, refused.text
+    assert await is_stored(event_id, event.public_id) == (True, True)
+
+
+async def add_hosted_tier(event_id: uuid.UUID) -> None:
+    async with AsyncSessionLocal.begin() as db:
+        db.add(
+            EventPassTiers(
+                event_id=event_id,
+                host_email="host@example.com",
+                tier_name="Spectator",
+                price_cents=2500,
+                team_size=1,
+            )
+        )
+
+
+async def test_an_event_with_passes_cant_be_deleted(client: httpx.AsyncClient):
+    event = await create_event()
+    event_id = (await stored_event(event.public_id)).id
+    await add_hosted_tier(event_id)
+
+    refused = await client.delete(f"/brackets/{event.public_id}", headers=event.host.headers)
+
+    assert refused.status_code == 409, refused.text
+    assert await is_stored(event_id, event.public_id) == (True, True)
+
+
+async def test_deleting_a_host_profile_deletes_its_free_events_and_keeps_the_rest(
+    client: httpx.AsyncClient,
+):
+    host = await create_usync_host()
+    await add_player_profile(host)
+    paid = await posted(
+        client,
+        host,
+        entryFeeCents=500,
+        prizeFunding="entry_funded",
+        hostCutBps=0,
+        payoutStructure=[10_000],
+    )
+    await open_event_pool(paid)
+    with_passes = await posted(client, host, name="With passes")
+    free_lan = await posted(client, host, name="Free", eventType="lan")
+    listed_lan, staff_built = await create_staff_built_bracket(client)
+    free_id = (await stored_event(free_lan)).id
+    await add_hosted_tier((await stored_event(with_passes)).id)
+    for public_id in (paid, with_passes, free_lan, staff_built):
+        cancelled = await client.post(f"/brackets/{public_id}/cancel", headers=host.headers)
+        assert cancelled.status_code == 200, cancelled.text
+
+    deleted = await client.delete("/users/me/profiles/host", headers=host.headers)
+
+    assert deleted.status_code == 200, deleted.text
+    assert await is_stored(free_id, free_lan) == (False, False)
+    assert await is_stored(listed_lan.event_id, staff_built) == (True, False)
+    for public_id in (paid, with_passes):
+        kept = await stored_event(public_id)
+        assert (kept.host_profile_id, kept.user_id) == (None, host.id)
+
+
+async def test_deleting_a_staff_built_bracket_keeps_the_listed_lan(client: httpx.AsyncClient):
+    usync = await create_usync_host()
+    lan, public_id = await create_staff_built_bracket(client)
+
+    deleted = await client.delete(f"/brackets/{public_id}", headers=usync.headers)
+
+    assert deleted.status_code == 204, deleted.text
+    assert await stored_lan(lan.event_id) is not None
+    assert await is_stored(lan.event_id, public_id) == (True, False)
+
+
+async def create_staff_built_bracket(client: httpx.AsyncClient) -> tuple[Lan, str]:
+    lan = await create_lan()
+    await add_tier(lan, requires_team=True, team_size=4)
+    created = await create_bracket(client, await create_staff(), lan)
+    assert created.status_code == 201, created.text
+    return lan, created.json()["public_id"]
+
+
+async def add_player_profile(account: Account) -> None:
+    """A second profile, as an account's only one can't be deleted."""
+
+    unique = uuid.uuid4().hex[:12]
+    async with AsyncSessionLocal.begin() as db:
+        db.add(
+            Profiles(
+                public_id=unique,
+                account_id=account.id,
+                type="player",
+                username=unique,
+                canonical_username=unique,
+            )
+        )
+
+
+async def open_event_pool(public_id: str) -> None:
+    """Makes it an event that held money, so its ledger accounts have to stay."""
+
+    async with AsyncSessionLocal.begin() as db:
+        bracket_id = await db.scalar(
+            select(BracketEvents.id).where(BracketEvents.public_id == public_id)
+        )
+        db.add(LedgerAccounts(type="event_pool", event_id=bracket_id))

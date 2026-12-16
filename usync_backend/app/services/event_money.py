@@ -6,7 +6,7 @@ from itertools import pairwise
 from typing import Literal, TypedDict, Unpack
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, NotNullable, and_, delete, exists, func, or_, select, text
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,7 +22,7 @@ from app.models.wallet import (
     Wallets,
 )
 from app.schemas.brackets import MoneySettings
-from app.services import PLATFORM_FEE_PERCENT, ledger
+from app.services import PLATFORM_FEE_PERCENT, event_identity, ledger
 from app.services import bracket_access as access
 from app.services.notifications import notify
 
@@ -716,7 +716,8 @@ async def cancel(event: BracketEvents, reason: str, db: AsyncSession) -> None:
     if left:
         # Only possible if money moved outside this module: stop rather than strand it.
         raise RuntimeError(f"Event {event.id} still holds money after cancelling: {left}")
-    event.cancelled_at, event.cancel_reason, event.registration_open = clock.now(), reason, False
+    await event_identity.change_facts(event, db, cancelled_at=clock.now(), cancel_reason=reason)
+    event.registration_open = False
     event.payout_due_at = None
     entries = await access.entry_accounts(await access.entries_of(event.id, db), db)
     people = set().union(*entries.values()) if entries else set()
@@ -745,24 +746,17 @@ async def auto_cancel_due(db: AsyncSession) -> int:
         .where(Brackets.status != "draft")
     )
     due = (
-        (
-            await db.execute(
-                select(BracketEvents, NotNullable(BracketEvents.min_entrants))
-                .where(BracketEvents.prize_funding.is_not(None))
-                .where(BracketEvents.cancelled_at.is_(None))
-                .where(BracketEvents.min_entrants.is_not(None))
-                .where(BracketEvents.starts_at <= clock.now())
-                .where(~exists(published))
-                .order_by(BracketEvents.starts_at)
-                .limit(AUTO_CANCEL_BATCH)
-                .with_for_update(skip_locked=True)
-            )
-        )
-        .tuples()
-        .all()
+        select(BracketEvents)
+        .where(BracketEvents.prize_funding.is_not(None))
+        .where(BracketEvents.cancelled_at.is_(None))
+        .where(BracketEvents.min_entrants.is_not(None))
+        .where(BracketEvents.starts_at <= clock.now())
+        .where(~exists(published))
+        .order_by(BracketEvents.starts_at)
+        .limit(AUTO_CANCEL_BATCH)
     )
     cancelled = 0
-    for event, min_entrants in due:
+    for event in await event_identity.lock_events(due, db, skip_locked=True):
         signed_up = (
             await db.execute(
                 select(func.count())
@@ -771,7 +765,7 @@ async def auto_cancel_due(db: AsyncSession) -> int:
                 .where(BracketEntries.status == "signed_up")
             )
         ).scalar() or 0
-        if signed_up < min_entrants:
+        if event.min_entrants is not None and signed_up < event.min_entrants:
             await cancel(event, "min_entrants", db)
             cancelled += 1
     return cancelled
@@ -876,16 +870,23 @@ async def check_hosts_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSessio
 async def delete_free_hosted_events(profile_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
     """
     Events the profiles host that never held money go with them (as they always have); events
-    that held money stay, hostless, so their ledger history stays whole.
+    that held money stay, hostless, so their ledger history stays whole. So do events with passes.
+
+    Deleting a profile then takes it off the events that stay, so all of them are locked here
+    first: Postgres would lock each one's bracket before its event.
     """
 
-    held_money = select(LedgerAccounts.id).where(LedgerAccounts.event_id == BracketEvents.id)
-    await db.execute(
-        delete(BracketEvents)
-        .where(BracketEvents.host_profile_id.in_(profile_ids))
-        .where(~exists(held_money))
+    hosted = await event_identity.lock_events(
+        select(BracketEvents).where(BracketEvents.host_profile_id.in_(profile_ids)), db
     )
-    await db.flush()
+    held_money = await db.scalars(
+        select(LedgerAccounts.event_id).where(
+            LedgerAccounts.event_id.in_([event.id for event in hosted])
+        )
+    )
+    kept = {*held_money, *await event_identity.hosted_with_passes(hosted, db)}
+    free = [event for event in hosted if kept.isdisjoint({event.id, event.event_id})]
+    await event_identity.delete_events(free, db)
 
 
 async def check_players_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSession) -> None:

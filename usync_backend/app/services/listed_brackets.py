@@ -28,6 +28,7 @@ from app.schemas.staff_passes import (
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import lookups
+from app.services.event_identity import lock_events
 from app.services.listed_lans import CONVENTIONS, listed_lan_at, listed_lans
 from app.services.naming import canonical_username, new_public_id
 
@@ -372,11 +373,12 @@ async def remove_entrant(
 async def _reconciled_event(lan_id: uuid.UUID, db: AsyncSession) -> BracketEvents:
     """The listed LAN's bracket event, row-locked and reconciled (uncommitted). 404 if none."""
 
-    event = await db.scalar(
-        select(BracketEvents).where(BracketEvents.listed_lan_id == lan_id).with_for_update()
+    locked = await lock_events(
+        select(BracketEvents).where(BracketEvents.listed_lan_id == lan_id), db
     )
-    if event is None:
+    if not locked:
         raise HTTPException(status_code=404, detail="This listed LAN has no bracket.")
+    [event] = locked
     await reconcile_entrants(event, db)
     return event
 
