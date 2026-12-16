@@ -12,7 +12,7 @@ Brackets and matches are plain dicts, described by BuiltBracket and Match below.
 import itertools
 import math
 from collections.abc import Callable
-from typing import Literal, NotRequired, TypedDict, TypeGuard
+from typing import Generic, Literal, NotRequired, TypedDict, TypeGuard, TypeVar
 
 BYE = "__bye__"
 
@@ -28,13 +28,6 @@ class _MatchBase(TypedDict):
     bracket: NotRequired[Literal["losers", "grand"]]
     # Group stage matches only: the index of their group (0 is group A).
     group: NotRequired[int]
-    # From the stored row, filled in only by bracket_sync.built_with_rows.
-    matchId: NotRequired[str | None]
-    bestOf: NotRequired[int | None]
-    readyAt: NotRequired[str | None]
-    completedAt: NotRequired[str | None]
-    locked: NotRequired[bool]
-    ruled: NotRequired[bool]
 
 
 class Pairing(_MatchBase):
@@ -124,28 +117,39 @@ class GroupStandingsRow(TypedDict):
     tied: bool
 
 
-class Group(TypedDict):
+class GroupOf[AnyMatch](TypedDict):
     """One group of a group stage: a round robin between its entrants."""
 
     name: str
     entrants: list[str]
-    rounds: list[list[Match]]
+    rounds: list[list[AnyMatch]]
     standings: list[GroupStandingsRow]
 
 
-class BuiltBracket(TypedDict):
+MatchT = TypeVar("MatchT")
+GroupT = TypeVar("GroupT")
+
+
+# A generic TypedDict that extends this one must reuse these two type variables: Pydantic doesn't
+# carry a subclass's own over, and would leave its matches and groups unchecked without an error.
+class BracketOf(TypedDict, Generic[MatchT, GroupT]):  # noqa: UP046 - the [T] syntax can't share them
     # Double elim: the winners bracket. Groups + Double Elimination: its double elimination
     # bracket's winners bracket, empty until it's built.
-    rounds: list[list[Match]]
+    rounds: list[list[MatchT]]
     # Groups + Double Elimination: the group stage.
-    groups: NotRequired[list[Group]]
+    groups: NotRequired[list[GroupT]]
     # Double elim.
-    losersRounds: NotRequired[list[list[Match]]]
-    grandFinal: NotRequired[list[Match]]
+    losersRounds: NotRequired[list[list[MatchT]]]
+    grandFinal: NotRequired[list[MatchT]]
     # Single and double elim. None until it's decided.
     champion: NotRequired[str | None]
     # Round robin and swiss.
     standings: NotRequired[list[StandingsRow]]
+
+
+# What the engine builds. bracket_sync fills the same shapes with its own matches for the API.
+type Group = GroupOf[Match]
+type BuiltBracket = BracketOf[Match, Group]
 
 
 class PlayoffSeeds(TypedDict):

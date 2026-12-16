@@ -1,15 +1,14 @@
-from typing import Any, Self
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
+from app.schemas.responses import Out
+from app.services.wallet import AdminDeposit
+
 
 class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
-
-
-class Out(BaseModel):
-    model_config = ConfigDict(extra="ignore")
 
 
 class WalletOut(Out):
@@ -83,7 +82,7 @@ class DepositRefundIn(CamelModel):
 class AdminWalletOut(WalletOut):
     accountId: str
     email: str
-    deposits: list[dict[str, Any]]
+    deposits: list[AdminDeposit]
 
 
 class WithdrawalIn(CamelModel):

@@ -1,14 +1,16 @@
 import uuid
 from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
-from typing import NotRequired, TypedDict, overload
+from datetime import datetime, timedelta
+from typing import Literal, NotRequired, TypedDict, overload
 
 from fastapi import HTTPException
 from openai import AsyncOpenAI
+from pydantic import with_config
 from sqlalchemy import ColumnElement, and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -18,6 +20,8 @@ from app.models.brackets import (
     BracketMatches,
     Brackets,
     BracketSeeds,
+    BracketStatus,
+    DecisionAction,
     EventDelayData,
     EventIssues,
     MatchDecisions,
@@ -25,6 +29,7 @@ from app.models.brackets import (
     NotificationData,
     Notifications,
     PaymentsData,
+    RuledMatchStatus,
     SignupFormData,
 )
 from app.models.games import GameModes, Games, GameTitles, Rulesets
@@ -95,12 +100,15 @@ class MatchReportView(TypedDict):
     at: str
 
 
+MatchState = Literal["ready", "awaiting", "disputed", "no_show", "locked", "complete"]
+
+
 class MatchView(TypedDict):
     """
     A match as the viewer sees it, and what they may do there.
     """
 
-    state: str
+    state: MatchState
     reportedBy: list[str]
     issues: list[str]
     noShowUnlocksAt: str | None
@@ -146,7 +154,7 @@ class PlayoffStateView(TypedDict):
 
 
 class EventBracketView(TypedDict):
-    status: str
+    status: BracketStatus
     format: str
     seeds: list[str]
     built: bsync.BracketView
@@ -180,6 +188,9 @@ class PassTierView(TypedDict):
     capacity: str | None
 
 
+# Refuses other keys, or a host's pass setup that PaymentsData can't read would be answered as this
+# view, without its notification email.
+@with_config(extra="forbid")
 class PublicPaymentsView(TypedDict):
     enabled: bool
     tiers: list[PassTierView]
@@ -221,7 +232,6 @@ class HostedEventView(TypedDict):
     ruleset: RulesetView | None
     registrationOpen: bool
     noShowMinutes: int | None
-    # As the host sent it: its fields aren't validated.
     payments: PaymentsData | PublicPaymentsView
     signupForm: SignupFormData
     delays: list[EventDelayData]
@@ -331,7 +341,7 @@ class AdminInviteView(TypedDict):
 
 
 class DecisionResultView(TypedDict):
-    status: str
+    status: RuledMatchStatus
     scoreA: int | None
     scoreB: int | None
     winner: str | None
@@ -340,17 +350,13 @@ class DecisionResultView(TypedDict):
 class DecisionView(TypedDict):
     id: str
     matchId: str
-    action: str
+    action: DecisionAction
     by: str | None
     at: str
     before: DecisionResultView
     after: DecisionResultView
     reverted: bool
     canRevert: bool
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 @overload
@@ -466,7 +472,7 @@ async def _match_views(
         )
 
     chat_ids = await match_chats.open_chat_ids(event.id, db)
-    now = _now()
+    now = clock.now()
     out: dict[str, MatchView] = {}
     touched = {r.id for r in rows if r.status == "complete" or r.id in reports}
     for r in rows:
@@ -476,6 +482,7 @@ async def _match_views(
         acting = viewer is not None and mine and viewer[1]
         types = {i.type for i in open_issues.get(r.id, [])}
         rep = reports.get(r.id, {})
+        state: MatchState
         if r.status == "complete":
             state = "complete"
         elif r.locked:
@@ -1069,7 +1076,7 @@ async def discover_events(
                 Brackets.status == "published",
                 and_(
                     or_(Brackets.id.is_(None), Brackets.status == "draft"),
-                    BracketEvents.starts_at >= _now() - DISCOVER_GRACE,
+                    BracketEvents.starts_at >= clock.now() - DISCOVER_GRACE,
                 ),
             )
         )
@@ -1443,7 +1450,7 @@ async def delay_start(
             "from": _iso(event.starts_at),
             "to": _iso(body.starts_at),
             "reason": body.reason.strip(),
-            "at": _iso(_now()),
+            "at": _iso(clock.now()),
         },
     ]
     event.starts_at = body.starts_at
@@ -1802,7 +1809,7 @@ async def request_auto_pay(
     team, registrant = await _entering_team(user_id, team_public_id, event, db)
     players = await _team_players(team, player_ids, 10, db)
     captain = await db.get(Profiles, registrant)
-    since = _now() - timedelta(days=1)
+    since = clock.now() - timedelta(days=1)
     for p in players:
         if str(p.account_id) == str(user_id):
             continue
@@ -2142,7 +2149,7 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
 
     _check_group_sizes(bracket, event, len(seeds))
 
-    bracket.status, bracket.published_at = "published", _now()
+    bracket.status, bracket.published_at = "published", clock.now()
     event.registration_open = False
     await db.flush()
     ready = await bsync.create_matches(event, bracket, db)
@@ -2534,7 +2541,7 @@ async def decisions(user_id: str, public_id: str, db: AsyncSession) -> list[Deci
     reverted = {d.reverts_decision_id for d, _, _ in rows if d.reverts_decision_id}
 
     def result(
-        status: str, a: int | None, b: int | None, winner: uuid.UUID | None
+        status: RuledMatchStatus, a: int | None, b: int | None, winner: uuid.UUID | None
     ) -> DecisionResultView:
         return {
             "status": status,

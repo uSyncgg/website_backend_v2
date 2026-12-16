@@ -1,20 +1,23 @@
 import math
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import NamedTuple
 
 from fastapi import HTTPException
 from sqlalchemy import NotNullable, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.models.brackets import (
     BracketEntries,
     BracketEvents,
     BracketMatches,
     Brackets,
+    DecisionAction,
     EventIssues,
     MatchDecisions,
     MatchReports,
+    MatchStatus,
     NotificationData,
 )
 from app.models.users import Profiles, ProfileType
@@ -56,14 +59,10 @@ DISPUTE_WINDOW_MINUTES = 5
 
 
 class ResultSnapshot(NamedTuple):
-    status: str
+    status: MatchStatus
     score_a: int | None
     score_b: int | None
     winner_entry_id: uuid.UUID | None
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 async def _live(
@@ -195,7 +194,7 @@ def _set_result(
     match.score_a, match.score_b, match.forfeit, match.ruled = score_a, score_b, forfeit, ruled
     match.winner_entry_id = match.entry_a_id if score_a > score_b else match.entry_b_id
     match.status = "complete"
-    match.completed_at = _now()
+    match.completed_at = clock.now()
 
 
 async def _settle(
@@ -238,7 +237,7 @@ async def report(
     }
     mine = reports.get(me.id)
     if mine:
-        mine.score_a, mine.score_b, mine.created_at = body.score_a, body.score_b, _now()
+        mine.score_a, mine.score_b, mine.created_at = body.score_a, body.score_b, clock.now()
     else:
         mine = MatchReports(
             id=uuid.uuid4(),
@@ -307,7 +306,7 @@ async def report_no_show(
     unlocks = no_show_unlocks_at(event, match)
     if unlocks is None:
         raise HTTPException(status_code=409, detail="This event doesn't use a no-show timer.")
-    if _now() < unlocks:
+    if clock.now() < unlocks:
         raise HTTPException(status_code=409, detail="No-shows can't be reported yet.")
 
     against = await _opponent(db, match, me)
@@ -362,7 +361,7 @@ async def dispute_after_advancing(
             if match.ruled
             else "This match hasn't been decided.",
         )
-    if _now() > closes:
+    if clock.now() > closes:
         raise HTTPException(
             status_code=409,
             detail=f"Results can only be disputed for {DISPUTE_WINDOW_MINUTES} minutes after they're decided.",
@@ -447,11 +446,13 @@ async def _guard_group_lock(bracket: Brackets, match: BracketMatches, db: AsyncS
 def _decision(
     match: BracketMatches,
     profile_id: uuid.UUID | None,
-    action: str,
+    action: DecisionAction,
     before: ResultSnapshot,
     issue_id: uuid.UUID | None = None,
     reverts: uuid.UUID | None = None,
 ) -> MatchDecisions:
+    if before.status not in ("ready", "complete") or match.status not in ("ready", "complete"):
+        raise RuntimeError(f"Ruling on match {match.id}, which is neither ready nor complete.")
     return MatchDecisions(
         id=uuid.uuid4(),
         match_id=match.id,
@@ -518,7 +519,7 @@ async def rule(
         )
         match.forfeit = match.ruled = False
         match.completed_at = None
-        match.ready_at = _now()
+        match.ready_at = clock.now()
     else:
         raise HTTPException(status_code=422, detail="Unknown ruling.")
 
@@ -611,7 +612,7 @@ async def flag_one_sided_reports(db: AsyncSession) -> int:
     since that report: put it in the queue. Returns how many were raised. The caller commits.
     """
 
-    cutoff = _now() - timedelta(minutes=REPORT_WINDOW_MINUTES)
+    cutoff = clock.now() - timedelta(minutes=REPORT_WINDOW_MINUTES)
     candidates = (
         (
             await db.execute(
@@ -667,7 +668,7 @@ async def flag_stalled_matches(db: AsyncSession) -> int:
     many were raised. The caller commits.
     """
 
-    now = _now()
+    now = clock.now()
     reported = select(MatchReports.match_id)
     flagged = select(EventIssues.match_id).where(EventIssues.type == "stalled_match")
     candidates = (

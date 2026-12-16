@@ -14,6 +14,8 @@ from stripe import StripeClient
 from supabase import acreate_client
 
 from app.core.db import AsyncSessionLocal, engine
+from app.core.error_handlers import domain_error_handler
+from app.core.errors import DomainError
 from app.core.limiter import limiter, rate_limit_exceeded_handler
 from app.core.middleware import add_process_time
 from app.core.settings import require_settings, required_setting
@@ -109,6 +111,7 @@ app = FastAPI(lifespan=lifespan)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+app.add_exception_handler(DomainError, domain_error_handler)
 app.add_middleware(SlowAPIASGIMiddleware)
 
 app.middleware("http")(add_process_time)

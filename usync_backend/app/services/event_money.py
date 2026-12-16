@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from itertools import pairwise
 from typing import Literal, TypedDict, Unpack
 
@@ -10,6 +10,7 @@ from sqlalchemy import ColumnElement, NotNullable, and_, delete, exists, func, o
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.models.brackets import BracketEntries, BracketEntryPlayers, BracketEvents, Brackets
 from app.models.users import Profiles
 from app.models.wallet import (
@@ -88,10 +89,6 @@ EntryPaid = Literal["team"] | list[uuid.UUID | None]
 class LedgerLink(TypedDict, total=False):
     entry_payment_id: uuid.UUID
     event_id: uuid.UUID
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 def money(cents: int) -> str:
@@ -347,7 +344,7 @@ async def _spendable(wallet: Wallets, db: AsyncSession) -> int:
 
 
 def auto_pay_on(wallet: Wallets) -> bool:
-    return wallet.auto_pay_until is not None and wallet.auto_pay_until > _now()
+    return wallet.auto_pay_until is not None and wallet.auto_pay_until > clock.now()
 
 
 async def _take(
@@ -543,7 +540,7 @@ async def refund_payment(payment_id: uuid.UUID, event: BracketEvents, db: AsyncS
         .one()
     )
     await _reverse(original, "entry_refund", db, entry_payment_id=payment.id, event_id=event.id)
-    payment.status, payment.refunded_at = "refunded", _now()
+    payment.status, payment.refunded_at = "refunded", clock.now()
     await db.flush()
     account_id = (
         await db.execute(select(Wallets.account_id).where(Wallets.id == payment.payer_wallet_id))
@@ -719,7 +716,7 @@ async def cancel(event: BracketEvents, reason: str, db: AsyncSession) -> None:
     if left:
         # Only possible if money moved outside this module: stop rather than strand it.
         raise RuntimeError(f"Event {event.id} still holds money after cancelling: {left}")
-    event.cancelled_at, event.cancel_reason, event.registration_open = _now(), reason, False
+    event.cancelled_at, event.cancel_reason, event.registration_open = clock.now(), reason, False
     event.payout_due_at = None
     entries = await access.entry_accounts(await access.entries_of(event.id, db), db)
     people = set().union(*entries.values()) if entries else set()
@@ -754,7 +751,7 @@ async def auto_cancel_due(db: AsyncSession) -> int:
                 .where(BracketEvents.prize_funding.is_not(None))
                 .where(BracketEvents.cancelled_at.is_(None))
                 .where(BracketEvents.min_entrants.is_not(None))
-                .where(BracketEvents.starts_at <= _now())
+                .where(BracketEvents.starts_at <= clock.now())
                 .where(~exists(published))
                 .order_by(BracketEvents.starts_at)
                 .limit(AUTO_CANCEL_BATCH)
@@ -977,6 +974,6 @@ async def set_auto_pay(user_id: str, days: int, db: AsyncSession) -> datetime | 
     if days and days not in AUTO_PAY_DAYS:
         raise HTTPException(status_code=422, detail="Auto-Pay lasts 7, 30 or 90 days.")
     wallet = await ledger.wallet_of(user_id, db, lock=True)
-    wallet.auto_pay_until = _now() + timedelta(days=days) if days else None
+    wallet.auto_pay_until = clock.now() + timedelta(days=days) if days else None
     await db.commit()
     return wallet.auto_pay_until

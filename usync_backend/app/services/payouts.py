@@ -1,12 +1,12 @@
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from fractions import Fraction
 
 from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.models.brackets import (
     BracketEntryPlayers,
     BracketEvents,
@@ -52,10 +52,6 @@ PAYOUT_BATCH = 20
 
 class PayoutHeld(Exception):
     """The event can't be paid out as it stands; uSync is told and it's retried later."""
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 def _bps(cents: int, bps: int) -> int:
@@ -254,7 +250,7 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
             .where(EventStandings.entry_id == entry_id)
             .values(prize_cents=cents)
         )
-    event.paid_out_at = _now()
+    event.paid_out_at = clock.now()
 
     base: NotificationData = {"event_id": event.public_id, "event_name": event.name}
     for account_id, cents in plan.players.items():
@@ -293,7 +289,7 @@ async def pay_out_due(db: AsyncSession) -> tuple[int, list[tuple[str, str, str]]
         (
             await db.execute(
                 select(BracketEvents)
-                .where(BracketEvents.payout_due_at <= _now())
+                .where(BracketEvents.payout_due_at <= clock.now())
                 .where(BracketEvents.paid_out_at.is_(None))
                 .where(BracketEvents.prize_funding.is_not(None))
                 .where(BracketEvents.cancelled_at.is_(None))
@@ -315,7 +311,7 @@ async def pay_out_due(db: AsyncSession) -> tuple[int, list[tuple[str, str, str]]
                 if await pay_out(event, db):
                     paid += 1
         except PayoutHeld as why:
-            event.payout_due_at = _now() + PAYOUT_DELAY
+            event.payout_due_at = clock.now() + PAYOUT_DELAY
             held.append((public_id, name, str(why)))
     await db.flush()
     return paid, held

@@ -1,6 +1,6 @@
 import uuid
 from collections.abc import Collection
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import TypedDict
 
 from better_profanity import profanity  # type: ignore[import-untyped]  # ships no types
@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.models.brackets import BracketEntries, BracketEvents, BracketMatches
 from app.models.chat import ChatMembers, ChatMessages, Chats, MatchChats
 from app.models.users import Profiles
@@ -57,10 +58,6 @@ class MatchTitle(TypedDict):
     subtitle: str
     eventPublicId: str
     matchCode: str
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -134,7 +131,7 @@ async def post(
         sender_role=sender.role if sender else "system",
         body=masked,
         original_body=original,
-        created_at=_now(),
+        created_at=clock.now(),
     )
     db.add(message)
     await db.flush()
@@ -150,7 +147,7 @@ def close(db: AsyncSession, chat: Chats) -> None:
     Closes a chat for good and tells anyone listening. The caller commits.
     """
 
-    chat.closed_at = _now()
+    chat.closed_at = clock.now()
     chat_broadcast.queue(db, chat.id, "closed", {})
 
 
@@ -164,7 +161,7 @@ async def send(user_id: str, chat_id: uuid.UUID, body: str, db: AsyncSession) ->
     if not text:
         raise HTTPException(status_code=422, detail="Write a message first.")
 
-    now = _now()
+    now = clock.now()
     for seconds, limit in RATE_LIMITS:
         recent = (
             await db.execute(
