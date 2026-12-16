@@ -13,6 +13,7 @@ from tests.support.listings import (
     create_league,
     create_league_parent,
     create_wager,
+    make_league_hosted,
 )
 from tests.support.passes import add_tier, create_lan, make_lan_hosted
 
@@ -359,6 +360,39 @@ async def test_a_division_has_its_own_page(visitor: httpx.AsyncClient):
     page = await get(visitor, "/events/leagues/Halo/scholars-league/gold/information")
 
     assert page == division
+
+
+async def test_a_listed_league_can_be_claimed(client: httpx.AsyncClient):
+    league_id = await create_league(**LEAGUE)
+    host = await create_account("host")
+    client.headers.update(host.headers)
+
+    assert await get(client, f"/host/event-claims/events/{league_id}") == {
+        "event_id": str(league_id),
+        "name": "Ladder League",
+        "event_type": "league",
+        "owned": False,
+        "pending_claim": False,
+    }
+
+
+async def test_a_hosted_league_isnt_shown_or_claimed_as_a_listing(client: httpx.AsyncClient):
+    staff = await create_staff(can_manage_money=False)
+    league_id = await create_league(**LEAGUE | {"verified": True})
+    await make_league_hosted(league_id)
+    client.headers.update(staff.headers)
+
+    assert await get(client, "/events/leagues/Halo") == []
+    assert (await get(client, "/events/Halo/verified"))["league_events"] == []
+    assert (await get(client, "/events/leagues/verified/event/type"))["league_events"] == []
+    assert "ladder-league" not in (await client.get("/sitemap.xml")).text
+    assert (await get(client, "/admin/events"))["events"] == []
+    for url in (
+        "/events/leagues/Halo/ladder-league/information",
+        "/events/leagues/Halo/ladder-league",
+        f"/host/event-claims/events/{league_id}",
+    ):
+        assert (await client.get(url)).status_code == 404, url
 
 
 # ---- wagers and head-to-head -----------------------------------------------------

@@ -23,14 +23,16 @@ from app.models.games import Games
 
 # Which kind an event is. Null for what isn't an event: listed platforms and league parents.
 Hosting = Literal["listed", "hosted"]
+# WAGER and XP (head-to-head) are listed platforms. db-tools writes them, in capitals.
+EventType = Literal["league", "lan", "tournament", "league_parent", "WAGER", "XP"]
 
 
 class Events(Base):
     """
     SQL Alchemy model describing the events table: every event's identity, and the facts listed and
-    hosted events share (ADR 0002). Listed platforms, league parents and leagues still keep theirs
-    in their own tables, so for them everything but the id, owner and type is empty. The checks
-    say what each kind of event must have.
+    hosted events share (ADR 0002). Listed platforms and league parents keep theirs in their own
+    tables, so for them everything but the id, owner and type is empty. The checks say what each
+    kind of event must have.
     """
 
     __tablename__ = "events"
@@ -40,7 +42,7 @@ class Events(Base):
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), index=True, default=None
     )
-    event_type: Mapped[str] = mapped_column()
+    event_type: Mapped[EventType] = mapped_column(String)
     hosting: Mapped[Hosting | None] = mapped_column(String)
     name: Mapped[str | None] = mapped_column()
     # The profile shown as the host. Unlike the owner, it gives nobody access.
@@ -84,6 +86,10 @@ class Events(Base):
     game: Mapped[Games | None] = relationship(lazy="raise")
 
     __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('league', 'lan', 'tournament', 'league_parent', 'WAGER', 'XP')",
+            name="ck_events_event_type",
+        ),
         CheckConstraint(
             "(event_type IN ('league', 'lan', 'tournament')) = (hosting IS NOT NULL)"
             " AND (hosting IS NULL OR hosting IN ('listed', 'hosted'))",
@@ -262,7 +268,6 @@ class LeagueParentEvents(Base):
     name: Mapped[str] = mapped_column(unique=True)
     banner_img: Mapped[str] = mapped_column(default="pending")
     header_img: Mapped[str] = mapped_column(default="pending", server_default=text("'pending'"))
-    status: Mapped[str] = mapped_column(default="pending")
     verified: Mapped[bool] = mapped_column(default=False)
     game: Mapped[str] = mapped_column()
     path: Mapped[str] = mapped_column()
@@ -276,35 +281,25 @@ class LeagueParentEvents(Base):
 
 class LeagueEvents(Base):
     """
-    SQL Alchemy model describing the league_events table.
+    SQL Alchemy model describing the league_events table: what only a league has. Everything else is
+    on its event; the table's old copies of that are no longer read or written, and get dropped later.
     """
 
     __tablename__ = "league_events"
-    __table_args__ = (UniqueConstraint("game", "path", name="uq_league_events_game_path"),)
 
     event_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("events.id"), primary_key=True, unique=True, default=uuid.uuid4
+        ForeignKey("events.id"), primary_key=True, unique=True
     )
-    name: Mapped[str] = mapped_column()
     seasonality: Mapped[str] = mapped_column()
-    details: Mapped[list[str]] = mapped_column(ARRAY(String), default=[])
     region: Mapped[str] = mapped_column()
-    team_size: Mapped[str] = mapped_column()
-    fee_details: Mapped[list[str]] = mapped_column(ARRAY(String), default=[])
-    url: Mapped[str] = mapped_column()
-    header_img: Mapped[str] = mapped_column(default="pending")
-    banner_img: Mapped[str] = mapped_column(default="pending")
-    status: Mapped[str] = mapped_column(default="pending")
-    verified: Mapped[bool] = mapped_column(default=False)
-    game: Mapped[str] = mapped_column()
+    # Only for sizes that aren't one number, such as "2v2 / 3v3". The rest are on the event.
+    team_size: Mapped[str | None] = mapped_column()
     drop_val: Mapped[bool] = mapped_column(server_default=text("true"))
-    path: Mapped[str] = mapped_column()
     group: Mapped[str | None] = mapped_column(ForeignKey("league_parent_events.name"), default=None)
     is_hs: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     is_college: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
-    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
-    seo_title: Mapped[str | None] = mapped_column()
-    seo_description: Mapped[str | None] = mapped_column()
+
+    event: Mapped[Events] = relationship(lazy="raise")
 
 
 class XpEvents(Base):
@@ -326,7 +321,6 @@ class XpEvents(Base):
     url: Mapped[str] = mapped_column()
     header_img: Mapped[str] = mapped_column(default="pending")
     banner_img: Mapped[str] = mapped_column(default="pending")
-    status: Mapped[str] = mapped_column(default="pending")
     verified: Mapped[bool] = mapped_column(default=False)
     game: Mapped[str] = mapped_column()
     drop_val: Mapped[bool] = mapped_column(server_default=text("true"))
@@ -355,7 +349,6 @@ class WagerEvents(Base):
     url: Mapped[str] = mapped_column()
     header_img: Mapped[str] = mapped_column(default="pending")
     banner_img: Mapped[str] = mapped_column(default="pending")
-    status: Mapped[str] = mapped_column(default="pending")
     verified: Mapped[bool] = mapped_column(default=False)
     game: Mapped[str] = mapped_column()
     drop_val: Mapped[bool] = mapped_column(server_default=text("true"))
@@ -366,4 +359,4 @@ class WagerEvents(Base):
 
 
 # Listings that keep all their facts in their own table.
-type ListedEvent = LeagueEvents | LeagueParentEvents | WagerEvents | XpEvents
+type ListedEvent = LeagueParentEvents | WagerEvents | XpEvents

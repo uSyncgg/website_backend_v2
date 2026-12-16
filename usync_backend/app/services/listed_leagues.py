@@ -1,0 +1,70 @@
+import uuid
+
+from sqlalchemy import Select, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import contains_eager
+
+from app.models.games import Games
+from app.models.host_data import Events, LeagueEvents
+from app.schemas.events import LeaguesOut
+
+
+def listed_leagues() -> Select[tuple[LeagueEvents]]:
+    """
+    Every listed league, divisions included, with its event and game loaded. Start every listed
+    league query here: hosted leagues can't be shown or claimed as listings. Filter on
+    LeagueEvents, Events or Games.
+    """
+
+    return (
+        select(LeagueEvents)
+        .join(LeagueEvents.event)
+        .join(Events.game)
+        .where(Events.hosting == "listed")
+        .options(contains_eager(LeagueEvents.event).contains_eager(Events.game))
+    )
+
+
+def listed_leagues_of(game: str) -> Select[tuple[LeagueEvents]]:
+    """The listed leagues of one of uSync's games, by its name."""
+
+    return listed_leagues().where(Games.name == game)
+
+
+async def listed_league(event_id: uuid.UUID, db: AsyncSession) -> LeagueEvents | None:
+    return (await db.scalars(listed_leagues().where(LeagueEvents.event_id == event_id))).first()
+
+
+def league_page(league: LeagueEvents) -> LeaguesOut:
+    """
+    What the API shows of a listed league.
+
+    ::param league a row from listed_leagues()
+
+    ::return the league, which is safe to keep once the database session is closed
+    """
+
+    event = league.event
+    size = event.team_size
+    return LeaguesOut.model_validate(
+        {
+            "event_id": league.event_id,
+            "name": event.name,
+            "seasonality": league.seasonality,
+            "details": event.details,
+            "region": league.region,
+            "team_size": f"{size}v{size}" if size else league.team_size or "",
+            "fee_details": event.fee_details,
+            "url": event.external_url,
+            "header_img": event.header_img,
+            "banner_img": event.banner_img,
+            "verified": event.verified,
+            "path": event.path,
+            "group": league.group,
+            "is_hs": league.is_hs,
+            "is_college": league.is_college,
+            "seo_title": event.seo_title,
+            "seo_description": event.seo_description,
+            "game": event.game and event.game.name,
+        }
+    )
