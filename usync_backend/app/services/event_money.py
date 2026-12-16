@@ -831,7 +831,8 @@ async def entry_payments_out(
 def _unfinished() -> ColumnElement[bool]:
     """
     Events still running: not cancelled, and not done. A free event is done when its bracket is
-    complete; an event with money only once it has paid out (its prizes are owed until then).
+    complete; an event with money only once it has paid out (its prizes are owed until then). For
+    queries that join Events.
     """
 
     complete = (

@@ -289,6 +289,7 @@ async def pay_out_due(db: AsyncSession) -> tuple[int, list[tuple[str, str, str]]
     )
     due = (
         select(BracketEvents)
+        .join(BracketEvents.event)
         .where(BracketEvents.payout_due_at <= clock.now())
         .where(BracketEvents.paid_out_at.is_(None))
         .where(BracketEvents.prize_funding.is_not(None))

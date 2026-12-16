@@ -94,17 +94,17 @@ def listed_lan_bracket_clause() -> ColumnElement[bool]:
 
 def is_cancelled(event: BracketEvents) -> bool:
     """
-    Whether the bracket is cancelled. Not the same as its event having a cancelled_at: a listed
-    LAN can be cancelled on its own, without a reason, and its bracket still runs.
+    Whether the event's bracket is cancelled. A listed LAN can also be cancelled on its own, with no
+    cancel_reason, and then its bracket still runs.
     """
 
     return event.event.cancel_reason is not None
 
 
 def cancelled_clause() -> ColumnElement[bool]:
-    """is_cancelled as a SQL condition on bracket_events, for queries."""
+    """is_cancelled as a SQL condition, for queries that join Events."""
 
-    return BracketEvents.event.has(Events.cancel_reason.is_not(None))
+    return Events.cancel_reason.is_not(None)
 
 
 def cancelled_at(event: BracketEvents) -> datetime | None:
