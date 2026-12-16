@@ -10,7 +10,7 @@ from tests.support.migrations import MigrationDatabase, Row, database_at
 
 # The migration that gives every hosted event its `events` row.
 
-BEFORE = "f2c9a4d7b816"
+BEFORE = "c7a93e5d1b84"
 AFTER = "e92a5c7d1f36"
 
 STARTS_AT = datetime(2026, 10, 30, 22, tzinfo=UTC)

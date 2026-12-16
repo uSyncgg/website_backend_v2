@@ -1,7 +1,7 @@
 """Give every hosted event its events row
 
 Revision ID: e92a5c7d1f36
-Revises: f2c9a4d7b816
+Revises: c7a93e5d1b84
 Create Date: 2026-12-16
 
 Home repo spec #168 / ADR 0002: events is the one identity of every event, and bracket_events.event_id
@@ -36,7 +36,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e92a5c7d1f36"
-down_revision: str | Sequence[str] | None = "f2c9a4d7b816"
+down_revision: str | Sequence[str] | None = "c7a93e5d1b84"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -144,14 +144,10 @@ def unique_within(event_type: str, game_id: int | None) -> tuple[str, int | None
 def taken_slugs() -> defaultdict[tuple[str, int | None], set[str]]:
     """The slugs in use, by what they have to be unique within."""
 
-    # league_events too, as its paths may not be on events yet.
     used = op.get_bind().execute(
         sa.text(
             """
             SELECT event_type, game_id, path FROM public.events WHERE hosting IS NOT NULL
-            UNION
-            SELECT 'league', games.id, league.path FROM public.league_events AS league
-            JOIN public.games ON games.name = league.game
             UNION
             SELECT 'league', games.id, parent.path FROM public.league_parent_events AS parent
             JOIN public.games ON games.name = parent.game
@@ -160,8 +156,7 @@ def taken_slugs() -> defaultdict[tuple[str, int | None], set[str]]:
     )
     taken: defaultdict[tuple[str, int | None], set[str]] = defaultdict(set)
     for row in used:
-        if row.path is not None:
-            taken[unique_within(row.event_type, row.game_id)].add(row.path.strip("/").lower())
+        taken[unique_within(row.event_type, row.game_id)].add(row.path.strip("/").lower())
     return taken
 
 
