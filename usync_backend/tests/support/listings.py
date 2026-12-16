@@ -4,7 +4,7 @@ from typing import Any
 
 from app.core.db import AsyncSessionLocal
 from app.models.host_data import (
-    EventFormParent,
+    Events,
     LeagueEvents,
     LeagueParentEvents,
     WagerEvents,
@@ -84,8 +84,6 @@ async def _save(
     listing: LeagueEvents | LeagueParentEvents | WagerEvents | XpEvents,
 ) -> None:
     async with AsyncSessionLocal.begin() as db:
-        db.add(
-            EventFormParent(id=event_id, event_type=event_type, user_id=owner.id if owner else None)
-        )
+        db.add(Events(id=event_id, event_type=event_type, user_id=owner.id if owner else None))
         await db.flush()
         db.add(listing)

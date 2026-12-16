@@ -11,8 +11,7 @@ from supabase import AsyncClient
 
 from app.models.event_claims import EventClaims
 from app.models.host_data import (
-    EventFormParent,
-    LanEvents,
+    Events,
     LeagueEvents,
     LeagueParentEvents,
     WagerEvents,
@@ -22,6 +21,7 @@ from app.models.users import Profiles
 from app.schemas.event_claims import ClaimTargetOut, EventClaimIn
 from app.services.email import send_event_claim_notification
 from app.services.images import read_image_upload
+from app.services.listed_lans import lan_page, listed_lan
 
 logger = logging.getLogger(__name__)
 
@@ -32,9 +32,8 @@ PROOF_MAX_SIDE = 2048
 # How long the proof link in the team's notification email works.
 PROOF_LINK_SECONDS = 7 * 24 * 60 * 60
 
-# Every listing type a host can claim, and the type name the API reports for it.
+# The listings a host can claim besides LANs, and the type name the API reports for each.
 _CLAIMABLE = (
-    (LanEvents, LanEvents.event_id, "lan"),
     (LeagueParentEvents, LeagueParentEvents.id, "league"),
     (LeagueEvents, LeagueEvents.event_id, "league"),
     (WagerEvents, WagerEvents.event_id, "wager"),
@@ -61,10 +60,14 @@ class ClaimNotification(TypedDict):
 
 async def _find_event(event_id: uuid.UUID, db: AsyncSession) -> tuple[str, str, uuid.UUID | None]:
     """
-    Looks the event up across every listing table in one query.
+    Looks the event up across every listing table.
 
     ::return (name, event_type, owner account id or None). 404 if no listing has this id.
     """
+
+    lan = await listed_lan(event_id, db)
+    if lan is not None:
+        return lan_page(lan).name, "lan", lan.event.user_id
 
     listings = union_all(
         *(
@@ -76,9 +79,9 @@ async def _find_event(event_id: uuid.UUID, db: AsyncSession) -> tuple[str, str, 
     ).subquery()
 
     stmt = (
-        select(listings.c.name, listings.c.event_type, EventFormParent.user_id)
+        select(listings.c.name, listings.c.event_type, Events.user_id)
         .select_from(listings)
-        .join(EventFormParent, EventFormParent.id == event_id)
+        .join(Events, Events.id == event_id)
         .limit(1)
     )
 

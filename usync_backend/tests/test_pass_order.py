@@ -22,7 +22,6 @@ from tests.support.passes import (
     create_lan,
     create_pass,
     delete_lan,
-    make_lan_pending,
     mark_email_unsent,
     order_paid_at,
     order_pass,
@@ -255,14 +254,6 @@ async def test_receipt_gives_no_path_once_its_lan_is_deleted(client: httpx.Async
     lan_pass = await create_pass()
     order_id = await place_order(client, lan_pass)
     await delete_lan(lan_pass)
-
-    assert await receipt_event_path(client, order_id) is None
-
-
-async def test_receipt_gives_no_path_while_its_lan_is_pending(client: httpx.AsyncClient):
-    lan_pass = await create_pass()
-    order_id = await place_order(client, lan_pass)
-    await make_lan_pending(lan_pass)
 
     assert await receipt_event_path(client, order_id) is None
 

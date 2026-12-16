@@ -250,7 +250,7 @@ async def test_a_listed_lan_whose_game_usync_doesnt_support_cant_have_a_bracket(
 ):
     staff = await create_staff(can_manage_money=False)
     await create_usync_host()
-    lan = await create_lan(game="Chess")
+    lan = await create_lan(game="Conventions")
     await add_tier(lan, requires_team=True)
 
     created = await create_bracket(client, staff, lan)

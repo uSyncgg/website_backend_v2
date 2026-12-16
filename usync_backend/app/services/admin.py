@@ -134,7 +134,9 @@ EVENTS_SQL = text("""
     SELECT c.id, c.name, c.event_type, c.game, c.path, c.status, c.verified, c.updated_at,
            (e.user_id IS NOT NULL) AS host_owned
     FROM (
-        SELECT event_id AS id, name, 'LAN' AS event_type, game, path, status, verified, updated_at FROM lan_events WHERE NOT archived
+        SELECT lan.event_id AS id, event.name, 'LAN' AS event_type, coalesce(games.name, 'Conventions') AS game, event.path, 'approved' AS status, event.verified, event.updated_at
+        FROM lan_events lan JOIN events event ON event.id = lan.event_id LEFT JOIN games ON games.id = event.game_id
+        WHERE event.hosting = 'listed' AND NOT event.archived
         UNION ALL
         SELECT id, name, 'LEAGUE_GROUP', game, path, status, verified, updated_at FROM league_parent_events
         UNION ALL

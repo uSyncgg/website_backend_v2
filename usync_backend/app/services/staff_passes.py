@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import Subquery, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.host_data import LanEvents
+from app.models.host_data import Events, LanEvents
 from app.models.pass_orders import (
     EventPassTiers,
     PassField,
@@ -26,15 +26,16 @@ from app.schemas.staff_passes import (
 )
 from app.services import PassOrderStatus
 from app.services.listed_brackets import linked_bracket
+from app.services.listed_lans import lan_page, listed_lans
 from app.services.pass_holds import inside_pass_hold
 
 # Read-only queries behind the Staff Pass View. Pass tiers only ever belong to listed LANs, so
-# "events that sell passes" means lan_events rows with at least one pass tier.
+# "events that sell passes" means listed LANs with at least one pass tier.
 
 
 async def get_pass_events(db: AsyncSession) -> StaffPassEventsOut:
     """
-    Every published, non-archived listed LAN with at least one pass tier, by name.
+    Every non-archived listed LAN with at least one pass tier, by name.
 
     ::param db the read-only database session
 
@@ -50,13 +51,10 @@ async def get_pass_events(db: AsyncSession) -> StaffPassEventsOut:
     lans_with_tier_counts = (
         (
             await db.execute(
-                select(LanEvents, tier_count_query)
-                .where(
-                    LanEvents.archived.is_(False),
-                    LanEvents.status != "pending",
-                    tier_count_query > 0,
-                )
-                .order_by(LanEvents.name, LanEvents.event_id)
+                listed_lans()
+                .add_columns(tier_count_query)
+                .where(Events.archived.is_(False), tier_count_query > 0)
+                .order_by(Events.name, LanEvents.event_id)
             )
         )
         .tuples()
@@ -66,9 +64,9 @@ async def get_pass_events(db: AsyncSession) -> StaffPassEventsOut:
     events = [
         StaffPassEventSummary(
             id=lan.event_id,
-            name=lan.name,
-            date=lan.date,
-            path=lan.path,
+            name=(page := lan_page(lan)).name,
+            date=page.date,
+            path=page.path,
             tier_count=tier_count,
             **event_totals(counts[lan.event_id]),
         )
@@ -82,8 +80,8 @@ async def get_pass_event(
     event_id: uuid.UUID, status: PassOrderStatus, db: AsyncSession
 ) -> StaffPassEventOut:
     """
-    One listed LAN's pass page. Unlike the Passes tab, archived and unpublished LANs are shown,
-    so a link to one keeps working.
+    One listed LAN's pass page. Unlike the Passes tab, archived LANs are shown, so a link to
+    one keeps working.
 
     ::param event_id the listed LAN's event id
     ::param status the pass order status to list (a chargeback is "refunded")
@@ -93,16 +91,15 @@ async def get_pass_event(
     """
 
     has_tiers = select(EventPassTiers.id).where(EventPassTiers.event_id == LanEvents.event_id)
-    lan = await db.scalar(
-        select(LanEvents).where(LanEvents.event_id == event_id, has_tiers.exists())
-    )
+    lan = await db.scalar(listed_lans().where(LanEvents.event_id == event_id, has_tiers.exists()))
     if lan is None:
         raise HTTPException(status_code=404, detail="No listed LAN with pass tiers has this id.")
 
+    page = lan_page(lan)
     counts = (await get_pass_counts([event_id], db))[event_id]
     return StaffPassEventOut(
         generated_at=datetime.now(UTC),
-        event=StaffPassEventHeader(id=lan.event_id, name=lan.name, date=lan.date, path=lan.path),
+        event=StaffPassEventHeader(id=lan.event_id, name=page.name, date=page.date, path=page.path),
         pass_tiers=counts.pass_tiers,
         shared_pass_capacities=counts.shared_pass_capacities,
         pass_orders=await get_pass_orders(event_id, status, db),

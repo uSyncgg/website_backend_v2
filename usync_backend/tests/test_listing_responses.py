@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, date, datetime, time
 from typing import Any
 from unittest.mock import ANY
 from xml.etree import ElementTree
@@ -7,13 +7,14 @@ import httpx
 import pytest
 
 from tests.support.accounts import create_account, create_staff
+from tests.support.listed_brackets import create_bracket
 from tests.support.listings import (
     create_head_to_head,
     create_league,
     create_league_parent,
     create_wager,
 )
-from tests.support.passes import create_lan
+from tests.support.passes import add_tier, create_lan, make_lan_hosted
 
 # What the live frontend gets for listings. Each response is checked whole, so a field that's
 # lost, renamed or changed fails here. Only LAN date wording is left out (ANY): it's checked once,
@@ -198,12 +199,20 @@ async def test_a_lan_has_its_own_page(visitor: httpx.AsyncClient, fields: dict[s
 
 
 @pytest.mark.parametrize(
-    "dates", ["August 9th, 2026", "Sep 4 - 6th, 2026", "Oct 30th - Nov 1st, 2026"]
+    ("first_day", "last_day", "dates"),
+    [
+        (date(2026, 8, 9), date(2026, 8, 9), "Aug 9, 2026"),
+        (date(2026, 9, 4), date(2026, 9, 6), "Sep 4 - 6, 2026"),
+        (date(2026, 10, 30), date(2026, 11, 1), "Oct 30 - Nov 1, 2026"),
+        (date(2026, 12, 31), date(2027, 1, 2), "Dec 31, 2026 - Jan 2, 2027"),
+    ],
 )
-async def test_a_lans_dates_are_worded_the_same_everywhere(client: httpx.AsyncClient, dates: str):
-    """The only check of LAN date wording among the listing responses (#168 changes it)."""
+async def test_a_lans_dates_are_worded_the_same_everywhere(
+    client: httpx.AsyncClient, first_day: date, last_day: date, dates: str
+):
+    """The only check of LAN date wording among the listing responses."""
 
-    await create_lan(**LAN | {"verified": True}, date=dates)
+    await create_lan(**LAN | {"verified": True}, first_day=first_day, last_day=last_day)
 
     [by_game] = await get(client, "/events/lans/Halo")
     [anywhere] = await get(client, "/events/all_lans")
@@ -214,6 +223,78 @@ async def test_a_lans_dates_are_worded_the_same_everywhere(client: httpx.AsyncCl
 
     shown = [by_game, anywhere, page, page_by_game, verified_by_game, verified_by_type]
     assert [lan["date"] for lan in shown] == [dates] * 6
+
+
+@pytest.mark.parametrize(
+    ("timezone", "start_time"), [("Pacific/Honolulu", time(20)), ("Australia/Sydney", time(6))]
+)
+async def test_a_lans_dates_are_the_ones_at_the_venue(
+    client: httpx.AsyncClient, timezone: str, start_time: time
+):
+    """Both start on another day in UTC."""
+
+    await create_lan(**LAN, first_day=date(2026, 9, 4), start_time=start_time, timezone=timezone)
+
+    page = await get(client, "/events/lans/frag-fest/information")
+
+    assert page["date"] == "Sep 4, 2026"
+
+
+async def test_a_lan_without_coordinates_is_shown_at_0_0(client: httpx.AsyncClient):
+    await create_lan(path="/somewhere")
+
+    page = await get(client, "/events/lans/somewhere/information")
+
+    assert (page["lat"], page["long"]) == (0.0, 0.0)
+
+
+async def test_a_cancelled_lan_is_still_listed(client: httpx.AsyncClient):
+    await create_lan(**LAN, cancelled_at=datetime(2026, 9, 1, tzinfo=UTC))
+
+    [listed] = await get(client, "/events/lans/Halo")
+
+    assert listed["name"] == "Frag Fest"
+    assert await get(client, "/events/lans/frag-fest/information") == listed
+
+
+async def test_a_listed_lan_can_be_claimed(client: httpx.AsyncClient):
+    lan = await create_lan(**LAN)
+    host = await create_account("host")
+    client.headers.update(host.headers)
+
+    assert await get(client, f"/host/event-claims/events/{lan.event_id}") == {
+        "event_id": str(lan.event_id),
+        "name": "Frag Fest",
+        "event_type": "lan",
+        "owned": False,
+        "pending_claim": False,
+    }
+
+
+async def test_a_hosted_lan_isnt_shown_claimed_or_sold_as_a_listing(client: httpx.AsyncClient):
+    staff = await create_staff(can_manage_money=False)
+    lan = await create_lan(**LAN | {"verified": True})
+    await add_tier(lan)
+    await make_lan_hosted(lan)
+    client.headers.update(staff.headers)
+
+    assert await get(client, "/events/lans/Halo") == []
+    assert await get(client, "/events/all_lans") == []
+    assert (await get(client, "/events/Halo/verified"))["lan_events"] == []
+    assert (await get(client, "/events/lans/verified/event/type"))["lan_events"] == []
+    assert "frag-fest" not in (await client.get("/sitemap.xml")).text
+    assert (await get(client, "/admin/events"))["events"] == []
+    assert (await get(client, "/admin/passes/events"))["events"] == []
+    for url in (
+        "/events/lans/frag-fest/information",
+        "/events/lans/Halo/frag-fest",
+        "/events/lans/frag-fest/bracket",
+        "/pass-orders/event/frag-fest/passes",
+        f"/admin/passes/events/{lan.event_id}",
+        f"/host/event-claims/events/{lan.event_id}",
+    ):
+        assert (await client.get(url)).status_code == 404, url
+    assert (await create_bracket(client, staff, lan)).status_code == 404
 
 
 # ---- leagues ---------------------------------------------------------------------
