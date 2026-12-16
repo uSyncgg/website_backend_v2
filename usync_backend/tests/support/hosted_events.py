@@ -24,6 +24,7 @@ from app.models.wallet import (
     LedgerTransactions,
     Wallets,
 )
+from app.services.event_identity import add_hosted_event
 from tests.support.accounts import Account, create_account
 from tests.support.money import fund_wallet, write_to_ledger
 
@@ -130,7 +131,7 @@ async def create_event(
         "starts_at": datetime.now(UTC) + timedelta(days=7),
     }
     async with AsyncSessionLocal.begin() as db:
-        db.add(
+        await add_hosted_event(
             BracketEvents(
                 id=event.id,
                 public_id=event.public_id,
@@ -138,7 +139,9 @@ async def create_event(
                 game_id=await _call_of_duty(db),
                 team_size=team_size,
                 **(defaults | money | columns),
-            )
+            ),
+            event.host.id,
+            db,
         )
     if guarantee_cents is not None:
         await fund_wallet(

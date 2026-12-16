@@ -14,6 +14,7 @@ from app.models.brackets import (
 )
 from app.models.teams import TeamMembers, Teams
 from app.models.users import Profiles
+from app.services.event_identity import lock_events
 from app.services.naming import account_profile_ids
 
 # Who can see and do what in a bracket event, and the lookups every bracket service needs. This
@@ -40,9 +41,7 @@ async def event_by_public_id(
     """
 
     query = select(BracketEvents).where(BracketEvents.public_id == public_id)
-    if lock:
-        query = query.with_for_update()
-    event = (await db.execute(query)).scalars().first()
+    event = next(iter(await lock_events(query, db)), None) if lock else await db.scalar(query)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
     if lock and event.cancelled_at is not None and not allow_cancelled:

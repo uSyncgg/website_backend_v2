@@ -49,9 +49,9 @@ from app.schemas.staff_passes import StaffPlayoffBuild
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
+from app.services import event_identity, listed_brackets, lookups, match_chats, playoff_seeding
 from app.services import event_issues as issues
 from app.services import event_money as money
-from app.services import listed_brackets, lookups, match_chats, playoff_seeding
 from app.services import matches as play
 from app.services.naming import moderate_name, new_public_id
 from app.services.notifications import notify
@@ -750,8 +750,10 @@ async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> Ho
     # Staff load a listed LAN bracket's seeding page through here, so its entrants are reconciled
     # with paid pass orders first. Only for staff: everyone else polls this read without writing.
     if await access.manages_as_usync_staff(user_id, event, db):
-        await db.refresh(event, with_for_update=True)
-        await listed_brackets.reconcile_entrants(event, db)
+        for locked in await event_identity.lock_events(
+            select(BracketEvents).where(BracketEvents.id == event.id), db
+        ):
+            await listed_brackets.reconcile_entrants(locked, db)
         await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -1223,9 +1225,15 @@ def _check_limits(
         raise HTTPException(status_code=422, detail="Finals need an odd best of.")
 
 
+def _check_not_blank(name: str | None) -> None:
+    if not (name or "").strip():
+        raise HTTPException(status_code=422, detail="Give the event a name.")
+
+
 async def create_event(
     user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI | None = None
 ) -> HostedEventView:
+    _check_not_blank(body.name)
     await moderate_name(body.name, openai, "event name")
     host = (
         (
@@ -1300,8 +1308,7 @@ async def create_event(
         platform_fee_bps=money.platform_fee_bps(),
         **settings,
     )
-    db.add(event)
-    await db.flush()
+    await event_identity.add_hosted_event(event, host.account_id, db)
     for profile_public_id in dict.fromkeys(body.admins):
         await _invite_admin(event, host, profile_public_id, db)
     if event.registration_open:
@@ -1324,7 +1331,8 @@ async def update_event(
 ) -> HostedEventView:
     values = body.model_dump(exclude_unset=True)
     values.pop("rules", None)
-    if values.get("name"):
+    if "name" in values:
+        _check_not_blank(values["name"])
         # Before taking the row lock: the moderation call is slow.
         await moderate_name(values["name"], openai, "event name")
     event = await access.managed_event(user_id, public_id, db, lock=True)
@@ -1375,10 +1383,20 @@ async def update_event(
         await money.check_settings_editable(event, db)
         sells_passes = bool((event.payments or {}).get("enabled"))
         values.update(money.money_settings(body, event, sells_passes=sells_passes))
+    values = {
+        key: value.strip() if isinstance(value, str) and key != "description" else value
+        for key, value in values.items()
+    }
+    shared: event_identity.SharedFacts = {}
+    if "name" in values:
+        shared["name"] = values.pop("name")
+    if "description" in values:
+        shared["description"] = values.pop("description")
+    if "venue" in values:
+        shared["venue"] = values.pop("venue")
+    await event_identity.change_facts(event, db, **shared)
     for key, value in values.items():
-        setattr(
-            event, key, value.strip() if isinstance(value, str) and key != "description" else value
-        )
+        setattr(event, key, value)
     await db.flush()
     if event.registration_open:
         await money.fund_guarantee(event, db)
@@ -1399,7 +1417,12 @@ async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
             status_code=409,
             detail="Money has been paid into this event, so it can't be deleted. Cancel it instead: everyone is refunded.",
         )
-    await db.delete(event)
+    if await event_identity.hosted_with_passes([event], db):
+        raise HTTPException(
+            status_code=409,
+            detail="This event has passes, so it can't be deleted. Cancel it instead.",
+        )
+    await event_identity.delete_events([event], db)
     await db.commit()
 
 
@@ -1453,7 +1476,7 @@ async def delay_start(
             "at": _iso(clock.now()),
         },
     ]
-    event.starts_at = body.starts_at
+    await event_identity.change_facts(event, db, starts_at=body.starts_at)
     entries = await access.entries_of(event.id, db)
     accounts = await access.entry_accounts(entries, db)
     notify(
@@ -2433,16 +2456,8 @@ async def respond_admin_invite(
     if not invite:
         raise HTTPException(status_code=404, detail="Invite not found.")
     if accept:
-        event = (
-            (
-                await db.execute(
-                    select(BracketEvents)
-                    .where(BracketEvents.id == invite.event_id)
-                    .with_for_update()
-                )
-            )
-            .scalars()
-            .one()
+        [event] = await event_identity.lock_events(
+            select(BracketEvents).where(BracketEvents.id == invite.event_id), db
         )
         me = await db.get_one(Profiles, invite.profile_id)
         await _assert_not_playing(
