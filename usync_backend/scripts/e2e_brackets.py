@@ -733,7 +733,7 @@ async def main():
         check("2n - 2 + reset matches for 4 entrants", played == 7)
 
         print("response models")
-        from app.schemas.brackets import EventOut, EventPage, QueueOut
+        from app.schemas.bracket_responses import EventOut, EventPage, QueueOut
 
         out = EventOut.model_validate(await svc.get_event(eid, host_uid, db)).model_dump(
             by_alias=True

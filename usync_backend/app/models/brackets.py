@@ -184,7 +184,6 @@ class BracketEvents(Base):
     rules: Mapped[str] = mapped_column(default="", server_default=text("''"))
     registration_open: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     no_show_minutes: Mapped[int | None] = mapped_column(nullable=True)
-    # As the host sent it: its fields aren't validated.
     payments: Mapped[PaymentsData] = mapped_column(
         JSONB, default=dict, server_default=text("'{}'::jsonb")
     )
@@ -442,6 +441,9 @@ class BracketEntryPlayers(Base):
     )
 
 
+BracketStatus = Literal["draft", "published", "complete"]
+
+
 class Brackets(Base):
     """
     SQL Alchemy model describing the brackets table: an event's bracket. One per event; reseeding
@@ -459,7 +461,9 @@ class Brackets(Base):
         unique=True,
     )
     format: Mapped[str] = mapped_column(ForeignKey("bracket_formats.key", ondelete="RESTRICT"))
-    status: Mapped[str] = mapped_column(default="draft", server_default=text("'draft'"))
+    status: Mapped[BracketStatus] = mapped_column(
+        String, default="draft", server_default=text("'draft'")
+    )
     created_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
     )
@@ -533,6 +537,9 @@ class BracketPlayoffSeeds(Base):
     )
 
 
+MatchStatus = Literal["pending", "ready", "complete", "bye", "empty"]
+
+
 class BracketMatches(Base):
     """
     SQL Alchemy model describing the bracket_matches table: one row per match, created when the
@@ -576,7 +583,9 @@ class BracketMatches(Base):
     entry_b_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("bracket_entries.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    status: Mapped[str] = mapped_column(default="pending", server_default=text("'pending'"))
+    status: Mapped[MatchStatus] = mapped_column(
+        String, default="pending", server_default=text("'pending'")
+    )
     score_a: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     score_b: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     winner_entry_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -657,6 +666,12 @@ class MatchReports(Base):
     )
 
 
+DecisionAction = Literal["award", "forfeit", "clear", "uphold", "revert"]
+# Only a match that's ready or complete can be ruled on, and a ruling leaves it one of the two. No
+# database constraint says so: matches.py refuses to record anything else.
+RuledMatchStatus = Literal["ready", "complete"]
+
+
 class MatchDecisions(Base):
     """
     SQL Alchemy model describing the match_decisions table: every host or admin ruling on a match,
@@ -679,20 +694,20 @@ class MatchDecisions(Base):
     decided_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
     )
-    action: Mapped[str] = mapped_column()
+    action: Mapped[DecisionAction] = mapped_column(String)
     issue_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("event_issues.id", ondelete="SET NULL"), nullable=True
     )
     reverts_decision_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("match_decisions.id", ondelete="SET NULL"), nullable=True
     )
-    prev_status: Mapped[str] = mapped_column()
+    prev_status: Mapped[RuledMatchStatus] = mapped_column(String)
     prev_score_a: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     prev_score_b: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     prev_winner_entry_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("bracket_entries.id", ondelete="SET NULL"), nullable=True
     )
-    new_status: Mapped[str] = mapped_column()
+    new_status: Mapped[RuledMatchStatus] = mapped_column(String)
     new_score_a: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     new_score_b: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     new_winner_entry_id: Mapped[uuid.UUID | None] = mapped_column(

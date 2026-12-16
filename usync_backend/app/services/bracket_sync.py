@@ -41,13 +41,47 @@ class BracketProgress(TypedDict):
     total: int
 
 
-class BracketView(engine.BuiltBracket):
+class StoredDetails(TypedDict):
+    """
+    What a match's stored row adds to it. A match without a row (a draft, or a Swiss round not
+    paired yet) has no id, best of or times.
+    """
+
+    matchId: str | None
+    bestOf: int | None
+    readyAt: str | None
+    completedAt: str | None
+    locked: bool
+    ruled: bool
+
+
+class UndecidedMatchView(engine.UndecidedMatch, StoredDetails):
+    pass
+
+
+class UnplayedMatchView(engine.UnplayedMatch, StoredDetails):
+    pass
+
+
+class CompleteMatchView(engine.CompleteMatch, StoredDetails):
+    pass
+
+
+BuiltMatchView = UndecidedMatchView | UnplayedMatchView | CompleteMatchView
+
+
+class BracketViewOf(engine.BracketOf[engine.MatchT, engine.GroupT]):
     """
     A built bracket as the API sends it, with every match's stored details filled in.
     """
 
     placements: list[str | None] | None
     progress: BracketProgress
+
+
+# The API schema names these shapes after the aliases.
+type GroupView = engine.GroupOf[BuiltMatchView]
+type BracketView = BracketViewOf[BuiltMatchView, GroupView]
 
 
 def _uuid(value: str | None) -> uuid.UUID | None:
@@ -387,6 +421,23 @@ def dependents(row: BracketMatches, rows: list[BracketMatches]) -> list[BracketM
     return out
 
 
+def _match_view(match: engine.Match, row: BracketMatches | None) -> BuiltMatchView:
+    stored: StoredDetails = {
+        "matchId": str(row.id) if row else None,
+        "bestOf": row.best_of if row else None,
+        "readyAt": row.ready_at.isoformat() if row and row.ready_at else None,
+        "completedAt": row.completed_at.isoformat() if row and row.completed_at else None,
+        "locked": bool(row and row.locked),
+        "ruled": bool(row and row.ruled),
+    }
+    # The same for each, but mypy needs to know which of the three it is.
+    if match["status"] == "complete":
+        return {**match, **stored}
+    if match["status"] == "bye" or match["status"] == "empty":
+        return {**match, **stored}
+    return {**match, **stored}
+
+
 def built_with_rows(
     fmt: str,
     seeds: list[str],
@@ -402,17 +453,27 @@ def built_with_rows(
 
     built = build(fmt, seeds, rows, group_count, playoff)
     by_code = {r.code: r for r in rows}
-    for m in engine.all_matches(built):
-        row = by_code.get(m["id"])
-        m["matchId"] = str(row.id) if row else None
-        m["bestOf"] = row.best_of if row else None
-        m["readyAt"] = row.ready_at.isoformat() if row and row.ready_at else None
-        m["completedAt"] = row.completed_at.isoformat() if row and row.completed_at else None
-        m["locked"] = bool(row and row.locked)
-        m["ruled"] = bool(row and row.ruled)
+
+    def views(matches: list[engine.Match]) -> list[BuiltMatchView]:
+        return [_match_view(match, by_code.get(match["id"])) for match in matches]
+
     done, total = engine.progress(built)
-    return {
-        **built,
+    view: BracketView = {
+        "rounds": [views(round_) for round_ in built["rounds"]],
         "placements": engine.placements(fmt, built, seeds),
         "progress": {"done": done, "total": total},
     }
+    if "groups" in built:
+        view["groups"] = [
+            {**group, "rounds": [views(round_) for round_ in group["rounds"]]}
+            for group in built["groups"]
+        ]
+    if "losersRounds" in built:
+        view["losersRounds"] = [views(round_) for round_ in built["losersRounds"]]
+    if "grandFinal" in built:
+        view["grandFinal"] = views(built["grandFinal"])
+    if "champion" in built:
+        view["champion"] = built["champion"]
+    if "standings" in built:
+        view["standings"] = built["standings"]
+    return view

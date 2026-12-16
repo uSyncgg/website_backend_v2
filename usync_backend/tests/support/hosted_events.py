@@ -229,6 +229,60 @@ async def go_live(event: HostedEvent, entries: list[Entry]) -> None:
         )
 
 
+async def seed_and_publish(
+    client: httpx.AsyncClient, public_id: str, seeds: list[str], manager: Account
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The manager's event page with the draft, then with the published bracket."""
+
+    url = f"/brackets/{public_id}/bracket"
+    draft = await client.put(url, json={"seeds": seeds}, headers=manager.headers)
+    assert draft.status_code == 200, draft.text
+    published = await client.post(f"{url}/publish", headers=manager.headers)
+    assert published.status_code == 200, published.text
+    return draft.json(), published.json()
+
+
+async def live_event(client: httpx.AsyncClient) -> tuple[HostedEvent, list[Entry]]:
+    """A hosted event in play: r0m0 is the 1st against the 4th entry, r0m1 the 2nd and 3rd."""
+
+    event = await create_event(team_size=2)
+    entries = [await add_entry(event, await create_team(players=2)) for _ in range(4)]
+    await seed_and_publish(
+        client, event.public_id, [str(entry.id) for entry in entries], event.host
+    )
+    return event, entries
+
+
+async def report_score(
+    client: httpx.AsyncClient, event: HostedEvent, entry: Entry, score_a: int, score_b: int
+) -> None:
+    """The entry's captain reports the score of r0m0."""
+
+    reported = await client.post(
+        f"/brackets/{event.public_id}/matches/r0m0/reports",
+        json={"scoreA": score_a, "scoreB": score_b},
+        headers=entry.team.captain.headers,
+    )
+    assert reported.status_code == 200, reported.text
+
+
+async def add_event_admin(client: httpx.AsyncClient, event: HostedEvent) -> Account:
+    admin = await create_account()
+    invited = await client.post(
+        f"/brackets/{event.public_id}/admins",
+        json={"profile": admin.profile_public_id},
+        headers=event.host.headers,
+    )
+    assert invited.status_code == 200, invited.text
+    accepted = await client.post(
+        f"/brackets/admin-invites/{invited.json()['admins'][0]['id']}",
+        json={"accept": True},
+        headers=admin.headers,
+    )
+    assert accepted.status_code == 200, accepted.text
+    return admin
+
+
 async def event_balance(event: HostedEvent, ledger_account: EventAccount = "event_pool") -> int:
     """The balance, in cents, of an event's pool or guarantee. 0 if no money ever moved."""
 
@@ -246,8 +300,15 @@ async def assert_holds_no_money(event: HostedEvent) -> None:
     assert await event_balance(event, "event_guarantee") == 0
 
 
-async def event_page(client: httpx.AsyncClient, event: HostedEvent) -> dict[str, Any]:
-    response = await client.get(f"/brackets/{event.public_id}")
+async def event_page(
+    client: httpx.AsyncClient, event: HostedEvent | str, account: Account | None = None
+) -> dict[str, Any]:
+    """The event (or its public id) as the account sees it, or a logged-out visitor."""
+
+    public_id = event if isinstance(event, str) else event.public_id
+    response = await client.get(
+        f"/brackets/{public_id}", headers=account.headers if account else None
+    )
     assert response.status_code == 200, response.text
     return response.json()
 
