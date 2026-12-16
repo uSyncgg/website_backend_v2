@@ -1,10 +1,12 @@
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketEvents
+from app.models.games import Games
 from app.models.host_data import Events, LanEvents
 
 # Where a hosted event is stored. Until its shared facts are only on `events`, each is kept twice,
@@ -46,6 +48,34 @@ async def stored_event(public_id: str) -> Events:
 
 def facts_of(row: Events | BracketEvents) -> dict[str, Any]:
     return {fact: getattr(row, fact) for fact in SHARED_FACTS}
+
+
+async def make_old_copies_wrong() -> None:
+    """
+    Changes every bracket's own copy of its event's shared facts, so whatever still reads one shows
+    it. Goes away with those columns. Only a LAN's venue is a copy.
+    """
+
+    async with AsyncSessionLocal.begin() as db:
+        other_game = select(Games.id).where(Games.key == "valorant").scalar_subquery()
+        await db.execute(
+            update(BracketEvents).values(
+                name="Old copy",
+                description="Old copy",
+                event_type="league",
+                host_profile_id=None,
+                game_id=other_game,
+                team_size=9,
+                starts_at=datetime(2001, 1, 1, tzinfo=UTC),
+                cancelled_at=datetime(2001, 1, 1, tzinfo=UTC),
+                cancel_reason="admin",
+            )
+        )
+        await db.execute(
+            update(BracketEvents)
+            .where(BracketEvents.event_id.in_(select(LanEvents.event_id)))
+            .values(venue="Old copy")
+        )
 
 
 async def stored_lan(event_id: uuid.UUID) -> LanEvents | None:

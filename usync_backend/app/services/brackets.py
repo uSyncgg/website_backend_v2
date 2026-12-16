@@ -6,9 +6,10 @@ from typing import Literal, NotRequired, TypedDict, overload
 from fastapi import HTTPException
 from openai import AsyncOpenAI
 from pydantic import with_config
-from sqlalchemy import ColumnElement, and_, delete, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import contains_eager
 
 from app.core import clock
 from app.models.brackets import (
@@ -33,6 +34,7 @@ from app.models.brackets import (
     SignupFormData,
 )
 from app.models.games import GameModes, Games, GameTitles, Rulesets
+from app.models.host_data import Events
 from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.users import Profiles, ProfileType
 from app.models.wallet import LedgerAccounts
@@ -383,7 +385,7 @@ def _stage(event: BracketEvents, bracket: Brackets | None) -> str:
 
 
 def _stage_of(event: BracketEvents, bracket_status: str | None) -> str:
-    if event.cancelled_at is not None:
+    if access.is_cancelled(event):
         return "cancelled"
     if bracket_status is None:
         return "registration" if event.registration_open else "closed"
@@ -538,6 +540,8 @@ def _playoff_state(
 async def _event_out(
     event: BracketEvents, user_id: str | None, db: AsyncSession
 ) -> HostedEventView:
+    facts = event_identity.facts_of(event)
+    host_profile_id = event.event.host_profile_id
     entries = await access.entries_of(event.id, db)
     players = await access.entry_players([e.id for e in entries], db)
     registrants: dict[uuid.UUID | None, Profiles] = {
@@ -546,8 +550,7 @@ async def _event_out(
             await db.execute(
                 select(Profiles).where(
                     Profiles.id.in_(
-                        {event.host_profile_id} - {None}
-                        | {e.profile_id for e in entries if e.profile_id}
+                        {host_profile_id} - {None} | {e.profile_id for e in entries if e.profile_id}
                     )
                 )
             )
@@ -595,7 +598,7 @@ async def _event_out(
     ):
         # Staff are still building a listed LAN's bracket: its teams show once it's published.
         entries = []
-    solo = event.team_size == 1
+    solo = facts.team_size == 1
     viewer = await access.viewer_entry(user_id, entries, db, roles, solo=solo)
     # In matches every picked player can report and dispute, not just the owner and captains.
     match_viewer = await access.viewer_entry(
@@ -667,16 +670,16 @@ async def _event_out(
             else None,
         }
 
-    game = await db.get_one(Games, event.game_id)
+    game = await db.get_one(Games, facts.game_id)
     fmt = await lookups.bracket_format(event.format, db)
     title = await db.get(GameTitles, event.game_title_id) if event.game_title_id else None
     mode = await db.get(GameModes, event.game_mode_id) if event.game_mode_id else None
     ruleset = await db.get(Rulesets, event.ruleset_id) if event.ruleset_id else None
-    host = registrants.get(event.host_profile_id)
+    host = registrants.get(host_profile_id)
     return {
         "id": event.public_id,
-        "name": event.name,
-        "eventType": event.event_type,
+        "name": facts.name,
+        "eventType": event.event.event_type,
         "game": game.name,
         "gameKey": game.key,
         "gameTitle": title.name if title else "",
@@ -686,7 +689,7 @@ async def _event_out(
         "format": event.format,
         "formatLabel": fmt.label,
         "formatMinEntrants": fmt.min_entrants,
-        "teamSize": f"{event.team_size}v{event.team_size}",
+        "teamSize": f"{facts.team_size}v{facts.team_size}",
         "bestOf": event.best_of,
         "finalBestOf": event.final_best_of,
         "groupCount": event.group_count,
@@ -695,12 +698,12 @@ async def _event_out(
         "minEntrants": event.min_entrants,
         "platform": event.platform,
         "restrictions": event.restrictions or [],
-        "startsAt": _iso(event.starts_at),
+        "startsAt": _iso(facts.starts_at),
         "locationType": event.location_type,
-        "venue": event.venue,
+        "venue": (await event_identity.venues_of([event], db))[event.id],
         "entryFee": event.entry_fee,
         "prize": event.prize,
-        "description": event.description,
+        "description": event.event.description,
         "rules": event.rules,
         "ruleset": {"key": ruleset.key, "name": ruleset.name, "url": ruleset.url}
         if ruleset
@@ -762,7 +765,7 @@ async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> Ho
 
 
 def _cursor(event: BracketEvents) -> str:
-    return f"{_iso(event.starts_at)}|{event.id}"
+    return f"{_iso(event_identity.facts_of(event).starts_at)}|{event.id}"
 
 
 def _after(cursor: str | None) -> ColumnElement[bool] | None:
@@ -778,9 +781,16 @@ def _after(cursor: str | None) -> ColumnElement[bool] | None:
         at, eid = datetime.fromisoformat(at_text), uuid.UUID(id_text)
     except ValueError:
         raise HTTPException(status_code=422, detail="Bad cursor.")
-    return or_(
-        BracketEvents.starts_at < at, and_(BracketEvents.starts_at == at, BracketEvents.id < eid)
-    )
+    return or_(Events.starts_at < at, and_(Events.starts_at == at, BracketEvents.id < eid))
+
+
+def _with_events[*Columns](query: Select[tuple[*Columns]]) -> Select[tuple[*Columns]]:
+    """
+    Joins a query on BracketEvents to Events, so it can filter and sort on the shared facts, and
+    loads each bracket's event from that join instead of a second one.
+    """
+
+    return query.join(BracketEvents.event).options(contains_eager(BracketEvents.event))
 
 
 async def _page(
@@ -790,17 +800,17 @@ async def _page(
     cursor: str | None,
     limit: int,
 ) -> EventSummaryListView:
+    """::param condition which events, as a condition on BracketEvents, Events or both"""
+
     limit = max(1, min(limit, PAGE_SIZE))
-    query = select(BracketEvents).where(condition)
+    query = _with_events(select(BracketEvents)).where(condition)
     after = _after(cursor)
     if after is not None:
         query = query.where(after)
     events = list(
         (
             await db.execute(
-                query.order_by(BracketEvents.starts_at.desc(), BracketEvents.id.desc()).limit(
-                    limit + 1
-                )
+                query.order_by(Events.starts_at.desc(), BracketEvents.id.desc()).limit(limit + 1)
             )
         )
         .scalars()
@@ -869,7 +879,7 @@ async def _summaries(
         (
             await db.execute(
                 select(Profiles.id, Profiles.public_id).where(
-                    Profiles.id.in_({e.host_profile_id for e in events} - {None})
+                    Profiles.id.in_({e.event.host_profile_id for e in events} - {None})
                 )
             )
         )
@@ -879,12 +889,14 @@ async def _summaries(
 
     out: list[EventSummaryView] = []
     for event in events:
+        facts = event_identity.facts_of(event)
+        host_profile_id = event.event.host_profile_id
         bracket = brackets.get(event.id)
         is_host = access.owns_event(user_id, event)
         can_manage = is_host or event.id in admin_of
         entries = await access.entries_of(event.id, db) if user_id else []
         viewer = (
-            await access.viewer_entry(user_id, entries, db, roles, solo=event.team_size == 1)
+            await access.viewer_entry(user_id, entries, db, roles, solo=facts.team_size == 1)
             if entries
             else None
         )
@@ -936,16 +948,16 @@ async def _summaries(
         out.append(
             {
                 "id": event.public_id,
-                "name": event.name,
-                "eventType": event.event_type,
-                "game": games.get(event.game_id, ""),
+                "name": facts.name,
+                "eventType": event.event.event_type,
+                "game": games.get(facts.game_id, ""),
                 "gameTitle": titles.get(event.game_title_id, ""),
                 "format": event.format,
                 "formatLabel": format_labels.get(event.format, event.format),
-                "teamSize": f"{event.team_size}v{event.team_size}",
-                "startsAt": _iso(event.starts_at),
+                "teamSize": f"{facts.team_size}v{facts.team_size}",
+                "startsAt": _iso(facts.starts_at),
                 "stage": _stage(event, bracket),
-                "hostProfile": hosts.get(event.host_profile_id),
+                "hostProfile": hosts.get(host_profile_id),
                 "maxEntrants": event.max_entrants,
                 "entryFeeCents": event.entry_fee_cents,
                 "prizeFunding": event.prize_funding,
@@ -1019,7 +1031,7 @@ async def profile_events(
     """
 
     host = select(Profiles.id).where(Profiles.public_id == public_id)
-    shown = BracketEvents.host_profile_id.in_(host) & ~access.listed_lan_bracket_clause()
+    shown = Events.host_profile_id.in_(host) & ~access.listed_lan_bracket_clause()
     return await _page(shown, user_id, db, cursor, limit)
 
 
@@ -1040,8 +1052,10 @@ def _after_soonest(cursor: str | None) -> ColumnElement[bool] | None:
         at, eid = datetime.fromisoformat(at_text), uuid.UUID(id_text)
     except ValueError:
         raise HTTPException(status_code=422, detail="Bad cursor.")
-    return or_(
-        BracketEvents.starts_at > at, and_(BracketEvents.starts_at == at, BracketEvents.id > eid)
+    # Its own condition, not `>` or `==` inside the or_, so the index scan can start from it.
+    return and_(
+        Events.starts_at >= at,
+        or_(Events.starts_at > at, BracketEvents.id > eid),
     )
 
 
@@ -1061,21 +1075,22 @@ async def discover_events(
     game = await lookups.game_by_key(game_key, db)
     limit = max(1, min(limit, PAGE_SIZE))
     query = (
-        select(BracketEvents, Brackets.status)
+        _with_events(select(BracketEvents, Brackets.status))
         .outerjoin(Brackets, Brackets.event_id == BracketEvents.id)
+        # ix_events_discover only holds hosted events that aren't cancelled.
         .where(
-            BracketEvents.game_id == game.id,
-            BracketEvents.event_type == event_type,
-            BracketEvents.cancelled_at.is_(None),
-            # A listed LAN's bracket: the game page lists the listed LAN itself.
-            ~access.listed_lan_bracket_clause(),
+            Events.game_id == game.id,
+            Events.event_type == event_type,
+            ~access.cancelled_clause(),
+            # Not a listed LAN's bracket: the game page lists the listed LAN itself.
+            Events.hosting == "hosted",
         )
         .where(
             or_(
                 Brackets.status == "published",
                 and_(
                     or_(Brackets.id.is_(None), Brackets.status == "draft"),
-                    BracketEvents.starts_at >= clock.now() - DISCOVER_GRACE,
+                    Events.starts_at >= clock.now() - DISCOVER_GRACE,
                 ),
             )
         )
@@ -1086,9 +1101,7 @@ async def discover_events(
     rows = (
         (
             await db.execute(
-                query.order_by(BracketEvents.starts_at.asc(), BracketEvents.id.asc()).limit(
-                    limit + 1
-                )
+                query.order_by(Events.starts_at.asc(), BracketEvents.id.asc()).limit(limit + 1)
             )
         )
         .tuples()
@@ -1132,7 +1145,7 @@ async def discover_events(
         if mode_ids
         else {}
     )
-    host_ids = {e.host_profile_id for e in events} - {None}
+    host_ids = {e.event.host_profile_id for e in events} - {None}
     hosts: dict[uuid.UUID | None, tuple[str, str]] = (
         {
             pid: (public_id, username)
@@ -1172,25 +1185,29 @@ async def discover_events(
         .all()
     )
 
+    venues = await event_identity.venues_of(events, db)
+
     out: list[HostedEventCardView] = []
     for event, bracket_status in rows:
+        facts = event_identity.facts_of(event)
+        host_public_id, host_name = hosts.get(event.event.host_profile_id, (None, None))
         out.append(
             {
                 "id": event.public_id,
-                "name": event.name,
-                "eventType": event.event_type,
-                "hostProfile": hosts.get(event.host_profile_id, (None, None))[0],
-                "hostName": hosts.get(event.host_profile_id, (None, None))[1],
+                "name": facts.name,
+                "eventType": event.event.event_type,
+                "hostProfile": host_public_id,
+                "hostName": host_name,
                 "game": game.name,
                 "gameTitle": titles.get(event.game_title_id, ""),
                 "gameMode": modes.get(event.game_mode_id, ""),
                 "format": event.format,
                 "formatLabel": format_labels.get(event.format, event.format),
-                "teamSize": f"{event.team_size}v{event.team_size}",
-                "startsAt": _iso(event.starts_at),
+                "teamSize": f"{facts.team_size}v{facts.team_size}",
+                "startsAt": _iso(facts.starts_at),
                 "platform": event.platform,
                 "locationType": event.location_type,
-                "venue": event.venue,
+                "venue": venues[event.id],
                 "entryFeeCents": event.entry_fee_cents,
                 "prizeFunding": event.prize_funding,
                 "guaranteeCents": event.guarantee_cents,
@@ -2395,10 +2412,10 @@ async def remove_admin(
     return await _event_out(event, user_id, db)
 
 
-def _no_host_ref(event: BracketEvents) -> ProfileRefView:
+def _no_host_ref(event_name: str) -> ProfileRefView:
     """Stands in as who sent an invite when the event has no host: the frontend needs a name."""
 
-    return {"type": "host", "username": event.name, "public_id": "", "profile_picture": None}
+    return {"type": "host", "username": event_name, "public_id": "", "profile_picture": None}
 
 
 async def my_admin_invites(user_id: str, db: AsyncSession) -> list[AdminInviteView]:
@@ -2407,8 +2424,10 @@ async def my_admin_invites(user_id: str, db: AsyncSession) -> list[AdminInviteVi
             await db.execute(
                 select(BracketEventAdmins, BracketEvents, Profiles, Games.name)
                 .join(BracketEvents, BracketEvents.id == BracketEventAdmins.event_id)
-                .outerjoin(Profiles, Profiles.id == BracketEvents.host_profile_id)
-                .join(Games, Games.id == BracketEvents.game_id)
+                .join(BracketEvents.event)
+                .options(contains_eager(BracketEvents.event))
+                .outerjoin(Profiles, Profiles.id == Events.host_profile_id)
+                .join(Games, Games.id == Events.game_id)
                 .where(
                     BracketEventAdmins.profile_id.in_(
                         select(Profiles.id).where(Profiles.account_id == user_id)
@@ -2421,17 +2440,20 @@ async def my_admin_invites(user_id: str, db: AsyncSession) -> list[AdminInviteVi
         .tuples()
         .all()
     )
-    return [
-        {
-            "id": str(a.id),
-            "eventId": e.public_id,
-            "eventName": e.name,
-            "game": game,
-            "startsAt": _iso(e.starts_at),
-            "host": _profile_ref(h) if h else _no_host_ref(e),
-        }
-        for a, e, h, game in rows
-    ]
+    invites: list[AdminInviteView] = []
+    for invite, event, host, game in rows:
+        facts = event_identity.facts_of(event)
+        invites.append(
+            {
+                "id": str(invite.id),
+                "eventId": event.public_id,
+                "eventName": facts.name,
+                "game": game,
+                "startsAt": _iso(facts.starts_at),
+                "host": _profile_ref(host) if host else _no_host_ref(facts.name),
+            }
+        )
+    return invites
 
 
 async def respond_admin_invite(
