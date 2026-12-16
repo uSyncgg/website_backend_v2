@@ -12,10 +12,9 @@ from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketEvents
 from app.models.host_data import Events
 from app.models.pass_orders import EventPassTiers
-from app.models.users import Profiles
 from app.models.wallet import LedgerAccounts
 from app.services.event_money import auto_cancel_due
-from tests.support.accounts import Account, create_account, create_staff
+from tests.support.accounts import Account, add_player_profile, create_account, create_staff
 from tests.support.event_records import is_stored, stored_event, stored_lan
 from tests.support.hosted_events import (
     add_entry,
@@ -24,7 +23,7 @@ from tests.support.hosted_events import (
     create_event,
     create_team,
 )
-from tests.support.listed_brackets import create_bracket, create_usync_host
+from tests.support.listed_brackets import create_bracket
 from tests.support.listings import create_league_parent
 from tests.support.passes import Lan, add_tier, create_lan
 
@@ -342,7 +341,7 @@ async def test_an_event_with_passes_cant_be_deleted(client: httpx.AsyncClient):
 async def test_deleting_a_host_profile_deletes_its_free_events_and_keeps_the_rest(
     client: httpx.AsyncClient,
 ):
-    host = await create_usync_host()
+    host = await create_account("host")
     await add_player_profile(host)
     paid = await posted(
         client,
@@ -355,7 +354,7 @@ async def test_deleting_a_host_profile_deletes_its_free_events_and_keeps_the_res
     await open_event_pool(paid)
     with_passes = await posted(client, host, name="With passes")
     free_lan = await posted(client, host, name="Free", eventType="lan")
-    listed_lan, staff_built = await create_staff_built_bracket(client)
+    listed_lan, staff_built = await create_staff_built_bracket(client, host)
     free_id = (await stored_event(free_lan)).id
     await add_hosted_tier((await stored_event(with_passes)).id)
     for public_id in (paid, with_passes, free_lan, staff_built):
@@ -372,39 +371,49 @@ async def test_deleting_a_host_profile_deletes_its_free_events_and_keeps_the_res
         assert (kept.host_profile_id, kept.user_id) == (None, host.id)
 
 
-async def test_deleting_a_staff_built_bracket_keeps_the_listed_lan(client: httpx.AsyncClient):
-    usync = await create_usync_host()
-    lan, public_id = await create_staff_built_bracket(client)
+async def test_an_admin_invite_still_shows_once_its_event_has_no_host(client: httpx.AsyncClient):
+    host, player = await create_account("host"), await create_account()
+    await add_player_profile(host)
+    public_id = await posted(client, host, admins=[player.profile_public_id])
+    await open_event_pool(public_id)
+    cancelled = await client.post(f"/brackets/{public_id}/cancel", headers=host.headers)
+    assert cancelled.status_code == 200, cancelled.text
+    deleted = await client.delete("/users/me/profiles/host", headers=host.headers)
+    assert deleted.status_code == 200, deleted.text
 
-    deleted = await client.delete(f"/brackets/{public_id}", headers=usync.headers)
+    [invite] = (await client.get("/brackets/admin-invites", headers=player.headers)).json()
+
+    assert invite["eventId"] == public_id
+    # The frontend always shows a name, so the event's stands in.
+    assert invite["host"] == {
+        "type": "host",
+        "username": "Friday Cup",
+        "public_id": "",
+        "profile_picture": None,
+    }
+    accepted = await client.post(
+        f"/brackets/admin-invites/{invite['id']}", json={"accept": True}, headers=player.headers
+    )
+    assert (accepted.status_code, accepted.json()) == (200, [])
+
+
+async def test_deleting_a_staff_built_bracket_keeps_the_listed_lan(client: httpx.AsyncClient):
+    host = await create_account("host")
+    lan, public_id = await create_staff_built_bracket(client, host)
+
+    deleted = await client.delete(f"/brackets/{public_id}", headers=host.headers)
 
     assert deleted.status_code == 204, deleted.text
     assert await stored_lan(lan.event_id) is not None
     assert await is_stored(lan.event_id, public_id) == (True, False)
 
 
-async def create_staff_built_bracket(client: httpx.AsyncClient) -> tuple[Lan, str]:
-    lan = await create_lan()
+async def create_staff_built_bracket(client: httpx.AsyncClient, host: Account) -> tuple[Lan, str]:
+    lan = await create_lan(host=host)
     await add_tier(lan, requires_team=True, team_size=4)
     created = await create_bracket(client, await create_staff(), lan)
     assert created.status_code == 201, created.text
     return lan, created.json()["public_id"]
-
-
-async def add_player_profile(account: Account) -> None:
-    """A second profile, as an account's only one can't be deleted."""
-
-    unique = uuid.uuid4().hex[:12]
-    async with AsyncSessionLocal.begin() as db:
-        db.add(
-            Profiles(
-                public_id=unique,
-                account_id=account.id,
-                type="player",
-                username=unique,
-                canonical_username=unique,
-            )
-        )
 
 
 async def open_event_pool(public_id: str) -> None:

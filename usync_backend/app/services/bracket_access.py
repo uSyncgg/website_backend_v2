@@ -12,6 +12,7 @@ from app.models.brackets import (
     BracketEventAdmins,
     BracketEvents,
 )
+from app.models.host_data import Events
 from app.models.teams import TeamMembers, Teams
 from app.models.users import Profiles
 from app.services.event_identity import lock_events
@@ -22,7 +23,7 @@ from app.services.naming import account_profile_ids
 #
 # - Managers: the host's account (any of its profiles) and accepted admins. They run the event.
 # - uSync staff (the admins table) also manage the bracket of a listed LAN's main event (events
-#   with listed_lan_id), and no other event.
+#   whose hosting is listed), and no other event.
 # - Staff: the host and every invited admin, accepted or not. Staff can't play in the event.
 # - An entrant can be acted for (reporting, unregistering, picking players) by its team's current
 #   owner or captain, or in a solo event also by the player - from the signed in account's own team role, never from
@@ -81,13 +82,13 @@ def is_listed_lan_bracket(event: BracketEvents) -> bool:
     brackets goes through this or listed_lan_bracket_clause, so removing them is one grep.
     """
 
-    return event.listed_lan_id is not None
+    return event.event.hosting == "listed"
 
 
 def listed_lan_bracket_clause() -> ColumnElement[bool]:
     """is_listed_lan_bracket as a SQL condition on bracket_events, for queries."""
 
-    return BracketEvents.listed_lan_id.is_not(None)
+    return BracketEvents.event.has(Events.hosting == "listed")
 
 
 def refuse_for_listed_lan_bracket(event: BracketEvents, detail: str) -> None:

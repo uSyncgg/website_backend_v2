@@ -16,9 +16,10 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
+from app.models.host_data import Events
 
 # What the JSON columns hold.
 
@@ -143,10 +144,9 @@ class BracketEvents(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     public_id: Mapped[str] = mapped_column()
-    # Deleting the event deletes its bracket. Null only for a listed LAN's bracket, for now.
-    event_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("events.id", ondelete="CASCADE"), nullable=True
-    )
+    # Deleting the event deletes its bracket. A bracket uSync staff built for a listed LAN's main
+    # event has the LAN's own event.
+    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"))
     host_profile_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -219,19 +219,19 @@ class BracketEvents(Base):
     # events with money pay out). A paid-out event is read-only, like a cancelled one.
     payout_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     paid_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Set when this event only holds the bracket uSync staff build for a listed LAN's main event
-    # (temporary, until listed and hosted events merge). Such an event is hidden from listings.
+    # The event_id again, for a listed LAN's bracket. Still written so the migration that drops it
+    # can be undone, but nothing reads it: check the event's hosting instead.
     listed_lan_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("lan_events.event_id", ondelete="RESTRICT"), nullable=True
     )
+
+    # Always loaded with the bracket, as most code needs both.
+    event: Mapped[Events] = relationship(lazy="joined", innerjoin=True)
 
     __table_args__ = (
         UniqueConstraint("public_id", name="uq_bracket_events_public_id"),
         UniqueConstraint("event_id", name="uq_bracket_events_event_id"),
         UniqueConstraint("listed_lan_id", name="uq_bracket_events_listed_lan_id"),
-        CheckConstraint(
-            "event_id IS NOT NULL OR listed_lan_id IS NOT NULL", name="ck_bracket_events_event"
-        ),
         CheckConstraint(
             "event_type IN ('league', 'lan', 'tournament')", name="ck_bracket_events_type"
         ),
@@ -310,7 +310,7 @@ class BracketEntries(Base):
     when the team is deleted after the event started, so the entry - and any bracket it's in -
     survives. profile_id is the profile that entered it, nulled the same way.
 
-    Entrants of a listed LAN's bracket (events with listed_lan_id) have a source instead:
+    Entrants of a listed LAN's bracket have a source instead:
     'pass_order' (pass_order_id is the paid pass order it came from, nulled if that order is
     deleted) or 'hand_added' by uSync staff. They have no team, profile or picked players; name
     and gamertags are their own copy, so staff edits never touch the pass order. Their names are

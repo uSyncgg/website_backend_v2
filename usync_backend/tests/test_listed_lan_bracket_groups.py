@@ -9,7 +9,7 @@ from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketMatches
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.hosted_events import create_event
-from tests.support.listed_brackets import create_bracket, create_usync_host
+from tests.support.listed_brackets import create_bracket
 from tests.support.passes import Lan, add_tier, create_lan
 
 # Groups + Double Elimination: staff create a listed LAN bracket with a group stage and publish it
@@ -31,7 +31,6 @@ class ListedBracket:
 
 async def listed_lan(client: httpx.AsyncClient) -> tuple[Account, Lan]:
     staff = await create_staff(can_manage_money=False)
-    await create_usync_host()
     lan = await create_lan(name="Basai Crown Series")
     await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
     return staff, lan

@@ -1,25 +1,9 @@
 from typing import Any
 
 import httpx
-from sqlalchemy import update
 
-from app.core.db import AsyncSessionLocal
-from app.models.users import Profiles
-from tests.support.accounts import Account, create_account
+from tests.support.accounts import Account
 from tests.support.passes import Lan
-
-
-async def create_usync_host() -> Account:
-    """uSync's own host profile, MattRando, which hosts every listed LAN bracket."""
-
-    host = await create_account("host")
-    async with AsyncSessionLocal.begin() as db:
-        await db.execute(
-            update(Profiles)
-            .where(Profiles.id == host.profile_id)
-            .values(username="MattRando", canonical_username="mattrando")
-        )
-    return host
 
 
 async def create_bracket(

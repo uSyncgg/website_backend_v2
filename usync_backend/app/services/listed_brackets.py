@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select, true
+from sqlalchemy import ColumnElement, delete, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.brackets import (
@@ -14,7 +14,6 @@ from app.models.brackets import (
 from app.models.games import Games, GameTitles, Rulesets
 from app.models.host_data import Events, LanEvents
 from app.models.pass_orders import EventPassTiers, PassOrders, PassPlayer
-from app.models.users import Profiles
 from app.schemas.events import LanBracketOut
 from app.schemas.staff_passes import (
     StaffPassBracket,
@@ -28,15 +27,13 @@ from app.schemas.staff_passes import (
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import lookups
-from app.services.event_identity import lock_events
+from app.services.event_identity import add_listed_lan_bracket, lock_events
 from app.services.listed_lans import CONVENTIONS, listed_lan_at, listed_lans
-from app.services.naming import canonical_username, new_public_id
+from app.services.naming import new_public_id
 
-# The bracket uSync staff build for a listed LAN's main event (spec #148). It's a hosted event
-# linked to the LAN (bracket_events.listed_lan_id), so it reuses the hosted bracket stack, and is
-# hidden from listings. Temporary: listed and hosted events are being merged.
+# The bracket uSync staff build for a listed LAN's main event (spec #148). It's on the LAN's own
+# event and reuses the hosted bracket stack, but isn't a hosted event: hosted listings leave it out.
 
-USYNC_HOST_USERNAME = "MattRando"
 PASS_ORDER: BracketEntrySource = "pass_order"
 HAND_ADDED: BracketEntrySource = "hand_added"
 # Stands in for a team name missing from a pass order (a competitor pass order always has one).
@@ -91,28 +88,33 @@ async def _bracket_row(lan_id: uuid.UUID, db: AsyncSession) -> tuple[str, str | 
         await db.execute(
             select(BracketEvents.public_id, Brackets.status)
             .outerjoin(Brackets, Brackets.event_id == BracketEvents.id)
-            .where(BracketEvents.listed_lan_id == lan_id)
+            .where(_is_bracket_of(lan_id))
         )
     ).first()
     return None if row is None else (row[0], row[1])
+
+
+def _is_bracket_of(lan_id: uuid.UUID) -> ColumnElement[bool]:
+    # The id comes from the URL, so it could be a hosted event's.
+    return (BracketEvents.event_id == lan_id) & access.listed_lan_bracket_clause()
 
 
 async def create_listed_bracket(
     lan_id: uuid.UUID, body: StaffPassBracketCreate, db: AsyncSession
 ) -> StaffPassBracket:
     """
-    Creates the hidden hosted event that holds a listed LAN's bracket: the LAN's name, game and
-    venue, the team size of its competitor pass tiers (those that need a team), hosted by
-    MattRando, in person, free and with registration closed. A Call of Duty LAN's bracket plays
-    Modern Warfare 4 under CDL Competitive Settings; other games get no title or ruleset. No
-    seeding is saved yet.
+    Creates a listed LAN's bracket, on the LAN's own event: the LAN's name, game, venue and host
+    (if any), the team size of its competitor pass tiers (those that need a team), in person, free
+    and with registration closed. The LAN starts when the bracket does. A Call of Duty LAN's
+    bracket plays Modern Warfare 4 under CDL Competitive Settings; other games get no title or
+    ruleset. No seeding is saved yet.
 
     ::param lan_id the listed LAN's event id
     ::param body staff's settings
     ::param db the database session
 
     ::return the new bracket, or 404 for an unknown LAN or one without pass tiers, 409 if it
-    already has a bracket or can't have one, 422 for bad settings
+    already has a bracket or can't have one, 422 for bad settings or a start after the LAN's end
     """
 
     has_tiers = select(EventPassTiers.id).where(EventPassTiers.event_id == LanEvents.event_id)
@@ -136,15 +138,10 @@ async def create_listed_bracket(
     if body.best_of % 2 == 0 or (final_best_of is not None and final_best_of % 2 == 0):
         raise HTTPException(status_code=422, detail="Best of has to be odd.")
     _check_group_stage(bracket_format.key, body)
-    host = await _usync_host(db)
 
-    event = BracketEvents(
+    bracket = BracketEvents(
         id=uuid.uuid4(),
         public_id=new_public_id("evt-"),
-        host_profile_id=host.id,
-        name=lan.event.name,
-        event_type="lan",
-        game_id=game.id,
         game_title_id=title_id,
         ruleset_id=ruleset_id,
         format=bracket_format.key,
@@ -155,13 +152,11 @@ async def create_listed_bracket(
         group_best_of=body.group_best_of,
         starts_at=body.starts_at,
         location_type="in_person",
-        venue=lan.location,
         registration_open=False,
-        listed_lan_id=lan_id,
     )
-    db.add(event)
+    await add_listed_lan_bracket(bracket, lan, db)
     await db.commit()
-    return StaffPassBracket(public_id=event.public_id, status="draft")
+    return StaffPassBracket(public_id=bracket.public_id, status="draft")
 
 
 def _check_group_stage(format_key: str, body: StaffPassBracketCreate) -> None:
@@ -242,21 +237,6 @@ async def _title_and_ruleset(game: Games, db: AsyncSession) -> tuple[int | None,
             detail="Call of Duty's Modern Warfare 4 title or CDL ruleset is missing.",
         )
     return title_id, ruleset_id
-
-
-async def _usync_host(db: AsyncSession) -> Profiles:
-    host = await db.scalar(
-        select(Profiles).where(
-            Profiles.type == "host",
-            Profiles.canonical_username == canonical_username(USYNC_HOST_USERNAME),
-        )
-    )
-    if host is None:
-        raise HTTPException(
-            status_code=409,
-            detail=f"uSync's host profile, {USYNC_HOST_USERNAME}, is missing.",
-        )
-    return host
 
 
 async def list_entrants(lan_id: uuid.UUID, db: AsyncSession) -> StaffPassEntrantsOut:
@@ -373,9 +353,7 @@ async def remove_entrant(
 async def _reconciled_event(lan_id: uuid.UUID, db: AsyncSession) -> BracketEvents:
     """The listed LAN's bracket event, row-locked and reconciled (uncommitted). 404 if none."""
 
-    locked = await lock_events(
-        select(BracketEvents).where(BracketEvents.listed_lan_id == lan_id), db
-    )
+    locked = await lock_events(select(BracketEvents).where(_is_bracket_of(lan_id)), db)
     if not locked:
         raise HTTPException(status_code=404, detail="This listed LAN has no bracket.")
     [event] = locked
@@ -541,7 +519,7 @@ async def reconcile_entrants(event: BracketEvents, db: AsyncSession) -> None:
                 )
                 .join(EventPassTiers, EventPassTiers.id == PassOrders.pass_tier_id)
                 .where(
-                    PassOrders.event_id == event.listed_lan_id,
+                    PassOrders.event_id == event.event_id,
                     PassOrders.payment_status == "paid",
                     EventPassTiers.requires_team.is_(True),
                 )

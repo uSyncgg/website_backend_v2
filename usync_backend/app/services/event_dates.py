@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
+from app.core.errors import Invalid
 from app.models.host_data import Events
 
 
@@ -24,6 +25,15 @@ def venue_dates(starts_at: datetime, end_date: date, timezone: str) -> str:
     if first_day.month != end_date.month:
         return f"{first_day:%b} {first_day.day} - {_day(end_date)}"
     return f"{first_day:%b} {first_day.day} - {end_date.day}, {end_date.year}"
+
+
+def check_starts_by_end_date(event: Events, starts_at: datetime) -> None:
+    """Refuses a start after the event's last day at the venue. Hosted events have no last day."""
+
+    if event.end_date is None or event.timezone is None:
+        return
+    if starts_at.astimezone(ZoneInfo(event.timezone)).date() > event.end_date:
+        raise Invalid(f"This event ends on {_day(event.end_date)}, so it can't start after that.")
 
 
 def _day(day: date) -> str:

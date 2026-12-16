@@ -11,6 +11,7 @@ from app.models.brackets import BracketEvents
 from app.models.games import Games
 from app.models.host_data import Events, LanEvents, LeagueParentEvents
 from app.models.pass_orders import EventPassTiers
+from app.services.event_dates import check_starts_by_end_date
 from app.services.event_paths import candidate_paths
 
 # An event with a bracket is two rows: `events` is its identity and holds the facts every event
@@ -20,13 +21,15 @@ from app.services.event_paths import candidate_paths
 # Temporary: bracket_events still has its own copy of the shared facts, which most code reads, so
 # each is written to both. Once nothing reads the copies, only this module stops writing them.
 #
-# A bracket uSync staff build for a listed LAN has no event_id yet, so it only has the one row.
+# A bracket uSync staff build for a listed LAN has the LAN's own event, which stays when the bracket
+# is deleted. The LAN may also be cancelled on its own, so only an event with a cancel_reason says
+# its bracket is cancelled.
 #
 # Lock order, everywhere: events, then bracket_events, then anything else (wallets last).
 
 
 class SharedFacts(TypedDict, total=False):
-    """The shared facts of a hosted event that can change."""
+    """The shared facts of an event with a bracket that can change."""
 
     name: str
     description: str
@@ -74,7 +77,38 @@ async def add_hosted_event(event: BracketEvents, owner_id: uuid.UUID, db: AsyncS
             break
     if event.event_type == "lan":
         db.add(LanEvents(event_id=event.event_id, location=event.venue or ""))
+    event.event = await db.get_one(Events, event.event_id)
     db.add(event)
+    await db.flush()
+
+
+async def add_listed_lan_bracket(bracket: BracketEvents, lan: LanEvents, db: AsyncSession) -> None:
+    """
+    Adds the bracket uSync staff build for a listed LAN, on the LAN's own event. The bracket takes
+    the LAN's name, game, host and venue, and the LAN takes the bracket's start time and team size.
+    Refused if the bracket starts after the LAN's last day. Flushes; the caller commits.
+
+    ::param bracket the new row, without those facts, not yet added to the session
+    ::param lan the LAN, with its event loaded and locked by the caller
+    """
+
+    event = lan.event
+    if event.name is None or event.game_id is None:
+        raise ValueError(f"Event {event.id} has no name or game, so it can't have a bracket")
+    check_starts_by_end_date(event, bracket.starts_at)
+    bracket.event_id = bracket.listed_lan_id = event.id
+    bracket.event = event
+    bracket.name = event.name
+    bracket.event_type = event.event_type
+    bracket.game_id = event.game_id
+    bracket.host_profile_id = event.host_profile_id
+    bracket.venue = lan.location
+    event.starts_at = bracket.starts_at
+    event.team_size = bracket.team_size
+    if event.cancel_reason is not None:
+        # Left by a cancelled bracket that's since been deleted. This one isn't cancelled.
+        event.cancelled_at = event.cancel_reason = None
+    db.add(bracket)
     await db.flush()
 
 
@@ -117,16 +151,12 @@ async def lock_events(
     locked = set(
         await db.scalars(
             select(Events.id)
-            .where(Events.id.in_([event_id for event_id in event_ids.values() if event_id]))
+            .where(Events.id.in_(event_ids.values()))
             .order_by(Events.id)
             .with_for_update(key_share=True, skip_locked=skip_locked)
         )
     )
-    lockable = [
-        bracket_id
-        for bracket_id, event_id in event_ids.items()
-        if event_id is None or event_id in locked
-    ]
+    lockable = [bracket_id for bracket_id, event_id in event_ids.items() if event_id in locked]
     # populate_existing, or an event this session already loaded would keep its old values.
     events = await db.scalars(
         query.where(BracketEvents.id.in_(lockable))
@@ -140,10 +170,12 @@ async def change_facts(
     event: BracketEvents, db: AsyncSession, **facts: Unpack[SharedFacts]
 ) -> None:
     """
-    Changes an event's shared facts everywhere they're kept. The caller has locked it. Where there's
-    no `events` row or venue to change, such as for a listed LAN's bracket, that's left out.
+    Changes an event's shared facts everywhere they're kept. The caller has locked it. Refused if
+    it would start after its end date.
     """
 
+    if "starts_at" in facts:
+        check_starts_by_end_date(event.event, facts["starts_at"])
     for fact, value in facts.items():
         setattr(event, fact, value)
     on_event = {fact: value for fact, value in facts.items() if fact != "venue"}
@@ -163,7 +195,7 @@ async def hosted_with_passes(events: Collection[BracketEvents], db: AsyncSession
     with_passes = await db.scalars(
         select(EventPassTiers.event_id)
         .join(Events, Events.id == EventPassTiers.event_id)
-        .where(Events.id.in_([event.event_id for event in events if event.event_id]))
+        .where(Events.id.in_([event.event_id for event in events]))
         .where(Events.hosting == "hosted")
     )
     return set(with_passes)
@@ -178,7 +210,7 @@ async def delete_events(events: Collection[BracketEvents], db: AsyncSession) -> 
 
     hosted = (
         select(Events.id)
-        .where(Events.id.in_([event.event_id for event in events if event.event_id]))
+        .where(Events.id.in_([event.event_id for event in events]))
         .where(Events.hosting == "hosted")
         .scalar_subquery()
     )
