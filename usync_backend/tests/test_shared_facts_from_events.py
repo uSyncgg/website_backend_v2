@@ -9,9 +9,10 @@ from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketEvents, BracketMatches
 from app.models.games import Games
 from app.models.host_data import Events
+from app.models.users import Profiles
 from app.services import brackets
 from app.services.sweeper import sweep_once
-from tests.support.accounts import Account, create_account, create_staff
+from tests.support.accounts import Account, add_player_profile, create_account, create_staff
 from tests.support.completed_events import complete_event
 from tests.support.event_records import spoil_bracket_copies, stored_event
 from tests.support.hosted_events import (
@@ -127,7 +128,7 @@ async def test_an_event_without_a_host_is_cancelled_and_its_entrants_told(
 
 
 async def remove_host(event: HostedEvent) -> None:
-    """Both copies, as what's told to hosts still reads the bracket's."""
+    """The host shown and the owner, as deleting their account would."""
 
     event_id = (await stored_event(event.public_id)).id
     async with AsyncSessionLocal.begin() as db:
@@ -140,6 +141,47 @@ async def remove_host(event: HostedEvent) -> None:
 async def halo() -> int:
     async with AsyncSessionLocal() as db:
         return (await db.execute(select(Games.id).where(Games.key == "halo"))).scalar_one()
+
+
+# ---- the host shown --------------------------------------------------------------------
+
+
+async def test_the_events_host_cant_play_in_it_even_if_they_dont_own_it(client: httpx.AsyncClient):
+    event, team = await create_event(team_size=2), await create_team(2)
+    event_id = (await stored_event(event.public_id)).id
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(
+            update(Events)
+            .where(Events.id == event_id)
+            .values(host_profile_id=team.captain.profile_id)
+        )
+
+    entered = await register(client, event, team)
+
+    assert entered.status_code == 409
+    assert entered.json()["detail"].startswith("You're helping run this event")
+
+
+async def test_an_owners_actions_are_logged_under_the_events_host(client: httpx.AsyncClient):
+    event, entries = await live_event(client)
+    await report_score(client, event, entries[0], 2, 1)
+    await report_score(client, event, entries[3], 0, 2)
+    await add_player_profile(event.host)
+    async with AsyncSessionLocal() as db:
+        other_profile = (
+            await db.execute(
+                select(Profiles.id)
+                .where(Profiles.account_id == event.host.id)
+                .where(Profiles.id != event.host.profile_id)
+            )
+        ).scalar_one()
+    await spoil_bracket_copies(event.id, host_profile_id=other_profile)
+    url = f"/brackets/{event.public_id}/issues"
+    [issue] = (await client.get(url, headers=event.host.headers)).json()["open"]
+
+    dismissed = await client.post(f"{url}/{issue['id']}/dismiss", headers=event.host.headers)
+
+    assert dismissed.json()["closed"][0]["closedBy"] == event.host.username
 
 
 # ---- entry fees, payouts and the wallet ----------------------------------------------

@@ -407,7 +407,9 @@ async def staff_accounts(event: BracketEvents, db: AsyncSession) -> set[str]:
     """
 
     host = (
-        await db.execute(select(Profiles.account_id).where(Profiles.id == event.host_profile_id))
+        await db.execute(
+            select(Profiles.account_id).where(Profiles.id == event.event.host_profile_id)
+        )
     ).scalar()
     admins = (
         (
