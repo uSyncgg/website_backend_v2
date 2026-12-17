@@ -1729,7 +1729,11 @@ async def _team_players(
 
 
 async def _entering_team(
-    user_id: str, team_public_id: str | None, event: BracketEvents, db: AsyncSession
+    user_id: str,
+    team_public_id: str | None,
+    event: BracketEvents,
+    action: permissions.Action,
+    db: AsyncSession,
 ) -> tuple[Teams, uuid.UUID | None]:
     """
     The team the signed in account is entering, and the profile they enter it as: they must own or
@@ -1738,16 +1742,10 @@ async def _entering_team(
 
     if not team_public_id:
         raise HTTPException(status_code=422, detail="Pick a team to enter.")
-    team = (
+    found = (
         (await db.execute(select(Teams).where(Teams.public_id == team_public_id))).scalars().first()
     )
-    role = (await my_team_roles(user_id, db)).get(team.id) if team else None
-    if not team or role is None:
-        raise HTTPException(status_code=404, detail="Team not found.")
-    if role not in ("owner", "captain"):
-        raise HTTPException(
-            status_code=403, detail="Only the team's owner or a captain can enter it."
-        )
+    team, entrant = await permissions.require_team_entrant(user_id, event, found, action, db)
     plays = (
         await db.execute(
             select(TeamGames.game_id)
@@ -1763,7 +1761,7 @@ async def _entering_team(
         )
     registrant = (
         team.owner_profile_id
-        if role == "owner"
+        if entrant.holds("team_owner")
         else (
             await db.execute(
                 select(Profiles.id)
@@ -1824,7 +1822,7 @@ async def register(
             status_code=409, detail="You're helping run this event, so you can't sign up for it."
         )
     _check_signup(event, body)
-    team, registrant = await _entering_team(user_id, body.team_id, event, db)
+    team, registrant = await _entering_team(user_id, body.team_id, event, "register", db)
     entries = await entries_of(event.id, db)
     solo = facts_of(event).team_size == 1
     if not solo and any(e.team_id == team.id for e in entries):
@@ -1889,7 +1887,7 @@ async def request_auto_pay(
     event = await access.event_by_public_id(public_id, db)
     if not event.entry_fee_cents or access.is_cancelled(event):
         raise HTTPException(status_code=409, detail="This event has no entry fee to pay.")
-    team, registrant = await _entering_team(user_id, team_public_id, event, db)
+    team, registrant = await _entering_team(user_id, team_public_id, event, "request_auto_pay", db)
     players = await _team_players(team, player_ids, 10, db)
     captain = await db.get(Profiles, registrant)
     since = clock.now() - timedelta(days=1)
@@ -1940,15 +1938,11 @@ async def set_players(
         raise HTTPException(
             status_code=409, detail="The event has started, so its roster is locked."
         )
-    entry = await access.acting_entry(user_id, event, db, [entrant_id] if entrant_id else None)
-    team = await db.get(Teams, entry.team_id) if entry.team_id else None
-    if team is None or (await my_team_roles(user_id, db)).get(team.id) not in (
-        "owner",
-        "captain",
-    ):
-        raise HTTPException(
-            status_code=403, detail="Only the team's owner or a captain can pick its players."
-        )
+    entries = await entries_of(event.id, db)
+    if entrant_id:
+        entries = [e for e in entries if str(e.id) == entrant_id]
+    entry = await permissions.require_entrant(user_id, event, entries, "set_roster", db)
+    team = await db.get_one(Teams, entry.team_id)
     chosen = await _full_roster(team, player_ids, facts_of(event).team_size, db)
     await _check_players(event, chosen, db, entry)
     # Each Pays Own: whoever's newly picked pays now (checked before anything changes).
@@ -2014,14 +2008,11 @@ async def unregister(
     entries = await entries_of(event.id, db)
     if entrant_id:
         entries = [e for e in entries if str(e.id) == entrant_id]
-    found = await access.viewer_entry(user_id, entries, db, solo=facts_of(event).team_size == 1)
-    if not found:
-        raise HTTPException(status_code=404, detail="You're not signed up.")
-    if not found[1]:
-        raise HTTPException(
-            status_code=403, detail="Only the team's owner or a captain can unregister it."
-        )
-    await _remove_entry(event, found[0], db)
+    action: permissions.Action = (
+        "pull_out_of_solo_event" if facts_of(event).team_size == 1 else "pull_out"
+    )
+    entry = await permissions.require_entrant(user_id, event, entries, action, db)
+    await _remove_entry(event, entry, db)
     return await _event_out(event, user_id, db)
 
 
