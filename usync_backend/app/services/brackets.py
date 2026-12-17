@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core import clock
-from app.models.admin import AdminAuditLog
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -56,6 +55,7 @@ from app.services import event_identity, listed_brackets, lookups, match_chats, 
 from app.services import event_issues as issues
 from app.services import event_money as money
 from app.services import matches as play
+from app.services.admin_audit import log_staff_action
 from app.services.event_identity import facts_of
 from app.services.naming import moderate_name, new_public_id
 from app.services.notifications import notify
@@ -1443,14 +1443,13 @@ async def _log_if_staff(
 
     if access.owns_event(user_id, event):
         return
-    account_id = uuid.UUID(user_id)
     email = (
-        await db.execute(select(UsersParent.email).where(UsersParent.id == account_id))
+        await db.execute(select(UsersParent.email).where(UsersParent.id == uuid.UUID(user_id)))
     ).scalar_one()
     details = {"event_id": event.public_id, "event_name": event_identity.facts_of(event).name}
     if player is not None:
         details["player"] = player
-    db.add(AdminAuditLog(admin_id=account_id, admin_email=email, action=action, details=details))
+    log_staff_action(db, {"sub": user_id, "email": email}, action, details)
 
 
 async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:

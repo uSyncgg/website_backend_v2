@@ -13,7 +13,7 @@ from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.core.dependencies import LoginClaims
 from app.core.results import affected_rows
-from app.models.admin import AdminAuditLog, MoneyRecord
+from app.models.admin import MoneyRecord
 from app.models.brackets import BracketEvents
 from app.models.host_data import Events
 from app.models.users import UsersParent
@@ -31,6 +31,7 @@ from app.services import (
     ledger,
 )
 from app.services import bracket_access as access
+from app.services.admin_audit import log_staff_action
 from app.services.event_identity import facts_of
 from app.services.money_alerts import format_money, send_money_alert
 from app.services.notifications import notify
@@ -586,17 +587,6 @@ async def admin_wallet(email: str, db: AsyncSession) -> AdminWallet:
     }
 
 
-def _audit(db: AsyncSession, admin: LoginClaims, action: str, details: MoneyRecord) -> None:
-    db.add(
-        AdminAuditLog(
-            admin_id=uuid.UUID(admin["sub"]),
-            admin_email=admin.get("email") or "",
-            action=action,
-            details=details,
-        )
-    )
-
-
 async def admin_cancel_event(
     admin: LoginClaims, public_id: str, reason: str, db: AsyncSession
 ) -> CancelledEvent:
@@ -610,7 +600,7 @@ async def admin_cancel_event(
     )  # brackets doesn't import this module
 
     event = await cancel(public_id, db)
-    _audit(
+    log_staff_action(
         db,
         admin,
         "event_cancel",
@@ -682,7 +672,7 @@ async def manual_move(
         "reason": reason,
         "reference": reference,
     }
-    _audit(db, admin, f"wallet:{kind}", details)
+    log_staff_action(db, admin, f"wallet:{kind}", details)
     notify(
         db,
         [user.id],
@@ -889,7 +879,7 @@ async def refund_deposit(
         "fee_cents": deposit.fee_cents,
         "reason": reason,
     }
-    _audit(db, admin, "wallet:deposit_refund", details)
+    log_staff_action(db, admin, "wallet:deposit_refund", details)
     await db.commit()
 
     # 2. Ask Stripe. A temporary failure stays pending for the sweeper.
