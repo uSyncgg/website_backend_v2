@@ -1506,13 +1506,14 @@ async def cancel_event(user_id: str, public_id: str, db: AsyncSession) -> Hosted
     return await _event_out(event, user_id, db)
 
 
-async def admin_cancel_event(public_id: str, db: AsyncSession) -> BracketEvents:
+async def admin_cancel_event(user_id: str, public_id: str, db: AsyncSession) -> BracketEvents:
     """
     uSync staff with money access: cancel and refund any event, finished or not (the route
     writes the audit log). The caller commits.
     """
 
     event = await access.event_by_public_id(public_id, db, lock=True, allow_cancelled=True)
+    permissions.require(await permissions.actor_for(user_id, event, db), "cancel_any_event")
     await money.cancel(event, "admin", db)
     return event
 
@@ -2317,7 +2318,7 @@ async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> Hoste
     return await _event_out(event, user_id, db)
 
 
-async def admin_reset_bracket(public_id: str, db: AsyncSession) -> None:
+async def admin_reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> None:
     """
     uSync staff only (the route requires an admins row): throws a published bracket away, with its
     matches, reports and queue items, as long as no match has a result yet. Entries and rosters
@@ -2325,6 +2326,7 @@ async def admin_reset_bracket(public_id: str, db: AsyncSession) -> None:
     """
 
     event = await access.event_by_public_id(public_id, db, lock=True)
+    permissions.require(await permissions.actor_for(user_id, event, db), "reset_published_bracket")
     bracket = await _bracket(event.id, db, lock=True)
     if not bracket:
         raise HTTPException(status_code=409, detail="This event has no bracket.")
@@ -2597,13 +2599,17 @@ async def build_playoff(
 ) -> HostedEventView:
     """Staff build a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
 
-    return await _event_out(await playoff_seeding.build_playoff(public_id, body, db), user_id, db)
+    return await _event_out(
+        await playoff_seeding.build_playoff(user_id, public_id, body, db), user_id, db
+    )
 
 
 async def reset_playoff(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
     """Staff reset a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
 
-    return await _event_out(await playoff_seeding.reset_playoff(public_id, db), user_id, db)
+    return await _event_out(
+        await playoff_seeding.reset_playoff(user_id, public_id, db), user_id, db
+    )
 
 
 async def revert(

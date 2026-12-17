@@ -599,7 +599,7 @@ async def admin_cancel_event(
         admin_cancel_event as cancel,
     )  # brackets doesn't import this module
 
-    event = await cancel(public_id, db)
+    event = await cancel(admin["sub"], public_id, db)
     log_staff_action(
         db,
         admin,
