@@ -14,7 +14,7 @@ from app.models.pass_orders import EventPassTiers
 from app.models.wallet import LedgerAccounts
 from app.services.event_money import auto_cancel_due
 from tests.support.accounts import Account, add_player_profile, create_account, create_staff
-from tests.support.event_records import is_stored, old_copies, stored_event, stored_lan
+from tests.support.event_records import is_stored, stored_bracket, stored_event, stored_lan
 from tests.support.hosted_events import (
     add_entry,
     cancel_as_host,
@@ -71,10 +71,21 @@ async def test_the_facts_of_an_event_with_a_bracket_are_stored_once(client: http
     _, staff_built = await create_staff_built_bracket(client, host)
 
     for public_id in (hosted, staff_built):
-        copies = await old_copies(public_id)
-        # The columns' defaults.
-        assert (copies.pop("description"), copies.pop("venue")) == ("", "")
-        assert set(copies.values()) == {None}
+        bracket = await stored_bracket(public_id)
+        # A LAN's venue is on lan_events.
+        assert bracket["venue"] == ""
+        assert not set(bracket) & {
+            "name",
+            "event_type",
+            "host_profile_id",
+            "game_id",
+            "starts_at",
+            "team_size",
+            "description",
+            "cancelled_at",
+            "cancel_reason",
+            "listed_lan_id",
+        }
 
 
 async def test_a_leagues_venue_stays_on_its_bracket(client: httpx.AsyncClient):
