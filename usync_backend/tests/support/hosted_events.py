@@ -335,6 +335,32 @@ async def cancel_as_staff(
     )
 
 
+async def post_event(client: httpx.AsyncClient, host: Account, **settings: Any) -> httpx.Response:
+    """The host posts a free tournament through the app, unless told otherwise."""
+
+    body = {
+        "hostProfile": host.profile_public_id,
+        "name": "Friday Cup",
+        "eventType": "tournament",
+        "game": "rocket_league",
+        "format": "single_elim",
+        "teamSize": "4v4",
+        "bestOf": 3,
+        "startsAt": "2030-01-01T18:00:00Z",
+    } | settings
+    if body["eventType"] == "lan":
+        body.setdefault("venue", "Columbus, OH")
+    return await client.post("/brackets", json=body, headers=host.headers)
+
+
+async def posted(client: httpx.AsyncClient, host: Account, **settings: Any) -> str:
+    """The new event's public id."""
+
+    response = await post_event(client, host, **settings)
+    assert response.status_code == 200, response.text
+    return response.json()["id"]
+
+
 async def _call_of_duty(db: AsyncSession) -> int:
     return (await db.execute(select(Games.id).where(Games.key == "call_of_duty"))).scalar_one()
 

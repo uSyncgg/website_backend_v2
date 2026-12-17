@@ -45,8 +45,7 @@ async def show_as_host(event: HostedEvent, host: Account) -> None:
     """Changes the host the event shows, but not its owner."""
 
     async with AsyncSessionLocal.begin() as db:
-        bracket = await db.get_one(BracketEvents, event.id)
-        bracket.host_profile_id = bracket.event.host_profile_id = host.profile_id
+        (await db.get_one(BracketEvents, event.id)).event.host_profile_id = host.profile_id
 
 
 async def event_without_its_host_profile() -> HostedEvent:

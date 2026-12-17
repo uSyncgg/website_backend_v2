@@ -2,7 +2,6 @@ import asyncio
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import httpx
 import pytest
@@ -22,6 +21,8 @@ from tests.support.hosted_events import (
     cancel_as_staff,
     create_event,
     create_team,
+    post_event,
+    posted,
 )
 from tests.support.listed_brackets import create_bracket
 from tests.support.listings import create_league_parent
@@ -29,30 +30,6 @@ from tests.support.passes import Lan, add_tier, create_lan
 
 # Every hosted event is one event in `events`, next to its bracket. Nothing in the API shows its
 # path or its owner yet, so these tests read the stored rows.
-
-
-async def post_event(client: httpx.AsyncClient, host: Account, **settings: Any) -> httpx.Response:
-    body = {
-        "hostProfile": host.profile_public_id,
-        "name": "Friday Cup",
-        "eventType": "tournament",
-        "game": "rocket_league",
-        "format": "single_elim",
-        "teamSize": "4v4",
-        "bestOf": 3,
-        "startsAt": "2030-01-01T18:00:00Z",
-    } | settings
-    if body["eventType"] == "lan":
-        body.setdefault("venue", "Columbus, OH")
-    return await client.post("/brackets", json=body, headers=host.headers)
-
-
-async def posted(client: httpx.AsyncClient, host: Account, **settings: Any) -> str:
-    """The new event's public id."""
-
-    response = await post_event(client, host, **settings)
-    assert response.status_code == 200, response.text
-    return response.json()["id"]
 
 
 async def path_of(public_id: str) -> str:
