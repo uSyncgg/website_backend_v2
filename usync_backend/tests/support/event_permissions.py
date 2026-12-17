@@ -72,10 +72,10 @@ class Refused:
 
 @dataclass(frozen=True)
 class Shows:
-    """What an event view returns to the account: its canManage and isHost."""
+    """What an event view returns to the account: its canManage and isEventOwner."""
 
     can_manage: bool
-    is_host: bool
+    is_event_owner: bool
 
 
 Outcome = Allowed | Refused | Shows
@@ -525,7 +525,7 @@ async def _event_page(client: httpx.AsyncClient, world: World, actor: Account) -
     response = await client.get(world.url, headers=actor.headers)
     assert response.status_code == 200, response.text
     page = response.json()
-    return Shows(page["canManage"], page["isHost"])
+    return Shows(page["canManage"], page["isEventOwner"])
 
 
 async def _listed_as(client: httpx.AsyncClient, world: World, actor: Account) -> Shows | None:
@@ -534,7 +534,7 @@ async def _listed_as(client: httpx.AsyncClient, world: World, actor: Account) ->
         assert response.status_code == 200, response.text
         for event in response.json()["events"]:
             if event["id"] == world.public_id:
-                return Shows(event["canManage"], event["isHost"])
+                return Shows(event["canManage"], event["isEventOwner"])
     return None
 
 

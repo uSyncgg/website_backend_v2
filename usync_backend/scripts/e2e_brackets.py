@@ -221,7 +221,10 @@ async def main():
         )
         await svc.respond_admin_invite(adm_uid, uuid.UUID(invites[0]["id"]), True, db)
         as_admin = await svc.get_event(eid, adm_uid, db)
-        check("admin manages but isn't the host", as_admin["canManage"] and not as_admin["isHost"])
+        check(
+            "admin manages but isn't the event owner",
+            as_admin["canManage"] and not as_admin["isEventOwner"],
+        )
         await expect_http(
             db, "admin can't delete the event", svc.delete_event(adm_uid, eid, db), 404
         )
