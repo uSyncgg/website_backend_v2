@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
 from app.models.brackets import BracketEntries, BracketEntryPlayers, BracketEvents, Brackets
-from app.models.host_data import Events
+from app.models.host_data import CancelReason, Events
 from app.models.users import Profiles
 from app.models.wallet import (
     EVENT_ACCOUNT_TYPES,
@@ -697,7 +697,7 @@ async def refund_guarantee(event: BracketEvents, db: AsyncSession) -> int:
 # ---- cancelling ----------------------------------------------------------------------------
 
 
-async def cancel(event: BracketEvents, reason: str, db: AsyncSession) -> None:
+async def cancel(event: BracketEvents, reason: CancelReason, db: AsyncSession) -> None:
     """
     Calls the event off: every paid entry fee and the guarantee go back to whoever paid them,
     sign-ups close, and everyone entered and running it is told. The event stays (cancelled). A

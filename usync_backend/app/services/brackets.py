@@ -5,7 +5,7 @@ from typing import Literal, NotRequired, TypedDict, overload
 
 from fastapi import HTTPException
 from openai import AsyncOpenAI
-from pydantic import with_config
+from pydantic import TypeAdapter, with_config
 from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,7 +35,7 @@ from app.models.brackets import (
     SignupFormData,
 )
 from app.models.games import GameModes, Games, GameTitles, Rulesets
-from app.models.host_data import Events
+from app.models.host_data import Events, EventType
 from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.users import Profiles, ProfileType, UsersParent
 from app.models.wallet import LedgerAccounts
@@ -89,6 +89,8 @@ HOSTING_TYPES = ("host", "venue")
 MAX_EVENTS_PER_HOST = 200
 MAX_ADMINS = 10
 PAGE_SIZE = 50
+# EventCreate takes the type as text that matches a pattern, which is part of the API.
+_event_type: TypeAdapter[EventType] = TypeAdapter(EventType)
 
 
 class ProfileRefView(TypedDict):
@@ -1323,7 +1325,7 @@ async def create_event(
     facts = event_identity.NewEventFacts(
         owner_id=host.account_id,
         host_profile_id=host.id,
-        event_type=body.event_type,
+        event_type=_event_type.validate_python(body.event_type),
         name=body.name.strip(),
         game_id=game.id,
         starts_at=body.starts_at,
