@@ -1,5 +1,6 @@
 import uuid
 
+from fastapi import HTTPException
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
@@ -45,6 +46,22 @@ async def listed_lan_at(path: str, db: AsyncSession) -> LanEvents | None:
     """The listed LAN whose page is /lans/{path}."""
 
     return (await db.scalars(listed_lans().where(Events.path == f"/{path}"))).first()
+
+
+async def listed_lan_or_404(
+    lans: Select[tuple[LanEvents]], path: str, db: AsyncSession
+) -> LanEvents:
+    """
+    The one of these listed LANs with this path, or a 404.
+
+    ::param lans listed_lans(), or listed_lans_of() a game
+    ::param path the LAN's path, without its leading "/"
+    """
+
+    lan = (await db.scalars(lans.where(Events.path == f"/{path}"))).first()
+    if lan is None:
+        raise HTTPException(status_code=404, detail=f"Event not found: /{path}")
+    return lan
 
 
 def lan_page(lan: LanEvents) -> LansOut:

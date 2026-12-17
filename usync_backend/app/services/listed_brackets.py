@@ -28,7 +28,7 @@ from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import lookups
 from app.services.event_identity import add_listed_lan_bracket, facts_of, lock_events
-from app.services.listed_lans import CONVENTIONS, listed_lan_at, listed_lans
+from app.services.listed_lans import CONVENTIONS, listed_lan_or_404, listed_lans
 from app.services.naming import new_public_id
 
 # The bracket uSync staff build for a listed LAN's main event (spec #148). It's on the LAN's own
@@ -71,9 +71,7 @@ async def published_bracket(lan_path: str, db: AsyncSession) -> LanBracketOut | 
     ::return the bracket, None if it has none published yet, or 404 for an unknown LAN
     """
 
-    lan = await listed_lan_at(lan_path, db)
-    if lan is None:
-        raise HTTPException(status_code=404, detail=f"Event not found: /{lan_path}")
+    lan = await listed_lan_or_404(listed_lans(), lan_path, db)
     row = await _bracket_row(lan.event_id, db)
     if row is None or row[1] not in ("published", "complete"):
         return None
