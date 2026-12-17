@@ -40,7 +40,7 @@ async def test_passes_tab_lists_a_listed_lan_that_sells_passes_with_its_tier_cou
         {
             "id": str(lan.event_id),
             "name": "Basai Crown Series",
-            "date": "Dec 12 - 14, 2026",
+            "date": "December 12 - 14, 2026",
             "path": f"/{lan.slug}",
             "tier_count": 2,
             "total_paid": 0,
@@ -109,7 +109,7 @@ async def test_pass_page_shows_the_event_header(client: httpx.AsyncClient):
     assert page.json()["event"] == {
         "id": str(lan.event_id),
         "name": "Basai Crown Series",
-        "date": "Dec 12 - 14, 2026",
+        "date": "December 12 - 14, 2026",
         "path": f"/{lan.slug}",
     }
 

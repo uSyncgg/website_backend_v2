@@ -397,12 +397,12 @@ def copy_lans_back() -> None:
         SET name = moved.name,
             date = CASE
                 WHEN lan.date IS NOT NULL AND moved.dates_unchanged THEN lan.date
-                WHEN moved.first_day = moved.end_date THEN to_char(moved.first_day, 'FMMon FMDD, YYYY')
+                WHEN moved.first_day = moved.end_date THEN to_char(moved.first_day, 'FMMonth FMDD, YYYY')
                 WHEN date_trunc('month', moved.first_day) = date_trunc('month', moved.end_date)
-                    THEN to_char(moved.first_day, 'FMMon FMDD') || to_char(moved.end_date, ' - FMDD, YYYY')
+                    THEN to_char(moved.first_day, 'FMMonth FMDD') || to_char(moved.end_date, ' - FMDD, YYYY')
                 WHEN date_trunc('year', moved.first_day) = date_trunc('year', moved.end_date)
-                    THEN to_char(moved.first_day, 'FMMon FMDD') || to_char(moved.end_date, ' - FMMon FMDD, YYYY')
-                ELSE to_char(moved.first_day, 'FMMon FMDD, YYYY') || to_char(moved.end_date, ' - FMMon FMDD, YYYY')
+                    THEN to_char(moved.first_day, 'FMMonth FMDD') || to_char(moved.end_date, ' - FMMonth FMDD, YYYY')
+                ELSE to_char(moved.first_day, 'FMMonth FMDD, YYYY') || to_char(moved.end_date, ' - FMMonth FMDD, YYYY')
             END,
             details = moved.details,
             fee_details = moved.fee_details,

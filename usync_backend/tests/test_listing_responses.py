@@ -202,10 +202,10 @@ async def test_a_lan_has_its_own_page(visitor: httpx.AsyncClient, fields: dict[s
 @pytest.mark.parametrize(
     ("first_day", "last_day", "dates"),
     [
-        (date(2026, 8, 9), date(2026, 8, 9), "Aug 9, 2026"),
-        (date(2026, 9, 4), date(2026, 9, 6), "Sep 4 - 6, 2026"),
-        (date(2026, 10, 30), date(2026, 11, 1), "Oct 30 - Nov 1, 2026"),
-        (date(2026, 12, 31), date(2027, 1, 2), "Dec 31, 2026 - Jan 2, 2027"),
+        (date(2026, 8, 9), date(2026, 8, 9), "August 9, 2026"),
+        (date(2026, 9, 4), date(2026, 9, 6), "September 4 - 6, 2026"),
+        (date(2026, 10, 30), date(2026, 11, 1), "October 30 - November 1, 2026"),
+        (date(2026, 12, 31), date(2027, 1, 2), "December 31, 2026 - January 2, 2027"),
     ],
 )
 async def test_a_lans_dates_are_worded_the_same_everywhere(
@@ -238,7 +238,7 @@ async def test_a_lans_dates_are_the_ones_at_the_venue(
 
     page = await get(client, "/events/lans/frag-fest/information")
 
-    assert page["date"] == "Sep 4, 2026"
+    assert page["date"] == "September 4, 2026"
 
 
 async def test_a_lan_without_coordinates_is_shown_at_0_0(client: httpx.AsyncClient):
