@@ -246,14 +246,13 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             event_owner=Shows(True, True),
             accepted_event_admin=Shows(True, False),
         ),
-        # Today's mismatch: the event page says staff can manage a listed LAN bracket, the lists
-        # don't. #32 flips these two rows to Shows(True, False).
+        # Same answer as the event page: staff manage a listed LAN bracket (#32).
         "listed": row(
             Shows(False, False),
             event_owner=Shows(True, True),
             accepted_event_admin=Shows(True, False),
-            usync_staff=Shows(False, False),
-            money_staff=Shows(False, False),
+            usync_staff=Shows(True, False),
+            money_staff=Shows(True, False),
         ),
     },
     # ---- uSync staff's admin routes ----

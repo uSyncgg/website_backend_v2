@@ -882,7 +882,7 @@ async def _summaries(
         .scalars()
         .all()
     }
-    admin_of = await permissions.admin_event_ids(user_id, db)
+    actors = await permissions.actors_for(user_id, events, db)
     roles = await my_team_roles(user_id, db)
     open_counts = await issues.open_counts(ids, db)
     hosts: dict[uuid.UUID | None, str] = dict(
@@ -902,8 +902,9 @@ async def _summaries(
         facts = event_identity.facts_of(event)
         host_profile_id = event.event.host_profile_id
         bracket = brackets.get(event.id)
-        is_host = permissions.owns_event(user_id, event)
-        can_manage = is_host or event.id in admin_of
+        actor = actors[event.id]
+        is_host = "event_owner" in actor.roles
+        can_manage = permissions.can(actor, "manage_event")
         entries = await entries_of(event.id, db) if user_id else []
         viewer = (
             await access.viewer_entry(user_id, entries, db, roles, solo=facts.team_size == 1)
