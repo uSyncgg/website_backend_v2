@@ -156,8 +156,8 @@ async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> cha
     """
 
     event = await access.event_by_public_id(public_id, db)
-    access.refuse_side_actions(event)
     actor = await permissions.actor_for(user_id, event, db)
+    permissions.require(actor, "side_action")
     permissions.require(actor, "join_match_chat")
     _, _, chat = await _match_and_chat(public_id, code, db, event)
     await chats.open_chat(chat.id, db, lock=True)
@@ -187,13 +187,9 @@ async def call_admin(user_id: str, public_id: str, code: str, db: AsyncSession) 
     """
 
     event = await access.event_by_public_id(public_id, db)
-    access.refuse_side_actions(event)
+    permissions.require(await permissions.actor_for(user_id, event, db), "side_action")
     event, match, chat = await _match_and_chat(public_id, code, db, event)
-    me = await chats.member_of(user_id, chat.id, db)
-    if me.role != "player":
-        raise HTTPException(
-            status_code=403, detail="Only the players in this match can call an admin."
-        )
+    me = await permissions.require_chat_member(user_id, event, chat.id, "call_admin", db)
     await chats.open_chat(chat.id, db, lock=True)
     entry = (
         (

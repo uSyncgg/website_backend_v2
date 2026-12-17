@@ -88,10 +88,8 @@ def message_out(message: ChatMessages, sender: Profiles | None) -> ChatMessageVi
 
 async def member_of(user_id: str, chat_id: uuid.UUID, db: AsyncSession) -> ChatMembers:
     """
-    The signed-in account's membership of the chat, or a 403. An account with several (more than
-    one of its profiles in the chat) acts as its acting profile on the match's event: a picked
-    player profile, else the one it runs the event as. A membership left by a profile it no longer
-    acts as (the owner's host profile changed) still counts, the player one first.
+    The signed-in account's membership of the chat, or a 403. Of several (more than one of its
+    profiles in the chat), the one for its acting profile on the match's event.
     """
 
     rows = (
@@ -107,24 +105,17 @@ async def member_of(user_id: str, chat_id: uuid.UUID, db: AsyncSession) -> ChatM
     )
     if not rows:
         raise HTTPException(status_code=403, detail="You're not in this chat.")
-    if len(rows) > 1:
-        found = (
-            await db.execute(
-                select(BracketEvents, BracketMatches)
-                .join(MatchChats, MatchChats.event_id == BracketEvents.id)
-                .join(BracketMatches, BracketMatches.id == MatchChats.match_id)
-                .where(MatchChats.chat_id == chat_id)
-            )
-        ).first()
-        if found is not None:
-            event, match = found
-            sides = [s for s in (match.entry_a_id, match.entry_b_id) if s is not None]
-            actor = await permissions.actor_for(user_id, event, db)
-            profile_id = await permissions.acting_profile(actor, event, db, sides=sides)
-            acting = next((m for m in rows if m.profile_id == profile_id), None)
-            if acting is not None:
-                return acting
-    return min(rows, key=lambda m: m.role != "player")
+    if len(rows) == 1:
+        return rows[0]
+    event = await db.scalar(
+        select(BracketEvents)
+        .join(MatchChats, MatchChats.event_id == BracketEvents.id)
+        .where(MatchChats.chat_id == chat_id)
+    )
+    if event is None:
+        return min(rows, key=lambda m: m.role != "player")
+    actor = await permissions.actor_for(user_id, event, db)
+    return await permissions.acting_membership(actor, event, rows, db)
 
 
 async def open_chat(chat_id: uuid.UUID, db: AsyncSession, lock: bool = False) -> Chats:

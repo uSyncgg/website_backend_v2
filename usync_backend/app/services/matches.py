@@ -27,7 +27,7 @@ from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
 from app.services import event_permissions as permissions
 from app.services import match_chats
-from app.services.entries import entry_accounts
+from app.services.entries import entries_of, entry_accounts
 from app.services.event_identity import facts_of
 from app.services.notifications import notify
 
@@ -208,15 +208,30 @@ async def _settle(
 # ---- players -------------------------------------------------------------------
 
 
+async def _acting_side(
+    user_id: str,
+    event: BracketEvents,
+    match: BracketMatches,
+    action: permissions.Action,
+    db: AsyncSession,
+) -> BracketEntries:
+    """The side of the match the signed in account does the action for, or the action's refusal."""
+
+    sides = [
+        e for e in await entries_of(event.id, db) if e.id in (match.entry_a_id, match.entry_b_id)
+    ]
+    return await permissions.require_entrant(user_id, event, sides, action, db)
+
+
 async def report(
     user_id: str, public_id: str, code: str, body: MatchScore, db: AsyncSession
 ) -> BracketEvents:
     event = await access.event_by_public_id(public_id, db, lock=True)
-    access.refuse_side_actions(event)
+    permissions.require(await permissions.actor_for(user_id, event, db), "side_action")
     bracket, rows = await _live(event, db)
     match = _match(rows, code)
-    me = await access.acting_entry(user_id, event, db, (match.entry_a_id, match.entry_b_id))
-    if match.status != "ready" or me.id not in (match.entry_a_id, match.entry_b_id):
+    me = await _acting_side(user_id, event, match, "report_result", db)
+    if match.status != "ready":
         raise HTTPException(
             status_code=409, detail="You can only report your own match while it's being played."
         )
@@ -303,11 +318,11 @@ async def report_no_show(
     user_id: str, public_id: str, code: str, db: AsyncSession
 ) -> BracketEvents:
     event = await access.event_by_public_id(public_id, db, lock=True)
-    access.refuse_side_actions(event)
+    permissions.require(await permissions.actor_for(user_id, event, db), "side_action")
     _, rows = await _live(event, db)
     match = _match(rows, code)
-    me = await access.acting_entry(user_id, event, db, (match.entry_a_id, match.entry_b_id))
-    if match.status != "ready" or me.id not in (match.entry_a_id, match.entry_b_id):
+    me = await _acting_side(user_id, event, match, "report_no_show", db)
+    if match.status != "ready":
         raise HTTPException(
             status_code=409, detail="You can only report a no-show in your own match."
         )
@@ -355,12 +370,10 @@ async def dispute_after_advancing(
     """
 
     event = await access.event_by_public_id(public_id, db, lock=True)
-    access.refuse_side_actions(event)
+    permissions.require(await permissions.actor_for(user_id, event, db), "side_action")
     _, rows = await _live(event, db)
     match = _match(rows, code)
-    me = await access.acting_entry(user_id, event, db, (match.entry_a_id, match.entry_b_id))
-    if me.id not in (match.entry_a_id, match.entry_b_id):
-        raise HTTPException(status_code=403, detail="Only the two sides of a match can dispute it.")
+    me = await _acting_side(user_id, event, match, "dispute_after_advancing", db)
     closes = dispute_closes_at(match)
     if closes is None:
         raise HTTPException(

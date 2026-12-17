@@ -1,5 +1,4 @@
 import uuid
-from collections.abc import Iterable
 from datetime import datetime
 
 from fastapi import HTTPException
@@ -14,21 +13,20 @@ from app.models.brackets import (
 )
 from app.models.host_data import Events
 from app.models.users import Profiles
-from app.services.entries import entries_of, my_team_roles
-from app.services.event_identity import facts_of, lock_events
+from app.services.entries import my_team_roles
+from app.services.event_identity import lock_events
 from app.services.naming import account_profile_ids
 
 # The lookups every bracket service needs, and the checks event_permissions doesn't hold yet. This
 # module only reads; it imports no other bracket service, so they can all import it. Who may run,
-# delete or cancel an event, and change its admins, is in event_permissions.
+# delete or cancel an event, change its admins, and act for an entrant, is in event_permissions.
 #
 # - The profile shown as the host gives nobody access, but the host's money still goes to and from
 #   its account (event_money.host_account).
 # - The owner, the host's account and every invited event admin, accepted or not, can't play in the
 #   event.
-# - An entrant can be acted for (reporting, unregistering, picking players) by its team's current
-#   owner or captain, or in a solo event also by the player - from the signed in account's own team role, never from
-#   whoever happened to register the team.
+# - The event page shows the signed in account's entrant (viewer_entry) by its own team role, never
+#   by whoever happened to register the team.
 
 my_profile_ids = account_profile_ids
 
@@ -90,19 +88,6 @@ def cancelled_at(event: BracketEvents) -> datetime | None:
     """When the bracket was cancelled, or None if it isn't."""
 
     return event.event.cancelled_at if is_cancelled(event) else None
-
-
-def refuse_side_actions(event: BracketEvents) -> None:
-    """
-    A listed LAN's bracket is run in person by uSync staff, who enter every result. Its entrants
-    have no accounts, so reporting, no-shows, disputes and match chats don't apply.
-    """
-
-    if is_listed_lan_bracket(event):
-        raise HTTPException(
-            status_code=403,
-            detail="uSync staff enter this bracket's results, so teams can't report, dispute or chat here.",
-        )
 
 
 async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
@@ -200,30 +185,3 @@ async def viewer_entry(
         if is_mine and (found is None or rank(x, can_act) > rank(*found)):
             found = (x, can_act)
     return found
-
-
-async def acting_entry(
-    user_id: str,
-    event: BracketEvents,
-    db: AsyncSession,
-    among: Iterable[uuid.UUID | str | None] | None = None,
-) -> BracketEntries:
-    """
-    The entrant the signed in account may act for in a match, or a 403: any picked player of the
-    entry, or its team's owner or a captain. `among` narrows it to some entries (a match's two
-    sides, or the entrant the request names): a captain can have several entries in a solo event.
-    """
-
-    entries = await entries_of(event.id, db)
-    if among is not None:
-        among = {str(a) for a in among if a}
-        entries = [e for e in entries if str(e.id) in among]
-    found = await viewer_entry(
-        user_id, entries, db, solo=facts_of(event).team_size == 1, players_act=True
-    )
-    if not found or not found[1]:
-        raise HTTPException(
-            status_code=403,
-            detail="Only a player in this match (or the team's owner or captain) can do that.",
-        )
-    return found[0]
