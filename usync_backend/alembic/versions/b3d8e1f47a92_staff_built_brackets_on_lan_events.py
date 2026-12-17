@@ -15,8 +15,8 @@ The LAN's event takes what only its bracket knew:
 - its host, whose account becomes the owner if the LAN has none.
 - its cancellation, if it was cancelled. A LAN cancelled on its own stays cancelled, with no reason.
 
-updated_at stays as it was, as nobody edited the listing. The app still writes listed_lan_id, which
-nothing reads, until a later migration drops it.
+updated_at stays as it was, as nobody edited the listing. listed_lan_id stays until a later
+migration drops it, but the app that ships with this doesn't read or write it.
 
 It stops, changing nothing, and lists the brackets that don't match their LAN.
 
