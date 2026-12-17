@@ -11,9 +11,10 @@ from app.core.dependencies import LoginClaims
 from app.models.users import Profiles, UsersParent
 from app.models.wallet import Wallets, Withdrawals
 from app.services import WITHDRAWAL_MIN_CENTS, ledger
+from app.services.admin_audit import log_staff_action
 from app.services.money_alerts import format_money, send_money_alert
 from app.services.notifications import notify
-from app.services.wallet import WalletView, _audit, my_wallet
+from app.services.wallet import WalletView, my_wallet
 
 # Withdrawals (GLOSSARY.md): a user asks to withdraw some or all of their Earnings, never
 # Deposited Funds. Asking moves the money from Earnings to the wallet's Pending Withdrawal
@@ -313,7 +314,7 @@ async def complete_withdrawal(
         uuid.UUID(admin["sub"]),
         reference,
     )
-    _audit(
+    log_staff_action(
         db,
         admin,
         "wallet:withdrawal_complete",
@@ -363,7 +364,7 @@ async def return_withdrawal(
     withdrawal.decided_by_account_id, withdrawal.return_reason = uuid.UUID(admin["sub"]), reason
     await db.flush()
     await ledger.unfreeze_if_clear(wallet, db)
-    _audit(
+    log_staff_action(
         db,
         admin,
         "wallet:withdrawal_return",

@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dependencies import is_money_staff
 from app.models.admin import Admins
 from app.models.brackets import (
     BracketEntries,
@@ -28,8 +29,8 @@ from app.services.naming import account_profile_ids
 # - uSync staff (the admins table) also manage the bracket of a listed LAN's main event (events
 #   whose hosting is listed), and no other event. Those with money access can also delete it and
 #   change its admins.
-# - Staff: the owner, the host's account and every invited admin, accepted or not. Staff can't play
-#   in the event.
+# - The owner, the host's account and every invited event admin, accepted or not, can't play in the
+#   event.
 # - An entrant can be acted for (reporting, unregistering, picking players) by its team's current
 #   owner or captain, or in a solo event also by the player - from the signed in account's own team role, never from
 #   whoever happened to register the team.
@@ -146,15 +147,6 @@ async def is_usync_staff(user_id: str | None, db: AsyncSession) -> bool:
         return False
     staff = await db.scalar(select(Admins.user_id).where(Admins.user_id == uuid.UUID(user_id)))
     return staff is not None
-
-
-async def is_money_staff(user_id: str, db: AsyncSession) -> bool:
-    """Whether the signed in account is uSync staff with money access."""
-
-    allowed = await db.scalar(
-        select(Admins.can_manage_money).where(Admins.user_id == uuid.UUID(user_id))
-    )
-    return allowed is True
 
 
 async def manages_as_usync_staff(
@@ -400,10 +392,10 @@ async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
     return [str(a) for a in (event.event.user_id, *admins) if a]
 
 
-async def staff_accounts(event: BracketEvents, db: AsyncSession) -> set[str]:
+async def accounts_that_cant_play(event: BracketEvents, db: AsyncSession) -> set[str]:
     """
-    The owner, the host's account and every invited admin's (accepted or not). None of them can
-    play.
+    The owner, the host's account and every invited event admin's (accepted or not), as they help
+    run the event.
     """
 
     host = (

@@ -17,9 +17,9 @@ deletes its bracket; ledger entries and passes still refuse the delete.
   share the leagues' URLs.
 - updated_at is when the event was created or cancelled, the last changes with a known time.
 
-bracket_events keeps its own copy of the shared facts, still required, which the app writes
-alongside events until a later migration. Brackets uSync staff built for a listed LAN get their
-event_id in the next one, so it's optional until then.
+bracket_events keeps its own copy of the shared facts, still required until
+b7d2f4a91c63, which ships with this: the app only writes them to events. Brackets uSync staff built
+for a listed LAN get their event_id in the next one, so it's optional until then.
 
 It stops, changing nothing, and lists the hosted events with a blank name.
 

@@ -8,6 +8,7 @@ from sqlalchemy import update
 from app.core.db import AsyncSessionLocal
 from app.models.host_data import Events, LeagueEvents
 from tests.support.accounts import Account, create_account, create_staff
+from tests.support.hosted_events import posted
 from tests.support.listed_brackets import create_bracket
 from tests.support.listings import create_league
 from tests.support.migration_events import add_bracket_event
@@ -61,23 +62,6 @@ async def requested(
     response = await client.request(method, url, json=body, headers=account.headers)
     assert response.is_success, response.text
     return response
-
-
-async def posted(client: httpx.AsyncClient, host: Account, **settings: Any) -> str:
-    """A new hosted event's public id."""
-
-    body = {
-        "hostProfile": host.profile_public_id,
-        "name": "New Cup",
-        "eventType": "tournament",
-        "game": "rocket_league",
-        "format": "single_elim",
-        "teamSize": "3v3",
-        "bestOf": 3,
-        "startsAt": "2030-01-01T18:00:00Z",
-        "description": "New.",
-    } | settings
-    return (await requested(client, host, "POST", "/brackets", body)).json()["id"]
 
 
 async def test_everything_goes_back_after_the_app_created_and_changed_events(
@@ -136,7 +120,15 @@ async def test_everything_goes_back_after_the_app_created_and_changed_events(
 
         # Hosted events created, edited, delayed, cancelled and deleted.
         new = {
-            event_type: await posted(client, host, eventType=event_type, venue="Toledo, OH")
+            event_type: await posted(
+                client,
+                host,
+                name="New Cup",
+                eventType=event_type,
+                teamSize="3v3",
+                description="New.",
+                venue="Toledo, OH",
+            )
             for event_type in ("lan", "league", "tournament")
         }
         edits = {"name": "Edited Cup", "description": "Edited.", "venue": "Dayton, OH"}

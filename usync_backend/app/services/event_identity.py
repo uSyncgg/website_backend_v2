@@ -10,7 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.brackets import BracketEvents
 from app.models.games import Games
-from app.models.host_data import Events, LanEvents, LeagueParentEvents
+from app.models.host_data import (
+    CancelReason,
+    Events,
+    EventType,
+    LanEvents,
+    LeagueParentEvents,
+)
 from app.models.pass_orders import EventPassTiers
 from app.services.event_dates import check_starts_by_end_date
 from app.services.event_paths import candidate_paths
@@ -35,7 +41,7 @@ class NewEventFacts:
 
     owner_id: uuid.UUID  # The account of its host profile.
     host_profile_id: uuid.UUID
-    event_type: str
+    event_type: EventType
     name: str
     game_id: int
     starts_at: datetime
@@ -51,7 +57,7 @@ class SharedFacts(TypedDict, total=False):
     description: str
     starts_at: datetime
     cancelled_at: datetime
-    cancel_reason: str
+    cancel_reason: CancelReason
     venue: str
 
 

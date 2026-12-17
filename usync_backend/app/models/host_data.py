@@ -29,6 +29,9 @@ Hosting = Literal["listed", "hosted"]
 Region = Literal["ALL", "NA", "USA", "EU", "UK", "APAC", "OCE", "SA", "ME"]
 # WAGER and XP (head-to-head) are listed platforms. db-tools writes them, in capitals.
 EventType = Literal["league", "lan", "tournament", "league_parent", "WAGER", "XP"]
+# Who cancelled the event, min_entrants being the sweeper, for too few entrants.
+CancelReason = Literal["host", "min_entrants", "admin"]
+PrizeBasis = Literal["guaranteed", "entrant_based"]
 
 
 class Events(Base):
@@ -76,11 +79,11 @@ class Events(Base):
     verified: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     archived: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    cancel_reason: Mapped[str | None] = mapped_column()
+    cancel_reason: Mapped[CancelReason | None] = mapped_column(String)
     # What a listed event's page says it costs and pays. Hosted events' money is on bracket_events.
     entry_fee_cents: Mapped[int | None] = mapped_column()
     prize_cents: Mapped[int | None] = mapped_column()
-    prize_basis: Mapped[str | None] = mapped_column()
+    prize_basis: Mapped[PrizeBasis | None] = mapped_column(String)
     fee_details: Mapped[list[str]] = mapped_column(
         ARRAY(String), default=list, server_default=text("'{}'")
     )

@@ -5,14 +5,13 @@ from typing import Literal, NotRequired, TypedDict, overload
 
 from fastapi import HTTPException
 from openai import AsyncOpenAI
-from pydantic import with_config
+from pydantic import TypeAdapter, with_config
 from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core import clock
-from app.models.admin import AdminAuditLog
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -35,7 +34,7 @@ from app.models.brackets import (
     SignupFormData,
 )
 from app.models.games import GameModes, Games, GameTitles, Rulesets
-from app.models.host_data import Events
+from app.models.host_data import Events, EventType
 from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.users import Profiles, ProfileType, UsersParent
 from app.models.wallet import LedgerAccounts
@@ -56,6 +55,7 @@ from app.services import event_identity, listed_brackets, lookups, match_chats, 
 from app.services import event_issues as issues
 from app.services import event_money as money
 from app.services import matches as play
+from app.services.admin_audit import log_staff_action
 from app.services.event_identity import facts_of
 from app.services.naming import moderate_name, new_public_id
 from app.services.notifications import notify
@@ -89,6 +89,8 @@ HOSTING_TYPES = ("host", "venue")
 MAX_EVENTS_PER_HOST = 200
 MAX_ADMINS = 10
 PAGE_SIZE = 50
+# EventCreate takes the type as text that matches a pattern, which is part of the API.
+_event_type: TypeAdapter[EventType] = TypeAdapter(EventType)
 
 
 class ProfileRefView(TypedDict):
@@ -1323,7 +1325,7 @@ async def create_event(
     facts = event_identity.NewEventFacts(
         owner_id=host.account_id,
         host_profile_id=host.id,
-        event_type=body.event_type,
+        event_type=_event_type.validate_python(body.event_type),
         name=body.name.strip(),
         game_id=game.id,
         starts_at=body.starts_at,
@@ -1441,14 +1443,13 @@ async def _log_if_staff(
 
     if access.owns_event(user_id, event):
         return
-    account_id = uuid.UUID(user_id)
     email = (
-        await db.execute(select(UsersParent.email).where(UsersParent.id == account_id))
+        await db.execute(select(UsersParent.email).where(UsersParent.id == uuid.UUID(user_id)))
     ).scalar_one()
     details = {"event_id": event.public_id, "event_name": event_identity.facts_of(event).name}
     if player is not None:
         details["player"] = player
-    db.add(AdminAuditLog(admin_id=account_id, admin_email=email, action=action, details=details))
+    log_staff_action(db, {"sub": user_id, "email": email}, action, details)
 
 
 async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
@@ -1647,9 +1648,9 @@ async def _check_players(
     up), and nobody plays two events that start at the exact same time.
     """
 
-    staff = await access.staff_accounts(event, db)
+    cant_play = await access.accounts_that_cant_play(event, db)
     for p in profiles:
-        if str(p.account_id) in staff:
+        if str(p.account_id) in cant_play:
             raise HTTPException(
                 status_code=409,
                 detail=f"{p.username} is helping run this event, so they can't play in it.",
@@ -1804,7 +1805,7 @@ async def register(
     # Sign-ups stay open while the host drafts the seeding; publishing rechecks the field.
     if (bracket and bracket.status != "draft") or not event.registration_open:
         raise HTTPException(status_code=409, detail="Sign-ups are closed.")
-    if str(user_id) in await access.staff_accounts(event, db):
+    if str(user_id) in await access.accounts_that_cant_play(event, db):
         raise HTTPException(
             status_code=409, detail="You're helping run this event, so you can't sign up for it."
         )
@@ -2192,10 +2193,10 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
                 f"Only {len(signed_up)} signed up, and this event needs at least {event.min_entrants} to start. It can start once more sign up."
             ),
         )
-    staff = await access.staff_accounts(event, db)
+    cant_play = await access.accounts_that_cant_play(event, db)
     playing = await access.player_accounts(signed_up, db)
     for e in signed_up:
-        if playing.get(e.id, set()) & staff:
+        if playing.get(e.id, set()) & cant_play:
             raise HTTPException(
                 status_code=409,
                 detail=f"{e.name} has a player who's running this event. Hosts and admins can't play in it.",

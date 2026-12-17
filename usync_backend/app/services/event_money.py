@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
 from app.models.brackets import BracketEntries, BracketEntryPlayers, BracketEvents, Brackets
-from app.models.host_data import Events
+from app.models.host_data import CancelReason, Events
 from app.models.users import Profiles
 from app.models.wallet import (
     EVENT_ACCOUNT_TYPES,
@@ -697,7 +697,7 @@ async def refund_guarantee(event: BracketEvents, db: AsyncSession) -> int:
 # ---- cancelling ----------------------------------------------------------------------------
 
 
-async def cancel(event: BracketEvents, reason: str, db: AsyncSession) -> None:
+async def cancel(event: BracketEvents, reason: CancelReason, db: AsyncSession) -> None:
     """
     Calls the event off: every paid entry fee and the guarantee go back to whoever paid them,
     sign-ups close, and everyone entered and running it is told. The event stays (cancelled). A
@@ -768,7 +768,9 @@ async def auto_cancel_due(db: AsyncSession) -> int:
                 .where(BracketEntries.status == "signed_up")
             )
         ).scalar() or 0
-        if event.min_entrants is not None and signed_up < event.min_entrants:
+        if event.min_entrants is None:
+            raise RuntimeError(f"Event {event.id} has no minimum, but was due to miss it.")
+        if signed_up < event.min_entrants:
             await cancel(event, "min_entrants", db)
             cancelled += 1
     return cancelled
@@ -869,6 +871,23 @@ async def check_hosts_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSessio
                 f"You're hosting events that haven't finished: {_names(list(names))}. Finish or cancel them first."
             ),
         )
+
+
+async def lock_account_events(
+    user_id: str, profile_ids: Collection[uuid.UUID], db: AsyncSession
+) -> None:
+    """
+    Before an account is deleted: locks every event with a bracket that it owns or its profiles
+    host. Deleting the account takes it off the events it owns, so Postgres would lock its users row
+    before them, and deadlock with a change to one of them that notifies the account.
+    """
+
+    await event_identity.lock_events(
+        select(BracketEvents)
+        .join(BracketEvents.event)
+        .where(or_(access.owned_by_clause(user_id), Events.host_profile_id.in_(profile_ids))),
+        db,
+    )
 
 
 async def delete_free_hosted_events(

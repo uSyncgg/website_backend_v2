@@ -124,7 +124,7 @@ class BracketFormats(Base):
 class BracketEvents(Base):
     """
     SQL Alchemy model describing the bracket_events table: an event a host or venue profile runs
-    on uSync (a league, LAN or tournament) with its sign-ups and bracket. Its identity is its
+    on uSync (a league, LAN or tournament) with its entries and bracket. Its identity is its
     `events` row (event_id), which has the facts every event has: its name, game, start and so on.
     The table's old copies of those are no longer read or written, and get dropped later.
 

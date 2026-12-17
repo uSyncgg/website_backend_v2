@@ -18,7 +18,7 @@ from app.models.host_data import (
 )
 from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
 from app.services import GAMES
-from app.services.listed_lans import lan_page, listed_lan_at, listed_lans, listed_lans_of
+from app.services.listed_lans import lan_page, listed_lan_or_404, listed_lans, listed_lans_of
 from app.services.listed_leagues import league_page, listed_leagues, listed_leagues_of
 
 type EventUnion = LansOut | LeaguesOut | WagerEvents | XpEvents
@@ -195,12 +195,7 @@ async def get_lan_information(path: str, db: AsyncSession) -> LansOut:
     ::return the listed lan (404 if there is none)
     """
 
-    lan = await listed_lan_at(path, db)
-
-    if lan is None:
-        raise HTTPException(status_code=404, detail=f"Event not found: /{path}")
-
-    return lan_page(lan)
+    return lan_page(await listed_lan_or_404(listed_lans(), path, db))
 
 
 async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSession) -> EventUnion:
@@ -216,11 +211,7 @@ async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSess
     """
 
     if event_type == "lans":
-        lans = await db.scalars(listed_lans_of(game).where(Events.path == f"/{path}"))
-        lan = lans.first()
-        if lan is None:
-            raise HTTPException(status_code=404, detail=f"Event not found: /{path}")
-        return lan_page(lan)
+        return lan_page(await listed_lan_or_404(listed_lans_of(game), path, db))
 
     if event_type == "leagues":
         return await get_league_information(path, game, db)
