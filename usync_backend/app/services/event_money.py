@@ -768,7 +768,9 @@ async def auto_cancel_due(db: AsyncSession) -> int:
                 .where(BracketEntries.status == "signed_up")
             )
         ).scalar() or 0
-        if event.min_entrants is not None and signed_up < event.min_entrants:
+        if event.min_entrants is None:
+            raise RuntimeError(f"Event {event.id} has no minimum, but was due to miss it.")
+        if signed_up < event.min_entrants:
             await cancel(event, "min_entrants", db)
             cancelled += 1
     return cancelled
