@@ -216,7 +216,7 @@ async def test_everything_goes_back_after_the_app_created_and_changed_events(
             "path": "/frag-2",
             "verified": False,
             # It starts with its new bracket.
-            "date": "Oct 31 - Nov 1, 2026",
+            "date": "October 31 - November 1, 2026",
         }
         lan_row = only(database, "lan_events", "event_id", new_lan.event_id)
         assert {
@@ -225,7 +225,7 @@ async def test_everything_goes_back_after_the_app_created_and_changed_events(
         } == {
             "name": "New LAN",
             "path": "/frag",
-            "date": "Jan 1, 2030",
+            "date": "January 1, 2030",
             "game": "Halo",
             "status": "approved",
             "archived": True,

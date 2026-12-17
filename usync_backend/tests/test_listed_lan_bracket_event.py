@@ -15,7 +15,7 @@ from tests.support.passes import Lan, add_tier, create_lan
 # size and a host.
 
 LATE = "2030-01-04T06:00:00Z"  # 1 AM at the venue, the day after the LAN ends.
-LATE_REFUSAL = "This event ends on Jan 3, 2030, so it can't start after that."
+LATE_REFUSAL = "This event ends on January 3, 2030, so it can't start after that."
 
 
 async def three_day_lan(
@@ -66,7 +66,7 @@ async def test_the_lan_takes_its_brackets_start_time_and_team_size(client: httpx
     event = await stored_event(public_id)
     assert (event.id, event.hosting) == (lan.event_id, "listed")
     assert (event.starts_at, event.team_size) == (datetime(2030, 1, 1, 15, 30, tzinfo=UTC), 4)
-    assert await shown_dates(client, lan) == "Jan 1 - 3, 2030"
+    assert await shown_dates(client, lan) == "January 1 - 3, 2030"
 
     delayed = await delay(client, staff, public_id, "2030-01-01T17:00:00Z")
 
@@ -77,10 +77,10 @@ async def test_the_lan_takes_its_brackets_start_time_and_team_size(client: httpx
 @pytest.mark.parametrize(
     ("starts_at", "dates"),
     [
-        ("2029-12-31T18:00:00Z", "Dec 31, 2029 - Jan 3, 2030"),
-        ("2030-01-02T18:00:00Z", "Jan 2 - 3, 2030"),
+        ("2029-12-31T18:00:00Z", "December 31, 2029 - January 3, 2030"),
+        ("2030-01-02T18:00:00Z", "January 2 - 3, 2030"),
         # Still the last day at the venue, though already the next one in UTC.
-        ("2030-01-04T04:00:00Z", "Jan 3, 2030"),
+        ("2030-01-04T04:00:00Z", "January 3, 2030"),
     ],
 )
 async def test_a_bracket_that_starts_on_another_day_moves_the_lans_first_day(
@@ -110,7 +110,7 @@ async def test_a_bracket_cant_start_after_its_lan_ends(client: httpx.AsyncClient
     assert (delayed.status_code, delayed.json()["detail"]) == (422, LATE_REFUSAL)
     bracket = await event_page(client, public_id)
     assert (bracket["startsAt"], bracket["delays"]) == ("2030-01-01T18:00:00+00:00", [])
-    assert await shown_dates(client, lan) == "Jan 1 - 3, 2030"
+    assert await shown_dates(client, lan) == "January 1 - 3, 2030"
 
 
 # ---- building another bracket ------------------------------------------------------
@@ -142,7 +142,7 @@ async def test_a_cancelled_bracket_stays_its_lans_only_one(client: httpx.AsyncCl
     event = await stored_event(public_id)
     assert event.cancelled_at is not None
     assert event.cancel_reason == "host"
-    assert await shown_dates(client, lan) == "Jan 1 - 3, 2030"
+    assert await shown_dates(client, lan) == "January 1 - 3, 2030"
 
 
 async def test_a_bracket_built_after_a_cancelled_one_is_gone_isnt_cancelled(

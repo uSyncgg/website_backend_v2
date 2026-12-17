@@ -282,7 +282,7 @@ def test_the_downgrade_copies_back_what_changed_after_the_upgrade(database: Migr
         "name": "Frag Fest 2",
         "game": "Conventions",
         "path": "/frag-fest-2",
-        "date": "Dec 31, 2026 - Jan 2, 2027",
+        "date": "December 31, 2026 - January 2, 2027",
         "archived": False,
         "url": "https://new.example.com",
         "details": ["Moved"],
@@ -309,9 +309,9 @@ def test_the_downgrade_gives_a_path_back_to_the_lan_that_has_it_now(database: Mi
 @pytest.mark.parametrize(
     ("start", "end", "shown"),
     [
-        ("2027-08-09", "2027-08-09", "Aug 9, 2027"),
-        ("2027-09-04", "2027-09-06", "Sep 4 - 6, 2027"),
-        ("2027-10-30", "2027-11-01", "Oct 30 - Nov 1, 2027"),
+        ("2027-08-09", "2027-08-09", "August 9, 2027"),
+        ("2027-09-04", "2027-09-06", "September 4 - 6, 2027"),
+        ("2027-10-30", "2027-11-01", "October 30 - November 1, 2027"),
     ],
 )
 def test_the_downgrade_fills_in_a_lan_listed_after_the_upgrade(

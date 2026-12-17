@@ -7,8 +7,8 @@ from app.models.host_data import Events
 
 def venue_dates(starts_at: datetime, end_date: date, timezone: str) -> str:
     """
-    An event's dates as text, as they are at the venue: "Aug 9, 2026", "Sep 4 - 6, 2026",
-    "Oct 30 - Nov 1, 2026" or "Dec 31, 2026 - Jan 2, 2027".
+    An event's dates as text, as they are at the venue: "August 9, 2026", "September 4 - 6, 2026",
+    "October 30 - November 1, 2026" or "December 31, 2026 - January 2, 2027".
 
     ::param starts_at when the event starts
     ::param end_date its last day at the venue
@@ -23,8 +23,8 @@ def venue_dates(starts_at: datetime, end_date: date, timezone: str) -> str:
     if first_day.year != end_date.year:
         return f"{_day(first_day)} - {_day(end_date)}"
     if first_day.month != end_date.month:
-        return f"{first_day:%b} {first_day.day} - {_day(end_date)}"
-    return f"{first_day:%b} {first_day.day} - {end_date.day}, {end_date.year}"
+        return f"{first_day:%B} {first_day.day} - {_day(end_date)}"
+    return f"{first_day:%B} {first_day.day} - {end_date.day}, {end_date.year}"
 
 
 def check_starts_by_end_date(event: Events, starts_at: datetime) -> None:
@@ -37,7 +37,7 @@ def check_starts_by_end_date(event: Events, starts_at: datetime) -> None:
 
 
 def _day(day: date) -> str:
-    return f"{day:%b} {day.day}, {day.year}"
+    return f"{day:%B} {day.day}, {day.year}"
 
 
 def listed_lan_dates(event: Events) -> str:
