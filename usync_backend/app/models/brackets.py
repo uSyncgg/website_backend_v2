@@ -126,7 +126,6 @@ class BracketEvents(Base):
     SQL Alchemy model describing the bracket_events table: an event a host or venue profile runs
     on uSync (a league, LAN or tournament) with its entries and bracket. Its identity is its
     `events` row (event_id), which has the facts every event has: its name, game, start and so on.
-    The table's old copies of those are no longer read or written, and get dropped later.
 
     Money (see GLOSSARY.md): entry_fee_cents is what one player pays (null = free); prize_funding
     is 'guaranteed' (the host pays guarantee_cents when sign-ups open) or 'entry_funded' (the prize

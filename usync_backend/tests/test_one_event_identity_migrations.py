@@ -69,9 +69,15 @@ async def test_everything_goes_back_after_the_app_created_and_changed_events(
 ):
     host, staff = await create_account("host"), await create_staff()
     with database_at(BEFORE) as database:
-        # Listings from before. The first of each stays as it is.
+        # Listings from before. The first of each stays as it is. A LAN's date text can't come
+        # back once dropped, so it's in the wording the downgrade writes.
         lan, renamed_lan, built_lan = (
-            add_old_listing(database, "lan_events", "LAN", OLD_LAN | {"name": name, "path": path})
+            add_old_listing(
+                database,
+                "lan_events",
+                "LAN",
+                OLD_LAN | {"name": name, "path": path, "date": "October 30 - November 1, 2026"},
+            )
             for name, path in (("Kept", "/kept"), ("Frag", "/frag"), ("Built", "/built"))
         )
         dates = "2026-10-30,2026-11-01,America/New_York,"

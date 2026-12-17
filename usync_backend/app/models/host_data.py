@@ -50,8 +50,8 @@ class Events(Base):
         ForeignKey("users.id", ondelete="SET NULL"), index=True, default=None
     )
     event_type: Mapped[EventType] = mapped_column(String)
-    hosting: Mapped[Hosting | None] = mapped_column(String)
-    name: Mapped[str | None] = mapped_column()
+    hosting: Mapped[Hosting | None] = mapped_column(Text)
+    name: Mapped[str | None] = mapped_column(Text)
     # The profile shown as the host. Unlike the owner, it gives nobody access.
     host_profile_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("profiles.id", ondelete="SET NULL"), index=True
@@ -61,31 +61,35 @@ class Events(Base):
         SmallInteger, ForeignKey("games.id", ondelete="RESTRICT"), index=True
     )
     # With its leading slash.
-    path: Mapped[str | None] = mapped_column()
+    path: Mapped[str | None] = mapped_column(Text)
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The last day at the venue, in `timezone` (an IANA name, such as America/New_York).
     end_date: Mapped[date | None] = mapped_column()
-    timezone: Mapped[str | None] = mapped_column()
+    timezone: Mapped[str | None] = mapped_column(Text)
     team_size: Mapped[int | None] = mapped_column()
-    description: Mapped[str] = mapped_column(default="", server_default=text("''"))
+    description: Mapped[str] = mapped_column(Text, default="", server_default=text("''"))
     details: Mapped[list[str]] = mapped_column(
-        ARRAY(String), default=list, server_default=text("'{}'")
+        ARRAY(Text), default=list, server_default=text("'{}'")
     )
-    external_url: Mapped[str | None] = mapped_column()
-    header_img: Mapped[str] = mapped_column(default="pending", server_default=text("'pending'"))
-    banner_img: Mapped[str] = mapped_column(default="pending", server_default=text("'pending'"))
-    seo_title: Mapped[str | None] = mapped_column()
-    seo_description: Mapped[str | None] = mapped_column()
+    external_url: Mapped[str | None] = mapped_column(Text)
+    header_img: Mapped[str] = mapped_column(
+        Text, default="pending", server_default=text("'pending'")
+    )
+    banner_img: Mapped[str] = mapped_column(
+        Text, default="pending", server_default=text("'pending'")
+    )
+    seo_title: Mapped[str | None] = mapped_column(Text)
+    seo_description: Mapped[str | None] = mapped_column(Text)
     verified: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     archived: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    cancel_reason: Mapped[CancelReason | None] = mapped_column(String)
+    cancel_reason: Mapped[CancelReason | None] = mapped_column(Text)
     # What a listed event's page says it costs and pays. Hosted events' money is on bracket_events.
     entry_fee_cents: Mapped[int | None] = mapped_column()
     prize_cents: Mapped[int | None] = mapped_column()
-    prize_basis: Mapped[PrizeBasis | None] = mapped_column(String)
+    prize_basis: Mapped[PrizeBasis | None] = mapped_column(Text)
     fee_details: Mapped[list[str]] = mapped_column(
-        ARRAY(String), default=list, server_default=text("'{}'")
+        ARRAY(Text), default=list, server_default=text("'{}'")
     )
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
@@ -184,7 +188,7 @@ class Events(Base):
 class LanEvents(Base):
     """
     SQL Alchemy model describing the lan_events table: what only a LAN has. Everything else is on
-    its event; the table's old copies of that are no longer read or written, and get dropped later.
+    its event.
     """
 
     __tablename__ = "lan_events"
@@ -213,7 +217,7 @@ class TournamentEvents(Base):
     event_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     # Always these values, so the foreign key only accepts a listed tournament.
     event_type: Mapped[str] = mapped_column(Computed("'tournament'", persisted=True))
-    hosting: Mapped[Hosting] = mapped_column(String, Computed("'listed'", persisted=True))
+    hosting: Mapped[Hosting] = mapped_column(Text, Computed("'listed'", persisted=True))
     best_of: Mapped[int] = mapped_column()
     # A title only exists for some games.
     game_title_id: Mapped[int | None] = mapped_column(
@@ -224,7 +228,9 @@ class TournamentEvents(Base):
     )
     # USA is for events only open to the United States; NA includes Canada.
     regions: Mapped[list[Region]] = mapped_column(ARRAY(Text))
-    platform: Mapped[str] = mapped_column(default="pc_allowed", server_default=text("'pc_allowed'"))
+    platform: Mapped[str] = mapped_column(
+        Text, default="pc_allowed", server_default=text("'pc_allowed'")
+    )
     # In each site's own words, as every site names its skill levels differently.
     skills: Mapped[list[str]] = mapped_column(ARRAY(Text))
 
@@ -309,7 +315,7 @@ class LeagueParentEvents(Base):
 class LeagueEvents(Base):
     """
     SQL Alchemy model describing the league_events table: what only a league has. Everything else is
-    on its event; the table's old copies of that are no longer read or written, and get dropped later.
+    on its event.
     """
 
     __tablename__ = "league_events"
