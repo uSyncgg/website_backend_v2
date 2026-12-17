@@ -1648,9 +1648,9 @@ async def _check_players(
     up), and nobody plays two events that start at the exact same time.
     """
 
-    staff = await access.staff_accounts(event, db)
+    cant_play = await access.accounts_that_cant_play(event, db)
     for p in profiles:
-        if str(p.account_id) in staff:
+        if str(p.account_id) in cant_play:
             raise HTTPException(
                 status_code=409,
                 detail=f"{p.username} is helping run this event, so they can't play in it.",
@@ -1805,7 +1805,7 @@ async def register(
     # Sign-ups stay open while the host drafts the seeding; publishing rechecks the field.
     if (bracket and bracket.status != "draft") or not event.registration_open:
         raise HTTPException(status_code=409, detail="Sign-ups are closed.")
-    if str(user_id) in await access.staff_accounts(event, db):
+    if str(user_id) in await access.accounts_that_cant_play(event, db):
         raise HTTPException(
             status_code=409, detail="You're helping run this event, so you can't sign up for it."
         )
@@ -2193,10 +2193,10 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
                 f"Only {len(signed_up)} signed up, and this event needs at least {event.min_entrants} to start. It can start once more sign up."
             ),
         )
-    staff = await access.staff_accounts(event, db)
+    cant_play = await access.accounts_that_cant_play(event, db)
     playing = await access.player_accounts(signed_up, db)
     for e in signed_up:
-        if playing.get(e.id, set()) & staff:
+        if playing.get(e.id, set()) & cant_play:
             raise HTTPException(
                 status_code=409,
                 detail=f"{e.name} has a player who's running this event. Hosts and admins can't play in it.",

@@ -29,8 +29,8 @@ from app.services.naming import account_profile_ids
 # - uSync staff (the admins table) also manage the bracket of a listed LAN's main event (events
 #   whose hosting is listed), and no other event. Those with money access can also delete it and
 #   change its admins.
-# - Staff: the owner, the host's account and every invited admin, accepted or not. Staff can't play
-#   in the event.
+# - The owner, the host's account and every invited event admin, accepted or not, can't play in the
+#   event.
 # - An entrant can be acted for (reporting, unregistering, picking players) by its team's current
 #   owner or captain, or in a solo event also by the player - from the signed in account's own team role, never from
 #   whoever happened to register the team.
@@ -392,10 +392,10 @@ async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
     return [str(a) for a in (event.event.user_id, *admins) if a]
 
 
-async def staff_accounts(event: BracketEvents, db: AsyncSession) -> set[str]:
+async def accounts_that_cant_play(event: BracketEvents, db: AsyncSession) -> set[str]:
     """
-    The owner, the host's account and every invited admin's (accepted or not). None of them can
-    play.
+    The owner, the host's account and every invited event admin's (accepted or not), as they help
+    run the event.
     """
 
     host = (

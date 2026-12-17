@@ -194,7 +194,7 @@ async def staffCreateListedBracket(
 ) -> StaffPassBracket:
     """
     Creates the bracket for a listed LAN's main event: hosted by the LAN's host, if it has one,
-    free and closed to sign-ups. The LAN starts when its bracket does. 409 if the LAN already has
+    free and with registration closed. The LAN starts when its bracket does. 409 if the LAN already has
     one, 422 if it would start after the LAN ends.
     """
 
