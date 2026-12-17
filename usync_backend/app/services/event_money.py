@@ -25,6 +25,7 @@ from app.models.wallet import (
 from app.schemas.brackets import MoneySettings
 from app.services import PLATFORM_FEE_PERCENT, event_identity, ledger
 from app.services import bracket_access as access
+from app.services.entries import entries_of, entry_accounts
 from app.services.notifications import notify
 
 # Event money (GLOSSARY.md): entry fees into an event's pool, a guaranteed prize held for the
@@ -721,7 +722,7 @@ async def cancel(event: BracketEvents, reason: CancelReason, db: AsyncSession) -
     await event_identity.change_facts(event, db, cancelled_at=clock.now(), cancel_reason=reason)
     event.registration_open = False
     event.payout_due_at = None
-    entries = await access.entry_accounts(await access.entries_of(event.id, db), db)
+    entries = await entry_accounts(await entries_of(event.id, db), db)
     people = set().union(*entries.values()) if entries else set()
     notify(
         db,
