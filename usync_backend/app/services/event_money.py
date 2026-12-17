@@ -871,6 +871,23 @@ async def check_hosts_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSessio
         )
 
 
+async def lock_account_events(
+    user_id: str, profile_ids: Collection[uuid.UUID], db: AsyncSession
+) -> None:
+    """
+    Before an account is deleted: locks every event with a bracket that it owns or its profiles
+    host. Deleting the account takes it off the events it owns, so Postgres would lock its users row
+    before them, and deadlock with a change to one of them that notifies the account.
+    """
+
+    await event_identity.lock_events(
+        select(BracketEvents)
+        .join(BracketEvents.event)
+        .where(or_(access.owned_by_clause(user_id), Events.host_profile_id.in_(profile_ids))),
+        db,
+    )
+
+
 async def delete_free_hosted_events(
     user_id: str, profile_ids: Collection[uuid.UUID], db: AsyncSession
 ) -> None:

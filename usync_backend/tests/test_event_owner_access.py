@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 
 import httpx
@@ -7,11 +8,13 @@ from sqlalchemy import select
 from app.core.db import AsyncSessionLocal
 from app.models.admin import AdminAuditLog
 from app.models.brackets import BracketEvents
+from app.models.host_data import Events
 from app.models.wallet import LedgerAccounts
 from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, add_player_profile, create_account, create_staff
 from tests.support.completed_events import complete_event, remove_profile
 from tests.support.event_records import is_stored, stored_event
+from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import (
     HostedEvent,
     add_entry,
@@ -23,6 +26,8 @@ from tests.support.hosted_events import (
     report_score,
 )
 from tests.support.listed_brackets import create_bracket
+from tests.support.locks import requests_waiting, rows_held
+from tests.support.outside_services import OutsideServices
 from tests.support.passes import Lan, add_tier, create_lan
 from tests.support.wallets import WalletBalances, wallet_balances
 
@@ -379,6 +384,32 @@ async def test_staff_with_money_access_cancel_a_staff_built_bracket_their_own_wa
 
     assert (as_host.status_code, as_staff.status_code) == (404, 200)
     assert (await stored_event(public_id)).cancel_reason == "admin"
+
+
+async def test_staff_can_cancel_a_claimed_lans_bracket_while_its_owner_deletes_their_account(
+    client: httpx.AsyncClient, outside_services: OutsideServices
+):
+    outside_services.allow("supabase.invalid", FakeSupabase())
+    owner, staff = await create_account("host"), await create_staff()
+    lan, public_id = await staff_built_bracket(client, staff, owner=owner)
+
+    # The cancel gets the event first, then tells the owner, whose account is being deleted.
+    async with rows_held(select(Events).where(Events.id == lan.event_id)):
+        cancelling = asyncio.create_task(
+            client.post(
+                f"/admin/events/{public_id}/cancel",
+                json={"reason": "Called off"},
+                headers=staff.headers,
+            )
+        )
+        await requests_waiting(1)
+        deleting = asyncio.create_task(client.delete("/users/me", headers=owner.headers))
+        await requests_waiting(2)
+    cancelled, deleted = await asyncio.gather(cancelling, deleting)
+
+    assert (cancelled.status_code, deleted.status_code) == (200, 204)
+    event = await stored_event(public_id)
+    assert (event.cancel_reason, event.user_id) == ("admin", None)
 
 
 async def test_staff_cant_delete_a_staff_built_bracket_that_held_money(client: httpx.AsyncClient):
