@@ -22,6 +22,7 @@ from tests.support.hosted_events import (
     create_event,
     create_team,
     event_page,
+    give_to,
     live_event,
     report_score,
 )
@@ -32,13 +33,6 @@ from tests.support.passes import Lan, add_tier, create_lan
 from tests.support.wallets import WalletBalances, wallet_balances
 
 # Whoever owns an event runs it. The profile shown as its host gives nobody access.
-
-
-async def give_to(event: HostedEvent, owner: Account) -> None:
-    """Changes the event's owner, but not the host it shows."""
-
-    async with AsyncSessionLocal.begin() as db:
-        (await db.get_one(BracketEvents, event.id)).event.user_id = owner.id
 
 
 async def show_as_host(event: HostedEvent, host: Account) -> None:

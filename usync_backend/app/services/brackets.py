@@ -2129,7 +2129,8 @@ async def save_draft(
     """
 
     event = await access.event_by_public_id(public_id, db, lock=True)
-    permissions.require(await permissions.actor_for(user_id, event, db), "save_draft")
+    actor = await permissions.actor_for(user_id, event, db)
+    permissions.require(actor, "save_draft")
     bracket = await _bracket(event.id, db, lock=True)
     if bracket and bracket.status != "draft":
         raise HTTPException(
@@ -2154,7 +2155,7 @@ async def save_draft(
             event_id=event.id,
             format=event.format,
             status="draft",
-            created_by_profile_id=await issues.acting_profile(user_id, event, db),
+            created_by_profile_id=await permissions.acting_profile(actor, event, db),
         )
         db.add(bracket)
         await db.flush()

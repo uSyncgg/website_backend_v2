@@ -20,7 +20,6 @@ from app.models.brackets import (
     MatchStatus,
     NotificationData,
 )
-from app.models.users import Profiles, ProfileType
 from app.schemas.brackets import MatchScore, Ruling
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
@@ -248,7 +247,13 @@ async def report(
             entry_id=me.id,
             score_a=body.score_a,
             score_b=body.score_b,
-            reported_by_profile_id=await _reporter_profile(user_id, db),
+            reported_by_profile_id=await permissions.acting_profile(
+                await permissions.actor_for(user_id, event, db),
+                event,
+                db,
+                sides=[me.id],
+                for_entry=True,
+            ),
         )
         db.add(mine)
     opponent = await _opponent(db, match, me)
@@ -410,20 +415,6 @@ async def dispute_after_advancing(
     return event
 
 
-async def _reporter_profile(user_id: str, db: AsyncSession) -> uuid.UUID | None:
-    """
-    The profile a report is logged under: the account's player profile, or for an org-owned
-    team reported by its owner, the org profile.
-    """
-
-    rows: dict[ProfileType, uuid.UUID] = dict(
-        (await db.execute(select(Profiles.type, Profiles.id).where(Profiles.account_id == user_id)))
-        .tuples()
-        .all()
-    )
-    return rows.get("player") or rows.get("org") or next(iter(rows.values()), None)
-
-
 # ---- host and admins ---------------------------------------------------------------
 
 
@@ -488,11 +479,12 @@ async def rule(
     """
 
     event = await access.event_by_public_id(public_id, db, lock=True)
-    permissions.require(await permissions.actor_for(user_id, event, db), "rule_on_match")
+    actor = await permissions.actor_for(user_id, event, db)
+    permissions.require(actor, "rule_on_match")
     bracket, rows = await _live(event, db)
     match = _match(rows, code)
     await _guard_group_lock(bracket, match, db)
-    me = await issues.acting_profile(user_id, event, db)
+    me = await permissions.acting_profile(actor, event, db)
     before = _snapshot(match)
 
     if body.action == "uphold":
@@ -556,7 +548,8 @@ async def revert(
     """
 
     event = await access.event_by_public_id(public_id, db, lock=True)
-    permissions.require(await permissions.actor_for(user_id, event, db), "revert_ruling")
+    actor = await permissions.actor_for(user_id, event, db)
+    permissions.require(actor, "revert_ruling")
     bracket, rows = await _live(event, db)
     decision = (
         (
@@ -586,7 +579,7 @@ async def revert(
     if match.status == "complete":
         _guard_dependents(match, rows)
 
-    me = await issues.acting_profile(user_id, event, db)
+    me = await permissions.acting_profile(actor, event, db)
     before = _snapshot(match)
     if decision.prev_status == "complete" and decision.prev_score_a is not None:
         if decision.prev_score_b is None:

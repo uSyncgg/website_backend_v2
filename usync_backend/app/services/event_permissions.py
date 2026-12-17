@@ -8,9 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict, DomainError, NotFound
 from app.models.admin import Admins
-from app.models.brackets import BracketEventAdmins, BracketEvents
+from app.models.brackets import BracketEntryPlayers, BracketEventAdmins, BracketEvents
 from app.models.host_data import Events
-from app.models.users import Profiles
+from app.models.users import Profiles, ProfileType
 from app.services.bracket_access import is_listed_lan_bracket
 
 # Who may do what to an event, listed or hosted (ADR backend-0007). A service works out the actor
@@ -249,3 +249,76 @@ async def admin_event_ids(
     if among is not None:
         query = query.where(BracketEventAdmins.event_id.in_(among))
     return set((await db.execute(query)).scalars().all())
+
+
+# ---- acting profile -------------------------------------------------------------------------
+# The profile an account acts as on an event, named wherever it acts: event issue claims and
+# dismissals, rulings and their reverts, draft brackets, match reports and match chats. The request
+# never sends one; it's worked out here, from the actor. The staff action log names the account
+# and its email instead, never a profile.
+
+
+async def acting_profile(
+    actor: Actor,
+    event: BracketEvents,
+    db: AsyncSession,
+    *,
+    sides: Sequence[uuid.UUID] = (),
+    for_entry: bool = False,
+) -> uuid.UUID | None:
+    """
+    The profile the actor acts as on the event, first of:
+
+    1. on `sides` (entries: a match's, or the one acted for): the actor's picked player profile
+    2. for_entry (acting for one of `sides` as its team's owner or captain, not picked): the
+       account's player profile, else its org profile, else any of its profiles
+    3. the event owner's host profile, or their oldest profile if the shown host isn't theirs
+    4. an event admin's admin profile
+    5. None: uSync staff with no profile on the event, or no one
+
+    ::param sides the entries the actor acts in (a match's sides) or for (the reporting entry)
+    ::param for_entry the caller checked the actor may act for the entry in `sides`
+    """
+
+    if actor.account_id is None:
+        return None
+    mine = select(Profiles.id).where(Profiles.account_id == uuid.UUID(actor.account_id))
+    if sides:
+        picked = await db.scalar(
+            select(BracketEntryPlayers.profile_id)
+            .where(BracketEntryPlayers.entry_id.in_(sides))
+            .where(BracketEntryPlayers.profile_id.in_(mine))
+            .limit(1)
+        )
+        if picked is not None:
+            return picked
+    if for_entry:
+        by_type: dict[ProfileType, uuid.UUID] = dict(
+            (
+                await db.execute(
+                    select(Profiles.type, Profiles.id).where(
+                        Profiles.account_id == uuid.UUID(actor.account_id)
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        return by_type.get("player") or by_type.get("org") or next(iter(by_type.values()), None)
+    if "event_owner" in actor.roles:
+        host: uuid.UUID | None = event.event.host_profile_id
+        if host is not None and await db.scalar(select(mine.where(Profiles.id == host).exists())):
+            return host
+        oldest: uuid.UUID | None = await db.scalar(
+            mine.order_by(Profiles.created_at, Profiles.id).limit(1)
+        )
+        return oldest
+    if "event_admin" in actor.roles:
+        admin: uuid.UUID | None = await db.scalar(
+            select(BracketEventAdmins.profile_id)
+            .where(BracketEventAdmins.event_id == event.id)
+            .where(BracketEventAdmins.profile_id.in_(mine))
+            .where(BracketEventAdmins.status == "accepted")
+        )
+        return admin
+    return None

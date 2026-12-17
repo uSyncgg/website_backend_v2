@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import clock
 from app.models.brackets import (
     BracketEntries,
-    BracketEventAdmins,
     BracketEvents,
     BracketMatches,
     EventIssueActions,
@@ -288,33 +287,6 @@ async def queue(user_id: str, public_id: str, db: AsyncSession) -> QueueView:
     }
 
 
-async def acting_profile(user_id: str, event: BracketEvents, db: AsyncSession) -> uuid.UUID | None:
-    """
-    The profile an admin action is logged under: for the owner, the host profile if it's theirs, or
-    else their oldest one. For an admin, the profile that was invited. None for uSync staff.
-    """
-
-    mine = await access.my_profile_ids(user_id, db)
-    if permissions.owns_event(user_id, event):
-        if event.event.host_profile_id in mine:
-            return event.event.host_profile_id
-        oldest = (
-            select(Profiles.id)
-            .where(Profiles.id.in_(mine))
-            .order_by(Profiles.created_at, Profiles.id)
-            .limit(1)
-        )
-        return (await db.execute(oldest)).scalar()
-    return (
-        await db.execute(
-            select(BracketEventAdmins.profile_id)
-            .where(BracketEventAdmins.event_id == event.id)
-            .where(BracketEventAdmins.profile_id.in_(mine))
-            .where(BracketEventAdmins.status == "accepted")
-        )
-    ).scalar()
-
-
 async def _refused(issue_id: uuid.UUID, db: AsyncSession) -> NoReturn:
     status = (
         await db.execute(select(EventIssues.status).where(EventIssues.id == issue_id))
@@ -334,8 +306,9 @@ async def claim(
     """
 
     event = await access.event_by_public_id(public_id, db)
-    permissions.require(await permissions.actor_for(user_id, event, db), "claim_issue")
-    me = await acting_profile(user_id, event, db)
+    actor = await permissions.actor_for(user_id, event, db)
+    permissions.require(actor, "claim_issue")
+    me = await permissions.acting_profile(actor, event, db)
     claimed = (
         await db.execute(
             update(EventIssues)
@@ -368,8 +341,9 @@ async def dismiss(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSe
     """
 
     event = await access.event_by_public_id(public_id, db)
-    permissions.require(await permissions.actor_for(user_id, event, db), "dismiss_issue")
-    me = await acting_profile(user_id, event, db)
+    actor = await permissions.actor_for(user_id, event, db)
+    permissions.require(actor, "dismiss_issue")
+    me = await permissions.acting_profile(actor, event, db)
     row = (
         await db.execute(
             update(EventIssues)

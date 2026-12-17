@@ -13,6 +13,7 @@ from app.models.brackets import BracketEntries, BracketEvents, BracketMatches
 from app.models.chat import ChatMembers, ChatMessages, Chats, MatchChats
 from app.models.users import Profiles
 from app.services import chat_broadcast
+from app.services import event_permissions as permissions
 from app.services.event_identity import facts_of
 
 # Chats in general (GLOSSARY.md "Chat"): listing a member's open chats, reading and sending
@@ -87,7 +88,10 @@ def message_out(message: ChatMessages, sender: Profiles | None) -> ChatMessageVi
 
 async def member_of(user_id: str, chat_id: uuid.UUID, db: AsyncSession) -> ChatMembers:
     """
-    The signed-in account's membership of the chat (its player one, if it has several), or a 403.
+    The signed-in account's membership of the chat, or a 403. An account with several (more than
+    one of its profiles in the chat) acts as its acting profile on the match's event: a picked
+    player profile, else the one it runs the event as. A membership left by a profile it no longer
+    acts as (the owner's host profile changed) still counts, the player one first.
     """
 
     rows = (
@@ -103,6 +107,23 @@ async def member_of(user_id: str, chat_id: uuid.UUID, db: AsyncSession) -> ChatM
     )
     if not rows:
         raise HTTPException(status_code=403, detail="You're not in this chat.")
+    if len(rows) > 1:
+        found = (
+            await db.execute(
+                select(BracketEvents, BracketMatches)
+                .join(MatchChats, MatchChats.event_id == BracketEvents.id)
+                .join(BracketMatches, BracketMatches.id == MatchChats.match_id)
+                .where(MatchChats.chat_id == chat_id)
+            )
+        ).first()
+        if found is not None:
+            event, match = found
+            sides = [s for s in (match.entry_a_id, match.entry_b_id) if s is not None]
+            actor = await permissions.actor_for(user_id, event, db)
+            profile_id = await permissions.acting_profile(actor, event, db, sides=sides)
+            acting = next((m for m in rows if m.profile_id == profile_id), None)
+            if acting is not None:
+                return acting
     return min(rows, key=lambda m: m.role != "player")
 
 

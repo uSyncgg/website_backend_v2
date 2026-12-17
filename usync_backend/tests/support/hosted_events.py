@@ -291,6 +291,13 @@ async def add_event_admin(client: httpx.AsyncClient, event: HostedEvent) -> Acco
     return admin
 
 
+async def give_to(event: HostedEvent, owner: Account) -> None:
+    """Changes the event's owner, but not the host it shows."""
+
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(BracketEvents, event.id)).event.user_id = owner.id
+
+
 async def event_balance(event: HostedEvent, ledger_account: EventAccount = "event_pool") -> int:
     """The balance, in cents, of an event's pool or guarantee. 0 if no money ever moved."""
 

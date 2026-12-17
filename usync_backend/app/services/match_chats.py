@@ -157,10 +157,11 @@ async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> cha
 
     event = await access.event_by_public_id(public_id, db)
     access.refuse_side_actions(event)
-    permissions.require(await permissions.actor_for(user_id, event, db), "join_match_chat")
+    actor = await permissions.actor_for(user_id, event, db)
+    permissions.require(actor, "join_match_chat")
     _, _, chat = await _match_and_chat(public_id, code, db, event)
     await chats.open_chat(chat.id, db, lock=True)
-    profile_id = await issues.acting_profile(user_id, event, db)
+    profile_id = await permissions.acting_profile(actor, event, db)
     if profile_id is None:
         raise HTTPException(
             status_code=403, detail="Only the host or an event admin can join a match chat."
