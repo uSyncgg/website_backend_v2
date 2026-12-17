@@ -19,6 +19,7 @@ from app.models.brackets import (
 )
 from app.models.users import Profiles
 from app.services import bracket_access as access
+from app.services import event_permissions as permissions
 from app.services.event_identity import facts_of
 from app.services.notifications import notify
 
@@ -224,7 +225,8 @@ async def queue(user_id: str, public_id: str, db: AsyncSession) -> QueueView:
     most recently closed.
     """
 
-    event = await access.managed_event(user_id, public_id, db)
+    event = await access.event_by_public_id(public_id, db)
+    permissions.require(await permissions.actor_for(user_id, event, db), "see_issue_queue")
     await housekeep(db, event.id)
     await db.commit()
     active = (
@@ -293,7 +295,7 @@ async def acting_profile(user_id: str, event: BracketEvents, db: AsyncSession) -
     """
 
     mine = await access.my_profile_ids(user_id, db)
-    if access.owns_event(user_id, event):
+    if permissions.owns_event(user_id, event):
         if event.event.host_profile_id in mine:
             return event.event.host_profile_id
         oldest = (
@@ -331,7 +333,8 @@ async def claim(
     "Go to issue": takes the issue if it's still open. Returns where to go.
     """
 
-    event = await access.managed_event(user_id, public_id, db)
+    event = await access.event_by_public_id(public_id, db)
+    permissions.require(await permissions.actor_for(user_id, event, db), "claim_issue")
     me = await acting_profile(user_id, event, db)
     claimed = (
         await db.execute(
@@ -364,7 +367,8 @@ async def dismiss(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSe
     post-advancement dispute keeps the result and unlocks the match it froze.
     """
 
-    event = await access.managed_event(user_id, public_id, db)
+    event = await access.event_by_public_id(public_id, db)
+    permissions.require(await permissions.actor_for(user_id, event, db), "dismiss_issue")
     me = await acting_profile(user_id, event, db)
     row = (
         await db.execute(

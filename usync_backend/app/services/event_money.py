@@ -25,6 +25,7 @@ from app.models.wallet import (
 from app.schemas.brackets import MoneySettings
 from app.services import PLATFORM_FEE_PERCENT, event_identity, ledger
 from app.services import bracket_access as access
+from app.services import event_permissions as permissions
 from app.services.entries import entries_of, entry_accounts
 from app.services.notifications import notify
 
@@ -886,7 +887,7 @@ async def lock_account_events(
     await event_identity.lock_events(
         select(BracketEvents)
         .join(BracketEvents.event)
-        .where(or_(access.owned_by_clause(user_id), Events.host_profile_id.in_(profile_ids))),
+        .where(or_(permissions.owned_by_clause(user_id), Events.host_profile_id.in_(profile_ids))),
         db,
     )
 
@@ -918,7 +919,7 @@ async def delete_free_hosted_events(
     free = [
         event
         for event in hosted
-        if access.owns_event(user_id, event) and kept.isdisjoint({event.id, event.event_id})
+        if permissions.owns_event(user_id, event) and kept.isdisjoint({event.id, event.event_id})
     ]
     await event_identity.delete_events(free, db)
 

@@ -6,8 +6,6 @@ from fastapi import HTTPException
 from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import is_money_staff
-from app.models.admin import Admins
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -20,15 +18,12 @@ from app.services.entries import entries_of, my_team_roles
 from app.services.event_identity import facts_of, lock_events
 from app.services.naming import account_profile_ids
 
-# Who can see and do what in a bracket event, and the lookups every bracket service needs. This
-# module only reads; it imports no other bracket service, so they can all import it.
+# The lookups every bracket service needs, and the checks event_permissions doesn't hold yet. This
+# module only reads; it imports no other bracket service, so they can all import it. Who may run,
+# delete or cancel an event, and change its admins, is in event_permissions.
 #
-# - The owner: the account in events.user_id. The profile shown as the host gives nobody access, but
-#   the host's money still goes to and from its account (event_money.host_account).
-# - Managers: the owner and accepted admins. They run the event.
-# - uSync staff (the admins table) also manage the bracket of a listed LAN's main event (events
-#   whose hosting is listed), and no other event. Those with money access can also delete it and
-#   change its admins.
+# - The profile shown as the host gives nobody access, but the host's money still goes to and from
+#   its account (event_money.host_account).
 # - The owner, the host's account and every invited event admin, accepted or not, can't play in the
 #   event.
 # - An entrant can be acted for (reporting, unregistering, picking players) by its team's current
@@ -58,42 +53,6 @@ async def event_by_public_id(
             status_code=409, detail="This event has paid out its prizes, so it can't be changed."
         )
     return event
-
-
-def owns_event(user_id: str | None, event: BracketEvents) -> bool:
-    """
-    Whether the signed in account owns the event, so can do everything with it. Every owner check
-    goes through this or owned_by_clause. The API sends it as `isHost`.
-    """
-
-    return user_id is not None and event.event.user_id == uuid.UUID(user_id)
-
-
-def owned_by_clause(user_id: str) -> ColumnElement[bool]:
-    """owns_event as a SQL condition on bracket_events, for queries."""
-
-    return BracketEvents.event.has(Events.user_id == uuid.UUID(user_id))
-
-
-async def admin_event_ids(user_id: str | None, db: AsyncSession) -> set[uuid.UUID]:
-    """
-    Events one of the signed in account's profiles has accepted an admin invite for.
-    """
-
-    if not user_id:
-        return set()
-    mine = select(Profiles.id).where(Profiles.account_id == user_id)
-    return set(
-        (
-            await db.execute(
-                select(BracketEventAdmins.event_id)
-                .where(BracketEventAdmins.profile_id.in_(mine))
-                .where(BracketEventAdmins.status == "accepted")
-            )
-        )
-        .scalars()
-        .all()
-    )
 
 
 def is_listed_lan_bracket(event: BracketEvents) -> bool:
@@ -133,40 +92,6 @@ def cancelled_at(event: BracketEvents) -> datetime | None:
     return event.event.cancelled_at if is_cancelled(event) else None
 
 
-def refuse_for_listed_lan_bracket(event: BracketEvents, detail: str) -> None:
-    """409 with the detail for a manage endpoint a listed LAN's bracket doesn't use."""
-
-    if is_listed_lan_bracket(event):
-        raise HTTPException(status_code=409, detail=detail)
-
-
-async def is_usync_staff(user_id: str | None, db: AsyncSession) -> bool:
-    """Whether the signed in account is uSync staff (in the admins table)."""
-
-    if not user_id:
-        return False
-    staff = await db.scalar(select(Admins.user_id).where(Admins.user_id == uuid.UUID(user_id)))
-    return staff is not None
-
-
-async def manages_as_usync_staff(
-    user_id: str | None, event: BracketEvents, db: AsyncSession
-) -> bool:
-    """uSync staff manage a listed LAN's bracket, and only that kind of event."""
-
-    return is_listed_lan_bracket(event) and await is_usync_staff(user_id, db)
-
-
-async def is_manager(user_id: str | None, event: BracketEvents, db: AsyncSession) -> bool:
-    if not user_id:
-        return False
-    return (
-        owns_event(user_id, event)
-        or event.id in await admin_event_ids(user_id, db)
-        or await manages_as_usync_staff(user_id, event, db)
-    )
-
-
 def refuse_side_actions(event: BracketEvents) -> None:
     """
     A listed LAN's bracket is run in person by uSync staff, who enter every result. Its entrants
@@ -178,60 +103,6 @@ def refuse_side_actions(event: BracketEvents) -> None:
             status_code=403,
             detail="uSync staff enter this bracket's results, so teams can't report, dispute or chat here.",
         )
-
-
-async def managed_event(
-    user_id: str, public_id: str, db: AsyncSession, lock: bool = False
-) -> BracketEvents:
-    """
-    An event the signed in account can manage (is_manager), or a 404 (so it doesn't
-    reveal that an event someone can't manage exists in a manageable way).
-    """
-
-    event = await event_by_public_id(public_id, db, lock)
-    await check_manager(user_id, event, db)
-    return event
-
-
-async def check_manager(user_id: str, event: BracketEvents, db: AsyncSession) -> None:
-    """managed_event's check, for an event already loaded: a 404 unless the account manages it."""
-
-    if not await is_manager(user_id, event, db):
-        raise HTTPException(status_code=404, detail="Event not found.")
-
-
-async def owned_event(
-    user_id: str, public_id: str, db: AsyncSession, *, allow_cancelled: bool = False
-) -> BracketEvents:
-    """
-    An event the signed in account owns (not one it's only an admin of), locked, else a 404.
-    """
-
-    event = await event_by_public_id(public_id, db, lock=True, allow_cancelled=allow_cancelled)
-    if not owns_event(user_id, event):
-        raise HTTPException(status_code=404, detail="Event not found.")
-    return event
-
-
-async def controls_event(user_id: str, event: BracketEvents, db: AsyncSession) -> bool:
-    """
-    Whether the signed in account may delete the event and change its admins: its owner, or for a
-    listed LAN's bracket uSync staff with money access. Those staff cancel one through their own
-    route, which logs it.
-    """
-
-    if owns_event(user_id, event):
-        return True
-    return is_listed_lan_bracket(event) and await is_money_staff(user_id, db)
-
-
-async def controlled_event(user_id: str, public_id: str, db: AsyncSession) -> BracketEvents:
-    """An event the signed in account controls (controls_event), locked, else a 404."""
-
-    event = await event_by_public_id(public_id, db, lock=True)
-    if not await controls_event(user_id, event, db):
-        raise HTTPException(status_code=404, detail="Event not found.")
-    return event
 
 
 async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:

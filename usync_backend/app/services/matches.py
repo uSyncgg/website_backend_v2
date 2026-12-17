@@ -26,6 +26,7 @@ from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
+from app.services import event_permissions as permissions
 from app.services import match_chats
 from app.services.entries import entry_accounts
 from app.services.event_identity import facts_of
@@ -486,7 +487,8 @@ async def rule(
     and unlock the next match). Rulings are final and close the match's queue items.
     """
 
-    event = await access.managed_event(user_id, public_id, db, lock=True)
+    event = await access.event_by_public_id(public_id, db, lock=True)
+    permissions.require(await permissions.actor_for(user_id, event, db), "rule_on_match")
     bracket, rows = await _live(event, db)
     match = _match(rows, code)
     await _guard_group_lock(bracket, match, db)
@@ -553,7 +555,8 @@ async def revert(
     match still has the result that ruling gave it.
     """
 
-    event = await access.managed_event(user_id, public_id, db, lock=True)
+    event = await access.event_by_public_id(public_id, db, lock=True)
+    permissions.require(await permissions.actor_for(user_id, event, db), "revert_ruling")
     bracket, rows = await _live(event, db)
     decision = (
         (

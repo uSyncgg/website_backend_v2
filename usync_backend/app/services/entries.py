@@ -10,7 +10,8 @@ from app.models.users import Profiles
 
 # The entry and roster queries of bracket events: an event's entries, their picked players, the
 # accounts linked to each entry, and the signed in account's team roles. Who may do what with them
-# lives in bracket_access. This module imports no other bracket service, so they can all import it.
+# lives in event_permissions and bracket_access. This module imports no other bracket service, so
+# they can all import it.
 
 
 async def my_team_roles(user_id: str | None, db: AsyncSession) -> dict[uuid.UUID, str]:

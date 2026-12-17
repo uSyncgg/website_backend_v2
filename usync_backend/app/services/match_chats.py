@@ -22,6 +22,7 @@ from app.models.users import Profiles
 from app.services import bracket_access as access
 from app.services import chats
 from app.services import event_issues as issues
+from app.services import event_permissions as permissions
 
 # Match chats (GLOSSARY.md "Match Chat"): one per bracket match, between the picked players of
 # both sides, which the event's host and accepted admins can join.
@@ -156,7 +157,7 @@ async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> cha
 
     event = await access.event_by_public_id(public_id, db)
     access.refuse_side_actions(event)
-    await access.check_manager(user_id, event, db)
+    permissions.require(await permissions.actor_for(user_id, event, db), "join_match_chat")
     _, _, chat = await _match_and_chat(public_id, code, db, event)
     await chats.open_chat(chat.id, db, lock=True)
     profile_id = await issues.acting_profile(user_id, event, db)

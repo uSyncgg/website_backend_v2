@@ -1,6 +1,9 @@
+from typing import get_args
+
 import httpx
 import pytest
 
+from app.services import event_permissions
 from tests.support.event_permissions import (
     ACTIONS,
     ALLOWED,
@@ -280,6 +283,10 @@ CASES = [
     for kind in kinds
     for role in ROLES
 ]
+
+
+def test_every_named_action_in_the_permissions_module_has_a_rule():
+    assert set(event_permissions.RULES) == set(get_args(event_permissions.Action))
 
 
 def test_every_action_has_a_row_for_every_role():

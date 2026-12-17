@@ -54,6 +54,7 @@ from app.services import bracket_sync as bsync
 from app.services import event_identity, listed_brackets, lookups, match_chats, playoff_seeding
 from app.services import event_issues as issues
 from app.services import event_money as money
+from app.services import event_permissions as permissions
 from app.services import matches as play
 from app.services.admin_audit import log_staff_action
 from app.services.entries import (
@@ -580,7 +581,8 @@ async def _event_out(
     )
     mine = await access.my_profile_ids(user_id, db)
     roles = await my_team_roles(user_id, db)
-    is_host = access.owns_event(user_id, event)
+    actor = await permissions.actor_for(user_id, event, db)
+    is_host = "event_owner" in actor.roles
     paid = (
         await money.entry_payments_out([e.id for e in entries], db) if event.entry_fee_cents else {}
     )
@@ -596,11 +598,7 @@ async def _event_out(
         .tuples()
         .all()
     )
-    can_manage = (
-        is_host
-        or any(a.status == "accepted" and p.id in mine for a, p in admin_rows)
-        or await access.manages_as_usync_staff(user_id, event, db)
-    )
+    can_manage = permissions.can(actor, "manage_event")
     bracket = await _bracket(event.id, db)
     if (
         access.is_listed_lan_bracket(event)
@@ -763,7 +761,8 @@ async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> Ho
     event = await access.event_by_public_id(public_id, db)
     # Staff load a listed LAN bracket's seeding page through here, so its entrants are reconciled
     # with paid pass orders first. Only for staff: everyone else polls this read without writing.
-    if await access.manages_as_usync_staff(user_id, event, db):
+    actor = await permissions.actor_for(user_id, event, db)
+    if actor.on_listed_lan_bracket and "usync_staff" in actor.roles:
         for locked in await event_identity.lock_events(
             select(BracketEvents).where(BracketEvents.id == event.id), db
         ):
@@ -883,7 +882,7 @@ async def _summaries(
         .scalars()
         .all()
     }
-    admin_of = await access.admin_event_ids(user_id, db)
+    admin_of = await permissions.admin_event_ids(user_id, db)
     roles = await my_team_roles(user_id, db)
     open_counts = await issues.open_counts(ids, db)
     hosts: dict[uuid.UUID | None, str] = dict(
@@ -903,7 +902,7 @@ async def _summaries(
         facts = event_identity.facts_of(event)
         host_profile_id = event.event.host_profile_id
         bracket = brackets.get(event.id)
-        is_host = access.owns_event(user_id, event)
+        is_host = permissions.owns_event(user_id, event)
         can_manage = is_host or event.id in admin_of
         entries = await entries_of(event.id, db) if user_id else []
         viewer = (
@@ -998,8 +997,8 @@ async def hosting_events(
     Events the signed in account owns or is an admin of, latest start first.
     """
 
-    admin_of = await access.admin_event_ids(user_id, db)
-    condition = access.owned_by_clause(user_id)
+    admin_of = await permissions.admin_event_ids(user_id, db)
+    condition = permissions.owned_by_clause(user_id)
     if admin_of:
         condition = condition | BracketEvents.id.in_(admin_of)
     return await _page(condition, user_id, db, cursor, limit)
@@ -1367,13 +1366,11 @@ async def update_event(
         _check_not_blank(values["name"])
         # Before taking the row lock: the moderation call is slow.
         await moderate_name(values["name"], openai, "event name")
-    event = await access.managed_event(user_id, public_id, db, lock=True)
-    if not LISTED_LAN_BRACKET_EDITS.issuperset(values):
-        access.refuse_for_listed_lan_bracket(
-            event,
-            "A listed LAN's bracket only lets uSync staff change its best of. Its sign-ups and "
-            "money are the listed LAN's passes.",
-        )
+    event = await access.event_by_public_id(public_id, db, lock=True)
+    permissions.require(
+        await permissions.actor_for(user_id, event, db),
+        "edit_best_of" if LISTED_LAN_BRACKET_EDITS.issuperset(values) else "edit_details",
+    )
     bracket = await _bracket(event.id, db)
     entries = await entries_of(event.id, db, lock=True)
     if bracket and bracket.status != "draft":
@@ -1438,7 +1435,11 @@ async def update_event(
 
 
 async def _log_if_staff(
-    user_id: str, event: BracketEvents, action: str, db: AsyncSession, player: str | None = None
+    actor: permissions.Actor,
+    event: BracketEvents,
+    action: str,
+    db: AsyncSession,
+    player: str | None = None,
 ) -> None:
     """
     Writes a change only an event's owner or uSync staff can make to the admin audit log, unless
@@ -1448,8 +1449,9 @@ async def _log_if_staff(
     ::param player whose admin role or invite it changed
     """
 
-    if access.owns_event(user_id, event):
+    if "event_owner" in actor.roles or actor.account_id is None:
         return
+    user_id = actor.account_id
     email = (
         await db.execute(select(UsersParent.email).where(UsersParent.id == uuid.UUID(user_id)))
     ).scalar_one()
@@ -1466,7 +1468,9 @@ async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
     uSync staff do it.
     """
 
-    event = await access.controlled_event(user_id, public_id, db)
+    event = await access.event_by_public_id(public_id, db, lock=True)
+    actor = await permissions.actor_for(user_id, event, db)
+    permissions.require(actor, "delete_event")
     if await money.has_money(event.id, db):
         raise HTTPException(
             status_code=409,
@@ -1477,7 +1481,7 @@ async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
             status_code=409,
             detail="This event has passes, so it can't be deleted. Cancel it instead.",
         )
-    await _log_if_staff(user_id, event, "event_delete", db)
+    await _log_if_staff(actor, event, "event_delete", db)
     await event_identity.delete_events([event], db)
     await db.commit()
 
@@ -1489,7 +1493,8 @@ async def cancel_event(user_id: str, public_id: str, db: AsyncSession) -> Hosted
     does nothing.
     """
 
-    event = await access.owned_event(user_id, public_id, db, allow_cancelled=True)
+    event = await access.event_by_public_id(public_id, db, lock=True, allow_cancelled=True)
+    permissions.require(await permissions.actor_for(user_id, event, db), "cancel_event")
     bracket = await _bracket(event.id, db)
     if not access.is_cancelled(event) and bracket and bracket.status == "complete":
         raise HTTPException(
@@ -1518,7 +1523,8 @@ async def delay_start(
     Moves the start time and tells everyone entered.
     """
 
-    event = await access.managed_event(user_id, public_id, db, lock=True)
+    event = await access.event_by_public_id(public_id, db, lock=True)
+    permissions.require(await permissions.actor_for(user_id, event, db), "delay")
     event.delays = [
         *(event.delays or []),
         {
@@ -2021,10 +2027,8 @@ async def unregister(
 async def remove_entrant(
     user_id: str, public_id: str, entrant_id: uuid.UUID, db: AsyncSession
 ) -> HostedEventView:
-    event = await access.managed_event(user_id, public_id, db, lock=True)
-    access.refuse_for_listed_lan_bracket(
-        event, "Change a listed LAN bracket's entrants from its staff pass page."
-    )
+    event = await access.event_by_public_id(public_id, db, lock=True)
+    permissions.require(await permissions.actor_for(user_id, event, db), "remove_entrant")
     bracket = await _bracket(event.id, db)
     if bracket and bracket.status != "draft":
         raise HTTPException(
@@ -2123,7 +2127,8 @@ async def save_draft(
     seeding page previews it straight from the server.
     """
 
-    event = await access.managed_event(user_id, public_id, db, lock=True)
+    event = await access.event_by_public_id(public_id, db, lock=True)
+    permissions.require(await permissions.actor_for(user_id, event, db), "save_draft")
     bracket = await _bracket(event.id, db, lock=True)
     if bracket and bracket.status != "draft":
         raise HTTPException(
@@ -2178,7 +2183,8 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
     opens no match chats (its entrants have no accounts); publishing alone freezes its entrants.
     """
 
-    event = await access.managed_event(user_id, public_id, db, lock=True)
+    event = await access.event_by_public_id(public_id, db, lock=True)
+    permissions.require(await permissions.actor_for(user_id, event, db), "publish")
     bracket = await _bracket(event.id, db, lock=True)
     if not bracket:
         raise HTTPException(status_code=409, detail="Save a seeding first.")
@@ -2298,7 +2304,8 @@ async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> Hoste
     host and admins can't reset it; only uSync staff can (admin_reset_bracket).
     """
 
-    event = await access.managed_event(user_id, public_id, db, lock=True)
+    event = await access.event_by_public_id(public_id, db, lock=True)
+    permissions.require(await permissions.actor_for(user_id, event, db), "reset_draft")
     bracket = await _bracket(event.id, db, lock=True)
     if bracket and bracket.status != "draft":
         raise HTTPException(
@@ -2344,7 +2351,7 @@ async def admin_reset_bracket(public_id: str, db: AsyncSession) -> None:
 # ---- admins ----------------------------------------------------------------------------
 #
 # The owner invites player profiles to help run an event, as do uSync staff with money access for a
-# listed LAN's bracket (access.controls_event). The pending invite is the bell item (Accept /
+# listed LAN's bracket (event_permissions). The pending invite is the bell item (Accept /
 # Decline). Once accepted they manage the event like the owner, except cancelling or deleting it or
 # changing admins. Someone signed up to play can't be invited; they withdraw first.
 
@@ -2382,7 +2389,7 @@ async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncS
     )
     if not profile or profile.type != "player":
         raise HTTPException(status_code=404, detail="Player not found.")
-    if access.owns_event(str(profile.account_id), event):
+    if permissions.owns_event(str(profile.account_id), event):
         raise HTTPException(status_code=409, detail="You already run this event.")
     existing = (
         (
@@ -2422,9 +2429,11 @@ async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncS
 async def invite_admin(
     user_id: str, public_id: str, body: AdminInvite, db: AsyncSession
 ) -> HostedEventView:
-    event = await access.controlled_event(user_id, public_id, db)
+    event = await access.event_by_public_id(public_id, db, lock=True)
+    actor = await permissions.actor_for(user_id, event, db)
+    permissions.require(actor, "invite_event_admin")
     player = await _invite_admin(event, body.profile, db)
-    await _log_if_staff(user_id, event, "event_admin_invite", db, player)
+    await _log_if_staff(actor, event, "event_admin_invite", db, player)
     await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -2449,14 +2458,14 @@ async def remove_admin(
         .scalars()
         .first()
     )
-    mine = await access.my_profile_ids(user_id, db)
-    if not admin or not (
-        admin.profile_id in mine or await access.controls_event(user_id, event, db)
-    ):
+    if not admin:
         raise HTTPException(status_code=404, detail="Admin not found.")
-    if admin.profile_id not in mine:
+    # Stepping down from their own admin role or invite needs no permission.
+    if admin.profile_id not in await access.my_profile_ids(user_id, db):
+        actor = await permissions.actor_for(user_id, event, db)
+        permissions.require(actor, "remove_event_admin")
         player = (await db.get_one(Profiles, admin.profile_id)).username
-        await _log_if_staff(user_id, event, "event_admin_remove", db, player)
+        await _log_if_staff(actor, event, "event_admin_remove", db, player)
     await db.delete(admin)
     await db.commit()
     return await _event_out(event, user_id, db)
@@ -2607,7 +2616,8 @@ async def decisions(user_id: str, public_id: str, db: AsyncSession) -> list[Deci
     The event's rulings, newest first, for the host's and admins' decision history.
     """
 
-    event = await access.managed_event(user_id, public_id, db)
+    event = await access.event_by_public_id(public_id, db)
+    permissions.require(await permissions.actor_for(user_id, event, db), "see_decisions")
     bracket = await _bracket(event.id, db)
     if not bracket:
         return []
