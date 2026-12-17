@@ -27,6 +27,7 @@ from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
 from app.services import match_chats
+from app.services.entries import entry_accounts
 from app.services.event_identity import facts_of
 from app.services.notifications import notify
 
@@ -150,7 +151,7 @@ async def notify_ready(db: AsyncSession, event: BracketEvents, ready: list[Brack
         .scalars()
         .all()
     }
-    accounts = await access.entry_accounts(list(entries.values()), db)
+    accounts = await entry_accounts(list(entries.values()), db)
     for m in ready:
         for side, other in ((m.entry_a_id, m.entry_b_id), (m.entry_b_id, m.entry_a_id)):
             if side in entries:
@@ -262,7 +263,7 @@ async def report(
         await issues.resolve_for_match(db, match, None, ("one_sided_report",))
         await _settle(db, event, bracket, rows)
     elif theirs:
-        players = await access.entry_accounts([me, opponent], db)
+        players = await entry_accounts([me, opponent], db)
         for side, other in ((me, opponent), (opponent, me)):
             notify(db, players.get(side.id, ()), "score_disputed", {**data, "opponent": other.name})
         await issues.resolve_for_match(db, match, None, ("one_sided_report",))
@@ -284,7 +285,7 @@ async def report(
     else:
         notify(
             db,
-            (await access.entry_accounts([opponent], db)).get(opponent.id, ()),
+            (await entry_accounts([opponent], db)).get(opponent.id, ()),
             "opponent_reported",
             {**data, "opponent": me.name},
         )
@@ -326,7 +327,7 @@ async def report_no_show(
         raise HTTPException(status_code=409, detail="A no-show is already reported for this match.")
     notify(
         db,
-        (await access.entry_accounts([against], db)).get(against.id, ()),
+        (await entry_accounts([against], db)).get(against.id, ()),
         "no_show_reported",
         {
             "event_id": event.public_id,
