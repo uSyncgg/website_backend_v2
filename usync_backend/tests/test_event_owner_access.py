@@ -63,13 +63,13 @@ async def access_shown(
     """Whether the event's page offers the account the manager's and the owner's buttons."""
 
     page = await event_page(client, public_id, account)
-    return page["canManage"], page["isHost"]
+    return page["canManage"], page["isEventOwner"]
 
 
 async def dashboard(client: httpx.AsyncClient, account: Account) -> list[tuple[str, bool, bool]]:
     response = await client.get("/brackets/hosting", headers=account.headers)
     assert response.status_code == 200, response.text
-    return [(e["id"], e["canManage"], e["isHost"]) for e in response.json()["events"]]
+    return [(e["id"], e["canManage"], e["isEventOwner"]) for e in response.json()["events"]]
 
 
 async def edit(client: httpx.AsyncClient, public_id: str, account: Account) -> httpx.Response:
@@ -303,7 +303,7 @@ async def test_staff_with_money_access_control_a_staff_built_bracket(
     owner = await create_account("host") if owned else None
     lan, public_id = await staff_built_bracket(client, staff, owner=owner)
 
-    # isHost stays the owner's: the host's own cancel button isn't for staff.
+    # isEventOwner stays the owner's: the host's own cancel button isn't for staff.
     assert await access_shown(client, public_id, staff) == (True, False)
     invited = await invite(client, public_id, staff, admin)
     assert invited.status_code == 200, invited.text

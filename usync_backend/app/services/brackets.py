@@ -257,7 +257,7 @@ class HostedEventView(TypedDict):
     standings: list[StandingView]
     entrants: list[EntrantView]
     canManage: bool
-    isHost: bool
+    isEventOwner: bool
     admins: list[EventAdminView]
     openIssues: int
     viewerEntrantId: str | None
@@ -296,7 +296,7 @@ class EventSummaryView(TypedDict):
     needsPlayers: int
     pending: int
     canManage: bool
-    isHost: bool
+    isEventOwner: bool
     openIssues: int
     viewerEntrantId: str | None
     viewerEntrantName: str | None
@@ -582,7 +582,7 @@ async def _event_out(
     mine = await access.my_profile_ids(user_id, db)
     roles = await my_team_roles(user_id, db)
     actor = await permissions.actor_for(user_id, event, db)
-    is_host = "event_owner" in actor.roles
+    is_event_owner = "event_owner" in actor.roles
     paid = (
         await money.entry_payments_out([e.id for e in entries], db) if event.entry_fee_cents else {}
     )
@@ -733,7 +733,7 @@ async def _event_out(
         ],
         "entrants": entrants,
         "canManage": can_manage,
-        "isHost": is_host,
+        "isEventOwner": is_event_owner,
         "admins": [
             {
                 "id": str(a.id),
@@ -903,7 +903,7 @@ async def _summaries(
         host_profile_id = event.event.host_profile_id
         bracket = brackets.get(event.id)
         actor = actors[event.id]
-        is_host = "event_owner" in actor.roles
+        is_event_owner = "event_owner" in actor.roles
         can_manage = permissions.can(actor, "manage_event")
         entries = await entries_of(event.id, db) if user_id else []
         viewer = (
@@ -978,7 +978,7 @@ async def _summaries(
                 # Old name for needsPlayers, kept until the frontend stops reading it.
                 "pending": counts.get(event.id, {}).get("needs_players", 0),
                 "canManage": can_manage,
-                "isHost": is_host,
+                "isEventOwner": is_event_owner,
                 "openIssues": open_counts.get(event.id, 0) if can_manage else 0,
                 "viewerEntrantId": str(viewer[0].id) if viewer else None,
                 "viewerEntrantName": viewer[0].name if viewer else None,

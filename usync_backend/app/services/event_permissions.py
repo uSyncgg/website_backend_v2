@@ -219,7 +219,7 @@ async def actors_for(
 def owns_event(user_id: str | None, event: BracketEvents) -> bool:
     """
     Whether the account owns the event. Every owner check goes through this or owned_by_clause.
-    The API sends it as `isHost`.
+    The API sends it as `isEventOwner`.
     """
 
     return user_id is not None and event.event.user_id == uuid.UUID(user_id)
