@@ -225,7 +225,7 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "register_own_team": {"hosted": can_play(RUNS_IT_CANT_SIGN_UP)},
     "be_picked_to_play": {"hosted": can_play(RUNS_IT_CANT_PLAY)},
     "publish_with_them_playing": {"hosted": can_play(RUNS_IT_CANT_BE_PUBLISHED)},
-    # ---- what event views show: canManage, isHost (isHost means event owner) ----
+    # ---- what event views show: canManage, isEventOwner ----
     "event_page": {
         "hosted": row(
             Shows(False, False),

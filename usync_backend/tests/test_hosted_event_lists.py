@@ -100,12 +100,12 @@ async def test_an_event_shows_the_same_facts_everywhere(client: httpx.AsyncClien
     for shown in (page, card):
         assert (shown["locationType"], shown["venue"]) == ("in_person", "Testville Arena")
     assert (page["gameKey"], page["description"]) == ("call_of_duty", "Bring a controller")
-    assert (page["host"]["username"], page["isHost"], page["canManage"]) == (
+    assert (page["host"]["username"], page["isEventOwner"], page["canManage"]) == (
         event.host.username,
         True,
         True,
     )
-    assert (hosting["isHost"], hosting["canManage"]) == (True, True)
+    assert (hosting["isEventOwner"], hosting["canManage"]) == (True, True)
     assert card["hostName"] == event.host.username
     assert (invite["eventName"], invite["game"]) == ("Friday Cup", "Call of Duty")
     assert datetime.fromisoformat(invite["startsAt"]) == SOON

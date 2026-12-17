@@ -93,6 +93,21 @@ Action = Literal[
     "report_no_show",
     "dispute_after_advancing",
     "call_admin",
+    # uSync staff's admin routes (app/routers/admin.py). require_admin lets only staff through, so
+    # these rules restate it per event; the money one also needs money access.
+    "create_listed_bracket",
+    "see_listed_bracket_entrants",
+    "add_listed_bracket_entrant",
+    "change_listed_bracket_entrant",
+    "remove_listed_bracket_entrant",
+    # Throw a published bracket away, on any event (hosted too) until a match has a result.
+    "reset_published_bracket",
+    "preview_playoff",
+    "check_playoff",
+    "build_playoff",
+    "reset_playoff",
+    # Cancel and refund any event, finished or not.
+    "cancel_any_event",
 ]
 
 
@@ -214,6 +229,9 @@ ENTRANT_RULES: dict[Action, Rule] = {
     ),
 }
 
+# What require_admin (app/core/dependencies.py) answers everyone but staff.
+STAFF_ONLY = Refusal(NotAllowed, "Admins only")
+
 
 def _managing(listed_refusal: Refusal | None = None) -> Rule:
     """Managers may; everyone else gets 404, so it doesn't show the event exists."""
@@ -253,6 +271,20 @@ RULES: dict[Action, Rule] = {
     # Only the owner. Staff cancel any event through their own route.
     "cancel_event": Rule(OWNER, EVENT_NOT_FOUND),
     **ENTRANT_RULES,
+    # Staff only, on any event. The listed LAN bracket ones 404 a hosted event before this check.
+    "create_listed_bracket": Rule(STAFF, STAFF_ONLY),
+    "see_listed_bracket_entrants": Rule(STAFF, STAFF_ONLY),
+    "add_listed_bracket_entrant": Rule(STAFF, STAFF_ONLY),
+    "change_listed_bracket_entrant": Rule(STAFF, STAFF_ONLY),
+    "remove_listed_bracket_entrant": Rule(STAFF, STAFF_ONLY),
+    "reset_published_bracket": Rule(STAFF, STAFF_ONLY),
+    "preview_playoff": Rule(STAFF, STAFF_ONLY),
+    "check_playoff": Rule(STAFF, STAFF_ONLY),
+    "build_playoff": Rule(STAFF, STAFF_ONLY),
+    "reset_playoff": Rule(STAFF, STAFF_ONLY),
+    "cancel_any_event": Rule(
+        MONEY_STAFF, Refusal(NotAllowed, "Only admins allowed to manage money can do this.")
+    ),
 }
 
 
@@ -320,10 +352,29 @@ async def actors_for(
     return out
 
 
+async def staff_actor(user_id: str, db: AsyncSession) -> Actor:
+    """
+    The signed in account acting as uSync staff before there's an event to act on: creating a
+    listed LAN's bracket. It has no other role on an event that doesn't exist yet.
+    """
+
+    staff = (
+        await db.execute(
+            select(Admins.can_manage_money).where(Admins.user_id == uuid.UUID(user_id))
+        )
+    ).first()
+    return Actor(
+        account_id=user_id,
+        roles=frozenset({"usync_staff"}) if staff is not None else frozenset(),
+        money_access=staff is not None and staff[0] is True,
+        on_listed_lan_bracket=True,
+    )
+
+
 def owns_event(user_id: str | None, event: BracketEvents) -> bool:
     """
     Whether the account owns the event. Every owner check goes through this or owned_by_clause.
-    The API sends it as `isHost`.
+    The API sends it as `isEventOwner`.
     """
 
     return user_id is not None and event.event.user_id == uuid.UUID(user_id)

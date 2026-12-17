@@ -257,7 +257,7 @@ class HostedEventView(TypedDict):
     standings: list[StandingView]
     entrants: list[EntrantView]
     canManage: bool
-    isHost: bool
+    isEventOwner: bool
     admins: list[EventAdminView]
     openIssues: int
     viewerEntrantId: str | None
@@ -296,7 +296,7 @@ class EventSummaryView(TypedDict):
     needsPlayers: int
     pending: int
     canManage: bool
-    isHost: bool
+    isEventOwner: bool
     openIssues: int
     viewerEntrantId: str | None
     viewerEntrantName: str | None
@@ -582,7 +582,7 @@ async def _event_out(
     mine = await access.my_profile_ids(user_id, db)
     roles = await my_team_roles(user_id, db)
     actor = await permissions.actor_for(user_id, event, db)
-    is_host = "event_owner" in actor.roles
+    is_event_owner = "event_owner" in actor.roles
     paid = (
         await money.entry_payments_out([e.id for e in entries], db) if event.entry_fee_cents else {}
     )
@@ -733,7 +733,7 @@ async def _event_out(
         ],
         "entrants": entrants,
         "canManage": can_manage,
-        "isHost": is_host,
+        "isEventOwner": is_event_owner,
         "admins": [
             {
                 "id": str(a.id),
@@ -903,7 +903,7 @@ async def _summaries(
         host_profile_id = event.event.host_profile_id
         bracket = brackets.get(event.id)
         actor = actors[event.id]
-        is_host = "event_owner" in actor.roles
+        is_event_owner = "event_owner" in actor.roles
         can_manage = permissions.can(actor, "manage_event")
         entries = await entries_of(event.id, db) if user_id else []
         viewer = (
@@ -978,7 +978,7 @@ async def _summaries(
                 # Old name for needsPlayers, kept until the frontend stops reading it.
                 "pending": counts.get(event.id, {}).get("needs_players", 0),
                 "canManage": can_manage,
-                "isHost": is_host,
+                "isEventOwner": is_event_owner,
                 "openIssues": open_counts.get(event.id, 0) if can_manage else 0,
                 "viewerEntrantId": str(viewer[0].id) if viewer else None,
                 "viewerEntrantName": viewer[0].name if viewer else None,
@@ -1506,13 +1506,14 @@ async def cancel_event(user_id: str, public_id: str, db: AsyncSession) -> Hosted
     return await _event_out(event, user_id, db)
 
 
-async def admin_cancel_event(public_id: str, db: AsyncSession) -> BracketEvents:
+async def admin_cancel_event(user_id: str, public_id: str, db: AsyncSession) -> BracketEvents:
     """
     uSync staff with money access: cancel and refund any event, finished or not (the route
     writes the audit log). The caller commits.
     """
 
     event = await access.event_by_public_id(public_id, db, lock=True, allow_cancelled=True)
+    permissions.require(await permissions.actor_for(user_id, event, db), "cancel_any_event")
     await money.cancel(event, "admin", db)
     return event
 
@@ -2308,7 +2309,7 @@ async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> Hoste
     return await _event_out(event, user_id, db)
 
 
-async def admin_reset_bracket(public_id: str, db: AsyncSession) -> None:
+async def admin_reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> None:
     """
     uSync staff only (the route requires an admins row): throws a published bracket away, with its
     matches, reports and queue items, as long as no match has a result yet. Entries and rosters
@@ -2316,6 +2317,7 @@ async def admin_reset_bracket(public_id: str, db: AsyncSession) -> None:
     """
 
     event = await access.event_by_public_id(public_id, db, lock=True)
+    permissions.require(await permissions.actor_for(user_id, event, db), "reset_published_bracket")
     bracket = await _bracket(event.id, db, lock=True)
     if not bracket:
         raise HTTPException(status_code=409, detail="This event has no bracket.")
@@ -2588,13 +2590,17 @@ async def build_playoff(
 ) -> HostedEventView:
     """Staff build a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
 
-    return await _event_out(await playoff_seeding.build_playoff(public_id, body, db), user_id, db)
+    return await _event_out(
+        await playoff_seeding.build_playoff(user_id, public_id, body, db), user_id, db
+    )
 
 
 async def reset_playoff(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
     """Staff reset a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
 
-    return await _event_out(await playoff_seeding.reset_playoff(public_id, db), user_id, db)
+    return await _event_out(
+        await playoff_seeding.reset_playoff(user_id, public_id, db), user_id, db
+    )
 
 
 async def revert(
