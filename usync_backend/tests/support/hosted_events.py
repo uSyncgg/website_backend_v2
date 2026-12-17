@@ -24,6 +24,7 @@ from app.models.wallet import (
     LedgerTransactions,
     Wallets,
 )
+from app.services.event_identity import NewEventFacts, add_hosted_event
 from tests.support.accounts import Account, create_account
 from tests.support.money import fund_wallet, write_to_ledger
 
@@ -105,7 +106,8 @@ async def create_event(
     (entry-funded) or a guarantee (guaranteed, with or without an entry fee).
 
     The host starts with exactly the guarantee, from deposited funds unless told otherwise, and has
-    paid it in. `columns` sets any other bracket_events column, such as starts_at or min_entrants.
+    paid it in. `columns` sets any other fact or bracket_events column, such as starts_at or
+    min_entrants.
     """
 
     event = HostedEvent(
@@ -122,23 +124,26 @@ async def create_event(
         money = {"prize_funding": "entry_funded", "host_cut_bps": host_cut_bps}
     if money:
         money |= {"entry_fee_cents": entry_fee_cents, "payout_structure": list(payout_structure)}
-    defaults = {
+    facts = {
         "name": f"event-{event.public_id}",
         "event_type": "tournament",
-        "format": "single_elim",
-        "best_of": 3,
         "starts_at": datetime.now(UTC) + timedelta(days=7),
     }
+    for name in ("name", "event_type", "starts_at", "description", "venue"):
+        if name in columns:
+            facts[name] = columns.pop(name)
+    defaults = {"format": "single_elim", "best_of": 3}
     async with AsyncSessionLocal.begin() as db:
-        db.add(
-            BracketEvents(
-                id=event.id,
-                public_id=event.public_id,
+        await add_hosted_event(
+            BracketEvents(id=event.id, public_id=event.public_id, **(defaults | money | columns)),
+            NewEventFacts(
+                owner_id=event.host.id,
                 host_profile_id=event.host.profile_id,
                 game_id=await _call_of_duty(db),
                 team_size=team_size,
-                **(defaults | money | columns),
-            )
+                **facts,
+            ),
+            db,
         )
     if guarantee_cents is not None:
         await fund_wallet(
@@ -242,10 +247,13 @@ async def seed_and_publish(
     return draft.json(), published.json()
 
 
-async def live_event(client: httpx.AsyncClient) -> tuple[HostedEvent, list[Entry]]:
-    """A hosted event in play: r0m0 is the 1st against the 4th entry, r0m1 the 2nd and 3rd."""
+async def live_event(client: httpx.AsyncClient, **columns: Any) -> tuple[HostedEvent, list[Entry]]:
+    """
+    A hosted event in play: r0m0 is the 1st against the 4th entry, r0m1 the 2nd and 3rd.
+    `columns` are create_event's.
+    """
 
-    event = await create_event(team_size=2)
+    event = await create_event(team_size=2, **columns)
     entries = [await add_entry(event, await create_team(players=2)) for _ in range(4)]
     await seed_and_publish(
         client, event.public_id, [str(entry.id) for entry in entries], event.host
@@ -325,6 +333,32 @@ async def cancel_as_staff(
         json={"reason": "The host disappeared"},
         headers=account.headers,
     )
+
+
+async def post_event(client: httpx.AsyncClient, host: Account, **settings: Any) -> httpx.Response:
+    """The host posts a free tournament through the app, unless told otherwise."""
+
+    body = {
+        "hostProfile": host.profile_public_id,
+        "name": "Friday Cup",
+        "eventType": "tournament",
+        "game": "rocket_league",
+        "format": "single_elim",
+        "teamSize": "4v4",
+        "bestOf": 3,
+        "startsAt": "2030-01-01T18:00:00Z",
+    } | settings
+    if body["eventType"] == "lan":
+        body.setdefault("venue", "Columbus, OH")
+    return await client.post("/brackets", json=body, headers=host.headers)
+
+
+async def posted(client: httpx.AsyncClient, host: Account, **settings: Any) -> str:
+    """The new event's public id."""
+
+    response = await post_event(client, host, **settings)
+    assert response.status_code == 200, response.text
+    return response.json()["id"]
 
 
 async def _call_of_duty(db: AsyncSession) -> int:

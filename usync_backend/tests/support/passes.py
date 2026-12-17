@@ -1,13 +1,15 @@
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal, TypedDict, Unpack
+from zoneinfo import ZoneInfo
 
 import httpx
 from sqlalchemy import delete, func, select, update
 
 from app.core.db import AsyncSessionLocal
-from app.models.host_data import EventFormParent, LanEvents
+from app.models.games import Games
+from app.models.host_data import Events, LanEvents
 from app.models.pass_orders import (
     EventPassTiers,
     PassField,
@@ -17,6 +19,7 @@ from app.models.pass_orders import (
 )
 from app.services.pass_holds import expire_stale_holds
 from main import app
+from tests.support.accounts import Account
 from tests.support.fake_stripe import FakeStripe, send_webhook
 
 
@@ -54,33 +57,77 @@ class OrderDetails(TypedDict, total=False):
     org_twitter: str | None
 
 
+class LanPage(TypedDict, total=False):
+    """What else a listed LAN's page shows. Anything left out is empty."""
+
+    details: list[str]
+    fee_details: list[str]
+    header_img: str
+    banner_img: str
+    verified: bool
+    lat: float
+    long: float
+    seo_title: str | None
+    seo_description: str | None
+    usync_pass: bool
+
+
 async def create_lan(
     *,
     name: str = "Test LAN",
-    date: str = "01/01/2030",
-    status: str = "approved",
+    first_day: date = date(2030, 1, 1),
+    last_day: date | None = None,
+    start_time: time = time(12),
+    timezone: str = "America/New_York",
+    cancelled_at: datetime | None = None,
     archived: bool = False,
     game: str = "Halo",
+    path: str | None = None,
+    location: str = "Testville",
+    url: str = "https://example.com",
+    owner: Account | None = None,
+    host: Account | None = None,
+    updated_at: datetime | None = None,
+    **page: Unpack[LanPage],
 ) -> Lan:
-    """A listed LAN with no pass tiers yet."""
+    """
+    A listed LAN with no pass tiers yet, lasting one day unless given a last one. `start_time` is
+    at the venue. `game` is the name of one of uSync's games, or "Conventions". A LAN with a host
+    is owned by the host's account, unless given another owner.
+    """
 
-    lan = Lan(event_id=uuid.uuid4(), slug=f"lan-{uuid.uuid4().hex[:12]}")
+    owner = owner or host
+    path = path or f"/lan-{uuid.uuid4().hex[:12]}"
+    lan = Lan(event_id=uuid.uuid4(), slug=path.removeprefix("/"))
     async with AsyncSessionLocal.begin() as db:
-        db.add(EventFormParent(id=lan.event_id, event_type="lan_events"))
-        await db.flush()
+        game_id = None
+        if game != "Conventions":
+            game_id = (await db.scalars(select(Games.id).where(Games.name == game))).one()
+        lan_columns = {
+            column: page.pop(column) for column in ("lat", "long", "usync_pass") if column in page
+        }
         db.add(
-            LanEvents(
-                event_id=lan.event_id,
+            Events(
+                id=lan.event_id,
+                event_type="lan",
+                hosting="listed",
+                user_id=owner.id if owner else None,
+                host_profile_id=host.profile_id if host else None,
                 name=name,
-                date=date,
-                location="Testville",
-                url="https://example.com",
-                status=status,
+                game_id=game_id,
+                path=path,
+                starts_at=datetime.combine(first_day, start_time, ZoneInfo(timezone)),
+                end_date=last_day or first_day,
+                timezone=timezone,
+                external_url=url,
                 archived=archived,
-                game=game,
-                path=f"/{lan.slug}",
+                cancelled_at=cancelled_at,
+                updated_at=updated_at or datetime.now(UTC).replace(tzinfo=None),
+                **page,
             )
         )
+        await db.flush()
+        db.add(LanEvents(event_id=lan.event_id, location=location, **lan_columns))
     return lan
 
 
@@ -195,15 +242,24 @@ async def delete_lan(lan_pass: Pass) -> None:
     """Deletes the LAN but not its parent event, as db-tools can."""
 
     async with AsyncSessionLocal.begin() as db:
-        await db.execute(delete(LanEvents).where(LanEvents.path == f"/{lan_pass.lan_slug}"))
+        await db.execute(delete(LanEvents).where(LanEvents.event_id == lan_pass.event_id))
 
 
-async def make_lan_pending(lan_pass: Pass) -> None:
+async def make_lan_hosted(lan: Lan) -> None:
+    """Turns a listed LAN's rows into a hosted LAN's, which only sets a start."""
+
     async with AsyncSessionLocal.begin() as db:
         await db.execute(
-            update(LanEvents)
-            .where(LanEvents.path == f"/{lan_pass.lan_slug}")
-            .values(status="pending")
+            update(Events)
+            .where(Events.id == lan.event_id)
+            .values(
+                hosting="hosted",
+                team_size=4,
+                external_url=None,
+                fee_details=[],
+                end_date=None,
+                timezone=None,
+            )
         )
 
 

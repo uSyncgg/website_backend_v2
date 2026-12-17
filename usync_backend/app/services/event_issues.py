@@ -19,6 +19,7 @@ from app.models.brackets import (
 )
 from app.models.users import Profiles
 from app.services import bracket_access as access
+from app.services.event_identity import facts_of
 from app.services.notifications import notify
 
 # The per-event admin queue. Anything that needs the host or an admin - a disputed score, a
@@ -122,7 +123,7 @@ async def open_issue(
         "issue_opened",
         {
             "event_id": event.public_id,
-            "event_name": event.name,
+            "event_name": facts_of(event).name,
             "issue_type": type_,
             "label": LABELS[type_],
             "match_id": match.code,
@@ -287,13 +288,21 @@ async def queue(user_id: str, public_id: str, db: AsyncSession) -> QueueView:
 
 async def acting_profile(user_id: str, event: BracketEvents, db: AsyncSession) -> uuid.UUID | None:
     """
-    The profile an admin action is logged under: the host profile, or the account's accepted
-    admin profile for this event.
+    The profile an admin action is logged under: for the owner, the host profile if it's theirs, or
+    else their oldest one. For an admin, the profile that was invited. None for uSync staff.
     """
 
     mine = await access.my_profile_ids(user_id, db)
-    if event.host_profile_id in mine:
-        return event.host_profile_id
+    if access.owns_event(user_id, event):
+        if event.event.host_profile_id in mine:
+            return event.event.host_profile_id
+        oldest = (
+            select(Profiles.id)
+            .where(Profiles.id.in_(mine))
+            .order_by(Profiles.created_at, Profiles.id)
+            .limit(1)
+        )
+        return (await db.execute(oldest)).scalar()
     return (
         await db.execute(
             select(BracketEventAdmins.profile_id)

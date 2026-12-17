@@ -1095,7 +1095,7 @@ async def delete_profile(
     # Each Pays Own in upcoming events are refunded to the account's wallet by sync_team.)
     await event_money.check_hosts_can_go({profile.id}, db)
     await event_money.check_players_can_go({profile.id}, db)
-    await event_money.delete_free_hosted_events({profile.id}, db)
+    await event_money.delete_free_hosted_events(user_id, {profile.id}, db)
 
     # Teams it owns pass to another player instead of being deleted with it.
     teams_losing_a_member = await before_profiles_deleted({profile.id}, db)
@@ -1130,7 +1130,8 @@ async def delete_account(user_id: str, db: AsyncSession, supabase: AsyncClient) 
         .scalars()
         .all()
     )
-    await event_money.delete_free_hosted_events(profile_ids, db)
+    await event_money.lock_account_events(user_id, profile_ids, db)
+    await event_money.delete_free_hosted_events(user_id, profile_ids, db)
     teams_losing_a_member = await before_profiles_deleted(profile_ids, db)
     await db.execute(delete(UsersParent).where(UsersParent.id == user_id))
     await after_profiles_deleted(teams_losing_a_member, db)

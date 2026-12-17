@@ -17,8 +17,10 @@ from app.models.brackets import (
 )
 from app.models.users import Profiles
 from app.models.wallet import LedgerTransactions
+from app.services import bracket_access as access
 from app.services import event_money, ledger
 from app.services.bracket_sync import PAYOUT_DELAY
+from app.services.event_identity import facts_of, lock_events
 from app.services.money_alerts import send_money_alert
 from app.services.notifications import notify
 
@@ -252,7 +254,7 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
         )
     event.paid_out_at = clock.now()
 
-    base: NotificationData = {"event_id": event.public_id, "event_name": event.name}
+    base: NotificationData = {"event_id": event.public_id, "event_name": facts_of(event).name}
     for account_id, cents in plan.players.items():
         if cents:
             notify(
@@ -286,26 +288,20 @@ async def pay_out_due(db: AsyncSession) -> tuple[int, list[tuple[str, str, str]]
         .where(EventIssues.status.in_(("open", "claimed")))
     )
     due = (
-        (
-            await db.execute(
-                select(BracketEvents)
-                .where(BracketEvents.payout_due_at <= clock.now())
-                .where(BracketEvents.paid_out_at.is_(None))
-                .where(BracketEvents.prize_funding.is_not(None))
-                .where(BracketEvents.cancelled_at.is_(None))
-                .where(exists(complete))
-                .where(~exists(open_issue))
-                .order_by(BracketEvents.payout_due_at)
-                .limit(PAYOUT_BATCH)
-                .with_for_update(skip_locked=True)
-            )
-        )
-        .scalars()
-        .all()
+        select(BracketEvents)
+        .join(BracketEvents.event)
+        .where(BracketEvents.payout_due_at <= clock.now())
+        .where(BracketEvents.paid_out_at.is_(None))
+        .where(BracketEvents.prize_funding.is_not(None))
+        .where(~access.cancelled_clause())
+        .where(exists(complete))
+        .where(~exists(open_issue))
+        .order_by(BracketEvents.payout_due_at)
+        .limit(PAYOUT_BATCH)
     )
     paid, held = 0, []
-    for event in due:
-        public_id, name = event.public_id, event.name
+    for event in await lock_events(due, db, skip_locked=True):
+        public_id, name = event.public_id, facts_of(event).name
         try:
             async with db.begin_nested():
                 if await pay_out(event, db):

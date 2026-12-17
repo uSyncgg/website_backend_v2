@@ -15,7 +15,7 @@ from tests.support.hosted_events import (
     report_score,
     seed_and_publish,
 )
-from tests.support.listed_brackets import create_bracket, create_usync_host
+from tests.support.listed_brackets import create_bracket
 from tests.support.passes import add_tier, create_lan
 
 # The API drops any field its response types leave out, without an error. So these check exactly
@@ -69,7 +69,6 @@ async def listed_bracket(
     """A listed LAN's bracket (the only kind every Format is open to), ready to be seeded."""
 
     staff = await create_staff(can_manage_money=False)
-    await create_usync_host()
     lan = await create_lan()
     await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
     groups = {"group_count": 2, "group_best_of": 3} if format_ == "groups_double_elim" else {}

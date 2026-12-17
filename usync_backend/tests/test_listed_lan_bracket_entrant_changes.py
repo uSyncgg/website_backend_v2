@@ -9,7 +9,7 @@ from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketEvents, Brackets
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.fake_stripe import FakeStripe
-from tests.support.listed_brackets import create_bracket, create_usync_host, list_entrants
+from tests.support.listed_brackets import create_bracket, list_entrants
 from tests.support.passes import Lan, Pass, add_tier, buy_pass, create_lan
 
 # Staff add, edit, remove, exclude and include the entrants of a listed LAN's bracket (#152).
@@ -31,7 +31,6 @@ async def listed_bracket(client: httpx.AsyncClient) -> ListedBracket:
     """A listed LAN with a 2-player competitor tier, whose bracket staff have created."""
 
     staff = await create_staff(can_manage_money=False)
-    await create_usync_host()
     lan = await create_lan(name="Basai Crown Series")
     team_pass = await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
     created = await create_bracket(client, staff, lan)

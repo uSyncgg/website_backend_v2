@@ -134,15 +134,19 @@ EVENTS_SQL = text("""
     SELECT c.id, c.name, c.event_type, c.game, c.path, c.status, c.verified, c.updated_at,
            (e.user_id IS NOT NULL) AS host_owned
     FROM (
-        SELECT event_id AS id, name, 'LAN' AS event_type, game, path, status, verified, updated_at FROM lan_events WHERE NOT archived
+        SELECT lan.event_id AS id, event.name, 'LAN' AS event_type, coalesce(games.name, 'Conventions') AS game, event.path, 'approved' AS status, event.verified, event.updated_at
+        FROM lan_events lan JOIN events event ON event.id = lan.event_id LEFT JOIN games ON games.id = event.game_id
+        WHERE event.hosting = 'listed' AND NOT event.archived
         UNION ALL
-        SELECT id, name, 'LEAGUE_GROUP', game, path, status, verified, updated_at FROM league_parent_events
+        SELECT id, name, 'LEAGUE_GROUP', game, path, 'approved', verified, updated_at FROM league_parent_events
         UNION ALL
-        SELECT event_id, name, 'LEAGUE', game, path, status, verified, updated_at FROM league_events
+        SELECT league.event_id, event.name, 'LEAGUE', games.name, event.path, 'approved', event.verified, event.updated_at
+        FROM league_events league JOIN events event ON event.id = league.event_id JOIN games ON games.id = event.game_id
+        WHERE event.hosting = 'listed'
         UNION ALL
-        SELECT event_id, name, 'WAGER', game, path, status, verified, updated_at FROM wager_events
+        SELECT event_id, name, 'WAGER', game, path, 'approved', verified, updated_at FROM wager_events
         UNION ALL
-        SELECT event_id, name, 'XP', game, path, status, verified, updated_at FROM xp_events
+        SELECT event_id, name, 'XP', game, path, 'approved', verified, updated_at FROM xp_events
     ) c
     LEFT JOIN events e ON e.id = c.id
     ORDER BY c.updated_at DESC
