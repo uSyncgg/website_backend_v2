@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dependencies import is_money_staff
 from app.models.admin import Admins
 from app.models.brackets import (
     BracketEntries,
@@ -146,15 +147,6 @@ async def is_usync_staff(user_id: str | None, db: AsyncSession) -> bool:
         return False
     staff = await db.scalar(select(Admins.user_id).where(Admins.user_id == uuid.UUID(user_id)))
     return staff is not None
-
-
-async def is_money_staff(user_id: str, db: AsyncSession) -> bool:
-    """Whether the signed in account is uSync staff with money access."""
-
-    allowed = await db.scalar(
-        select(Admins.can_manage_money).where(Admins.user_id == uuid.UUID(user_id))
-    )
-    return allowed is True
 
 
 async def manages_as_usync_staff(

@@ -207,6 +207,15 @@ async def require_admin(
     return claims
 
 
+async def is_money_staff(user_id: str, db: AsyncSession) -> bool:
+    """Whether the signed in account is uSync staff with money access."""
+
+    allowed = await db.scalar(
+        select(Admins.can_manage_money).where(Admins.user_id == uuid.UUID(user_id))
+    )
+    return allowed is True
+
+
 async def require_money_admin(
     claims: LoginClaims = Depends(require_admin), db: AsyncSession = Depends(get_db)
 ) -> LoginClaims:
@@ -220,10 +229,7 @@ async def require_money_admin(
     ::return the token claims
     """
 
-    allowed = await db.scalar(
-        select(Admins.can_manage_money).where(Admins.user_id == uuid.UUID(claims["sub"]))
-    )
-    if not allowed:
+    if not await is_money_staff(claims["sub"], db):
         logger.warning("Denied money admin access: user=%s", claims["sub"])
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
