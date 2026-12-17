@@ -134,7 +134,7 @@ class EventOut(Out):
     standings: list[StandingView] = Field(default_factory=list)
     entrants: list[EntrantOut]
     canManage: bool
-    isHost: bool
+    isEventOwner: bool
     admins: list[AdminOut]
     openIssues: int
     viewerEntrantId: str | None
@@ -165,7 +165,7 @@ class EventSummary(Out):
     needsPlayers: int
     pending: int
     canManage: bool
-    isHost: bool
+    isEventOwner: bool
     openIssues: int
     viewerEntrantId: str | None
     viewerEntrantName: str | None

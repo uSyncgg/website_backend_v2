@@ -279,7 +279,7 @@ async def test_a_listed_lan_without_a_host_can_have_a_bracket(client: httpx.Asyn
     page = await client.get(f"/brackets/{public_id}", headers=staff.headers)
     assert page.status_code == 200, page.text
     assert (page.json()["host"], page.json()["hostProfile"]) == (None, None)
-    assert (page.json()["canManage"], page.json()["isHost"]) == (True, False)
+    assert (page.json()["canManage"], page.json()["isEventOwner"]) == (True, False)
     assert (await stored_event(public_id)).id == lan.event_id
 
 
