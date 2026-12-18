@@ -22,6 +22,7 @@ from app.models.users import Profiles
 from app.services import bracket_access as access
 from app.services import chats
 from app.services import event_issues as issues
+from app.services import event_permissions as permissions
 
 # Match chats (GLOSSARY.md "Match Chat"): one per bracket match, between the picked players of
 # both sides, which the event's host and accepted admins can join.
@@ -154,12 +155,11 @@ async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> cha
     The host or an accepted event admin joins a match chat, seeing its whole history.
     """
 
-    event = await access.event_by_public_id(public_id, db)
-    access.refuse_side_actions(event)
-    await access.check_manager(user_id, event, db)
+    event, actor = await permissions.event_for_action(user_id, public_id, "side_action", db)
+    permissions.require(actor, "join_match_chat")
     _, _, chat = await _match_and_chat(public_id, code, db, event)
     await chats.open_chat(chat.id, db, lock=True)
-    profile_id = await issues.acting_profile(user_id, event, db)
+    profile_id = await permissions.acting_profile(actor, event, db)
     if profile_id is None:
         raise HTTPException(
             status_code=403, detail="Only the host or an event admin can join a match chat."
@@ -184,14 +184,9 @@ async def call_admin(user_id: str, public_id: str, code: str, db: AsyncSession) 
     (one open call per match) and the chat is told.
     """
 
-    event = await access.event_by_public_id(public_id, db)
-    access.refuse_side_actions(event)
+    event, actor = await permissions.event_for_action(user_id, public_id, "side_action", db)
     event, match, chat = await _match_and_chat(public_id, code, db, event)
-    me = await chats.member_of(user_id, chat.id, db)
-    if me.role != "player":
-        raise HTTPException(
-            status_code=403, detail="Only the players in this match can call an admin."
-        )
+    me = await permissions.require_chat_member(actor, chat.id, "call_admin", db)
     await chats.open_chat(chat.id, db, lock=True)
     entry = (
         (

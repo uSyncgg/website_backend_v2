@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import clock
 from app.models.brackets import (
     BracketEntries,
-    BracketEventAdmins,
     BracketEvents,
     BracketMatches,
     EventIssueActions,
@@ -19,6 +18,7 @@ from app.models.brackets import (
 )
 from app.models.users import Profiles
 from app.services import bracket_access as access
+from app.services import event_permissions as permissions
 from app.services.event_identity import facts_of
 from app.services.notifications import notify
 
@@ -119,7 +119,7 @@ async def open_issue(
     await db.flush()
     notify(
         db,
-        await access.manager_accounts(event, db),
+        await permissions.manager_accounts(event, db),
         "issue_opened",
         {
             "event_id": event.public_id,
@@ -224,7 +224,7 @@ async def queue(user_id: str, public_id: str, db: AsyncSession) -> QueueView:
     most recently closed.
     """
 
-    event = await access.managed_event(user_id, public_id, db)
+    event, _ = await permissions.event_for_action(user_id, public_id, "see_issue_queue", db)
     await housekeep(db, event.id)
     await db.commit()
     active = (
@@ -286,33 +286,6 @@ async def queue(user_id: str, public_id: str, db: AsyncSession) -> QueueView:
     }
 
 
-async def acting_profile(user_id: str, event: BracketEvents, db: AsyncSession) -> uuid.UUID | None:
-    """
-    The profile an admin action is logged under: for the owner, the host profile if it's theirs, or
-    else their oldest one. For an admin, the profile that was invited. None for uSync staff.
-    """
-
-    mine = await access.my_profile_ids(user_id, db)
-    if access.owns_event(user_id, event):
-        if event.event.host_profile_id in mine:
-            return event.event.host_profile_id
-        oldest = (
-            select(Profiles.id)
-            .where(Profiles.id.in_(mine))
-            .order_by(Profiles.created_at, Profiles.id)
-            .limit(1)
-        )
-        return (await db.execute(oldest)).scalar()
-    return (
-        await db.execute(
-            select(BracketEventAdmins.profile_id)
-            .where(BracketEventAdmins.event_id == event.id)
-            .where(BracketEventAdmins.profile_id.in_(mine))
-            .where(BracketEventAdmins.status == "accepted")
-        )
-    ).scalar()
-
-
 async def _refused(issue_id: uuid.UUID, db: AsyncSession) -> NoReturn:
     status = (
         await db.execute(select(EventIssues.status).where(EventIssues.id == issue_id))
@@ -331,8 +304,8 @@ async def claim(
     "Go to issue": takes the issue if it's still open. Returns where to go.
     """
 
-    event = await access.managed_event(user_id, public_id, db)
-    me = await acting_profile(user_id, event, db)
+    event, actor = await permissions.event_for_action(user_id, public_id, "claim_issue", db)
+    me = await permissions.acting_profile(actor, event, db)
     claimed = (
         await db.execute(
             update(EventIssues)
@@ -364,8 +337,8 @@ async def dismiss(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSe
     post-advancement dispute keeps the result and unlocks the match it froze.
     """
 
-    event = await access.managed_event(user_id, public_id, db)
-    me = await acting_profile(user_id, event, db)
+    event, actor = await permissions.event_for_action(user_id, public_id, "dismiss_issue", db)
+    me = await permissions.acting_profile(actor, event, db)
     row = (
         await db.execute(
             update(EventIssues)

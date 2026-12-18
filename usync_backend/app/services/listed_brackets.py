@@ -26,6 +26,7 @@ from app.schemas.staff_passes import (
 )
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
+from app.services import event_permissions as permissions
 from app.services import lookups
 from app.services.event_identity import add_listed_lan_bracket, facts_of, lock_events
 from app.services.listed_lans import CONVENTIONS, listed_lan_or_404, listed_lans
@@ -98,7 +99,7 @@ def _is_bracket_of(lan_id: uuid.UUID) -> ColumnElement[bool]:
 
 
 async def create_listed_bracket(
-    lan_id: uuid.UUID, body: StaffPassBracketCreate, db: AsyncSession
+    user_id: str, lan_id: uuid.UUID, body: StaffPassBracketCreate, db: AsyncSession
 ) -> StaffPassBracket:
     """
     Creates a listed LAN's bracket, on the LAN's own event: the LAN's name, game, venue and host
@@ -107,6 +108,7 @@ async def create_listed_bracket(
     bracket plays Modern Warfare 4 under CDL Competitive Settings; other games get no title or
     ruleset. No seeding is saved yet.
 
+    ::param user_id the signed in staff account
     ::param lan_id the listed LAN's event id
     ::param body staff's settings
     ::param db the database session
@@ -127,6 +129,7 @@ async def create_listed_bracket(
         raise HTTPException(status_code=404, detail="No listed LAN with pass tiers has this id.")
     if await linked_bracket(lan_id, db) is not None:
         raise HTTPException(status_code=409, detail="This listed LAN already has a bracket.")
+    await permissions.require_as_staff(user_id, "create_listed_bracket", db)
 
     team_size = await _competitor_team_size(lan_id, db)
     game = _game_of(lan)
@@ -235,29 +238,31 @@ async def _title_and_ruleset(game: Games, db: AsyncSession) -> tuple[int | None,
     return title_id, ruleset_id
 
 
-async def list_entrants(lan_id: uuid.UUID, db: AsyncSession) -> StaffPassEntrantsOut:
+async def list_entrants(user_id: str, lan_id: uuid.UUID, db: AsyncSession) -> StaffPassEntrantsOut:
     """
     The entrant list of a listed LAN's bracket, reconciled with its paid pass orders first while
     the bracket is a draft.
 
+    ::param user_id the signed in staff account
     ::param lan_id the listed LAN's event id
     ::param db a writable database session; this commits the reconcile
 
     ::return the entrants, or 404 if the LAN has no bracket
     """
 
-    event = await _reconciled_event(lan_id, db)
+    event = await _reconciled_event(user_id, lan_id, "see_listed_bracket_entrants", db)
     await db.commit()
     return await _entrants_out(lan_id, event, db)
 
 
 async def add_entrant(
-    lan_id: uuid.UUID, body: StaffPassEntrantAdd, db: AsyncSession
+    user_id: str, lan_id: uuid.UUID, body: StaffPassEntrantAdd, db: AsyncSession
 ) -> StaffPassEntrantsOut:
     """
     Adds a team by hand, for one that paid the LAN outside uSync. Its name must be free in the
     bracket, ignoring case.
 
+    ::param user_id the signed in staff account
     ::param lan_id the listed LAN's event id
     ::param body the team's name and optional gamertags (up to the team size)
     ::param db the database session
@@ -266,7 +271,7 @@ async def add_entrant(
     or the name is taken, 422 for too many gamertags
     """
 
-    event = await _editable_event(lan_id, db)
+    event = await _editable_event(user_id, lan_id, "add_listed_bracket_entrant", db)
     gamertags = _checked_gamertags(body.gamertags, facts_of(event).team_size)
     await _check_name_free(event, body.name, None, db)
     db.add(
@@ -284,13 +289,18 @@ async def add_entrant(
 
 
 async def change_entrant(
-    lan_id: uuid.UUID, entrant_id: uuid.UUID, body: StaffPassEntrantChange, db: AsyncSession
+    user_id: str,
+    lan_id: uuid.UUID,
+    entrant_id: uuid.UUID,
+    body: StaffPassEntrantChange,
+    db: AsyncSession,
 ) -> StaffPassEntrantsOut:
     """
     Edits an entrant's name or gamertags, or excludes or includes a pass order entrant. Only the
     entrant changes, never its pass order. An excluded entrant leaves the draft seeding; included
     again, it's back among the entrants to seed.
 
+    ::param user_id the signed in staff account
     ::param lan_id the listed LAN's event id
     ::param entrant_id the entrant's bracket entry id
     ::param body the fields to change
@@ -300,7 +310,7 @@ async def change_entrant(
     a draft, the name is taken or a hand-added entrant is excluded, 422 for too many gamertags
     """
 
-    event = await _editable_event(lan_id, db)
+    event = await _editable_event(user_id, lan_id, "change_listed_bracket_entrant", db)
     entry = await _entrant(event, entrant_id, db)
     if body.name is not None and body.name != entry.name:
         await _check_name_free(event, body.name, entry.id, db)
@@ -321,11 +331,12 @@ async def change_entrant(
 
 
 async def remove_entrant(
-    lan_id: uuid.UUID, entrant_id: uuid.UUID, db: AsyncSession
+    user_id: str, lan_id: uuid.UUID, entrant_id: uuid.UUID, db: AsyncSession
 ) -> StaffPassEntrantsOut:
     """
     Removes a hand-added entrant (and its draft seed). Pass order entrants are excluded instead.
 
+    ::param user_id the signed in staff account
     ::param lan_id the listed LAN's event id
     ::param entrant_id the entrant's bracket entry id
     ::param db the database session
@@ -334,7 +345,7 @@ async def remove_entrant(
     a draft or the entrant came from a pass order
     """
 
-    event = await _editable_event(lan_id, db)
+    event = await _editable_event(user_id, lan_id, "remove_listed_bracket_entrant", db)
     entry = await _entrant(event, entrant_id, db)
     if entry.source != HAND_ADDED:
         raise HTTPException(
@@ -346,21 +357,29 @@ async def remove_entrant(
     return await _entrants_out(lan_id, event, db)
 
 
-async def _reconciled_event(lan_id: uuid.UUID, db: AsyncSession) -> BracketEvents:
-    """The listed LAN's bracket event, row-locked and reconciled (uncommitted). 404 if none."""
+async def _reconciled_event(
+    user_id: str, lan_id: uuid.UUID, action: permissions.Action, db: AsyncSession
+) -> BracketEvents:
+    """
+    The listed LAN's bracket event, row-locked and reconciled (uncommitted). 404 if none; the
+    action's refusal unless the account may do it.
+    """
 
     locked = await lock_events(select(BracketEvents).where(_is_bracket_of(lan_id)), db)
     if not locked:
         raise HTTPException(status_code=404, detail="This listed LAN has no bracket.")
     [event] = locked
+    await permissions.require_on(user_id, event, action, db)
     await reconcile_entrants(event, db)
     return event
 
 
-async def _editable_event(lan_id: uuid.UUID, db: AsyncSession) -> BracketEvents:
+async def _editable_event(
+    user_id: str, lan_id: uuid.UUID, action: permissions.Action, db: AsyncSession
+) -> BracketEvents:
     """Like _reconciled_event, but 409 once the bracket isn't a draft: its entrants are final."""
 
-    event = await _reconciled_event(lan_id, db)
+    event = await _reconciled_event(user_id, lan_id, action, db)
     if not await _is_draft(event, db):
         raise HTTPException(
             status_code=409,

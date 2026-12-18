@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.core.db import AsyncSessionLocal
 from app.models.admin import AdminAuditLog
-from app.models.brackets import BracketEvents
+from app.models.brackets import BracketEntries, BracketEntryPlayers, BracketEvents
 from app.models.host_data import Events
 from app.models.wallet import LedgerAccounts
 from app.services.sweeper import sweep_once
@@ -17,28 +17,27 @@ from tests.support.event_records import is_stored, stored_event
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import (
     HostedEvent,
+    Team,
     add_entry,
     add_event_admin,
     create_event,
     create_team,
     event_page,
+    give_to,
     live_event,
+    post_event,
     report_score,
 )
 from tests.support.listed_brackets import create_bracket
 from tests.support.locks import requests_waiting, rows_held
+from tests.support.money import fund_wallet
 from tests.support.outside_services import OutsideServices
 from tests.support.passes import Lan, add_tier, create_lan
 from tests.support.wallets import WalletBalances, wallet_balances
 
-# Whoever owns an event runs it. The profile shown as its host gives nobody access.
-
-
-async def give_to(event: HostedEvent, owner: Account) -> None:
-    """Changes the event's owner, but not the host it shows."""
-
-    async with AsyncSessionLocal.begin() as db:
-        (await db.get_one(BracketEvents, event.id)).event.user_id = owner.id
+# Whoever owns an event runs it, can't play in it and holds its money. The profile shown as its
+# host gives nobody anything: an owned event shows one of its owner's profiles, and an unowned one
+# can show anyone's.
 
 
 async def show_as_host(event: HostedEvent, host: Account) -> None:
@@ -46,6 +45,16 @@ async def show_as_host(event: HostedEvent, host: Account) -> None:
 
     async with AsyncSessionLocal.begin() as db:
         (await db.get_one(BracketEvents, event.id)).event.host_profile_id = host.profile_id
+
+
+async def disown(public_id: str) -> None:
+    """Takes the event's owner away (as deleting their account does), keeping the host it shows."""
+
+    async with AsyncSessionLocal.begin() as db:
+        event = (
+            await db.execute(select(BracketEvents).where(BracketEvents.public_id == public_id))
+        ).scalar_one()
+        event.event.user_id = None
 
 
 async def event_without_its_host_profile() -> HostedEvent:
@@ -63,13 +72,16 @@ async def access_shown(
     """Whether the event's page offers the account the manager's and the owner's buttons."""
 
     page = await event_page(client, public_id, account)
-    return page["canManage"], page["isHost"]
+    return page["canManage"], page["isEventOwner"]
 
 
 async def dashboard(client: httpx.AsyncClient, account: Account) -> list[tuple[str, bool, bool]]:
     response = await client.get("/brackets/hosting", headers=account.headers)
     assert response.status_code == 200, response.text
-    return [(e["id"], e["canManage"], e["isHost"]) for e in response.json()["events"]]
+    return [
+        (event["id"], event["canManage"], event["isEventOwner"])
+        for event in response.json()["events"]
+    ]
 
 
 async def edit(client: httpx.AsyncClient, public_id: str, account: Account) -> httpx.Response:
@@ -251,7 +263,9 @@ async def test_a_listed_lans_owner_runs_its_staff_built_bracket(
     assert await access_shown(client, public_id, owner) == (True, True)
     assert await dashboard(client, owner) == [(public_id, True, True)]
     ran = await run_bracket(client, public_id, owner)
-    assert [response.status_code for response in ran] == [200] * 5, [r.text for r in ran]
+    assert [response.status_code for response in ran] == [200] * 5, [
+        response.text for response in ran
+    ]
 
     assert (await delete(client, public_id, owner)).status_code == 204
     assert await is_stored(lan.event_id, public_id) == (True, False)
@@ -276,7 +290,9 @@ async def test_staff_run_a_staff_built_bracket_but_cant_cancel_or_delete_it(
 
     assert await access_shown(client, public_id, staff) == (True, False)
     ran = await run_bracket(client, public_id, staff)
-    assert [response.status_code for response in ran] == [200] * 5, [r.text for r in ran]
+    assert [response.status_code for response in ran] == [200] * 5, [
+        response.text for response in ran
+    ]
     refused = [await cancel(client, public_id, staff), await delete(client, public_id, staff)]
     assert [response.status_code for response in refused] == [404, 404]
 
@@ -303,7 +319,7 @@ async def test_staff_with_money_access_control_a_staff_built_bracket(
     owner = await create_account("host") if owned else None
     lan, public_id = await staff_built_bracket(client, staff, owner=owner)
 
-    # isHost stays the owner's: the host's own cancel button isn't for staff.
+    # isEventOwner stays the owner's: the host's own cancel button isn't for staff.
     assert await access_shown(client, public_id, staff) == (True, False)
     invited = await invite(client, public_id, staff, admin)
     assert invited.status_code == 200, invited.text
@@ -314,7 +330,9 @@ async def test_staff_with_money_access_control_a_staff_built_bracket(
     assert accepted.status_code == 200, accepted.text
     assert await access_shown(client, public_id, admin) == (True, False)
     ran = await run_bracket(client, public_id, admin)
-    assert [response.status_code for response in ran] == [200] * 5, [r.text for r in ran]
+    assert [response.status_code for response in ran] == [200] * 5, [
+        response.text for response in ran
+    ]
     refused = [
         await invite(client, public_id, admin, await create_account()),
         await cancel(client, public_id, admin),
@@ -449,16 +467,9 @@ async def test_only_the_owner_and_money_staff_change_a_staff_built_brackets_admi
 # ---- what else follows from owning or hosting ------------------------------------
 
 
-@pytest.mark.parametrize("who", ["owner", "shown host"])
-async def test_neither_the_owner_nor_the_shown_host_can_play(client: httpx.AsyncClient, who: str):
-    event, team = await create_event(), await create_team(players=2)
-    if who == "owner":
-        await give_to(event, team.captain)
-    else:
-        await show_as_host(event, team.captain)
-
-    entered = await client.post(
-        f"/brackets/{event.public_id}/registration",
+async def register(client: httpx.AsyncClient, public_id: str, team: Team) -> httpx.Response:
+    return await client.post(
+        f"/brackets/{public_id}/registration",
         json={
             "teamId": team.public_id,
             "players": [player.profile_public_id for player in team.players],
@@ -467,8 +478,70 @@ async def test_neither_the_owner_nor_the_shown_host_can_play(client: httpx.Async
         headers=team.captain.headers,
     )
 
+
+async def test_the_owner_cant_play(client: httpx.AsyncClient):
+    event, team = await create_event(), await create_team(players=2)
+    await give_to(event, team.captain)
+
+    entered = await register(client, event.public_id, team)
+
     assert entered.status_code == 409, entered.text
     assert "helping run this event" in entered.json()["detail"]
+
+
+async def test_the_shown_host_of_an_unowned_event_runs_nothing_and_can_play(
+    client: httpx.AsyncClient,
+):
+    event, team = await create_event(), await create_team(players=2)
+    await show_as_host(event, team.captain)
+    await disown(event.public_id)
+
+    assert await access_shown(client, event.public_id, team.captain) == (False, False)
+    assert (await edit(client, event.public_id, team.captain)).status_code == 404
+    entered = await register(client, event.public_id, team)
+    assert entered.status_code == 200, entered.text
+
+
+async def test_the_shown_host_of_an_unowned_listed_lan_runs_nothing_and_can_play(
+    client: httpx.AsyncClient,
+):
+    host, staff = await create_account("host"), await create_staff(can_manage_money=False)
+    _, public_id = await staff_built_bracket(client, staff, host=host)
+    await disown(public_id)
+    async with AsyncSessionLocal.begin() as db:
+        entry = (
+            await db.scalars(
+                select(BracketEntries)
+                .join(BracketEvents, BracketEvents.id == BracketEntries.event_id)
+                .where(BracketEvents.public_id == public_id)
+                .limit(1)
+            )
+        ).one()
+        db.add(
+            BracketEntryPlayers(
+                event_id=entry.event_id, entry_id=entry.id, profile_id=host.profile_id
+            )
+        )
+
+    assert await access_shown(client, public_id, host) == (False, False)
+    assert await dashboard(client, host) == []
+    refused = await run_bracket(client, public_id, host)
+    assert [response.status_code for response in refused] == [404] * 5
+    ran = await run_bracket(client, public_id, staff)
+    assert [response.status_code for response in ran] == [200] * 5, [
+        response.text for response in ran
+    ]
+
+
+async def test_an_event_is_posted_only_from_one_of_its_owners_profiles(client: httpx.AsyncClient):
+    poster, other_host = await create_account("host"), await create_account("host")
+
+    posted = await post_event(client, poster, hostProfile=other_host.profile_public_id)
+
+    assert (posted.status_code, posted.json()["detail"]) == (
+        403,
+        "Post events from a host or venue profile.",
+    )
 
 
 async def test_the_owner_not_the_shown_host_hears_about_the_event(client: httpx.AsyncClient):
@@ -513,7 +586,7 @@ async def test_an_owner_without_a_host_profile_settles_matches_as_their_other_pr
     assert dismissed.json()["closed"][0]["closedBy"] is not None
 
 
-async def test_the_hosts_share_is_still_paid_to_the_shown_host(client: httpx.AsyncClient):
+async def test_the_hosts_share_is_paid_to_the_owner(client: httpx.AsyncClient):
     event = await create_event(team_size=1, entry_fee_cents=1000, host_cut_bps=1000)
     owner = await create_account("host")
     entries = [await add_entry(event, await create_team(1)) for _ in range(2)]
@@ -522,18 +595,41 @@ async def test_the_hosts_share_is_still_paid_to_the_shown_host(client: httpx.Asy
 
     await sweep_once()
 
-    assert await wallet_balances(client, event.host) == WalletBalances(earnings=190)
-    assert await wallet_balances(client, owner) == WalletBalances()
+    assert await wallet_balances(client, owner) == WalletBalances(earnings=190)
+    assert await wallet_balances(client, event.host) == WalletBalances()
 
 
-async def test_deleting_the_shown_host_keeps_another_accounts_event(client: httpx.AsyncClient):
-    event, owner = await create_event(), await create_account("host")
-    await add_player_profile(event.host)
+async def test_the_guarantee_is_paid_in_from_the_owners_wallet(client: httpx.AsyncClient):
+    event = await create_event(registration_open=False)
+    owner = await create_account("host")
     await give_to(event, owner)
-    assert (await cancel(client, event.public_id, owner)).status_code == 200
+    for account in (owner, event.host):
+        await fund_wallet(account, deposited_cents=5000)
+
+    opened = await client.patch(
+        f"/brackets/{event.public_id}",
+        json={
+            "prizeFunding": "guaranteed",
+            "guaranteeCents": 5000,
+            "payoutStructure": [10_000],
+            "registrationOpen": True,
+        },
+        headers=owner.headers,
+    )
+
+    assert opened.status_code == 200, opened.text
+    assert await wallet_balances(client, owner) == WalletBalances()
+    assert await wallet_balances(client, event.host) == WalletBalances(deposited=5000)
+
+
+async def test_deleting_the_shown_host_keeps_an_unowned_event(client: httpx.AsyncClient):
+    event = await create_event()
+    await add_player_profile(event.host)
+    assert (await cancel(client, event.public_id, event.host)).status_code == 200
+    await disown(event.public_id)
 
     deleted = await client.delete("/users/me/profiles/host", headers=event.host.headers)
 
     assert deleted.status_code == 200, deleted.text
-    assert await access_shown(client, event.public_id, owner) == (True, True)
+    assert (await event_page(client, event.public_id))["hostProfile"] is None
     assert (await stored_event(event.public_id)).host_profile_id is None

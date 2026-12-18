@@ -8880,9 +8880,9 @@
             "type": "boolean",
             "title": "Canmanage"
           },
-          "isHost": {
+          "isEventOwner": {
             "type": "boolean",
-            "title": "Ishost"
+            "title": "Iseventowner"
           },
           "admins": {
             "items": {
@@ -8977,7 +8977,7 @@
           "standings",
           "entrants",
           "canManage",
-          "isHost",
+          "isEventOwner",
           "admins",
           "openIssues",
           "viewerEntrantId",
@@ -9363,9 +9363,9 @@
             "type": "boolean",
             "title": "Canmanage"
           },
-          "isHost": {
+          "isEventOwner": {
             "type": "boolean",
-            "title": "Ishost"
+            "title": "Iseventowner"
           },
           "openIssues": {
             "type": "integer",
@@ -9458,7 +9458,7 @@
           "needsPlayers",
           "pending",
           "canManage",
-          "isHost",
+          "isEventOwner",
           "openIssues",
           "viewerEntrantId",
           "viewerEntrantName",

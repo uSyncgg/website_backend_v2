@@ -131,7 +131,8 @@ async def remove_host(event: HostedEvent) -> None:
 # ---- the host shown --------------------------------------------------------------------
 
 
-async def test_the_events_host_cant_play_in_it_even_if_they_dont_own_it(client: httpx.AsyncClient):
+async def test_the_events_shown_host_can_play_in_it_if_they_dont_own_it(client: httpx.AsyncClient):
+    # The owner decides who can't play (#234); the host profile is only shown.
     event, team = await create_event(team_size=2), await create_team(2)
     event_id = (await stored_event(event.public_id)).id
     async with AsyncSessionLocal.begin() as db:
@@ -143,8 +144,7 @@ async def test_the_events_host_cant_play_in_it_even_if_they_dont_own_it(client: 
 
     entered = await register(client, event, team)
 
-    assert entered.status_code == 409
-    assert entered.json()["detail"].startswith("You're helping run this event")
+    assert entered.status_code == 200, entered.text
 
 
 async def test_an_owners_actions_are_logged_under_the_events_host(client: httpx.AsyncClient):

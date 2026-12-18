@@ -20,13 +20,13 @@ from app.models.brackets import (
     MatchStatus,
     NotificationData,
 )
-from app.models.users import Profiles, ProfileType
 from app.schemas.brackets import MatchScore, Ruling
-from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
+from app.services import event_permissions as permissions
 from app.services import match_chats
+from app.services.entries import entries_of, entry_accounts
 from app.services.event_identity import facts_of
 from app.services.notifications import notify
 
@@ -150,7 +150,7 @@ async def notify_ready(db: AsyncSession, event: BracketEvents, ready: list[Brack
         .scalars()
         .all()
     }
-    accounts = await access.entry_accounts(list(entries.values()), db)
+    accounts = await entry_accounts(list(entries.values()), db)
     for m in ready:
         for side, other in ((m.entry_a_id, m.entry_b_id), (m.entry_b_id, m.entry_a_id)):
             if side in entries:
@@ -207,15 +207,36 @@ async def _settle(
 # ---- players -------------------------------------------------------------------
 
 
+async def _acting_side(
+    actor: permissions.Actor,
+    event: BracketEvents,
+    match: BracketMatches,
+    action: permissions.Action,
+    db: AsyncSession,
+) -> tuple[BracketEntries, permissions.Actor]:
+    """
+    The side of the match the actor does the action for, with the actor holding its roles there,
+    or the action's refusal.
+    """
+
+    sides = [
+        entry
+        for entry in await entries_of(event.id, db)
+        if entry.id in (match.entry_a_id, match.entry_b_id)
+    ]
+    return await permissions.require_entrant(actor, sides, action, db)
+
+
 async def report(
     user_id: str, public_id: str, code: str, body: MatchScore, db: AsyncSession
 ) -> BracketEvents:
-    event = await access.event_by_public_id(public_id, db, lock=True)
-    access.refuse_side_actions(event)
+    event, actor = await permissions.event_for_action(
+        user_id, public_id, "side_action", db, lock=True
+    )
     bracket, rows = await _live(event, db)
     match = _match(rows, code)
-    me = await access.acting_entry(user_id, event, db, (match.entry_a_id, match.entry_b_id))
-    if match.status != "ready" or me.id not in (match.entry_a_id, match.entry_b_id):
+    me, entrant = await _acting_side(actor, event, match, "report_result", db)
+    if match.status != "ready":
         raise HTTPException(
             status_code=409, detail="You can only report your own match while it's being played."
         )
@@ -246,7 +267,9 @@ async def report(
             entry_id=me.id,
             score_a=body.score_a,
             score_b=body.score_b,
-            reported_by_profile_id=await _reporter_profile(user_id, db),
+            reported_by_profile_id=await permissions.acting_profile(
+                entrant, event, db, sides=[me.id], for_entry=True
+            ),
         )
         db.add(mine)
     opponent = await _opponent(db, match, me)
@@ -262,7 +285,7 @@ async def report(
         await issues.resolve_for_match(db, match, None, ("one_sided_report",))
         await _settle(db, event, bracket, rows)
     elif theirs:
-        players = await access.entry_accounts([me, opponent], db)
+        players = await entry_accounts([me, opponent], db)
         for side, other in ((me, opponent), (opponent, me)):
             notify(db, players.get(side.id, ()), "score_disputed", {**data, "opponent": other.name})
         await issues.resolve_for_match(db, match, None, ("one_sided_report",))
@@ -284,7 +307,7 @@ async def report(
     else:
         notify(
             db,
-            (await access.entry_accounts([opponent], db)).get(opponent.id, ()),
+            (await entry_accounts([opponent], db)).get(opponent.id, ()),
             "opponent_reported",
             {**data, "opponent": me.name},
         )
@@ -295,12 +318,13 @@ async def report(
 async def report_no_show(
     user_id: str, public_id: str, code: str, db: AsyncSession
 ) -> BracketEvents:
-    event = await access.event_by_public_id(public_id, db, lock=True)
-    access.refuse_side_actions(event)
+    event, actor = await permissions.event_for_action(
+        user_id, public_id, "side_action", db, lock=True
+    )
     _, rows = await _live(event, db)
     match = _match(rows, code)
-    me = await access.acting_entry(user_id, event, db, (match.entry_a_id, match.entry_b_id))
-    if match.status != "ready" or me.id not in (match.entry_a_id, match.entry_b_id):
+    me, _ = await _acting_side(actor, event, match, "report_no_show", db)
+    if match.status != "ready":
         raise HTTPException(
             status_code=409, detail="You can only report a no-show in your own match."
         )
@@ -326,7 +350,7 @@ async def report_no_show(
         raise HTTPException(status_code=409, detail="A no-show is already reported for this match.")
     notify(
         db,
-        (await access.entry_accounts([against], db)).get(against.id, ()),
+        (await entry_accounts([against], db)).get(against.id, ()),
         "no_show_reported",
         {
             "event_id": event.public_id,
@@ -347,13 +371,12 @@ async def dispute_after_advancing(
     has been reported. Freezes reporting on that next match until the host or an admin decides.
     """
 
-    event = await access.event_by_public_id(public_id, db, lock=True)
-    access.refuse_side_actions(event)
+    event, actor = await permissions.event_for_action(
+        user_id, public_id, "side_action", db, lock=True
+    )
     _, rows = await _live(event, db)
     match = _match(rows, code)
-    me = await access.acting_entry(user_id, event, db, (match.entry_a_id, match.entry_b_id))
-    if me.id not in (match.entry_a_id, match.entry_b_id):
-        raise HTTPException(status_code=403, detail="Only the two sides of a match can dispute it.")
+    me, _ = await _acting_side(actor, event, match, "dispute_after_advancing", db)
     closes = dispute_closes_at(match)
     if closes is None:
         raise HTTPException(
@@ -406,20 +429,6 @@ async def dispute_after_advancing(
         f.locked = True
     await db.commit()
     return event
-
-
-async def _reporter_profile(user_id: str, db: AsyncSession) -> uuid.UUID | None:
-    """
-    The profile a report is logged under: the account's player profile, or for an org-owned
-    team reported by its owner, the org profile.
-    """
-
-    rows: dict[ProfileType, uuid.UUID] = dict(
-        (await db.execute(select(Profiles.type, Profiles.id).where(Profiles.account_id == user_id)))
-        .tuples()
-        .all()
-    )
-    return rows.get("player") or rows.get("org") or next(iter(rows.values()), None)
 
 
 # ---- host and admins ---------------------------------------------------------------
@@ -485,11 +494,13 @@ async def rule(
     and unlock the next match). Rulings are final and close the match's queue items.
     """
 
-    event = await access.managed_event(user_id, public_id, db, lock=True)
+    event, actor = await permissions.event_for_action(
+        user_id, public_id, "rule_on_match", db, lock=True
+    )
     bracket, rows = await _live(event, db)
     match = _match(rows, code)
     await _guard_group_lock(bracket, match, db)
-    me = await issues.acting_profile(user_id, event, db)
+    me = await permissions.acting_profile(actor, event, db)
     before = _snapshot(match)
 
     if body.action == "uphold":
@@ -552,7 +563,9 @@ async def revert(
     match still has the result that ruling gave it.
     """
 
-    event = await access.managed_event(user_id, public_id, db, lock=True)
+    event, actor = await permissions.event_for_action(
+        user_id, public_id, "revert_ruling", db, lock=True
+    )
     bracket, rows = await _live(event, db)
     decision = (
         (
@@ -582,7 +595,7 @@ async def revert(
     if match.status == "complete":
         _guard_dependents(match, rows)
 
-    me = await issues.acting_profile(user_id, event, db)
+    me = await permissions.acting_profile(actor, event, db)
     before = _snapshot(match)
     if decision.prev_status == "complete" and decision.prev_score_a is not None:
         if decision.prev_score_b is None:

@@ -25,6 +25,8 @@ from app.models.wallet import (
 from app.schemas.brackets import MoneySettings
 from app.services import PLATFORM_FEE_PERCENT, event_identity, ledger
 from app.services import bracket_access as access
+from app.services import event_permissions as permissions
+from app.services.entries import entries_of, entry_accounts
 from app.services.notifications import notify
 
 # Event money (GLOSSARY.md): entry fees into an event's pool, a guaranteed prize held for the
@@ -651,24 +653,24 @@ async def _guarantee_txn(
     )
 
 
-async def host_account(event: BracketEvents, db: AsyncSession) -> uuid.UUID | None:
-    host_profile_id = event.event.host_profile_id
-    if host_profile_id is None:
-        return None
-    return (
-        await db.execute(select(Profiles.account_id).where(Profiles.id == host_profile_id))
-    ).scalar()
+def owner_account(event: BracketEvents) -> uuid.UUID | None:
+    """
+    The account whose wallet funds the event's guarantee and gets the host's share: its owner's
+    (None if it has none). The profile shown as its host has no say.
+    """
+
+    return event.event.user_id
 
 
 async def fund_guarantee(event: BracketEvents, db: AsyncSession) -> None:
     """
-    A guaranteed event's prize moves from the host's wallet into the event when sign-ups open.
+    A guaranteed event's prize moves from its owner's wallet into the event when sign-ups open.
     Once per event (unique per event and kind); doing it again is a no-op.
     """
 
     if event.prize_funding != "guaranteed" or await _guarantee_txn(event, "guarantee_fund", db):
         return
-    account_id = await host_account(event, db)
+    account_id = owner_account(event)
     wallet = (await _lock_wallets([account_id], db)).get(str(account_id))
     cents = event.guarantee_cents
     if cents is None:
@@ -721,11 +723,11 @@ async def cancel(event: BracketEvents, reason: CancelReason, db: AsyncSession) -
     await event_identity.change_facts(event, db, cancelled_at=clock.now(), cancel_reason=reason)
     event.registration_open = False
     event.payout_due_at = None
-    entries = await access.entry_accounts(await access.entries_of(event.id, db), db)
+    entries = await entry_accounts(await entries_of(event.id, db), db)
     people = set().union(*entries.values()) if entries else set()
     notify(
         db,
-        people | set(await access.manager_accounts(event, db)),
+        people | set(await permissions.manager_accounts(event, db)),
         "event_cancelled",
         {
             "event_id": event.public_id,
@@ -885,7 +887,7 @@ async def lock_account_events(
     await event_identity.lock_events(
         select(BracketEvents)
         .join(BracketEvents.event)
-        .where(or_(access.owned_by_clause(user_id), Events.host_profile_id.in_(profile_ids))),
+        .where(or_(permissions.owned_by_clause(user_id), Events.host_profile_id.in_(profile_ids))),
         db,
     )
 
@@ -917,7 +919,7 @@ async def delete_free_hosted_events(
     free = [
         event
         for event in hosted
-        if access.owns_event(user_id, event) and kept.isdisjoint({event.id, event.event_id})
+        if permissions.owns_event(user_id, event) and kept.isdisjoint({event.id, event.event_id})
     ]
     await event_identity.delete_events(free, db)
 
