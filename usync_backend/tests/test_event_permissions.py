@@ -11,6 +11,7 @@ from tests.support.event_permissions import (
     ROLES,
     EventKind,
     Outcome,
+    Reconciles,
     Refused,
     Role,
     Shows,
@@ -18,6 +19,7 @@ from tests.support.event_permissions import (
     matches,
     row,
 )
+from tests.support.fake_stripe import FakeStripe
 
 # Who may do what to an event today (#228, spec #32): every named action, for every role, on a
 # hosted event and on a listed LAN bracket where the action applies. Pinned to today's code, so
@@ -54,6 +56,13 @@ NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
 STAFF_ONLY = Refused(403, "Admins only")
 MONEY_STAFF_ONLY = Refused(403, "Only admins allowed to manage money can do this.")
 NOT_A_LISTED_BRACKET = Refused(404, "No listed LAN bracket has this id.")
+SIGNED_UP_CANT_RUN_IT = Refused(
+    409, "You're signed up to play in this event, so you can't be an admin of it."
+)
+ALREADY_RUNS_IT = Refused(409, "You already run this event.")
+ALREADY_AN_ADMIN = Refused(409, "is already an admin.")
+ALREADY_INVITED = Refused(409, "is already invited.")
+SIGNED_UP_CANT_BE_INVITED = Refused(409, "is signed up to play in this event.")
 
 # The shown host isn't among them: the event owner decides who can't play (#234), and the profile
 # shown as host gives its account nothing.
@@ -158,6 +167,26 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "hosted": row(INVITE_NOT_FOUND, pending_event_admin=ALLOWED),
         "listed": row(INVITE_NOT_FOUND, pending_event_admin=ALLOWED),
     },
+    "accept_admin_invite_once_signed_up": {
+        "hosted": row(INVITE_NOT_FOUND, pending_event_admin=SIGNED_UP_CANT_RUN_IT),
+    },
+    # The owner invites the role's account. The team's owner entered it, so is signed up.
+    "be_invited_as_event_admin": {
+        "hosted": row(
+            ALLOWED,
+            event_owner=ALREADY_RUNS_IT,
+            accepted_event_admin=ALREADY_AN_ADMIN,
+            pending_event_admin=ALREADY_INVITED,
+            team_owner=SIGNED_UP_CANT_BE_INVITED,
+            picked_player=SIGNED_UP_CANT_BE_INVITED,
+        ),
+        "listed": row(
+            ALLOWED,
+            event_owner=ALREADY_RUNS_IT,
+            accepted_event_admin=ALREADY_AN_ADMIN,
+            pending_event_admin=ALREADY_INVITED,
+        ),
+    },
     # ---- entering and playing (the team's entry) ----
     "register": {
         "hosted": row(
@@ -260,6 +289,12 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             money_staff=Shows(True, False),
         ),
     },
+    # Staff build a listed LAN's bracket from its paid pass orders, which only they see.
+    "reconcile_listed_bracket_entrants": {
+        "listed": row(
+            Reconciles(False), usync_staff=Reconciles(True), money_staff=Reconciles(True)
+        ),
+    },
     # ---- uSync staff's admin routes ----
     "staff_create_listed_bracket": staff_route(),
     "staff_list_entrants": staff_route(),
@@ -289,8 +324,46 @@ CASES = [
 ]
 
 
+# The module's named actions walked by rows named otherwise: one request can check several
+# actions, and one action can need several worlds. Every other action is walked by its own row.
+ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
+    "manage_event": ("event_page", "event_lists"),
+    "act_as_event_owner": ("event_page", "event_lists"),
+    "edit_details": ("edit_other_details",),
+    "remove_event_admin": ("remove_pending_event_admin", "remove_accepted_event_admin"),
+    "step_down_as_event_admin": ("remove_pending_event_admin", "remove_accepted_event_admin"),
+    "accept_admin_invite": ("accept_admin_invite", "accept_admin_invite_once_signed_up"),
+    "be_invited_while_signed_up": ("be_invited_as_event_admin",),
+    "side_action": (
+        "join_match_chat",
+        "report_result",
+        "report_no_show",
+        "dispute_after_advancing",
+        "call_admin",
+    ),
+    "sign_up_to_play": ("register_own_team",),
+    "be_published_playing": ("publish_with_them_playing",),
+    "create_listed_bracket": ("staff_create_listed_bracket",),
+    "see_listed_bracket_entrants": ("staff_list_entrants",),
+    "add_listed_bracket_entrant": ("staff_add_entrant",),
+    "change_listed_bracket_entrant": ("staff_change_entrant",),
+    "remove_listed_bracket_entrant": ("staff_remove_entrant",),
+    "reset_published_bracket": ("staff_reset_bracket",),
+    "preview_playoff": ("staff_preview_playoff",),
+    "check_playoff": ("staff_check_playoff",),
+    "build_playoff": ("staff_build_playoff",),
+    "reset_playoff": ("staff_reset_playoff",),
+    "cancel_any_event": ("staff_cancel_event",),
+}
+
+
 def test_every_named_action_in_the_permissions_module_has_a_rule():
     assert set(event_permissions.RULES) == set(get_args(event_permissions.Action))
+
+
+@pytest.mark.parametrize("action", get_args(event_permissions.Action))
+def test_every_named_action_in_the_permissions_module_has_a_row(action: str):
+    assert set(ROWS_OF_ACTION.get(action, (action,))) <= set(PERMISSIONS)
 
 
 def test_every_action_has_a_row_for_every_role():
@@ -303,10 +376,15 @@ def test_every_action_has_a_row_for_every_role():
 
 @pytest.mark.parametrize(("action", "kind", "role"), CASES)
 async def test_who_may_act_on_an_event(
-    client: httpx.AsyncClient, fake_realtime: None, action: str, kind: EventKind, role: Role
+    client: httpx.AsyncClient,
+    fake_realtime: None,
+    fake_stripe: FakeStripe,
+    action: str,
+    kind: EventKind,
+    role: Role,
 ):
     expected = PERMISSIONS[action][kind][role]
 
-    observed = await act(client, action, kind, role)
+    observed = await act(client, fake_stripe, action, kind, role)
 
     assert matches(expected, observed), f"expected {expected}, got {observed}"

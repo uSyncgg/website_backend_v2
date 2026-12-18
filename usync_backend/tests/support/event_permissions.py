@@ -26,10 +26,12 @@ from app.models.brackets import (
 )
 from app.models.games import Games
 from app.models.teams import TeamGames, TeamMembers, Teams
+from app.models.users import Profiles
 from tests.support.accounts import Account, create_account, create_staff
+from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import Team, add_entry, create_event, create_team
 from tests.support.listed_brackets import create_bracket
-from tests.support.passes import Lan, add_tier, create_lan
+from tests.support.passes import Lan, add_tier, buy_pass, create_lan
 
 EventKind = Literal["hosted", "listed"]
 EVENT_KINDS: tuple[EventKind, ...] = get_args(EventKind)
@@ -80,7 +82,14 @@ class Shows:
     is_event_owner: bool
 
 
-Outcome = Allowed | Refused | Shows
+@dataclass(frozen=True)
+class Reconciles:
+    """Whether the account loading a listed LAN bracket's page turns new pass orders into entrants."""
+
+    happened: bool
+
+
+Outcome = Allowed | Refused | Shows | Reconciles
 
 
 def row(default: Outcome, **by_role: Outcome) -> dict[Role, Outcome]:
@@ -213,7 +222,7 @@ async def _hosted_world(
 async def _listed_world(client: httpx.AsyncClient, stage: Stage) -> World:
     owner, builder = await create_account("host"), await create_staff(can_manage_money=False)
     lan = await create_lan(owner=owner, host=owner)
-    await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+    team_pass = await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
     groups = stage in ("groups_finished", "playoff_built")
     created = await create_bracket(client, builder, lan, **(GROUPS if groups else {}))
     assert created.status_code == 201, created.text
@@ -245,6 +254,7 @@ async def _listed_world(client: httpx.AsyncClient, stage: Stage) -> World:
         rival_captains=[],
         manager=builder,
         lan=lan,
+        extra={"team_pass": team_pass},
     )
 
 
@@ -569,6 +579,94 @@ async def _event_lists(client: httpx.AsyncClient, world: World, actor: Account) 
     return shown
 
 
+LATE_TEAM = "Late Team"
+
+
+async def _load_listed_page(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """
+    A team buys a competitor pass, then the account loads the bracket's page. Its entrants are
+    read from the database: a draft's are hidden from the page for anyone not managing it.
+    """
+
+    await buy_pass(
+        client, world.extra["fake_stripe"], world.extra["team_pass"], team_name=LATE_TEAM
+    )
+    response = await client.get(world.url, headers=actor.headers)
+    assert response.status_code == 200, response.text
+    async with AsyncSessionLocal() as db:
+        names = (
+            await db.execute(
+                select(BracketEntries.name).where(BracketEntries.event_id == world.event_id)
+            )
+        ).scalars()
+        return Reconciles(LATE_TEAM in set(names))
+
+
+async def _player_profile(account: Account) -> str:
+    """The public id of the account's player profile, adding one if it has none (a host)."""
+
+    async with AsyncSessionLocal.begin() as db:
+        public_id = (
+            await db.execute(
+                select(Profiles.public_id)
+                .where(Profiles.account_id == account.id)
+                .where(Profiles.type == "player")
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if public_id is not None:
+            return public_id
+        unique = uuid.uuid4().hex[:12]
+        db.add(
+            Profiles(
+                public_id=unique,
+                account_id=account.id,
+                type="player",
+                username=unique,
+                canonical_username=unique,
+            )
+        )
+        return unique
+
+
+async def _be_invited(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """The owner invites the account's player profile as an event admin."""
+
+    response = await client.post(
+        f"{world.url}/admins",
+        json={"profile": await _player_profile(actor)},
+        headers=world.owner.headers,
+    )
+    return outcome_of(response)
+
+
+async def _accept_once_signed_up(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    """
+    The pending admin is written onto the team's roster (no request can put them there), then
+    the account accepts the pending admin's invite.
+    """
+
+    if world.entry_id is None:
+        raise ValueError("Signing the pending admin up needs the team entered.")
+    async with AsyncSessionLocal.begin() as db:
+        db.add(
+            BracketEntryPlayers(
+                event_id=world.event_id,
+                entry_id=world.entry_id,
+                team_id=world.team.id,
+                profile_id=world.pending_admin.profile_id,
+            )
+        )
+    response = await client.post(
+        f"/brackets/admin-invites/{world.pending_admin_row}",
+        json={"accept": True},
+        headers=actor.headers,
+    )
+    return outcome_of(response)
+
+
 async def _create_listed_bracket(
     client: httpx.AsyncClient, world: World, actor: Account
 ) -> Outcome:
@@ -698,6 +796,8 @@ ACTIONS: dict[str, Action] = {
             lambda world: {"accept": False},
         )
     ),
+    "accept_admin_invite_once_signed_up": Action(_accept_once_signed_up),
+    "be_invited_as_event_admin": Action(_be_invited),
     # ---- entering and playing ----
     "register": Action(
         _request(
@@ -750,6 +850,7 @@ ACTIONS: dict[str, Action] = {
     # ---- what event views show ----
     "event_page": Action(_event_page),
     "event_lists": Action(_event_lists),
+    "reconcile_listed_bracket_entrants": Action(_load_listed_page),
     # ---- uSync staff's admin routes ----
     "staff_create_listed_bracket": Action(_create_listed_bracket),
     "staff_list_entrants": Action(_request("GET", _entrants_url)),
@@ -783,7 +884,9 @@ ACTIONS: dict[str, Action] = {
 }
 
 
-async def act(client: httpx.AsyncClient, name: str, kind: EventKind, role: Role) -> Outcome:
+async def act(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, name: str, kind: EventKind, role: Role
+) -> Outcome:
     """Builds the action's world, then has the role's account do it."""
 
     action = ACTIONS[name]
@@ -796,5 +899,6 @@ async def act(client: httpx.AsyncClient, name: str, kind: EventKind, role: Role)
         entry_fee_cents=action.entry_fee_cents,
     )
     world.extra["invitee"] = await create_account()
+    world.extra["fake_stripe"] = fake_stripe
     actor = await account_for(world, role)
     return await action.perform(client, world, actor)
