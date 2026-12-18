@@ -8,10 +8,8 @@ from app.models.brackets import BracketEntries, BracketEntryPlayers
 from app.models.teams import TeamMembers, Teams
 from app.models.users import Profiles
 
-# The entry and roster queries of bracket events: an event's entries, their picked players, the
-# accounts linked to each entry, and the signed in account's team roles. Who may do what with them
-# lives in event_permissions and bracket_access. This module imports no other bracket service, so
-# they can all import it.
+# Plain entry and roster lookups, kept out of event_permissions so permission rules don't hide among
+# queries. It imports no other bracket service, so they can all import it.
 
 
 async def my_team_roles(user_id: str | None, db: AsyncSession) -> dict[uuid.UUID, str]:
@@ -67,7 +65,7 @@ async def entry_players(
 
     entry_ids = list(entry_ids)
     out: dict[uuid.UUID, list[tuple[BracketEntryPlayers, Profiles | None]]] = {
-        e: [] for e in entry_ids
+        entry_id: [] for entry_id in entry_ids
     }
     if not entry_ids:
         return out
@@ -92,7 +90,7 @@ async def entry_accounts(
     owner and captains (who run its sign-up even when not playing).
     """
 
-    out: dict[uuid.UUID, set[str]] = {e.id: set() for e in entries}
+    out: dict[uuid.UUID, set[str]] = {entry.id: set() for entry in entries}
     if not entries:
         return out
     for entry_id, account_id in (
@@ -104,9 +102,9 @@ async def entry_accounts(
     ).all():
         out[entry_id].add(str(account_id))
     by_team: dict[uuid.UUID, list[uuid.UUID]] = {}
-    for e in entries:
-        if e.team_id:
-            by_team.setdefault(e.team_id, []).append(e.id)
+    for entry in entries:
+        if entry.team_id:
+            by_team.setdefault(entry.team_id, []).append(entry.id)
     if by_team:
         leaders = [
             *(
@@ -138,7 +136,7 @@ async def player_accounts(
     { entry_id: {account ids} } of only the people playing for each entry.
     """
 
-    out: dict[uuid.UUID, set[str]] = {e.id: set() for e in entries}
+    out: dict[uuid.UUID, set[str]] = {entry.id: set() for entry in entries}
     if not entries:
         return out
     for entry_id, account_id in (
