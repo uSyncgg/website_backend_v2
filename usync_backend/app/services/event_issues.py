@@ -224,8 +224,7 @@ async def queue(user_id: str, public_id: str, db: AsyncSession) -> QueueView:
     most recently closed.
     """
 
-    event = await access.event_by_public_id(public_id, db)
-    permissions.require(await permissions.actor_for(user_id, event, db), "see_issue_queue")
+    event, _ = await permissions.event_for_action(user_id, public_id, "see_issue_queue", db)
     await housekeep(db, event.id)
     await db.commit()
     active = (
@@ -305,9 +304,7 @@ async def claim(
     "Go to issue": takes the issue if it's still open. Returns where to go.
     """
 
-    event = await access.event_by_public_id(public_id, db)
-    actor = await permissions.actor_for(user_id, event, db)
-    permissions.require(actor, "claim_issue")
+    event, actor = await permissions.event_for_action(user_id, public_id, "claim_issue", db)
     me = await permissions.acting_profile(actor, event, db)
     claimed = (
         await db.execute(
@@ -340,9 +337,7 @@ async def dismiss(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSe
     post-advancement dispute keeps the result and unlocks the match it froze.
     """
 
-    event = await access.event_by_public_id(public_id, db)
-    actor = await permissions.actor_for(user_id, event, db)
-    permissions.require(actor, "dismiss_issue")
+    event, actor = await permissions.event_for_action(user_id, public_id, "dismiss_issue", db)
     me = await permissions.acting_profile(actor, event, db)
     row = (
         await db.execute(

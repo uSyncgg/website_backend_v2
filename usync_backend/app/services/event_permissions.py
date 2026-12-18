@@ -1,9 +1,9 @@
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, NamedTuple, NoReturn
 
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement, Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict, DomainError, NotAllowed, NotFound
@@ -17,57 +17,56 @@ from app.models.brackets import (
 )
 from app.models.chat import ChatMembers, MatchChats
 from app.models.host_data import Events
-from app.models.teams import Teams
+from app.models.teams import TeamMembers, Teams
 from app.models.users import Profiles, ProfileType
-from app.services.bracket_access import is_listed_lan_bracket
+from app.services.bracket_access import event_by_public_id, is_listed_lan_bracket
 from app.services.entries import my_team_roles
+from app.services.event_identity import lock_events
 from app.services.naming import account_profile_ids
 
-# Who may do what to an event, listed or hosted (ADR backend-0007). A service works out the actor
-# (actor_for: the signed in account and its roles on the event), then calls require(actor, action)
-# for one of the named actions below. RULES holds every action's rule: who may, and the refusal
-# everyone else gets, with the status code each action has always had.
+# Who may do what to an event lives only here (ADR backend-0007), so a rule is read, changed and
+# tested in one place instead of being re-derived by each service. Services load the event and
+# require a named action through this module's entry points; they never look at an actor's roles.
 #
-# Roles on an event:
-# - event_owner: the account in events.user_id. It can't play in the event, and its wallet funds
-#   the guarantee and gets the host's share (event_money.owner_account). The profile shown as the
-#   host gives nobody anything: an owned event shows one of its owner's profiles (event creation
-#   only takes one of the poster's), an unowned one can show anyone's.
-# - event_admin: an account with an accepted admin invite for the event, on any of its profiles.
-# - usync_staff: in the admins table. Money access (admins.can_manage_money) is a capability of
-#   staff, not a role of its own: rules name it as "money_staff".
+# The event owner, not the profile shown as host, can't play and funds the guarantee: an owned
+# event can only show one of its owner's profiles, while an unowned one may show anyone's, and that
+# must not hand a stranger the owner's powers.
 #
-# Entrant actions are for a team, an entry or a match chat, so their roles (EntrantRole) are worked
-# out on it: require_team_entrant, require_entrant and require_chat_member find it, add the
-# account's roles on it to the actor and require the action.
-#
-# To add an action: add its name to Action and its Rule to RULES (a test fails until both are
-# there), then call require(actor, "<name>") in the service, after its state checks. New roles
-# go in Role and are worked out in actor_for; new facts about the actor (the profile it acts as)
-# are new Actor fields.
+# Refusals keep the status code each action has always had (404 hides an event from those who
+# can't run it; 403 and 409 tell an entrant why), so moving a check here never changes the API.
 #
 # require_admin (app/core/dependencies.py) stays a coarse gate on the admin routes: "is this request
 # from uSync staff?" plus the audit log. It never gains per-event logic; that belongs here.
 
-# Roles on an entrant (require_team_entrant, require_entrant) or a match chat
-# (require_chat_member):
-# - team_owner, team_captain, team_member: the account's role on the entrant's team.
-# - picked_player: one of the account's profiles is on the entry's roster.
-# - chat_player, chat_admin: the account's membership of a match chat.
+# Entrant roles are held on one team, entry or match chat rather than on the event, because an
+# account can captain one entrant and only play for another in the same event.
 EntrantRole = Literal[
     "team_owner", "team_captain", "team_member", "picked_player", "chat_player", "chat_admin"
 ]
 
-Role = Literal["event_owner", "event_admin", "usync_staff", EntrantRole]
+# invitee is held on one admin invite (pending or accepted), not the event: an account may hold
+# invites for several of its profiles, and only the one named may answer it or step down from it.
+Role = Literal[
+    "event_owner",
+    "event_admin",
+    "pending_event_admin",
+    "invitee",
+    "usync_staff",
+    EntrantRole,
+]
 
-# Who a rule lets act: a role, uSync staff with money access, or any signed in account.
+# Money access is a capability of staff rather than a role, so rules name it on its own.
 Who = Literal[Role, "money_staff", "anyone"]
 
 Action = Literal[
-    # canManage on the event page and in event lists: may run the event.
+    # One action backs canManage on the event page and in event lists, so they can't disagree.
     "manage_event",
+    # Backs isEventOwner and the staff audit log's skip, so "is this the owner" has one answer.
+    "act_as_event_owner",
+    # A listed LAN's bracket takes its entrants from paid pass orders, which only staff see.
+    "reconcile_listed_bracket_entrants",
     "edit_best_of",
-    # Every event detail but the best of.
+    # Split from edit_best_of because a listed LAN's bracket only lets its best of change.
     "edit_details",
     "delay",
     "remove_entrant",
@@ -83,34 +82,40 @@ Action = Literal[
     "join_match_chat",
     "delete_event",
     "invite_event_admin",
-    # Removing someone else's admin role or invite. Anyone can step down from their own.
+    # Split from step_down_as_event_admin because removing someone else needs the owner's say.
     "remove_event_admin",
+    "step_down_as_event_admin",
+    "accept_admin_invite",
+    "decline_admin_invite",
     "cancel_event",
-    # Reporting, no-shows, disputes and match chats: none apply on a listed LAN's bracket.
+    # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
     "side_action",
     "register",
     "request_auto_pay",
     "set_roster",
     "pull_out",
+    # Split from pull_out because a solo entrant is the player, who may pull it out too.
     "pull_out_of_solo_event",
     "report_result",
     "report_no_show",
     "dispute_after_advancing",
     "call_admin",
-    # uSync staff's admin routes (app/routers/admin.py). require_admin lets only staff through, so
-    # these rules restate it per event; the money one also needs money access.
+    # Can't play: those running the event would be judging their own matches.
+    "sign_up_to_play",
+    "be_picked_to_play",
+    "be_published_playing",
+    # Restated per event although require_admin only lets staff through, so staff rules sit
+    # next to everyone else's.
     "create_listed_bracket",
     "see_listed_bracket_entrants",
     "add_listed_bracket_entrant",
     "change_listed_bracket_entrant",
     "remove_listed_bracket_entrant",
-    # Throw a published bracket away, on any event (hosted too) until a match has a result.
     "reset_published_bracket",
     "preview_playoff",
     "check_playoff",
     "build_playoff",
     "reset_playoff",
-    # Cancel and refund any event, finished or not.
     "cancel_any_event",
 ]
 
@@ -132,6 +137,7 @@ class Rule:
         for those `who` allows (others still get `refusal`)
     ::param untied_refusal raised instead of `refusal` for those holding none of `tied`
     ::param tied who gets `refusal` rather than `untied_refusal` (those `who` allows aside)
+    ::param barred refused even if `who` allows them
     """
 
     who: frozenset[Who]
@@ -140,6 +146,7 @@ class Rule:
     listed_refusal: Refusal | None = None
     untied_refusal: Refusal | None = None
     tied: frozenset[Who] = frozenset()
+    barred: frozenset[Who] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -150,9 +157,7 @@ class Actor:
 
     account_id: str | None
     roles: frozenset[Role]
-    # uSync staff only: may manage money.
     money_access: bool
-    # The event is a listed LAN's bracket: some rules allow more, or refuse, there.
     on_listed_lan_bracket: bool
 
     def holds(self, who: Who) -> bool:
@@ -164,12 +169,17 @@ class Actor:
 
 
 EVENT_NOT_FOUND = Refusal(NotFound, "Event not found.")
+ADMIN_NOT_FOUND = Refusal(NotFound, "Admin not found.")
+INVITE_NOT_FOUND = Refusal(NotFound, "Invite not found.")
 
-# The owner and accepted event admins run the event; on a listed LAN's bracket uSync staff do too.
 MANAGERS: frozenset[Who] = frozenset({"event_owner", "event_admin"})
 STAFF: frozenset[Who] = frozenset({"usync_staff"})
 OWNER: frozenset[Who] = frozenset({"event_owner"})
 MONEY_STAFF: frozenset[Who] = frozenset({"money_staff"})
+ANYONE: frozenset[Who] = frozenset({"anyone"})
+INVITEE: frozenset[Who] = frozenset({"invitee"})
+# Pending admins are included: an invite already makes them part of running the event.
+RUNS_THE_EVENT: frozenset[Who] = frozenset({"event_owner", "event_admin", "pending_event_admin"})
 
 
 TEAM_OWNER_OR_CAPTAIN: frozenset[Who] = frozenset({"team_owner", "team_captain"})
@@ -179,9 +189,7 @@ NOT_IN_MATCH = Refusal(
 
 
 def _entering() -> Rule:
-    """
-    The team owner or a captain may. A team member gets 403; anyone else 404, hiding the team.
-    """
+    """A team member learns why they can't; anyone else gets 404, so the team stays hidden."""
 
     return Rule(
         TEAM_OWNER_OR_CAPTAIN,
@@ -200,16 +208,24 @@ def _pulling_out(who: frozenset[Who]) -> Rule:
     )
 
 
+def _cant_play(message: str) -> Rule:
+    """
+    Anyone may play but those running the event. `message` may name the player as {name}.
+    """
+
+    return Rule(ANYONE, Refusal(Conflict, message), barred=RUNS_THE_EVENT)
+
+
 SIDE_ACTIONS = Refusal(
     NotAllowed,
     "uSync staff enter this bracket's results, so teams can't report, dispute or chat here.",
 )
 
-# What entrants do. Today a side's team owner and captains report for it as well as its picked
-# players (#236 limits that to picked players).
+# A side's team owner and captains report for it as well as its picked players, until #236
+# limits that to picked players.
 MATCH_SIDE: frozenset[Who] = TEAM_OWNER_OR_CAPTAIN | {"picked_player"}
 ENTRANT_RULES: dict[Action, Rule] = {
-    "side_action": Rule(frozenset({"anyone"}), SIDE_ACTIONS, listed_refusal=SIDE_ACTIONS),
+    "side_action": Rule(ANYONE, SIDE_ACTIONS, listed_refusal=SIDE_ACTIONS),
     "register": _entering(),
     "request_auto_pay": _entering(),
     "set_roster": Rule(
@@ -219,32 +235,39 @@ ENTRANT_RULES: dict[Action, Rule] = {
         tied=frozenset({"picked_player"}),
     ),
     "pull_out": _pulling_out(TEAM_OWNER_OR_CAPTAIN),
-    # In a solo event the entrant is the player, who may pull it out too.
     "pull_out_of_solo_event": _pulling_out(MATCH_SIDE),
     "report_result": Rule(MATCH_SIDE, NOT_IN_MATCH),
     "report_no_show": Rule(MATCH_SIDE, NOT_IN_MATCH),
     "dispute_after_advancing": Rule(MATCH_SIDE, NOT_IN_MATCH),
-    # A match chat's players; a manager who joined it is a member, but as its admin.
+    # A manager who joined the chat is a member too, but calling an admin would be calling
+    # themselves.
     "call_admin": Rule(
         frozenset({"chat_player"}),
         Refusal(NotAllowed, "Only the players in this match can call an admin."),
         untied_refusal=Refusal(NotAllowed, "You're not in this chat."),
         tied=frozenset({"chat_admin"}),
     ),
+    "sign_up_to_play": _cant_play("You're helping run this event, so you can't sign up for it."),
+    "be_picked_to_play": _cant_play("{name} is helping run this event, so they can't play in it."),
+    "be_published_playing": _cant_play(
+        "{name} has a player who's running this event. Hosts and admins can't play in it."
+    ),
 }
 
-# What require_admin (app/core/dependencies.py) answers everyone but staff.
+# Matches what require_admin answers everyone but staff, so the refusal reads the same either way.
 STAFF_ONLY = Refusal(NotAllowed, "Admins only")
 
 
 def _managing(listed_refusal: Refusal | None = None) -> Rule:
-    """Managers may; everyone else gets 404, so it doesn't show the event exists."""
+    """Everyone but managers gets 404, so it doesn't show the event exists."""
 
     return Rule(MANAGERS, EVENT_NOT_FOUND, STAFF, listed_refusal)
 
 
 RULES: dict[Action, Rule] = {
     "manage_event": _managing(),
+    "act_as_event_owner": Rule(OWNER, EVENT_NOT_FOUND),
+    "reconcile_listed_bracket_entrants": Rule(frozenset(), STAFF_ONLY, STAFF),
     "edit_best_of": _managing(),
     "edit_details": _managing(
         Refusal(
@@ -266,16 +289,18 @@ RULES: dict[Action, Rule] = {
     "see_issue_queue": _managing(),
     "claim_issue": _managing(),
     "dismiss_issue": _managing(),
-    # Staff can't: a listed LAN's bracket has no match chats, and staff don't run hosted events.
+    # Not staff: a listed LAN's bracket has no match chats, and staff don't run hosted events.
     "join_match_chat": Rule(MANAGERS, EVENT_NOT_FOUND),
-    # The owner; for a listed LAN's bracket also staff with money access (logged as staff).
+    # Money staff on a listed LAN's bracket too: staff built it, and it may have no owner.
     "delete_event": Rule(OWNER, EVENT_NOT_FOUND, MONEY_STAFF),
     "invite_event_admin": Rule(OWNER, EVENT_NOT_FOUND, MONEY_STAFF),
-    "remove_event_admin": Rule(OWNER, Refusal(NotFound, "Admin not found."), MONEY_STAFF),
-    # Only the owner. Staff cancel any event through their own route.
+    "remove_event_admin": Rule(OWNER, ADMIN_NOT_FOUND, MONEY_STAFF),
+    "step_down_as_event_admin": Rule(INVITEE, ADMIN_NOT_FOUND),
+    "accept_admin_invite": Rule(INVITEE, INVITE_NOT_FOUND),
+    "decline_admin_invite": Rule(INVITEE, INVITE_NOT_FOUND),
+    # Staff cancel through their own route, which refunds and audit logs as staff.
     "cancel_event": Rule(OWNER, EVENT_NOT_FOUND),
     **ENTRANT_RULES,
-    # Staff only, on any event. The listed LAN bracket ones 404 a hosted event before this check.
     "create_listed_bracket": Rule(STAFF, STAFF_ONLY),
     "see_listed_bracket_entrants": Rule(STAFF, STAFF_ONLY),
     "add_listed_bracket_entrant": Rule(STAFF, STAFF_ONLY),
@@ -296,17 +321,21 @@ def _refusal(actor: Actor, action: Action) -> Refusal | None:
     """The refusal the actor gets for the action, or None if it may do it."""
 
     rule = RULES[action]
-    who = rule.who | rule.also_on_listed if actor.on_listed_lan_bracket else rule.who
-    if not any(actor.holds(w) for w in who):
-        if rule.untied_refusal is not None and not any(actor.holds(w) for w in rule.tied):
+    if any(actor.holds(who) for who in rule.barred):
+        return rule.refusal
+    allowed = rule.who | rule.also_on_listed if actor.on_listed_lan_bracket else rule.who
+    if not any(actor.holds(who) for who in allowed):
+        if rule.untied_refusal is not None and not any(actor.holds(who) for who in rule.tied):
             return rule.untied_refusal
         return rule.refusal
     return rule.listed_refusal if actor.on_listed_lan_bracket else None
 
 
-def can(actor: Actor, action: Action) -> bool:
-    """Whether the actor may do the action: require, without raising."""
+def _raise(refusal: Refusal, name: str = "") -> NoReturn:
+    raise refusal.error(refusal.message.format(name=name))
 
+
+def can(actor: Actor, action: Action) -> bool:
     return _refusal(actor, action) is None
 
 
@@ -315,7 +344,20 @@ def require(actor: Actor, action: Action) -> None:
 
     refusal = _refusal(actor, action)
     if refusal is not None:
-        raise refusal.error(refusal.message)
+        _raise(refusal)
+
+
+def _refuse_unrelated(actor: Actor | None, action: Action) -> NoReturn:
+    """
+    Refuses an actor with no role on what the action is for (no such team, entry, chat or
+    invite), or with no event to have an actor on.
+    """
+
+    refusal = (_refusal(actor, action) if actor else None) or RULES[action].refusal
+    _raise(refusal)
+
+
+# ---- the actor --------------------------------------------------------------------------
 
 
 async def actor_for(user_id: str | None, event: BracketEvents, db: AsyncSession) -> Actor:
@@ -329,56 +371,92 @@ async def actors_for(
 ) -> dict[uuid.UUID, Actor]:
     """actor_for for many events (a list page), with one lookup each for staff and event admins."""
 
-    staff = None
-    admin_of: set[uuid.UUID] = set()
+    staff_roles, money_access = await _staff(user_id, db)
+    admin_roles: dict[uuid.UUID, set[Role]] = {}
     if user_id is not None:
-        staff = (
+        mine = _profiles_of(user_id)
+        for event_id, status in (
             await db.execute(
-                select(Admins.can_manage_money).where(Admins.user_id == uuid.UUID(user_id))
+                select(BracketEventAdmins.event_id, BracketEventAdmins.status)
+                .where(BracketEventAdmins.profile_id.in_(mine))
+                .where(BracketEventAdmins.event_id.in_([event.id for event in events]))
             )
-        ).first()
-        admin_of = await admin_event_ids(user_id, db, [e.id for e in events])
-    out: dict[uuid.UUID, Actor] = {}
+        ).tuples():
+            admin_roles.setdefault(event_id, set()).add(_ADMIN_ROLES[status])
+    actors: dict[uuid.UUID, Actor] = {}
     for event in events:
-        roles: set[Role] = set()
-        if owns_event(user_id, event):
-            roles.add("event_owner")
-        if event.id in admin_of:
-            roles.add("event_admin")
-        if staff is not None:
-            roles.add("usync_staff")
-        out[event.id] = Actor(
+        owner_roles: set[Role] = {"event_owner"} if owns_event(user_id, event) else set()
+        actors[event.id] = Actor(
             account_id=user_id,
-            roles=frozenset(roles),
-            money_access=staff is not None and staff[0] is True,
+            roles=frozenset(owner_roles | admin_roles.get(event.id, set()) | staff_roles),
+            money_access=money_access,
             on_listed_lan_bracket=is_listed_lan_bracket(event),
         )
-    return out
+    return actors
 
 
-async def staff_actor(user_id: str, db: AsyncSession) -> Actor:
-    """
-    The signed in account acting as uSync staff before there's an event to act on: creating a
-    listed LAN's bracket. It has no other role on an event that doesn't exist yet.
-    """
+_ADMIN_ROLES: dict[str, Role] = {"accepted": "event_admin", "pending": "pending_event_admin"}
 
-    staff = (
-        await db.execute(
-            select(Admins.can_manage_money).where(Admins.user_id == uuid.UUID(user_id))
-        )
-    ).first()
-    return Actor(
-        account_id=user_id,
-        roles=frozenset({"usync_staff"}) if staff is not None else frozenset(),
-        money_access=staff is not None and staff[0] is True,
-        on_listed_lan_bracket=True,
+
+async def _staff(user_id: str | None, db: AsyncSession) -> tuple[frozenset[Role], bool]:
+    """The account's staff role (if it's uSync staff) and whether it has money access."""
+
+    if user_id is None:
+        return frozenset(), False
+    money_access = await db.scalar(
+        select(Admins.can_manage_money).where(Admins.user_id == uuid.UUID(user_id))
     )
+    if money_access is None:
+        return frozenset(), False
+    return frozenset({"usync_staff"}), money_access
+
+
+async def event_for_action(
+    user_id: str | None,
+    public_id: str,
+    action: Action,
+    db: AsyncSession,
+    *,
+    lock: bool = False,
+    allow_cancelled: bool = False,
+) -> tuple[BracketEvents, Actor]:
+    """
+    The event and the signed in account acting on it, once it may do the action. The event's own
+    refusals (unknown, cancelled, paid out: see event_by_public_id) come first.
+    """
+
+    event = await event_by_public_id(public_id, db, lock=lock, allow_cancelled=allow_cancelled)
+    return event, await require_on(user_id, event, action, db)
+
+
+async def require_on(
+    user_id: str | None, event: BracketEvents, action: Action, db: AsyncSession
+) -> Actor:
+    """The signed in account acting on the event, once it may do the action."""
+
+    actor = await actor_for(user_id, event, db)
+    require(actor, action)
+    return actor
+
+
+async def require_as_staff(user_id: str, action: Action, db: AsyncSession) -> None:
+    """
+    For staff actions before there's an event to act on (creating a listed LAN's bracket), so
+    the account holds no role but staff.
+    """
+
+    staff_roles, money_access = await _staff(user_id, db)
+    require(Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=True), action)
+
+
+def _profiles_of(account_id: str) -> Select[tuple[uuid.UUID]]:
+    return select(Profiles.id).where(Profiles.account_id == uuid.UUID(account_id))
 
 
 def owns_event(user_id: str | None, event: BracketEvents) -> bool:
     """
-    Whether the account owns the event. Every owner check goes through this or owned_by_clause.
-    The API sends it as `isEventOwner`.
+    Whether the account owns the event. Every owner check goes through this or owned_by_clause,
+    so ownership can't drift between a check and a query.
     """
 
     return user_id is not None and event.event.user_id == uuid.UUID(user_id)
@@ -399,7 +477,7 @@ async def admin_event_ids(
 
     if not user_id:
         return set()
-    mine = select(Profiles.id).where(Profiles.account_id == user_id)
+    mine = _profiles_of(user_id)
     query = (
         select(BracketEventAdmins.event_id)
         .where(BracketEventAdmins.profile_id.in_(mine))
@@ -410,6 +488,124 @@ async def admin_event_ids(
     return set((await db.execute(query)).scalars().all())
 
 
+# ---- running the event: admin invites, who hears about it, who can't play ---------------
+
+
+async def require_on_invite(
+    user_id: str, invite_id: uuid.UUID, action: Action, db: AsyncSession, *, lock: bool
+) -> tuple[BracketEventAdmins, BracketEvents]:
+    """
+    The pending admin invite and its event (row-locked when lock = True), once the signed in
+    account may answer it, or the action's refusal. An answered invite is refused like an unknown
+    one, so its id tells a stranger nothing.
+    """
+
+    invite = await db.scalar(
+        select(BracketEventAdmins)
+        .where(BracketEventAdmins.id == invite_id)
+        .where(BracketEventAdmins.status == "pending")
+    )
+    if invite is None:
+        _refuse_unrelated(None, action)
+    query = select(BracketEvents).where(BracketEvents.id == invite.event_id)
+    if lock:
+        [event] = await lock_events(query, db)
+    else:
+        event = (await db.execute(query)).scalar_one()
+    require(await _as_invitee(await actor_for(user_id, event, db), invite, db), action)
+    return invite, event
+
+
+async def require_removing_admin(
+    user_id: str, event: BracketEvents, admin_id: uuid.UUID, db: AsyncSession
+) -> tuple[BracketEventAdmins, Actor, Action]:
+    """
+    The event's admin invite or role, the signed in account, and what it does to it: steps down
+    from its own, or removes someone else's. The action's refusal unless it may.
+    """
+
+    actor = await actor_for(user_id, event, db)
+    admin = await db.scalar(
+        select(BracketEventAdmins)
+        .where(BracketEventAdmins.id == admin_id)
+        .where(BracketEventAdmins.event_id == event.id)
+    )
+    if admin is None:
+        _refuse_unrelated(actor, "remove_event_admin")
+    invitee = await _as_invitee(actor, admin, db)
+    if can(invitee, "step_down_as_event_admin"):
+        return admin, invitee, "step_down_as_event_admin"
+    require(actor, "remove_event_admin")
+    return admin, actor, "remove_event_admin"
+
+
+async def _as_invitee(actor: Actor, invite: BracketEventAdmins, db: AsyncSession) -> Actor:
+    """The actor, holding the invitee role if the invite is for one of its profiles."""
+
+    if invite.profile_id not in await account_profile_ids(actor.account_id, db):
+        return actor
+    return replace(actor, roles=actor.roles | {"invitee"})
+
+
+async def _running_roles(event: BracketEvents, db: AsyncSession) -> dict[str, set[Role]]:
+    """{ account id: its roles running the event } for its owner and every invited admin."""
+
+    roles: dict[str, set[Role]] = {}
+    if event.event.user_id is not None:
+        roles[str(event.event.user_id)] = {"event_owner"}
+    for account_id, status in (
+        await db.execute(
+            select(Profiles.account_id, BracketEventAdmins.status)
+            .join(BracketEventAdmins, BracketEventAdmins.profile_id == Profiles.id)
+            .where(BracketEventAdmins.event_id == event.id)
+        )
+    ).tuples():
+        roles.setdefault(str(account_id), set()).add(_ADMIN_ROLES[status])
+    return roles
+
+
+async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
+    """
+    The owner and every accepted admin's account: who hears about the event's queue. Staff
+    aren't told, as they don't run any one event.
+    """
+
+    return [
+        account_id
+        for account_id, roles in (await _running_roles(event, db)).items()
+        if roles & MANAGERS
+    ]
+
+
+async def require_may_play(
+    event: BracketEvents,
+    players: Sequence[tuple[str, Collection[str]]],
+    action: Action,
+    db: AsyncSession,
+) -> None:
+    """
+    The action's refusal, naming the first player that can't play in the event.
+
+    ::param players (name, accounts) for each player: a profile, or an entrant and its players
+    """
+
+    running = await _running_roles(event, db)
+    for name, accounts in players:
+        for account_id in accounts:
+            player = Actor(
+                account_id,
+                frozenset(running.get(account_id, set())),
+                money_access=False,
+                on_listed_lan_bracket=is_listed_lan_bracket(event),
+            )
+            refusal = _refusal(player, action)
+            if refusal is not None:
+                _raise(refusal, name)
+
+
+# ---- entrants -------------------------------------------------------------------------------
+
+
 TEAM_ROLES: dict[str, EntrantRole] = {
     "owner": "team_owner",
     "captain": "team_captain",
@@ -417,71 +613,81 @@ TEAM_ROLES: dict[str, EntrantRole] = {
 }
 
 
-def _refuse_unrelated(actor: Actor, action: Action) -> NoReturn:
-    """Refuses an actor with no role on what the action is for (no such team, entry or chat)."""
-
-    refusal = _refusal(actor, action) or RULES[action].refusal
-    raise refusal.error(refusal.message)
+def pulling_out(event_team_size: int) -> Action:
+    return "pull_out_of_solo_event" if event_team_size == 1 else "pull_out"
 
 
 async def require_team_entrant(
-    user_id: str, event: BracketEvents, team: Teams | None, action: Action, db: AsyncSession
-) -> tuple[Teams, Actor]:
+    actor: Actor, team: Teams | None, action: Action, db: AsyncSession
+) -> tuple[Teams, uuid.UUID | None]:
     """
-    The team (None: no such team) the signed in account enters in the event, and the account
-    with its role on the team, or the action's refusal.
+    The team (None: no such team) the signed in account enters, and the profile it enters it as,
+    or the action's refusal.
     """
 
-    actor = await actor_for(user_id, event, db)
-    role = (await my_team_roles(user_id, db)).get(team.id) if team else None
-    if team is None or role is None:
+    if team is None or actor.account_id is None:
         _refuse_unrelated(actor, action)
-    entrant = replace(actor, roles=actor.roles | {TEAM_ROLES[role]})
-    require(entrant, action)
-    return team, entrant
-
-
-async def require_entrant(
-    user_id: str,
-    event: BracketEvents,
-    entries: Sequence[BracketEntries],
-    action: Action,
-    db: AsyncSession,
-) -> BracketEntries:
-    """
-    The entry of `entries` the signed in account does the action for, or the action's refusal.
-    Of several (a captain's entries in a solo event, a match's two sides) it's the one it plays
-    for, else one it may do the action for.
-    """
-
-    actor = await actor_for(user_id, event, db)
-    found = await _entrant_actor(user_id, actor, entries, action, db)
-    if found is None:
+    role = (await my_team_roles(actor.account_id, db)).get(team.id)
+    if role is None:
         _refuse_unrelated(actor, action)
-    entrant, entry = found
-    require(entrant, action)
-    return entry
+    require(replace(actor, roles=actor.roles | {TEAM_ROLES[role]}), action)
+    if role == "owner":
+        return team, team.owner_profile_id
+    registrant: uuid.UUID | None = await db.scalar(
+        select(Profiles.id)
+        .join(TeamMembers, TeamMembers.profile_id == Profiles.id)
+        .where(TeamMembers.team_id == team.id)
+        .where(Profiles.account_id == actor.account_id)
+    )
+    return team, registrant
 
 
-async def _entrant_actor(
-    user_id: str,
-    actor: Actor,
-    entries: Sequence[BracketEntries],
-    action: Action,
-    db: AsyncSession,
-) -> tuple[Actor, BracketEntries] | None:
-    """The actor with its roles on the entry it acts for, or None if it has none on any."""
+@dataclass(frozen=True)
+class ActorEntrants:
+    """
+    The entries an actor has a role on, each with the actor holding its roles there, in the
+    entries' order.
+    """
 
-    if not entries:
-        return None
-    mine = await account_profile_ids(user_id, db)
-    team_roles = await my_team_roles(user_id, db)
+    held: tuple[tuple[BracketEntries, Actor], ...]
+
+    def acting_for(self, action: Action) -> tuple[BracketEntries, Actor] | None:
+        """
+        The entry the actor does the action for: of several (a captain's entries in a solo
+        event, a match's two sides) the one it plays for, else one it may do the action for,
+        the first winning a tie.
+        """
+
+        best: tuple[tuple[bool, bool], BracketEntries, Actor] | None = None
+        for entry, entrant in self.held:
+            rank = ("picked_player" in entrant.roles, can(entrant, action))
+            if best is None or rank > best[0]:
+                best = (rank, entry, entrant)
+        return None if best is None else (best[1], best[2])
+
+    def viewer(self, action: Action) -> tuple[BracketEntries, bool] | None:
+        """The actor's own entry and whether it may do the action for it, or None."""
+
+        found = self.acting_for(action)
+        return None if found is None else (found[0], can(found[1], action))
+
+    def may_act_for(self, action: Action) -> list[BracketEntries]:
+        return [entry for entry, entrant in self.held if can(entrant, action)]
+
+
+async def actor_entrants(
+    actor: Actor, entries: Sequence[BracketEntries], db: AsyncSession
+) -> ActorEntrants:
+    if actor.account_id is None or not entries:
+        return ActorEntrants(())
+    mine = await account_profile_ids(actor.account_id, db)
+    team_roles = await my_team_roles(actor.account_id, db)
     playing = (
         set(
             (
                 await db.execute(
                     select(BracketEntryPlayers.entry_id)
-                    .where(BracketEntryPlayers.entry_id.in_([e.id for e in entries]))
+                    .where(BracketEntryPlayers.entry_id.in_([entry.id for entry in entries]))
                     .where(BracketEntryPlayers.profile_id.in_(mine))
                 )
             )
@@ -491,36 +697,61 @@ async def _entrant_actor(
         if mine
         else set()
     )
-    best: tuple[tuple[bool, bool], Actor, BracketEntries] | None = None
-    # Ranked by (plays for it, may do the action), first wins a tie.
+    held: list[tuple[BracketEntries, Actor]] = []
     for entry in entries:
         roles: set[Role] = set()
-        # An entry whose team was deleted (only possible once its bracket went live) has no team
-        # roles left: the profile that entered it acts for it like its players.
+        # A team deleted once its bracket went live leaves no team roles, so the profile that
+        # entered it must still be able to act for it.
         if entry.id in playing or (entry.team_id is None and entry.profile_id in mine):
             roles.add("picked_player")
         team_role = team_roles.get(entry.team_id) if entry.team_id else None
         if team_role is not None:
             roles.add(TEAM_ROLES[team_role])
-        if not roles:
-            continue
-        candidate = replace(actor, roles=actor.roles | roles)
-        rank = ("picked_player" in roles, can(candidate, action))
-        if best is None or rank > best[0]:
-            best = (rank, candidate, entry)
-    return None if best is None else (best[1], best[2])
+        if roles:
+            held.append((entry, replace(actor, roles=actor.roles | roles)))
+    return ActorEntrants(tuple(held))
+
+
+async def require_entrant(
+    actor: Actor, entries: Sequence[BracketEntries], action: Action, db: AsyncSession
+) -> tuple[BracketEntries, Actor]:
+    """
+    The entry of `entries` the actor does the action for (see ActorEntrants.acting_for), with the
+    actor holding its roles there, or the action's refusal.
+    """
+
+    found = (await actor_entrants(actor, entries, db)).acting_for(action)
+    if found is None:
+        _refuse_unrelated(actor, action)
+    require(found[1], action)
+    return found
 
 
 async def require_chat_member(
-    user_id: str, event: BracketEvents, chat_id: uuid.UUID, action: Action, db: AsyncSession
+    actor: Actor, chat_id: uuid.UUID, action: Action, db: AsyncSession
 ) -> ChatMembers:
     """
-    The signed in account's membership of the event's match chat it does the action as (the one
-    for its acting profile, if it has several), or the action's refusal.
+    The actor's membership of the event's match chat it does the action as, or the action's
+    refusal.
     """
 
-    actor = await actor_for(user_id, event, db)
-    rows = (
+    if actor.account_id is None:
+        _refuse_unrelated(actor, action)
+    members = await chat_memberships(actor.account_id, chat_id, db)
+    if not members:
+        _refuse_unrelated(actor, action)
+    member = await acting_membership(actor.account_id, members, db)
+    role: EntrantRole = "chat_player" if member.role == "player" else "chat_admin"
+    require(replace(actor, roles=actor.roles | {role}), action)
+    return member
+
+
+async def chat_memberships(
+    user_id: str, chat_id: uuid.UUID, db: AsyncSession
+) -> Sequence[ChatMembers]:
+    """The signed in account's memberships of the chat: one per profile of it in the chat."""
+
+    return (
         (
             await db.execute(
                 select(ChatMembers)
@@ -531,115 +762,12 @@ async def require_chat_member(
         .scalars()
         .all()
     )
-    if not rows:
-        _refuse_unrelated(actor, action)
-    member = await acting_membership(actor, event, rows, db)
-    role: EntrantRole = "chat_player" if member.role == "player" else "chat_admin"
-    require(replace(actor, roles=actor.roles | {role}), action)
-    return member
-
-
-# ---- who runs the event, who can't play, whose entrant shows ---------------------------------
-
-
-async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
-    """
-    The owner and every accepted admin's account: who hears about the event's queue.
-    """
-
-    admins = (
-        (
-            await db.execute(
-                select(Profiles.account_id)
-                .join(BracketEventAdmins, BracketEventAdmins.profile_id == Profiles.id)
-                .where(BracketEventAdmins.event_id == event.id)
-                .where(BracketEventAdmins.status == "accepted")
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return [str(a) for a in (event.event.user_id, *admins) if a]
-
-
-async def accounts_that_cant_play(event: BracketEvents, db: AsyncSession) -> set[str]:
-    """
-    The owner and every invited event admin's account (accepted or not), as they help run the
-    event. The profile shown as the host has no say: an owned event shows one of its owner's
-    profiles, and an unowned one's shown host can play.
-    """
-
-    admins = (
-        (
-            await db.execute(
-                select(Profiles.account_id)
-                .join(BracketEventAdmins, BracketEventAdmins.profile_id == Profiles.id)
-                .where(BracketEventAdmins.event_id == event.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return {str(a) for a in (event.event.user_id, *admins) if a}
-
-
-async def viewer_entry(
-    user_id: str | None,
-    entries: list[BracketEntries],
-    db: AsyncSession,
-    team_roles: dict[uuid.UUID, str] | None = None,
-    solo: bool = False,
-    players_act: bool = False,
-) -> tuple[BracketEntries, bool] | None:
-    """
-    The signed in account's entrant in an event and whether it can act for it, as (entry, can_act),
-    or None. It's theirs if they play for it, or own / captain / play on its team. In a solo event
-    a team can have several entries, so the one they play for wins, and the player can act for
-    their own entry as well as the team's owner and captains. With players_act (match actions:
-    reporting, no-shows, disputes) every picked player can act for their entry too.
-    """
-
-    if not user_id or not entries:
-        return None
-    mine = await account_profile_ids(user_id, db)
-    roles = team_roles if team_roles is not None else await my_team_roles(user_id, db)
-    playing = (
-        set(
-            (
-                await db.execute(
-                    select(BracketEntryPlayers.entry_id)
-                    .where(BracketEntryPlayers.entry_id.in_([e.id for e in entries]))
-                    .where(BracketEntryPlayers.profile_id.in_(mine))
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if mine
-        else set()
-    )
-    found: tuple[BracketEntries, bool] | None = None
-
-    def rank(entry: BracketEntries, can_act: bool) -> tuple[bool, bool]:
-        return (entry.id in playing, can_act)
-
-    for x in entries:
-        if x.team_id is None:
-            is_mine = can_act = x.profile_id in mine or x.id in playing
-        else:
-            role = roles.get(x.team_id)
-            is_mine = role is not None or x.id in playing
-            can_act = role in ("owner", "captain") or ((solo or players_act) and x.id in playing)
-        if is_mine and (found is None or rank(x, can_act) > rank(*found)):
-            found = (x, can_act)
-    return found
 
 
 # ---- acting profile -------------------------------------------------------------------------
-# The profile an account acts as on an event, named wherever it acts: event issue claims and
-# dismissals, rulings and their reverts, draft brackets, match reports and match chats. The request
-# never sends one; it's worked out here, from the actor. The staff action log names the account
-# and its email instead, never a profile.
+# Worked out here from the actor, never sent by the request, so an account can't sign a ruling or
+# report as a profile it doesn't act as.
+# Staff log by account and email instead: they act for uSync, not as any profile on the event.
 
 
 async def acting_profile(
@@ -666,7 +794,7 @@ async def acting_profile(
 
     if actor.account_id is None:
         return None
-    mine = select(Profiles.id).where(Profiles.account_id == uuid.UUID(actor.account_id))
+    mine = _profiles_of(actor.account_id)
     if sides:
         picked = await db.scalar(
             select(BracketEntryPlayers.profile_id)
@@ -698,35 +826,43 @@ async def acting_profile(
         )
         return oldest
     if "event_admin" in actor.roles:
-        admin: uuid.UUID | None = await db.scalar(
-            select(BracketEventAdmins.profile_id)
-            .where(BracketEventAdmins.event_id == event.id)
-            .where(BracketEventAdmins.profile_id.in_(mine))
-            .where(BracketEventAdmins.status == "accepted")
-        )
+        admin: uuid.UUID = (
+            await db.execute(
+                select(BracketEventAdmins.profile_id)
+                .where(BracketEventAdmins.event_id == event.id)
+                .where(BracketEventAdmins.profile_id.in_(mine))
+                .where(BracketEventAdmins.status == "accepted")
+                .order_by(BracketEventAdmins.created_at)
+                .limit(1)
+            )
+        ).scalar_one()
         return admin
     return None
 
 
 async def acting_membership(
-    actor: Actor, event: BracketEvents, members: Sequence[ChatMembers], db: AsyncSession
+    user_id: str, members: Sequence[ChatMembers], db: AsyncSession
 ) -> ChatMembers:
     """
-    Of the account's memberships of one of the event's match chats (at least one), the one for
-    its acting profile there: its picked player profile on the match, else the one it runs the
-    event as. A membership left by a profile it no longer acts as (the owner's host profile
-    changed) still counts, the player one first.
+    Of the account's memberships of one match chat (at least one), the one for its acting
+    profile there: its picked player profile on the match, else the one it runs the event as. A
+    membership left by a profile it no longer acts as (the owner's host profile changed) still
+    counts, the player one first, so the account keeps its place in the chat.
     """
 
-    if len(members) > 1:
-        match = await db.scalar(
-            select(BracketMatches)
-            .join(MatchChats, MatchChats.match_id == BracketMatches.id)
+    if len(members) == 1:
+        return members[0]
+    event, match = (
+        await db.execute(
+            select(BracketEvents, BracketMatches)
+            .join(MatchChats, MatchChats.event_id == BracketEvents.id)
+            .join(BracketMatches, BracketMatches.id == MatchChats.match_id)
             .where(MatchChats.chat_id == members[0].chat_id)
         )
-        sides = [s for s in (match.entry_a_id, match.entry_b_id) if s] if match else []
-        profile_id = await acting_profile(actor, event, db, sides=sides)
-        acting = next((m for m in members if m.profile_id == profile_id), None)
-        if acting is not None:
-            return acting
-    return min(members, key=lambda m: m.role != "player")
+    ).one()
+    sides = [side for side in (match.entry_a_id, match.entry_b_id) if side]
+    profile_id = await acting_profile(await actor_for(user_id, event, db), event, db, sides=sides)
+    acting = next((member for member in members if member.profile_id == profile_id), None)
+    if acting is not None:
+        return acting
+    return min(members, key=lambda member: member.role != "player")

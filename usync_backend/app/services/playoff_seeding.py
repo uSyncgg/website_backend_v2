@@ -410,7 +410,7 @@ async def _group_stage_bracket(
     event = await access.event_by_public_id(public_id, db, lock=lock)
     if not access.is_listed_lan_bracket(event):
         raise HTTPException(status_code=404, detail="No listed LAN bracket has this id.")
-    permissions.require(await permissions.actor_for(user_id, event, db), action)
+    await permissions.require_on(user_id, event, action, db)
     if not engine.has_group_stage(event.format) or event.group_count is None:
         raise HTTPException(status_code=409, detail="This bracket has no group stage.")
     bracket = await db.scalar(select(Brackets).where(Brackets.event_id == event.id))

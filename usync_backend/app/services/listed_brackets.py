@@ -129,7 +129,7 @@ async def create_listed_bracket(
         raise HTTPException(status_code=404, detail="No listed LAN with pass tiers has this id.")
     if await linked_bracket(lan_id, db) is not None:
         raise HTTPException(status_code=409, detail="This listed LAN already has a bracket.")
-    permissions.require(await permissions.staff_actor(user_id, db), "create_listed_bracket")
+    await permissions.require_as_staff(user_id, "create_listed_bracket", db)
 
     team_size = await _competitor_team_size(lan_id, db)
     game = _game_of(lan)
@@ -369,7 +369,7 @@ async def _reconciled_event(
     if not locked:
         raise HTTPException(status_code=404, detail="This listed LAN has no bracket.")
     [event] = locked
-    permissions.require(await permissions.actor_for(user_id, event, db), action)
+    await permissions.require_on(user_id, event, action, db)
     await reconcile_entrants(event, db)
     return event
 

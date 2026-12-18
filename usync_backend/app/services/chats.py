@@ -92,30 +92,10 @@ async def member_of(user_id: str, chat_id: uuid.UUID, db: AsyncSession) -> ChatM
     profiles in the chat), the one for its acting profile on the match's event.
     """
 
-    rows = (
-        (
-            await db.execute(
-                select(ChatMembers)
-                .where(ChatMembers.chat_id == chat_id)
-                .where(ChatMembers.account_id == user_id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if not rows:
+    members = await permissions.chat_memberships(user_id, chat_id, db)
+    if not members:
         raise HTTPException(status_code=403, detail="You're not in this chat.")
-    if len(rows) == 1:
-        return rows[0]
-    event = await db.scalar(
-        select(BracketEvents)
-        .join(MatchChats, MatchChats.event_id == BracketEvents.id)
-        .where(MatchChats.chat_id == chat_id)
-    )
-    if event is None:
-        return min(rows, key=lambda m: m.role != "player")
-    actor = await permissions.actor_for(user_id, event, db)
-    return await permissions.acting_membership(actor, event, rows, db)
+    return await permissions.acting_membership(user_id, members, db)
 
 
 async def open_chat(chat_id: uuid.UUID, db: AsyncSession, lock: bool = False) -> Chats:
