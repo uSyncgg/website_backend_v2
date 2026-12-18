@@ -20,7 +20,7 @@ from app.models.host_data import Events
 from app.models.teams import TeamMembers, Teams
 from app.models.users import Profiles, ProfileType
 from app.services.bracket_access import event_by_public_id, is_listed_lan_bracket
-from app.services.entries import my_team_roles
+from app.services.entries import entries_of, my_team_roles, player_accounts
 from app.services.event_identity import lock_events
 from app.services.naming import account_profile_ids
 
@@ -51,6 +51,8 @@ Role = Literal[
     "event_admin",
     "pending_event_admin",
     "invitee",
+    # Plays for an entry or entered one: such an account can't also help run the event.
+    "signed_up",
     "usync_staff",
     EntrantRole,
 ]
@@ -87,6 +89,10 @@ Action = Literal[
     "step_down_as_event_admin",
     "accept_admin_invite",
     "decline_admin_invite",
+    # On the account being invited. Split in two because the service checks that it isn't
+    # already invited between them, and that order decides which refusal is shown.
+    "be_invited_as_event_admin",
+    "be_invited_while_signed_up",
     "cancel_event",
     # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
     "side_action",
@@ -138,6 +144,7 @@ class Rule:
     ::param untied_refusal raised instead of `refusal` for those holding none of `tied`
     ::param tied who gets `refusal` rather than `untied_refusal` (those `who` allows aside)
     ::param barred refused even if `who` allows them
+    ::param barred_refusal raised for `barred` instead of `refusal`
     """
 
     who: frozenset[Who]
@@ -147,6 +154,7 @@ class Rule:
     untied_refusal: Refusal | None = None
     tied: frozenset[Who] = frozenset()
     barred: frozenset[Who] = frozenset()
+    barred_refusal: Refusal | None = None
 
 
 @dataclass(frozen=True)
@@ -180,6 +188,7 @@ ANYONE: frozenset[Who] = frozenset({"anyone"})
 INVITEE: frozenset[Who] = frozenset({"invitee"})
 # Pending admins are included: an invite already makes them part of running the event.
 RUNS_THE_EVENT: frozenset[Who] = frozenset({"event_owner", "event_admin", "pending_event_admin"})
+SIGNED_UP: frozenset[Who] = frozenset({"signed_up"})
 
 
 TEAM_OWNER_OR_CAPTAIN: frozenset[Who] = frozenset({"team_owner", "team_captain"})
@@ -296,8 +305,29 @@ RULES: dict[Action, Rule] = {
     "invite_event_admin": Rule(OWNER, EVENT_NOT_FOUND, MONEY_STAFF),
     "remove_event_admin": Rule(OWNER, ADMIN_NOT_FOUND, MONEY_STAFF),
     "step_down_as_event_admin": Rule(INVITEE, ADMIN_NOT_FOUND),
-    "accept_admin_invite": Rule(INVITEE, INVITE_NOT_FOUND),
+    "accept_admin_invite": Rule(
+        INVITEE,
+        INVITE_NOT_FOUND,
+        barred=SIGNED_UP,
+        barred_refusal=Refusal(
+            Conflict,
+            "You're signed up to play in this event, so you can't be an admin of it. Withdraw "
+            "first.",
+        ),
+    ),
     "decline_admin_invite": Rule(INVITEE, INVITE_NOT_FOUND),
+    "be_invited_as_event_admin": Rule(
+        ANYONE, Refusal(Conflict, "You already run this event."), barred=OWNER
+    ),
+    "be_invited_while_signed_up": Rule(
+        ANYONE,
+        Refusal(
+            Conflict,
+            "{name} is signed up to play in this event. They need to withdraw before you can "
+            "invite them as an admin.",
+        ),
+        barred=SIGNED_UP,
+    ),
     # Staff cancel through their own route, which refunds and audit logs as staff.
     "cancel_event": Rule(OWNER, EVENT_NOT_FOUND),
     **ENTRANT_RULES,
@@ -321,13 +351,13 @@ def _refusal(actor: Actor, action: Action) -> Refusal | None:
     """The refusal the actor gets for the action, or None if it may do it."""
 
     rule = RULES[action]
-    if any(actor.holds(who) for who in rule.barred):
-        return rule.refusal
     allowed = rule.who | rule.also_on_listed if actor.on_listed_lan_bracket else rule.who
     if not any(actor.holds(who) for who in allowed):
         if rule.untied_refusal is not None and not any(actor.holds(who) for who in rule.tied):
             return rule.untied_refusal
         return rule.refusal
+    if any(actor.holds(who) for who in rule.barred):
+        return rule.barred_refusal or rule.refusal
     return rule.listed_refusal if actor.on_listed_lan_bracket else None
 
 
@@ -512,7 +542,9 @@ async def require_on_invite(
         [event] = await lock_events(query, db)
     else:
         event = (await db.execute(query)).scalar_one()
-    require(await _as_invitee(await actor_for(user_id, event, db), invite, db), action)
+    invitee = await _as_invitee(await actor_for(user_id, event, db), invite, db)
+    held = (await _accounts_roles(event, action, db)).get(user_id, set())
+    require(replace(invitee, roles=invitee.roles | held), action)
     return invite, event
 
 
@@ -577,28 +609,54 @@ async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
     ]
 
 
-async def require_may_play(
+async def _accounts_roles(
+    event: BracketEvents, action: Action, db: AsyncSession
+) -> dict[str, set[Role]]:
+    """
+    { account id: its roles on the event } for everyone running it, and for everyone signed up
+    if the action's rule asks (it takes more queries).
+    """
+
+    roles = await _running_roles(event, db)
+    rule = RULES[action]
+    if "signed_up" not in rule.who | rule.barred:
+        return roles
+    playing = await player_accounts(await entries_of(event.id, db), db)
+    registrants = (
+        await db.execute(
+            select(Profiles.account_id)
+            .join(BracketEntries, BracketEntries.profile_id == Profiles.id)
+            .where(BracketEntries.event_id == event.id)
+        )
+    ).scalars()
+    for account_id in {*(str(account) for account in registrants)}.union(*playing.values()):
+        roles.setdefault(account_id, set()).add("signed_up")
+    return roles
+
+
+async def require_for_accounts(
     event: BracketEvents,
-    players: Sequence[tuple[str, Collection[str]]],
+    named_accounts: Sequence[tuple[str, Collection[str]]],
     action: Action,
     db: AsyncSession,
 ) -> None:
     """
-    The action's refusal, naming the first player that can't play in the event.
+    The action's refusal, naming the first that may not do it, for actions on accounts other than
+    the signed in one's: those picked to play, or invited as an admin.
 
-    ::param players (name, accounts) for each player: a profile, or an entrant and its players
+    ::param named_accounts (name, accounts) for each: a profile, or an entrant and its players
     """
 
-    running = await _running_roles(event, db)
-    for name, accounts in players:
+    roles = await _accounts_roles(event, action, db)
+    for name, accounts in named_accounts:
         for account_id in accounts:
-            player = Actor(
+            account = Actor(
                 account_id,
-                frozenset(running.get(account_id, set())),
+                frozenset(roles.get(account_id, set())),
                 money_access=False,
                 on_listed_lan_bracket=is_listed_lan_bracket(event),
             )
-            refusal = _refusal(player, action)
+            refusal = _refusal(account, action)
             if refusal is not None:
                 _raise(refusal, name)
 

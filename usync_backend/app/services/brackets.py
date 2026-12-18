@@ -1651,7 +1651,7 @@ async def _check_players(
     up), and nobody plays two events that start at the exact same time.
     """
 
-    await permissions.require_may_play(
+    await permissions.require_for_accounts(
         event,
         [(profile.username, [str(profile.account_id)]) for profile in profiles],
         "be_picked_to_play",
@@ -2183,7 +2183,7 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
             ),
         )
     playing = await player_accounts(signed_up, db)
-    await permissions.require_may_play(
+    await permissions.require_for_accounts(
         event,
         [(entry.name, playing.get(entry.id, set())) for entry in signed_up],
         "be_published_playing",
@@ -2327,29 +2327,6 @@ async def admin_reset_bracket(user_id: str, public_id: str, db: AsyncSession) ->
 # ---- admins ----------------------------------------------------------------------------
 
 
-async def _assert_not_playing(
-    event: BracketEvents, account_id: uuid.UUID, message: str, db: AsyncSession
-) -> None:
-    entries = await entries_of(event.id, db)
-    playing = await player_accounts(entries, db)
-    registrants = set(
-        (
-            await db.execute(
-                select(Profiles.account_id)
-                .join(BracketEntries, BracketEntries.profile_id == Profiles.id)
-                .where(BracketEntries.event_id == event.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if (
-        any(str(account_id) in accounts for accounts in playing.values())
-        or account_id in registrants
-    ):
-        raise HTTPException(status_code=409, detail=message)
-
-
 async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncSession) -> str:
     """Invites the player profile to help run the event, and returns its username."""
 
@@ -2360,8 +2337,8 @@ async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncS
     )
     if not profile or profile.type != "player":
         raise HTTPException(status_code=404, detail="Player not found.")
-    if permissions.owns_event(str(profile.account_id), event):
-        raise HTTPException(status_code=409, detail="You already run this event.")
+    invitee = [(profile.username, [str(profile.account_id)])]
+    await permissions.require_for_accounts(event, invitee, "be_invited_as_event_admin", db)
     existing = (
         (
             await db.execute(
@@ -2383,12 +2360,7 @@ async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncS
     ).scalar_one()
     if count >= MAX_ADMINS:
         raise HTTPException(status_code=409, detail=f"An event can have up to {MAX_ADMINS} admins.")
-    await _assert_not_playing(
-        event,
-        profile.account_id,
-        f"{profile.username} is signed up to play in this event. They need to withdraw before you can invite them as an admin.",
-        db,
-    )
+    await permissions.require_for_accounts(event, invitee, "be_invited_while_signed_up", db)
     db.add(
         BracketEventAdmins(
             id=uuid.uuid4(), event_id=event.id, profile_id=profile.id, status="pending"
@@ -2483,12 +2455,6 @@ async def respond_admin_invite(
     )
     if accept:
         me = await db.get_one(Profiles, invite.profile_id)
-        await _assert_not_playing(
-            event,
-            me.account_id,
-            "You're signed up to play in this event, so you can't be an admin of it. Withdraw first.",
-            db,
-        )
         invite.status = "accepted"
         notify(
             db,
