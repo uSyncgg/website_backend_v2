@@ -536,6 +536,106 @@ async def require_chat_member(
     return member
 
 
+# ---- who runs the event, who can't play, whose entrant shows ---------------------------------
+
+
+async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
+    """
+    The owner and every accepted admin's account: who hears about the event's queue.
+    """
+
+    admins = (
+        (
+            await db.execute(
+                select(Profiles.account_id)
+                .join(BracketEventAdmins, BracketEventAdmins.profile_id == Profiles.id)
+                .where(BracketEventAdmins.event_id == event.id)
+                .where(BracketEventAdmins.status == "accepted")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [str(a) for a in (event.event.user_id, *admins) if a]
+
+
+async def accounts_that_cant_play(event: BracketEvents, db: AsyncSession) -> set[str]:
+    """
+    The owner, the host's account and every invited event admin's (accepted or not), as they help
+    run the event.
+    """
+
+    host = (
+        await db.execute(
+            select(Profiles.account_id).where(Profiles.id == event.event.host_profile_id)
+        )
+    ).scalar()
+    admins = (
+        (
+            await db.execute(
+                select(Profiles.account_id)
+                .join(BracketEventAdmins, BracketEventAdmins.profile_id == Profiles.id)
+                .where(BracketEventAdmins.event_id == event.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {str(a) for a in (event.event.user_id, host, *admins) if a}
+
+
+async def viewer_entry(
+    user_id: str | None,
+    entries: list[BracketEntries],
+    db: AsyncSession,
+    team_roles: dict[uuid.UUID, str] | None = None,
+    solo: bool = False,
+    players_act: bool = False,
+) -> tuple[BracketEntries, bool] | None:
+    """
+    The signed in account's entrant in an event and whether it can act for it, as (entry, can_act),
+    or None. It's theirs if they play for it, or own / captain / play on its team. In a solo event
+    a team can have several entries, so the one they play for wins, and the player can act for
+    their own entry as well as the team's owner and captains. With players_act (match actions:
+    reporting, no-shows, disputes) every picked player can act for their entry too.
+    """
+
+    if not user_id or not entries:
+        return None
+    mine = await account_profile_ids(user_id, db)
+    roles = team_roles if team_roles is not None else await my_team_roles(user_id, db)
+    playing = (
+        set(
+            (
+                await db.execute(
+                    select(BracketEntryPlayers.entry_id)
+                    .where(BracketEntryPlayers.entry_id.in_([e.id for e in entries]))
+                    .where(BracketEntryPlayers.profile_id.in_(mine))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if mine
+        else set()
+    )
+    found: tuple[BracketEntries, bool] | None = None
+
+    def rank(entry: BracketEntries, can_act: bool) -> tuple[bool, bool]:
+        return (entry.id in playing, can_act)
+
+    for x in entries:
+        if x.team_id is None:
+            is_mine = can_act = x.profile_id in mine or x.id in playing
+        else:
+            role = roles.get(x.team_id)
+            is_mine = role is not None or x.id in playing
+            can_act = role in ("owner", "captain") or ((solo or players_act) and x.id in playing)
+        if is_mine and (found is None or rank(x, can_act) > rank(*found)):
+            found = (x, can_act)
+    return found
+
+
 # ---- acting profile -------------------------------------------------------------------------
 # The profile an account acts as on an event, named wherever it acts: event issue claims and
 # dismissals, rulings and their reverts, draft brackets, match reports and match chats. The request

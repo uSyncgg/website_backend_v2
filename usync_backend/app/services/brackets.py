@@ -608,9 +608,9 @@ async def _event_out(
         # Staff are still building a listed LAN's bracket: its teams show once it's published.
         entries = []
     solo = facts.team_size == 1
-    viewer = await access.viewer_entry(user_id, entries, db, roles, solo=solo)
+    viewer = await permissions.viewer_entry(user_id, entries, db, roles, solo=solo)
     # In matches every picked player can report and dispute, not just the owner and captains.
-    match_viewer = await access.viewer_entry(
+    match_viewer = await permissions.viewer_entry(
         user_id, entries, db, roles, solo=solo, players_act=True
     )
     playing = {
@@ -907,7 +907,7 @@ async def _summaries(
         can_manage = permissions.can(actor, "manage_event")
         entries = await entries_of(event.id, db) if user_id else []
         viewer = (
-            await access.viewer_entry(user_id, entries, db, roles, solo=facts.team_size == 1)
+            await permissions.viewer_entry(user_id, entries, db, roles, solo=facts.team_size == 1)
             if entries
             else None
         )
@@ -1663,7 +1663,7 @@ async def _check_players(
     up), and nobody plays two events that start at the exact same time.
     """
 
-    cant_play = await access.accounts_that_cant_play(event, db)
+    cant_play = await permissions.accounts_that_cant_play(event, db)
     for p in profiles:
         if str(p.account_id) in cant_play:
             raise HTTPException(
@@ -1818,7 +1818,7 @@ async def register(
     # Sign-ups stay open while the host drafts the seeding; publishing rechecks the field.
     if (bracket and bracket.status != "draft") or not event.registration_open:
         raise HTTPException(status_code=409, detail="Sign-ups are closed.")
-    if str(user_id) in await access.accounts_that_cant_play(event, db):
+    if str(user_id) in await permissions.accounts_that_cant_play(event, db):
         raise HTTPException(
             status_code=409, detail="You're helping run this event, so you can't sign up for it."
         )
@@ -2200,7 +2200,7 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
                 f"Only {len(signed_up)} signed up, and this event needs at least {event.min_entrants} to start. It can start once more sign up."
             ),
         )
-    cant_play = await access.accounts_that_cant_play(event, db)
+    cant_play = await permissions.accounts_that_cant_play(event, db)
     playing = await player_accounts(signed_up, db)
     for e in signed_up:
         if playing.get(e.id, set()) & cant_play:

@@ -727,7 +727,7 @@ async def cancel(event: BracketEvents, reason: CancelReason, db: AsyncSession) -
     people = set().union(*entries.values()) if entries else set()
     notify(
         db,
-        people | set(await access.manager_accounts(event, db)),
+        people | set(await permissions.manager_accounts(event, db)),
         "event_cancelled",
         {
             "event_id": event.public_id,

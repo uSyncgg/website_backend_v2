@@ -1,4 +1,3 @@
-import uuid
 from datetime import datetime
 
 from fastapi import HTTPException
@@ -6,27 +5,16 @@ from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.brackets import (
-    BracketEntries,
-    BracketEntryPlayers,
-    BracketEventAdmins,
     BracketEvents,
 )
 from app.models.host_data import Events
-from app.models.users import Profiles
-from app.services.entries import my_team_roles
 from app.services.event_identity import lock_events
 from app.services.naming import account_profile_ids
 
-# The lookups every bracket service needs, and the checks event_permissions doesn't hold yet. This
-# module only reads; it imports no other bracket service, so they can all import it. Who may run,
-# delete or cancel an event, change its admins, and act for an entrant, is in event_permissions.
-#
-# - The profile shown as the host gives nobody access, but the host's money still goes to and from
-#   its account (event_money.host_account).
-# - The owner, the host's account and every invited event admin, accepted or not, can't play in the
-#   event.
-# - The event page shows the signed in account's entrant (viewer_entry) by its own team role, never
-#   by whoever happened to register the team.
+# The lookups every bracket service needs. This module only reads; it imports no other bracket
+# service, so they can all import it. Who may do what to an event, who can't play in it and whose
+# entrant the event page shows, is in event_permissions. The profile shown as the host gives nobody
+# access, but the host's money still goes to and from its account (event_money.host_account).
 
 my_profile_ids = account_profile_ids
 
@@ -88,100 +76,3 @@ def cancelled_at(event: BracketEvents) -> datetime | None:
     """When the bracket was cancelled, or None if it isn't."""
 
     return event.event.cancelled_at if is_cancelled(event) else None
-
-
-async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
-    """
-    The owner and every accepted admin's account: who hears about the event's queue.
-    """
-
-    admins = (
-        (
-            await db.execute(
-                select(Profiles.account_id)
-                .join(BracketEventAdmins, BracketEventAdmins.profile_id == Profiles.id)
-                .where(BracketEventAdmins.event_id == event.id)
-                .where(BracketEventAdmins.status == "accepted")
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return [str(a) for a in (event.event.user_id, *admins) if a]
-
-
-async def accounts_that_cant_play(event: BracketEvents, db: AsyncSession) -> set[str]:
-    """
-    The owner, the host's account and every invited event admin's (accepted or not), as they help
-    run the event.
-    """
-
-    host = (
-        await db.execute(
-            select(Profiles.account_id).where(Profiles.id == event.event.host_profile_id)
-        )
-    ).scalar()
-    admins = (
-        (
-            await db.execute(
-                select(Profiles.account_id)
-                .join(BracketEventAdmins, BracketEventAdmins.profile_id == Profiles.id)
-                .where(BracketEventAdmins.event_id == event.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return {str(a) for a in (event.event.user_id, host, *admins) if a}
-
-
-async def viewer_entry(
-    user_id: str | None,
-    entries: list[BracketEntries],
-    db: AsyncSession,
-    team_roles: dict[uuid.UUID, str] | None = None,
-    solo: bool = False,
-    players_act: bool = False,
-) -> tuple[BracketEntries, bool] | None:
-    """
-    The signed in account's entrant in an event and whether it can act for it, as (entry, can_act),
-    or None. It's theirs if they play for it, or own / captain / play on its team. In a solo event
-    a team can have several entries, so the one they play for wins, and the player can act for
-    their own entry as well as the team's owner and captains. With players_act (match actions:
-    reporting, no-shows, disputes) every picked player can act for their entry too.
-    """
-
-    if not user_id or not entries:
-        return None
-    mine = await my_profile_ids(user_id, db)
-    roles = team_roles if team_roles is not None else await my_team_roles(user_id, db)
-    playing = (
-        set(
-            (
-                await db.execute(
-                    select(BracketEntryPlayers.entry_id)
-                    .where(BracketEntryPlayers.entry_id.in_([e.id for e in entries]))
-                    .where(BracketEntryPlayers.profile_id.in_(mine))
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if mine
-        else set()
-    )
-    found: tuple[BracketEntries, bool] | None = None
-
-    def rank(entry: BracketEntries, can_act: bool) -> tuple[bool, bool]:
-        return (entry.id in playing, can_act)
-
-    for x in entries:
-        if x.team_id is None:
-            is_mine = can_act = x.profile_id in mine or x.id in playing
-        else:
-            role = roles.get(x.team_id)
-            is_mine = role is not None or x.id in playing
-            can_act = role in ("owner", "captain") or ((solo or players_act) and x.id in playing)
-        if is_mine and (found is None or rank(x, can_act) > rank(*found)):
-            found = (x, can_act)
-    return found

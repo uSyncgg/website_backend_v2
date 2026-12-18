@@ -119,7 +119,7 @@ async def open_issue(
     await db.flush()
     notify(
         db,
-        await access.manager_accounts(event, db),
+        await permissions.manager_accounts(event, db),
         "issue_opened",
         {
             "event_id": event.public_id,
