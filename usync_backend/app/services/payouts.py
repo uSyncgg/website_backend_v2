@@ -116,7 +116,7 @@ class Plan:
     guarantee: int
     prizes: dict[uuid.UUID, int]  # {entry id: cents}
     players: dict[str, int]  # {account id (str): cents}
-    host_account: str | None  # the event owner's: who gets the host's share
+    owner_account: str | None
     placements: dict[uuid.UUID, int]  # {entry id: placement}
     player_places: dict[str, int]  # {account id (str): best placement they were paid for}
 
@@ -188,8 +188,8 @@ async def plan_payout(event: BracketEvents, db: AsyncSession) -> Plan:
             players[str(account_id)] = players.get(str(account_id), 0) + cents
             player_places.setdefault(str(account_id), placements[entry_id])
 
-    host_account = event_money.owner_account(event)
-    if host and host_account is None:
+    owner_account = event_money.owner_account(event)
+    if host and owner_account is None:
         raise PayoutHeld("The event has no owner, so the host's share has nowhere to go.")
     return Plan(
         fee,
@@ -198,7 +198,7 @@ async def plan_payout(event: BracketEvents, db: AsyncSession) -> Plan:
         guarantee,
         prizes,
         players,
-        str(host_account) if host_account else None,
+        str(owner_account) if owner_account else None,
         placements,
         player_places,
     )
@@ -227,9 +227,9 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
 
     payees = {a: c for a, c in plan.players.items() if c}
     if plan.host:
-        if plan.host_account is None:
-            raise PayoutHeld(f"No wallet for accounts {[plan.host_account]}.")
-        payees[plan.host_account] = payees.get(plan.host_account, 0) + plan.host
+        if plan.owner_account is None:
+            raise PayoutHeld(f"No wallet for accounts {[plan.owner_account]}.")
+        payees[plan.owner_account] = payees.get(plan.owner_account, 0) + plan.host
     wallets = await event_money._lock_wallets(payees.keys(), db)
     missing = [a for a in payees if a not in wallets]
     if missing:
@@ -264,7 +264,7 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
                 {**base, "amount_cents": cents, "placement": plan.player_places.get(account_id)},
             )
     if plan.host:
-        notify(db, [plan.host_account], "host_payout", {**base, "amount_cents": plan.host})
+        notify(db, [plan.owner_account], "host_payout", {**base, "amount_cents": plan.host})
     return plan
 
 
