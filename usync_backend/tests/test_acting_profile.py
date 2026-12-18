@@ -105,7 +105,7 @@ async def test_an_event_admin_acts_as_the_invited_profile(client: httpx.AsyncCli
     event = await create_event(team_size=2)
     admin = await add_event_admin(client, event)
     entries = [await add_entry(event, await create_team(players=2)) for _ in range(4)]
-    await seed_and_publish(client, event.public_id, [str(e.id) for e in entries], admin)
+    await seed_and_publish(client, event.public_id, [str(entry.id) for entry in entries], admin)
 
     assert await draft_made_by(event) == admin.profile_id
     assert await ruled_by(client, event.public_id, admin) == admin.username
@@ -115,7 +115,7 @@ async def test_an_event_admin_acts_as_the_invited_profile(client: httpx.AsyncCli
     )
     assert claimed.status_code == 200, claimed.text
     queue = await client.get(f"/brackets/{event.public_id}/issues", headers=admin.headers)
-    assert [i["claimedBy"] for i in queue.json()["open"]] == [admin.username]
+    assert [issue["claimedBy"] for issue in queue.json()["open"]] == [admin.username]
 
 
 async def test_staff_running_a_listed_lans_bracket_act_as_no_profile(client: httpx.AsyncClient):
@@ -136,10 +136,9 @@ async def test_staff_running_a_listed_lans_bracket_act_as_no_profile(client: htt
     seeds = [entrant["id"] for entrant in page.json()["entrants"]]
     await seed_and_publish(client, public_id, seeds, staff)
     async with AsyncSessionLocal() as db:
-        event_id = await db.scalar(
-            select(BracketEvents.id).where(BracketEvents.public_id == public_id)
-        )
-    assert event_id is not None
+        event_id = (
+            await db.execute(select(BracketEvents.id).where(BracketEvents.public_id == public_id))
+        ).scalar_one()
     event = HostedEvent(event_id, public_id, staff, team_size=2, entry_fee_cents=None)
 
     assert await ruled_by(client, public_id, staff) is None
@@ -213,11 +212,13 @@ async def test_a_team_owner_who_isnt_picked_reports_as_their_player_profile(
     entries += [await add_entry(event, await create_team(players=2)) for _ in range(3)]
     picked = await client.put(
         f"/brackets/{event.public_id}/registration/players",
-        json={"players": [p.profile_public_id for p in team.players[1:]]},
+        json={"players": [player.profile_public_id for player in team.players[1:]]},
         headers=team.captain.headers,
     )
     assert picked.status_code == 200, picked.text
-    await seed_and_publish(client, event.public_id, [str(e.id) for e in entries], event.host)
+    await seed_and_publish(
+        client, event.public_id, [str(entry.id) for entry in entries], event.host
+    )
 
     await report(client, event, team.captain)
 

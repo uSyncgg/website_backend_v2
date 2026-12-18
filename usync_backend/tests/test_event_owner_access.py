@@ -30,6 +30,7 @@ from tests.support.hosted_events import (
 )
 from tests.support.listed_brackets import create_bracket
 from tests.support.locks import requests_waiting, rows_held
+from tests.support.money import fund_wallet
 from tests.support.outside_services import OutsideServices
 from tests.support.passes import Lan, add_tier, create_lan
 from tests.support.wallets import WalletBalances, wallet_balances
@@ -50,8 +51,9 @@ async def disown(public_id: str) -> None:
     """Takes the event's owner away (as deleting their account does), keeping the host it shows."""
 
     async with AsyncSessionLocal.begin() as db:
-        event = await db.scalar(select(BracketEvents).where(BracketEvents.public_id == public_id))
-        assert event is not None
+        event = (
+            await db.execute(select(BracketEvents).where(BracketEvents.public_id == public_id))
+        ).scalar_one()
         event.event.user_id = None
 
 
@@ -76,7 +78,10 @@ async def access_shown(
 async def dashboard(client: httpx.AsyncClient, account: Account) -> list[tuple[str, bool, bool]]:
     response = await client.get("/brackets/hosting", headers=account.headers)
     assert response.status_code == 200, response.text
-    return [(e["id"], e["canManage"], e["isEventOwner"]) for e in response.json()["events"]]
+    return [
+        (event["id"], event["canManage"], event["isEventOwner"])
+        for event in response.json()["events"]
+    ]
 
 
 async def edit(client: httpx.AsyncClient, public_id: str, account: Account) -> httpx.Response:
@@ -258,7 +263,9 @@ async def test_a_listed_lans_owner_runs_its_staff_built_bracket(
     assert await access_shown(client, public_id, owner) == (True, True)
     assert await dashboard(client, owner) == [(public_id, True, True)]
     ran = await run_bracket(client, public_id, owner)
-    assert [response.status_code for response in ran] == [200] * 5, [r.text for r in ran]
+    assert [response.status_code for response in ran] == [200] * 5, [
+        response.text for response in ran
+    ]
 
     assert (await delete(client, public_id, owner)).status_code == 204
     assert await is_stored(lan.event_id, public_id) == (True, False)
@@ -283,7 +290,9 @@ async def test_staff_run_a_staff_built_bracket_but_cant_cancel_or_delete_it(
 
     assert await access_shown(client, public_id, staff) == (True, False)
     ran = await run_bracket(client, public_id, staff)
-    assert [response.status_code for response in ran] == [200] * 5, [r.text for r in ran]
+    assert [response.status_code for response in ran] == [200] * 5, [
+        response.text for response in ran
+    ]
     refused = [await cancel(client, public_id, staff), await delete(client, public_id, staff)]
     assert [response.status_code for response in refused] == [404, 404]
 
@@ -321,7 +330,9 @@ async def test_staff_with_money_access_control_a_staff_built_bracket(
     assert accepted.status_code == 200, accepted.text
     assert await access_shown(client, public_id, admin) == (True, False)
     ran = await run_bracket(client, public_id, admin)
-    assert [response.status_code for response in ran] == [200] * 5, [r.text for r in ran]
+    assert [response.status_code for response in ran] == [200] * 5, [
+        response.text for response in ran
+    ]
     refused = [
         await invite(client, public_id, admin, await create_account()),
         await cancel(client, public_id, admin),
@@ -517,7 +528,9 @@ async def test_the_shown_host_of_an_unowned_listed_lan_runs_nothing_and_can_play
     refused = await run_bracket(client, public_id, host)
     assert [response.status_code for response in refused] == [404] * 5
     ran = await run_bracket(client, public_id, staff)
-    assert [response.status_code for response in ran] == [200] * 5, [r.text for r in ran]
+    assert [response.status_code for response in ran] == [200] * 5, [
+        response.text for response in ran
+    ]
 
 
 async def test_an_event_is_posted_only_from_one_of_its_owners_profiles(client: httpx.AsyncClient):
@@ -584,6 +597,29 @@ async def test_the_hosts_share_is_paid_to_the_owner(client: httpx.AsyncClient):
 
     assert await wallet_balances(client, owner) == WalletBalances(earnings=190)
     assert await wallet_balances(client, event.host) == WalletBalances()
+
+
+async def test_the_guarantee_is_paid_in_from_the_owners_wallet(client: httpx.AsyncClient):
+    event = await create_event(registration_open=False)
+    owner = await create_account("host")
+    await give_to(event, owner)
+    for account in (owner, event.host):
+        await fund_wallet(account, deposited_cents=5000)
+
+    opened = await client.patch(
+        f"/brackets/{event.public_id}",
+        json={
+            "prizeFunding": "guaranteed",
+            "guaranteeCents": 5000,
+            "payoutStructure": [10_000],
+            "registrationOpen": True,
+        },
+        headers=owner.headers,
+    )
+
+    assert opened.status_code == 200, opened.text
+    assert await wallet_balances(client, owner) == WalletBalances()
+    assert await wallet_balances(client, event.host) == WalletBalances(deposited=5000)
 
 
 async def test_deleting_the_shown_host_keeps_an_unowned_event(client: httpx.AsyncClient):
