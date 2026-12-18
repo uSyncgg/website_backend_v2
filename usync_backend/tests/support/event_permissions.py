@@ -226,10 +226,9 @@ async def _listed_world(client: httpx.AsyncClient, stage: Stage) -> World:
         assert added.status_code == 201, added.text
     rival_ids = [uuid.UUID(entrant["id"]) for entrant in added.json()["entrants"]]
     async with AsyncSessionLocal() as db:
-        event_id = await db.scalar(
-            select(BracketEvents.id).where(BracketEvents.public_id == public_id)
-        )
-    assert event_id is not None
+        event_id = (
+            await db.execute(select(BracketEvents.id).where(BracketEvents.public_id == public_id))
+        ).scalar_one()
     accepted, accepted_row, pending, pending_row = await _admins(client, public_id, event_id, owner)
     return World(
         kind="listed",
@@ -267,9 +266,12 @@ async def _enter(event_id: uuid.UUID, team: Team, roster: tuple[Account, ...]) -
         await db.flush()
         db.add_all(
             BracketEntryPlayers(
-                event_id=event_id, entry_id=entry_id, team_id=team.id, profile_id=p.profile_id
+                event_id=event_id,
+                entry_id=entry_id,
+                team_id=team.id,
+                profile_id=player.profile_id,
             )
-            for p in roster
+            for player in roster
         )
     return entry_id
 
@@ -439,14 +441,15 @@ def _request(
 
 
 def _entrants_url(world: World) -> str:
-    assert world.lan is not None
+    if world.lan is None:
+        raise ValueError("Only a listed LAN bracket's world has staff entrant routes.")
     return f"/admin/passes/events/{world.lan.event_id}/bracket/entrants"
 
 
 def _team_signup(team: Team | Teams, players: list[Account]) -> dict[str, Any]:
     return {
         "teamId": team.public_id,
-        "players": [p.profile_public_id for p in players],
+        "players": [player.profile_public_id for player in players],
         "email": "team@example.com",
     }
 
@@ -465,12 +468,12 @@ async def _team_of(owner: Account, *members: Account) -> Teams:
     async with AsyncSessionLocal.begin() as db:
         db.add(team)
         await db.flush()
-        game = await db.scalar(select(Games.id).where(Games.key == "call_of_duty"))
-        assert game is not None
+        game = (await db.execute(select(Games.id).where(Games.key == "call_of_duty"))).scalar_one()
         db.add(TeamGames(team_id=team.id, game_id=game))
         db.add(TeamMembers(team_id=team.id, profile_id=owner.profile_id, role="captain"))
         db.add_all(
-            TeamMembers(team_id=team.id, profile_id=m.profile_id, role="player") for m in members
+            TeamMembers(team_id=team.id, profile_id=member.profile_id, role="player")
+            for member in members
         )
     return team
 
@@ -502,7 +505,8 @@ async def _be_picked(client: httpx.AsyncClient, world: World, actor: Account) ->
 async def _publish_with_player(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
     """The account is on the team's roster (written straight in), then the manager publishes."""
 
-    assert world.entry_id is not None
+    if world.entry_id is None:
+        raise ValueError("Publishing with a player needs the team entered.")
     roster = world.team.players[2:4]
     if actor not in roster:
         async with AsyncSessionLocal.begin() as db:
@@ -606,116 +610,138 @@ def _rival(world: World) -> str:
 
 
 def _roster(world: World) -> dict[str, Any]:
-    return {"players": [p.profile_public_id for p in world.team.players[2:4]]}
+    return {"players": [player.profile_public_id for player in world.team.players[2:4]]}
 
 
 ACTIONS: dict[str, Action] = {
     # ---- managing the event ----
-    "edit_best_of": Action(_request("PATCH", lambda w: w.url, lambda w: {"bestOf": 5})),
+    "edit_best_of": Action(_request("PATCH", lambda world: world.url, lambda world: {"bestOf": 5})),
     "edit_other_details": Action(
-        _request("PATCH", lambda w: w.url, lambda w: {"prize": "A trophy"})
+        _request("PATCH", lambda world: world.url, lambda world: {"prize": "A trophy"})
     ),
     "delay": Action(
         _request(
-            "POST", lambda w: f"{w.url}/delays", lambda w: {"startsAt": "2030-01-01T19:00:00Z"}
+            "POST",
+            lambda world: f"{world.url}/delays",
+            lambda world: {"startsAt": "2030-01-01T19:00:00Z"},
         )
     ),
-    "remove_entrant": Action(_request("DELETE", lambda w: f"{w.url}/entrants/{_rival(w)}")),
+    "remove_entrant": Action(
+        _request("DELETE", lambda world: f"{world.url}/entrants/{_rival(world)}")
+    ),
     "save_draft": Action(
         _request(
             "PUT",
-            lambda w: f"{w.url}/bracket",
-            lambda w: {"seeds": [str(e) for e in w.entrant_ids]},
+            lambda world: f"{world.url}/bracket",
+            lambda world: {"seeds": [str(entry_id) for entry_id in world.entrant_ids]},
         )
     ),
-    "publish": Action(_request("POST", lambda w: f"{w.url}/bracket/publish"), stage="drafted"),
-    "reset_draft": Action(_request("DELETE", lambda w: f"{w.url}/bracket"), stage="drafted"),
+    "publish": Action(
+        _request("POST", lambda world: f"{world.url}/bracket/publish"), stage="drafted"
+    ),
+    "reset_draft": Action(
+        _request("DELETE", lambda world: f"{world.url}/bracket"), stage="drafted"
+    ),
     "rule_on_match": Action(
         _request(
             "POST",
-            lambda w: f"{w.url}/matches/r0m0/ruling",
-            lambda w: {"action": "award", "scoreA": 2, "scoreB": 0},
+            lambda world: f"{world.url}/matches/r0m0/ruling",
+            lambda world: {"action": "award", "scoreA": 2, "scoreB": 0},
         ),
         stage="live",
     ),
-    "see_decisions": Action(_request("GET", lambda w: f"{w.url}/decisions"), stage="ruled"),
+    "see_decisions": Action(_request("GET", lambda world: f"{world.url}/decisions"), stage="ruled"),
     "revert_ruling": Action(
-        _request("POST", lambda w: f"{w.url}/decisions/{w.decision_id}/revert"), stage="ruled"
+        _request("POST", lambda world: f"{world.url}/decisions/{world.decision_id}/revert"),
+        stage="ruled",
     ),
-    "see_issue_queue": Action(_request("GET", lambda w: f"{w.url}/issues"), stage="issue_open"),
+    "see_issue_queue": Action(
+        _request("GET", lambda world: f"{world.url}/issues"), stage="issue_open"
+    ),
     "claim_issue": Action(
-        _request("POST", lambda w: f"{w.url}/issues/{w.issue_id}/claim"), stage="issue_open"
+        _request("POST", lambda world: f"{world.url}/issues/{world.issue_id}/claim"),
+        stage="issue_open",
     ),
     "dismiss_issue": Action(
-        _request("POST", lambda w: f"{w.url}/issues/{w.issue_id}/dismiss"), stage="issue_open"
+        _request("POST", lambda world: f"{world.url}/issues/{world.issue_id}/dismiss"),
+        stage="issue_open",
     ),
     "join_match_chat": Action(
-        _request("POST", lambda w: f"{w.url}/matches/r0m0/chat/join"), stage="live"
+        _request("POST", lambda world: f"{world.url}/matches/r0m0/chat/join"), stage="live"
     ),
-    "delete_event": Action(_request("DELETE", lambda w: w.url)),
+    "delete_event": Action(_request("DELETE", lambda world: world.url)),
     "invite_event_admin": Action(
         _request(
             "POST",
-            lambda w: f"{w.url}/admins",
-            lambda w: {"profile": w.extra["invitee"].profile_public_id},
+            lambda world: f"{world.url}/admins",
+            lambda world: {"profile": world.extra["invitee"].profile_public_id},
         )
     ),
     "remove_pending_event_admin": Action(
-        _request("DELETE", lambda w: f"{w.url}/admins/{w.pending_admin_row}")
+        _request("DELETE", lambda world: f"{world.url}/admins/{world.pending_admin_row}")
     ),
     "remove_accepted_event_admin": Action(
-        _request("DELETE", lambda w: f"{w.url}/admins/{w.accepted_admin_row}")
+        _request("DELETE", lambda world: f"{world.url}/admins/{world.accepted_admin_row}")
     ),
-    "cancel_event": Action(_request("POST", lambda w: f"{w.url}/cancel")),
+    "cancel_event": Action(_request("POST", lambda world: f"{world.url}/cancel")),
     "accept_admin_invite": Action(
         _request(
             "POST",
-            lambda w: f"/brackets/admin-invites/{w.pending_admin_row}",
-            lambda w: {"accept": True},
+            lambda world: f"/brackets/admin-invites/{world.pending_admin_row}",
+            lambda world: {"accept": True},
+        )
+    ),
+    "decline_admin_invite": Action(
+        _request(
+            "POST",
+            lambda world: f"/brackets/admin-invites/{world.pending_admin_row}",
+            lambda world: {"accept": False},
         )
     ),
     # ---- entering and playing ----
     "register": Action(
         _request(
             "POST",
-            lambda w: f"{w.url}/registration",
-            lambda w: _team_signup(w.team, list(w.team.players[2:4])),
+            lambda world: f"{world.url}/registration",
+            lambda world: _team_signup(world.team, list(world.team.players[2:4])),
         ),
         entered=False,
     ),
     "request_auto_pay": Action(
         _request(
             "POST",
-            lambda w: f"{w.url}/auto-pay-requests",
-            lambda w: {
-                "teamId": w.team.public_id,
-                "players": [w.team.players[2].profile_public_id],
+            lambda world: f"{world.url}/auto-pay-requests",
+            lambda world: {
+                "teamId": world.team.public_id,
+                "players": [world.team.players[2].profile_public_id],
             },
         ),
         entered=False,
         entry_fee_cents=500,
     ),
-    "set_roster": Action(_request("PUT", lambda w: f"{w.url}/registration/players", _roster)),
-    "pull_out": Action(_request("DELETE", lambda w: f"{w.url}/registration")),
+    "set_roster": Action(
+        _request("PUT", lambda world: f"{world.url}/registration/players", _roster)
+    ),
+    "pull_out": Action(_request("DELETE", lambda world: f"{world.url}/registration")),
     "pull_out_of_solo_event": Action(
-        _request("DELETE", lambda w: f"{w.url}/registration"), team_size=1
+        _request("DELETE", lambda world: f"{world.url}/registration"), team_size=1
     ),
     "report_result": Action(
         _request(
             "POST",
-            lambda w: f"{w.url}/matches/r0m0/reports",
-            lambda w: {"scoreA": 2, "scoreB": 0},
+            lambda world: f"{world.url}/matches/r0m0/reports",
+            lambda world: {"scoreA": 2, "scoreB": 0},
         ),
         stage="live",
     ),
     "report_no_show": Action(
-        _request("POST", lambda w: f"{w.url}/matches/r0m0/no-show"), stage="no_shows_due"
+        _request("POST", lambda world: f"{world.url}/matches/r0m0/no-show"), stage="no_shows_due"
     ),
     "dispute_after_advancing": Action(
-        _request("POST", lambda w: f"{w.url}/matches/r0m0/dispute"), stage="decided"
+        _request("POST", lambda world: f"{world.url}/matches/r0m0/dispute"), stage="decided"
     ),
     "call_admin": Action(
-        _request("POST", lambda w: f"{w.url}/matches/r0m0/call-admin"), stage="live"
+        _request("POST", lambda world: f"{world.url}/matches/r0m0/call-admin"), stage="live"
     ),
     # ---- who can't play ----
     "register_own_team": Action(_register_own_team, entered=False),
@@ -728,20 +754,26 @@ ACTIONS: dict[str, Action] = {
     "staff_create_listed_bracket": Action(_create_listed_bracket),
     "staff_list_entrants": Action(_request("GET", _entrants_url)),
     "staff_add_entrant": Action(
-        _request("POST", _entrants_url, lambda w: {"name": "Added", "gamertags": []})
+        _request("POST", _entrants_url, lambda world: {"name": "Added", "gamertags": []})
     ),
     "staff_change_entrant": Action(
-        _request("PATCH", lambda w: f"{_entrants_url(w)}/{_rival(w)}", lambda w: {"name": "New"})
+        _request(
+            "PATCH",
+            lambda world: f"{_entrants_url(world)}/{_rival(world)}",
+            lambda world: {"name": "New"},
+        )
     ),
-    "staff_remove_entrant": Action(_request("DELETE", lambda w: f"{_entrants_url(w)}/{_rival(w)}")),
+    "staff_remove_entrant": Action(
+        _request("DELETE", lambda world: f"{_entrants_url(world)}/{_rival(world)}")
+    ),
     "staff_reset_bracket": Action(
-        _request("DELETE", lambda w: f"/admin/events/{w.public_id}/bracket"), stage="live"
+        _request("DELETE", lambda world: f"/admin/events/{world.public_id}/bracket"), stage="live"
     ),
     "staff_cancel_event": Action(
         _request(
             "POST",
-            lambda w: f"/admin/events/{w.public_id}/cancel",
-            lambda w: {"reason": "The host disappeared"},
+            lambda world: f"/admin/events/{world.public_id}/cancel",
+            lambda world: {"reason": "The host disappeared"},
         )
     ),
     "staff_preview_playoff": Action(_playoff_preview, stage="groups_finished"),

@@ -154,6 +154,10 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "hosted": row(INVITE_NOT_FOUND, pending_event_admin=ALLOWED),
         "listed": row(INVITE_NOT_FOUND, pending_event_admin=ALLOWED),
     },
+    "decline_admin_invite": {
+        "hosted": row(INVITE_NOT_FOUND, pending_event_admin=ALLOWED),
+        "listed": row(INVITE_NOT_FOUND, pending_event_admin=ALLOWED),
+    },
     # ---- entering and playing (the team's entry) ----
     "register": {
         "hosted": row(
