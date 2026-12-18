@@ -41,7 +41,7 @@ ACCOUNT_SUMMARY_CTES = """
         GROUP BY p.account_id
     ),
     account_summary AS (
-        SELECT a.id, a.created_at, coalesce(u.email, a.email) AS email, u.default_profile_id,
+        SELECT a.id, a.created_at, coalesce(u.email, a.email) AS email,
                coalesce(s.is_player, false) AS is_player,
                coalesce(s.is_host, false) AS is_host,
                coalesce(s.is_venue, false) AS is_venue,
@@ -49,6 +49,17 @@ ACCOUNT_SUMMARY_CTES = """
         FROM auth.users a
         LEFT JOIN users u ON u.id = a.id
         LEFT JOIN profile_summary s ON s.account_id = a.id
+    )
+"""
+
+# The profile the dashboard names an account by: its default, else its oldest. Username and
+# public_id come from the one row, so a username's link always opens the profile it names.
+SHOWN_PROFILE_CTE = """
+    shown_profile AS (
+        SELECT DISTINCT ON (p.account_id) p.account_id, p.username, p.public_id
+        FROM profiles p
+        LEFT JOIN users u ON u.id = p.account_id
+        ORDER BY p.account_id, (p.id = u.default_profile_id) IS TRUE DESC, p.created_at
     )
 """
 
@@ -81,12 +92,7 @@ GAMES_SQL = text("""
 # data is grouped in one pass instead of being looked up separately for each account.
 # Links merge the profile_links rows and the player profile's game platforms.
 ACCOUNTS_SQL = text(f"""
-    WITH {ACCOUNT_SUMMARY_CTES},
-    first_profile AS (
-        SELECT DISTINCT ON (account_id) account_id, username, public_id
-        FROM profiles
-        ORDER BY account_id, created_at
-    ),
+    WITH {ACCOUNT_SUMMARY_CTES}, {SHOWN_PROFILE_CTE},
     game_summary AS (
         SELECT account_id, array_agg(DISTINCT game) AS games
         FROM (
@@ -117,14 +123,12 @@ ACCOUNTS_SQL = text(f"""
         GROUP BY account_id
     )
     SELECT s.id, s.created_at, s.email,
-           coalesce(dp.username, f.username) AS username,
-           coalesce(dp.public_id, f.public_id) AS public_id,
+           sp.username, sp.public_id,
            s.is_player, s.is_host, s.is_venue, s.profile_complete,
            coalesce(g.games, '{{}}') AS games,
            coalesce(l.linked, '{{}}'::jsonb) AS linked
     FROM account_summary s
-    LEFT JOIN profiles dp ON dp.id = s.default_profile_id
-    LEFT JOIN first_profile f ON f.account_id = s.id
+    LEFT JOIN shown_profile sp ON sp.account_id = s.id
     LEFT JOIN game_summary g ON g.account_id = s.id
     LEFT JOIN link_summary l ON l.account_id = s.id
     ORDER BY s.created_at DESC
@@ -212,10 +216,11 @@ async def get_admin_accounts(db: AsyncSession) -> AdminAccountsOut:
 
 # Every wallet with its three balances, for the Finance tab's Wallets table and the Accounts
 # tab's money columns (money admins only). One grouped read of ledger_accounts, whose
-# balance_cents the ledger triggers keep in step with the lines. Username is the default
-# profile's, else the oldest profile's, and public_id is that same profile's. account_id is NULL once the account was deleted.
-WALLETS_SQL = text("""
-    WITH balances AS (
+# balance_cents the ledger triggers keep in step with the lines. account_id is NULL once the
+# account was deleted.
+WALLETS_SQL = text(f"""
+    WITH {SHOWN_PROFILE_CTE},
+    balances AS (
         SELECT w.id, w.account_id, w.frozen_at,
                coalesce(sum(la.balance_cents) FILTER (WHERE la.type = 'wallet_deposited'), 0)::bigint AS deposited_cents,
                coalesce(sum(la.balance_cents) FILTER (WHERE la.type = 'wallet_earnings'), 0)::bigint AS earnings_cents,
@@ -225,14 +230,10 @@ WALLETS_SQL = text("""
         GROUP BY w.id
     )
     SELECT b.account_id, b.frozen_at, b.deposited_cents, b.earnings_cents, b.pending_cents,
-           u.email, coalesce(dp.username, f.username) AS username,
-           coalesce(dp.public_id, f.public_id) AS public_id
+           u.email, sp.username, sp.public_id
     FROM balances b
     LEFT JOIN users u ON u.id = b.account_id
-    LEFT JOIN profiles dp ON dp.id = u.default_profile_id
-    LEFT JOIN LATERAL (
-        SELECT username, public_id FROM profiles p WHERE p.account_id = b.account_id ORDER BY p.created_at LIMIT 1
-    ) f ON b.account_id IS NOT NULL
+    LEFT JOIN shown_profile sp ON sp.account_id = b.account_id
     ORDER BY b.earnings_cents DESC, b.deposited_cents DESC
 """)
 
