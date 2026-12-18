@@ -83,7 +83,7 @@ GAMES_SQL = text("""
 ACCOUNTS_SQL = text(f"""
     WITH {ACCOUNT_SUMMARY_CTES},
     first_profile AS (
-        SELECT DISTINCT ON (account_id) account_id, username
+        SELECT DISTINCT ON (account_id) account_id, username, public_id
         FROM profiles
         ORDER BY account_id, created_at
     ),
@@ -118,6 +118,7 @@ ACCOUNTS_SQL = text(f"""
     )
     SELECT s.id, s.created_at, s.email,
            coalesce(dp.username, f.username) AS username,
+           coalesce(dp.public_id, f.public_id) AS public_id,
            s.is_player, s.is_host, s.is_venue, s.profile_complete,
            coalesce(g.games, '{{}}') AS games,
            coalesce(l.linked, '{{}}'::jsonb) AS linked
