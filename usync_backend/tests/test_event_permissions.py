@@ -56,6 +56,7 @@ NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
 STAFF_ONLY = Refused(403, "Admins only")
 MONEY_STAFF_ONLY = Refused(403, "Only admins allowed to manage money can do this.")
 NOT_A_LISTED_BRACKET = Refused(404, "No listed LAN bracket has this id.")
+HOSTING_PROFILE_ONLY = Refused(403, "Post events from a host or venue profile.")
 SIGNED_UP_CANT_RUN_IT = Refused(
     409, "You're signed up to play in this event, so you can't be an admin of it."
 )
@@ -126,6 +127,11 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, accepted_event_admin=ALLOWED),
         # The side-action refusal comes first, for everyone.
         "listed": row(SIDE_ACTIONS),
+    },
+    # A new event, from the world's owner's host profile: only its own account may use it.
+    "post_event": {
+        "hosted": row(HOSTING_PROFILE_ONLY, event_owner=ALLOWED),
+        "listed": row(HOSTING_PROFILE_ONLY, event_owner=ALLOWED),
     },
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED),

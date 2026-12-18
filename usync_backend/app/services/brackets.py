@@ -93,7 +93,6 @@ from app.services.notifications import notify
 #
 # Responses use the camelCase shape the frontend's bracket pages are built on (EventOut).
 
-HOSTING_TYPES = ("host", "venue")
 MAX_EVENTS_PER_HOST = 200
 MAX_ADMINS = 10
 PAGE_SIZE = 50
@@ -1241,19 +1240,7 @@ async def create_event(
 ) -> HostedEventView:
     _check_not_blank(body.name)
     await moderate_name(body.name, openai, "event name")
-    host = (
-        (
-            await db.execute(
-                select(Profiles)
-                .where(Profiles.public_id == body.host_profile)
-                .where(Profiles.account_id == user_id)
-            )
-        )
-        .scalars()
-        .first()
-    )
-    if not host or host.type not in HOSTING_TYPES:
-        raise HTTPException(status_code=403, detail="Post events from a host or venue profile.")
+    host = await permissions.require_posting_as(user_id, body.host_profile, db)
     if not host.bracket_hosting:
         raise HTTPException(
             status_code=403, detail="Bracket hosting is turned off for this profile."

@@ -54,8 +54,13 @@ Role = Literal[
     # Plays for an entry or entered one: such an account can't also help run the event.
     "signed_up",
     "usync_staff",
+    # Posting an event, before it exists: the account's own host or venue profile.
+    "hosting_profile_owner",
     EntrantRole,
 ]
+
+# Players don't host: an event is posted from a profile made for running events.
+HOSTING_PROFILE_TYPES: frozenset[ProfileType] = frozenset({"host", "venue"})
 
 # Money access is a capability of staff rather than a role, so rules name it on its own.
 Who = Literal[Role, "money_staff", "anyone"]
@@ -94,6 +99,8 @@ Action = Literal[
     "be_invited_as_event_admin",
     "be_invited_while_signed_up",
     "cancel_event",
+    # So an event's money and can't-play rules follow the account that posted it.
+    "post_event",
     # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
     "side_action",
     "register",
@@ -330,6 +337,10 @@ RULES: dict[Action, Rule] = {
     ),
     # Staff cancel through their own route, which refunds and audit logs as staff.
     "cancel_event": Rule(OWNER, EVENT_NOT_FOUND),
+    "post_event": Rule(
+        frozenset({"hosting_profile_owner"}),
+        Refusal(NotAllowed, "Post events from a host or venue profile."),
+    ),
     **ENTRANT_RULES,
     "create_listed_bracket": Rule(STAFF, STAFF_ONLY),
     "see_listed_bracket_entrants": Rule(STAFF, STAFF_ONLY),
@@ -467,6 +478,23 @@ async def require_on(
     actor = await actor_for(user_id, event, db)
     require(actor, action)
     return actor
+
+
+async def require_posting_as(user_id: str, profile_public_id: str, db: AsyncSession) -> Profiles:
+    """
+    The host or venue profile the signed in account posts an event as, once it may. Like staff
+    creating a listed LAN's bracket, this comes before there's an event, so the profile is the
+    only thing the account can hold a role on.
+    """
+
+    profile = await db.scalar(select(Profiles).where(Profiles.public_id == profile_public_id))
+    if profile is None:
+        _refuse_unrelated(None, "post_event")
+    roles: frozenset[Role] = frozenset()
+    if str(profile.account_id) == user_id and profile.type in HOSTING_PROFILE_TYPES:
+        roles = frozenset({"hosting_profile_owner"})
+    require(Actor(user_id, roles, money_access=False, on_listed_lan_bracket=False), "post_event")
+    return profile
 
 
 async def require_as_staff(user_id: str, action: Action, db: AsyncSession) -> None:

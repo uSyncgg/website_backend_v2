@@ -29,7 +29,7 @@ from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.users import Profiles
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.fake_stripe import FakeStripe
-from tests.support.hosted_events import Team, add_entry, create_event, create_team
+from tests.support.hosted_events import Team, add_entry, create_event, create_team, post_event
 from tests.support.listed_brackets import create_bracket
 from tests.support.passes import Lan, add_tier, buy_pass, create_lan
 
@@ -667,6 +667,14 @@ async def _accept_once_signed_up(
     return outcome_of(response)
 
 
+async def _post_from_owners_profile(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    """The account posts a new event from the event owner's host profile."""
+
+    return outcome_of(await post_event(client, actor, hostProfile=world.owner.profile_public_id))
+
+
 async def _create_listed_bracket(
     client: httpx.AsyncClient, world: World, actor: Account
 ) -> Outcome:
@@ -767,6 +775,7 @@ ACTIONS: dict[str, Action] = {
     "join_match_chat": Action(
         _request("POST", lambda world: f"{world.url}/matches/r0m0/chat/join"), stage="live"
     ),
+    "post_event": Action(_post_from_owners_profile),
     "delete_event": Action(_request("DELETE", lambda world: world.url)),
     "invite_event_admin": Action(
         _request(
