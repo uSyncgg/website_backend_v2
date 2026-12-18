@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from sqlalchemy import text, update
+from sqlalchemy import delete, text, update
 
 from app.core.db import AsyncSessionLocal
 from app.models.users import Profiles, UsersParent
@@ -68,7 +68,11 @@ async def add_default_profile(account: Account) -> Profiles:
 async def test_staff_see_which_profile_each_accounts_username_comes_from(
     client: httpx.AsyncClient, signed_up: list[SignUp]
 ):
-    staff, one_profile, two_profiles = await create_staff(), await create_account(), await create_account()
+    staff, one_profile, two_profiles = (
+        await create_staff(),
+        await create_account(),
+        await create_account(),
+    )
     default = await add_default_profile(two_profiles)
     unfinished = uuid.uuid4()
     for account in (staff, one_profile, two_profiles):
@@ -88,3 +92,34 @@ async def test_staff_see_which_profile_each_accounts_username_comes_from(
         default.public_id,
     )
     assert (rows[str(unfinished)]["username"], rows[str(unfinished)]["public_id"]) == (None, None)
+
+
+async def test_money_staff_see_which_profile_each_wallets_username_comes_from(
+    client: httpx.AsyncClient,
+):
+    staff, one_profile, two_profiles = (
+        await create_staff(),
+        await create_account(),
+        await create_account(),
+    )
+    default = await add_default_profile(two_profiles)
+    profile_gone = await create_account()
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(delete(Profiles).where(Profiles.id == profile_gone.profile_id))
+
+    response = await client.get("/admin/wallets/summary", headers=staff.headers)
+
+    assert response.status_code == 200, response.text
+    rows = {row["accountId"]: row for row in response.json()["items"]}
+    assert (rows[str(one_profile.id)]["username"], rows[str(one_profile.id)]["publicId"]) == (
+        one_profile.username,
+        one_profile.profile_public_id,
+    )
+    assert (rows[str(two_profiles.id)]["username"], rows[str(two_profiles.id)]["publicId"]) == (
+        default.username,
+        default.public_id,
+    )
+    assert (rows[str(profile_gone.id)]["username"], rows[str(profile_gone.id)]["publicId"]) == (
+        None,
+        None,
+    )

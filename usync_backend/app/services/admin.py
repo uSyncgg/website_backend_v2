@@ -213,7 +213,7 @@ async def get_admin_accounts(db: AsyncSession) -> AdminAccountsOut:
 # Every wallet with its three balances, for the Finance tab's Wallets table and the Accounts
 # tab's money columns (money admins only). One grouped read of ledger_accounts, whose
 # balance_cents the ledger triggers keep in step with the lines. Username is the default
-# profile's, else the oldest profile's. account_id is NULL once the account was deleted.
+# profile's, else the oldest profile's, and public_id is that same profile's. account_id is NULL once the account was deleted.
 WALLETS_SQL = text("""
     WITH balances AS (
         SELECT w.id, w.account_id, w.frozen_at,
@@ -225,12 +225,13 @@ WALLETS_SQL = text("""
         GROUP BY w.id
     )
     SELECT b.account_id, b.frozen_at, b.deposited_cents, b.earnings_cents, b.pending_cents,
-           u.email, coalesce(dp.username, f.username) AS username
+           u.email, coalesce(dp.username, f.username) AS username,
+           coalesce(dp.public_id, f.public_id) AS public_id
     FROM balances b
     LEFT JOIN users u ON u.id = b.account_id
     LEFT JOIN profiles dp ON dp.id = u.default_profile_id
     LEFT JOIN LATERAL (
-        SELECT username FROM profiles p WHERE p.account_id = b.account_id ORDER BY p.created_at LIMIT 1
+        SELECT username, public_id FROM profiles p WHERE p.account_id = b.account_id ORDER BY p.created_at LIMIT 1
     ) f ON b.account_id IS NOT NULL
     ORDER BY b.earnings_cents DESC, b.deposited_cents DESC
 """)
@@ -251,6 +252,7 @@ class WalletMoney(TypedDict):
 class AccountWallet(WalletMoney):
     accountId: str
     username: str | None
+    publicId: str | None
     email: str | None
     frozen: bool
 
@@ -298,6 +300,7 @@ async def get_admin_wallets(db: AsyncSession) -> WalletSummary:
                 {
                     "accountId": str(row["account_id"]),
                     "username": row["username"],
+                    "publicId": row["public_id"],
                     "email": row["email"],
                     **money,
                     "frozen": row["frozen_at"] is not None,
