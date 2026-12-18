@@ -38,6 +38,8 @@ Role = Literal[
     "stranger",
     "event_owner",
     # Shown as the event's host (events.host_profile_id is one of their profiles), not its owner.
+    # Since #234 the backend only shows one of the owner's profiles on an owned event, so this is
+    # written into the database: it pins that the host profile gives its account nothing.
     "shown_host",
     "accepted_event_admin",
     "pending_event_admin",

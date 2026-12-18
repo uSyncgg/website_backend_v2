@@ -653,24 +653,24 @@ async def _guarantee_txn(
     )
 
 
-async def host_account(event: BracketEvents, db: AsyncSession) -> uuid.UUID | None:
-    host_profile_id = event.event.host_profile_id
-    if host_profile_id is None:
-        return None
-    return (
-        await db.execute(select(Profiles.account_id).where(Profiles.id == host_profile_id))
-    ).scalar()
+def owner_account(event: BracketEvents) -> uuid.UUID | None:
+    """
+    The account whose wallet funds the event's guarantee and gets the host's share: its owner's
+    (None if it has none). The profile shown as its host has no say.
+    """
+
+    return event.event.user_id
 
 
 async def fund_guarantee(event: BracketEvents, db: AsyncSession) -> None:
     """
-    A guaranteed event's prize moves from the host's wallet into the event when sign-ups open.
+    A guaranteed event's prize moves from its owner's wallet into the event when sign-ups open.
     Once per event (unique per event and kind); doing it again is a no-op.
     """
 
     if event.prize_funding != "guaranteed" or await _guarantee_txn(event, "guarantee_fund", db):
         return
-    account_id = await host_account(event, db)
+    account_id = owner_account(event)
     wallet = (await _lock_wallets([account_id], db)).get(str(account_id))
     cents = event.guarantee_cents
     if cents is None:

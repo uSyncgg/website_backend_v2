@@ -55,16 +55,17 @@ STAFF_ONLY = Refused(403, "Admins only")
 MONEY_STAFF_ONLY = Refused(403, "Only admins allowed to manage money can do this.")
 NOT_A_LISTED_BRACKET = Refused(404, "No listed LAN bracket has this id.")
 
+# The shown host isn't among them: the event owner decides who can't play (#234), and the profile
+# shown as host gives its account nothing.
 CANT_PLAY: tuple[Role, ...] = (
     "event_owner",
-    "shown_host",
     "accepted_event_admin",
     "pending_event_admin",
 )
 
 
 def can_play(refusal: Refused) -> dict[Role, Outcome]:
-    """Allowed, except for the accounts that can't play: owner, shown host and event admins."""
+    """Allowed, except for the accounts that can't play: the owner and event admins."""
 
     return row(ALLOWED, **{role: refusal for role in CANT_PLAY})
 
@@ -221,7 +222,7 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "hosted": row(NOT_IN_CHAT, picked_player=ALLOWED),
         "listed": row(SIDE_ACTIONS),
     },
-    # ---- who can't play: the event owner, the shown host's account, every invited admin ----
+    # ---- who can't play: the event owner and every invited admin ----
     "register_own_team": {"hosted": can_play(RUNS_IT_CANT_SIGN_UP)},
     "be_picked_to_play": {"hosted": can_play(RUNS_IT_CANT_PLAY)},
     "publish_with_them_playing": {"hosted": can_play(RUNS_IT_CANT_BE_PUBLISHED)},

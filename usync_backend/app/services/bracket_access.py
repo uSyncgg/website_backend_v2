@@ -12,9 +12,8 @@ from app.services.event_identity import lock_events
 from app.services.naming import account_profile_ids
 
 # The lookups every bracket service needs. This module only reads; it imports no other bracket
-# service, so they can all import it. Who may do what to an event, who can't play in it and whose
-# entrant the event page shows, is in event_permissions. The profile shown as the host gives nobody
-# access, but the host's money still goes to and from its account (event_money.host_account).
+# service, so they can all import it. Who may do what to an event, and who can't play in it, is in
+# event_permissions.
 
 my_profile_ids = account_profile_ids
 

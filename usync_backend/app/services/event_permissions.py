@@ -29,7 +29,10 @@ from app.services.naming import account_profile_ids
 # everyone else gets, with the status code each action has always had.
 #
 # Roles on an event:
-# - event_owner: the account in events.user_id. The profile shown as the host gives nobody access.
+# - event_owner: the account in events.user_id. It can't play in the event, and its wallet funds
+#   the guarantee and gets the host's share (event_money.owner_account). The profile shown as the
+#   host gives nobody anything: an owned event shows one of its owner's profiles (event creation
+#   only takes one of the poster's), an unowned one can show anyone's.
 # - event_admin: an account with an accepted admin invite for the event, on any of its profiles.
 # - usync_staff: in the admins table. Money access (admins.can_manage_money) is a capability of
 #   staff, not a role of its own: rules name it as "money_staff".
@@ -561,15 +564,11 @@ async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
 
 async def accounts_that_cant_play(event: BracketEvents, db: AsyncSession) -> set[str]:
     """
-    The owner, the host's account and every invited event admin's (accepted or not), as they help
-    run the event.
+    The owner and every invited event admin's account (accepted or not), as they help run the
+    event. The profile shown as the host has no say: an owned event shows one of its owner's
+    profiles, and an unowned one's shown host can play.
     """
 
-    host = (
-        await db.execute(
-            select(Profiles.account_id).where(Profiles.id == event.event.host_profile_id)
-        )
-    ).scalar()
     admins = (
         (
             await db.execute(
@@ -581,7 +580,7 @@ async def accounts_that_cant_play(event: BracketEvents, db: AsyncSession) -> set
         .scalars()
         .all()
     )
-    return {str(a) for a in (event.event.user_id, host, *admins) if a}
+    return {str(a) for a in (event.event.user_id, *admins) if a}
 
 
 async def viewer_entry(

@@ -116,7 +116,7 @@ class Plan:
     guarantee: int
     prizes: dict[uuid.UUID, int]  # {entry id: cents}
     players: dict[str, int]  # {account id (str): cents}
-    host_account: str | None
+    host_account: str | None  # the event owner's: who gets the host's share
     placements: dict[uuid.UUID, int]  # {entry id: placement}
     player_places: dict[str, int]  # {account id (str): best placement they were paid for}
 
@@ -188,9 +188,9 @@ async def plan_payout(event: BracketEvents, db: AsyncSession) -> Plan:
             players[str(account_id)] = players.get(str(account_id), 0) + cents
             player_places.setdefault(str(account_id), placements[entry_id])
 
-    host_account = await event_money.host_account(event, db)
+    host_account = event_money.owner_account(event)
     if host and host_account is None:
-        raise PayoutHeld("The host's profile is gone, so the host's share has nowhere to go.")
+        raise PayoutHeld("The event has no owner, so the host's share has nowhere to go.")
     return Plan(
         fee,
         host,
