@@ -130,6 +130,7 @@ class AdminWithdrawalsOut(Out):
 class AdminWalletRow(Out):
     accountId: str
     username: str | None
+    publicId: str | None
     email: str | None
     depositedCents: int
     earningsCents: int

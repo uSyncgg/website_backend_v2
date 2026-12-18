@@ -55,6 +55,8 @@ class AdminAccount(BaseModel):
     id: UUID
     # None until the account finishes sign-up and gets a users row.
     username: str | None
+    # From the same profile as username, so the dashboard links to the profile it names.
+    public_id: str | None
     email: str | None
     created_at: datetime
     is_player: bool
