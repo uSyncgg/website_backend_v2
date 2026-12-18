@@ -983,11 +983,7 @@ async def hosting_events(
     Events the signed in account owns or is an admin of, latest start first.
     """
 
-    admin_of = await permissions.admin_event_ids(user_id, db)
-    condition = permissions.owned_by_clause(user_id)
-    if admin_of:
-        condition = condition | BracketEvents.id.in_(admin_of)
-    return await _page(condition, user_id, db, cursor, limit)
+    return await _page(permissions.managed_by_clause(user_id), user_id, db, cursor, limit)
 
 
 async def entered_events(

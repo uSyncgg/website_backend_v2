@@ -498,24 +498,18 @@ def owned_by_clause(user_id: str) -> ColumnElement[bool]:
     return BracketEvents.event.has(Events.user_id == uuid.UUID(user_id))
 
 
-async def admin_event_ids(
-    user_id: str | None, db: AsyncSession, among: Sequence[uuid.UUID] | None = None
-) -> set[uuid.UUID]:
+def managed_by_clause(user_id: str) -> ColumnElement[bool]:
     """
-    Events one of the account's profiles has accepted an admin invite for, of `among` if given.
+    The events the account runs as their owner or an accepted event admin, as a SQL condition on
+    bracket_events: its hosting list. Staff aren't counted, as they don't run any one event.
     """
 
-    if not user_id:
-        return set()
-    mine = _profiles_of(user_id)
-    query = (
+    accepted = (
         select(BracketEventAdmins.event_id)
-        .where(BracketEventAdmins.profile_id.in_(mine))
+        .where(BracketEventAdmins.profile_id.in_(_profiles_of(user_id)))
         .where(BracketEventAdmins.status == "accepted")
     )
-    if among is not None:
-        query = query.where(BracketEventAdmins.event_id.in_(among))
-    return set((await db.execute(query)).scalars().all())
+    return owned_by_clause(user_id) | BracketEvents.id.in_(accepted)
 
 
 # ---- running the event: admin invites, who hears about it, who can't play ---------------
