@@ -619,7 +619,7 @@ def pulling_out(event_team_size: int) -> Action:
 
 async def require_team_entrant(
     actor: Actor, team: Teams | None, action: Action, db: AsyncSession
-) -> tuple[Teams, uuid.UUID | None]:
+) -> tuple[Teams, uuid.UUID]:
     """
     The team (None: no such team) the signed in account enters, and the profile it enters it as,
     or the action's refusal.
@@ -633,12 +633,16 @@ async def require_team_entrant(
     require(replace(actor, roles=actor.roles | {TEAM_ROLES[role]}), action)
     if role == "owner":
         return team, team.owner_profile_id
-    registrant: uuid.UUID | None = await db.scalar(
-        select(Profiles.id)
-        .join(TeamMembers, TeamMembers.profile_id == Profiles.id)
-        .where(TeamMembers.team_id == team.id)
-        .where(Profiles.account_id == actor.account_id)
-    )
+    registrant: uuid.UUID = (
+        await db.execute(
+            select(Profiles.id)
+            .join(TeamMembers, TeamMembers.profile_id == Profiles.id)
+            .where(TeamMembers.team_id == team.id)
+            .where(Profiles.account_id == actor.account_id)
+            .order_by(Profiles.created_at, Profiles.id)
+            .limit(1)
+        )
+    ).scalar_one()
     return team, registrant
 
 

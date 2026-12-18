@@ -1722,7 +1722,7 @@ async def _entering_team(
     event: BracketEvents,
     action: permissions.Action,
     db: AsyncSession,
-) -> tuple[Teams, uuid.UUID | None]:
+) -> tuple[Teams, uuid.UUID]:
     """
     The team the signed in account is entering, and the profile they enter it as: they must own or
     captain it, and it must play the event's game.
