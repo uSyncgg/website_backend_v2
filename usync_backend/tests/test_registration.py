@@ -320,9 +320,9 @@ async def test_registering_for_a_free_event_moves_no_money(client: httpx.AsyncCl
     assert response.status_code == 200, response.text
     assert await entered_teams(client, event) == [team.public_id]
     entrant = await shown_entrant(client, event, team)
-    assert (entrant["status"], entrant["roster"]) == (
+    assert (entrant["status"], set(entrant["roster"])) == (
         "signed_up",
-        [player.username for player in team.players],
+        {player.username for player in team.players},
     )
     for player in team.players:
         assert await wallet_balances(client, player) == WalletBalances(

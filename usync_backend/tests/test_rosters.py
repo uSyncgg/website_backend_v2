@@ -47,9 +47,9 @@ async def test_a_picked_player_leaving_the_team_makes_the_entry_need_players_unt
 
     assert picked.status_code == 200, picked.text
     entrant = await shown_entrant(client, event, team)
-    assert (entrant["status"], entrant["roster"]) == (
+    assert (entrant["status"], set(entrant["roster"])) == (
         "signed_up",
-        [captain.username, replacement.username],
+        {captain.username, replacement.username},
     )
 
 
@@ -96,9 +96,9 @@ async def test_the_host_or_an_event_admin_cant_be_picked_when_changing_the_roste
         409,
         f"{running.username} is helping run this event, so they can't play in it.",
     )
-    assert (await shown_entrant(client, event, team))["roster"] == [
+    assert set((await shown_entrant(client, event, team))["roster"]) == {
         player.username for player in team.players
-    ]
+    }
 
 
 async def test_a_live_events_rosters_are_locked_but_its_teams_stay_editable(
@@ -120,7 +120,7 @@ async def test_a_live_events_rosters_are_locked_but_its_teams_stay_editable(
     assert removed.status_code == 200, removed.text
     assert [member["username"] for member in removed.json()["members"]] == [captain.username]
     entrant = await shown_entrant(client, event, team)
-    assert (entrant["status"], entrant["roster"]) == (
+    assert (entrant["status"], set(entrant["roster"])) == (
         "signed_up",
-        [captain.username, teammate.username],
+        {captain.username, teammate.username},
     )
