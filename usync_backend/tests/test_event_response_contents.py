@@ -205,6 +205,10 @@ async def test_the_host_sees_everything_an_entrant_gave_at_registration(
 
     [entrant] = (await event_page(client, event, event.host))["entrants"]
 
+    # Players picked together come back in any order.
+    entrant["players"].sort(key=lambda player: player["username"])
+    entrant["roster"].sort()
+    players = sorted(team.players, key=lambda player: player.username)
     assert entrant == {
         "id": ANY,
         "name": team.name,
@@ -220,9 +224,9 @@ async def test_the_host_sees_everything_an_entrant_gave_at_registration(
                 "public_id": player.profile_public_id,
                 "profile_picture": None,
             }
-            for player in team.players
+            for player in players
         ],
-        "roster": [player.username for player in team.players],
+        "roster": [player.username for player in players],
         "rosterSize": 2,
         "gamertags": [],
         "email": "captain@example.com",
