@@ -274,6 +274,19 @@ async def report_score(
     assert reported.status_code == 200, reported.text
 
 
+async def rule(
+    client: httpx.AsyncClient, public_id: str, code: str, ruling: dict[str, Any], account: Account
+) -> dict[str, Any]:
+    """The account's ruling on the match. Returns the event page."""
+
+    response = await client.post(
+        f"/brackets/{public_id}/matches/{code}/ruling", json=ruling, headers=account.headers
+    )
+    assert response.status_code == 200, response.text
+    page: dict[str, Any] = response.json()
+    return page
+
+
 async def add_event_admin(client: httpx.AsyncClient, event: HostedEvent) -> Account:
     admin = await create_account()
     invited = await client.post(

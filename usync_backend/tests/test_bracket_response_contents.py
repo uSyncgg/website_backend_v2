@@ -13,6 +13,7 @@ from tests.support.hosted_events import (
     event_page,
     live_event,
     report_score,
+    rule,
     seed_and_publish,
 )
 from tests.support.listed_brackets import create_bracket
@@ -40,17 +41,6 @@ MATCH_KEYS = {
 SCORE_KEYS = {"scoreA", "scoreB", "forfeit"}
 
 A_WINS = {"action": "award", "scoreA": 2, "scoreB": 0}
-
-
-async def rule(
-    client: httpx.AsyncClient, public_id: str, code: str, ruling: dict[str, Any], account: Account
-) -> dict[str, Any]:
-    response = await client.post(
-        f"/brackets/{public_id}/matches/{code}/ruling", json=ruling, headers=account.headers
-    )
-    assert response.status_code == 200, response.text
-    page: dict[str, Any] = response.json()
-    return page
 
 
 # ---- every Format ----------------------------------------------------------------
