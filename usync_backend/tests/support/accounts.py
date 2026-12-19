@@ -56,7 +56,10 @@ async def create_staff(*, can_manage_money: bool = True) -> Account:
 
 
 async def add_player_profile(account: Account) -> Account:
-    """A second profile, as an account's only one can't be deleted. Returns the account as it."""
+    """
+    A second profile, as an account's only one can't be deleted. Returns the account as that
+    profile: same id and email, the new profile's id, public id and username.
+    """
 
     unique = uuid.uuid4().hex[:12]
     profile = Account(
