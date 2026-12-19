@@ -1,10 +1,9 @@
 import uuid
-from typing import Any
 
 import httpx
 
 from app.services.sweeper import sweep_once
-from tests.support.accounts import Account, create_account, create_staff
+from tests.support.accounts import create_account, create_staff
 from tests.support.completed_events import complete_event
 from tests.support.fake_stripe import FakeStripe, send_webhook
 from tests.support.hosted_events import (
@@ -16,20 +15,10 @@ from tests.support.hosted_events import (
     report_score,
 )
 from tests.support.money import fund_wallet
+from tests.support.notifications import notifications
 
 # The API drops any field its response types leave out, without an error. So these check exactly
 # what each notification contains, and that keys its type doesn't use are absent.
-
-
-async def notifications(client: httpx.AsyncClient, account: Account) -> dict[str, Any]:
-    """What the account was told, by notification type."""
-
-    response = await client.get("/notifications", headers=account.headers)
-    assert response.status_code == 200, response.text
-    listed = response.json()
-    by_type = {notification["type"]: notification["data"] for notification in listed}
-    assert len(by_type) == len(listed)
-    return by_type
 
 
 async def test_a_disputed_match_tells_both_sides_and_the_host(client: httpx.AsyncClient):
