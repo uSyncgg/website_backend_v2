@@ -59,6 +59,24 @@ async def test_a_disputed_match_tells_both_sides_and_the_host(client: httpx.Asyn
     }
 
 
+async def test_an_event_admin_invite_shows_in_admin_invites_and_not_as_a_notification(
+    client: httpx.AsyncClient,
+):
+    event, invited = await create_event(), await create_account()
+    sent = await client.post(
+        f"/brackets/{event.public_id}/admins",
+        json={"profile": invited.profile_public_id},
+        headers=event.host.headers,
+    )
+    assert sent.status_code == 200, sent.text
+
+    admin_invites = await client.get("/brackets/admin-invites", headers=invited.headers)
+
+    assert admin_invites.status_code == 200, admin_invites.text
+    assert [invite["eventId"] for invite in admin_invites.json()] == [event.public_id]
+    assert await notifications(client, invited) == {}
+
+
 async def test_an_auto_pay_request_says_who_asked_and_for_how_much(client: httpx.AsyncClient):
     event = await create_event(team_size=2, entry_fee_cents=1250)
     team = await create_team(2)
