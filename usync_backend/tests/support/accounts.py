@@ -55,13 +55,21 @@ async def create_staff(*, can_manage_money: bool = True) -> Account:
     return staff
 
 
-async def add_player_profile(account: Account) -> None:
-    """A second profile, as an account's only one can't be deleted."""
+async def add_player_profile(account: Account) -> Account:
+    """A second profile, as an account's only one can't be deleted. Returns the account as it."""
 
     unique = uuid.uuid4().hex[:12]
+    profile = Account(
+        id=account.id,
+        email=account.email,
+        profile_id=uuid.uuid4(),
+        profile_public_id=unique,
+        username=unique,
+    )
     async with AsyncSessionLocal.begin() as db:
         db.add(
             Profiles(
+                id=profile.profile_id,
                 public_id=unique,
                 account_id=account.id,
                 type="player",
@@ -69,3 +77,4 @@ async def add_player_profile(account: Account) -> None:
                 canonical_username=unique,
             )
         )
+    return profile
