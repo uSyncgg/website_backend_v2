@@ -8,6 +8,7 @@ from tests.support.completed_events import complete_event
 from tests.support.fake_stripe import FakeStripe, send_webhook
 from tests.support.hosted_events import (
     add_entry,
+    add_event_admin,
     cancel_as_staff,
     create_event,
     create_team,
@@ -21,24 +22,29 @@ from tests.support.notifications import notifications
 # what each notification contains, and that keys its type doesn't use are absent.
 
 
-async def test_a_disputed_match_tells_both_sides_and_the_host(client: httpx.AsyncClient):
+async def test_a_disputed_match_tells_every_picked_player_the_host_and_event_admins(
+    client: httpx.AsyncClient,
+):
     event, entries = await live_event(client)
+    admin = await add_event_admin(client, event)
     first, second = entries[0], entries[3]
     await report_score(client, event, first, 2, 1)
     await report_score(client, event, second, 0, 2)
 
     about_event = {"event_id": event.public_id, "event_name": f"event-{event.public_id}"}
     about_match = about_event | {"match_id": "r0m0"}
-    assert await notifications(client, first.team.captain) == {
-        "match_ready": about_match | {"opponent": second.team.name},
-        "score_disputed": about_match | {"opponent": second.team.name},
-    }
-    assert await notifications(client, second.team.captain) == {
-        "match_ready": about_match | {"opponent": first.team.name},
-        "opponent_reported": about_match | {"opponent": first.team.name},
-        "score_disputed": about_match | {"opponent": first.team.name},
-    }
-    assert await notifications(client, event.host) == {
+    for player in first.team.players:
+        assert await notifications(client, player) == {
+            "match_ready": about_match | {"opponent": second.team.name},
+            "score_disputed": about_match | {"opponent": second.team.name},
+        }
+    for player in second.team.players:
+        assert await notifications(client, player) == {
+            "match_ready": about_match | {"opponent": first.team.name},
+            "opponent_reported": about_match | {"opponent": first.team.name},
+            "score_disputed": about_match | {"opponent": first.team.name},
+        }
+    issue_opened = {
         "issue_opened": about_match
         | {
             "issue_type": "dispute",
@@ -46,6 +52,10 @@ async def test_a_disputed_match_tells_both_sides_and_the_host(client: httpx.Asyn
             "summary": f"{first.team.name} vs {second.team.name}: each side says it won.",
         }
     }
+    assert await notifications(client, event.host) == issue_opened | {
+        "admin_joined": about_event | {"player": admin.username}
+    }
+    assert await notifications(client, admin) == issue_opened
 
 
 async def test_an_auto_pay_request_says_who_asked_and_for_how_much(client: httpx.AsyncClient):

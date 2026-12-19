@@ -273,12 +273,31 @@ async def report_score(
 ) -> None:
     """The entry's captain reports the score of r0m0."""
 
-    reported = await client.post(
-        f"/brackets/{event.public_id}/matches/r0m0/reports",
-        json={"scoreA": score_a, "scoreB": score_b},
-        headers=entry.team.captain.headers,
-    )
+    reported = await report_result(client, event, entry.team.captain, "r0m0", score_a, score_b)
     assert reported.status_code == 200, reported.text
+
+
+async def report_result(
+    client: httpx.AsyncClient,
+    event: HostedEvent,
+    account: Account,
+    match: str,
+    score_a: int,
+    score_b: int,
+) -> httpx.Response:
+    return await client.post(
+        f"/brackets/{event.public_id}/matches/{match}/reports",
+        json={"scoreA": score_a, "scoreB": score_b},
+        headers=account.headers,
+    )
+
+
+async def rule_on_match(
+    client: httpx.AsyncClient, public_id: str, match: str, ruling: dict[str, Any], account: Account
+) -> httpx.Response:
+    return await client.post(
+        f"/brackets/{public_id}/matches/{match}/ruling", json=ruling, headers=account.headers
+    )
 
 
 async def add_event_admin(client: httpx.AsyncClient, event: HostedEvent) -> Account:
