@@ -143,6 +143,96 @@ async def test_a_delayed_event_lists_each_delay(client: httpx.AsyncClient):
     assert all(datetime.fromisoformat(delay["at"]) for delay in delays)
 
 
+# ---- entrants ---------------------------------------------------------------------
+
+
+async def test_an_entrants_email_reaches_only_the_host_event_admins_and_its_captain(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(team_size=2)
+    admin = await add_event_admin(client, event)
+    first, second = [await add_entry(event, await create_team(2)) for _ in range(2)]
+
+    async def emails_seen_by(account: Account | None) -> dict[str, str | None]:
+        page = await event_page(client, event, account)
+        return {entrant["id"]: entrant["email"] for entrant in page["entrants"]}
+
+    for manager in (event.host, admin):
+        assert await emails_seen_by(manager) == {
+            str(first.id): first.team.captain.email,
+            str(second.id): second.team.captain.email,
+        }
+    assert await emails_seen_by(first.team.captain) == {
+        str(first.id): first.team.captain.email,
+        str(second.id): None,
+    }
+    for visitor in (None, await create_account(), first.team.players[1]):
+        assert await emails_seen_by(visitor) == {str(first.id): None, str(second.id): None}
+
+
+async def test_a_teammate_who_isnt_the_captain_sees_their_entry_but_cant_act_for_it(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(team_size=2)
+    entry = await add_entry(event, await create_team(2))
+    captain, teammate = entry.team.players
+
+    async def viewer_seen_by(account: Account) -> tuple[Any, Any, Any]:
+        page = await event_page(client, event, account)
+        return page["viewerEntrantId"], page["viewerCanAct"], page["viewerActsFor"]
+
+    assert await viewer_seen_by(captain) == (str(entry.id), True, [str(entry.id)])
+    assert await viewer_seen_by(teammate) == (str(entry.id), False, [])
+
+
+async def test_the_host_sees_everything_an_entrant_gave_at_registration(
+    client: httpx.AsyncClient,
+):
+    region = {"label": "Region", "type": "select", "options": "NA, EU", "required": True}
+    event = await create_event(team_size=2, signup_form={"playerFields": [], "questions": [region]})
+    team = await create_team(2)
+    registered = await client.post(
+        f"/brackets/{event.public_id}/registration",
+        json={
+            "teamId": team.public_id,
+            "players": [player.profile_public_id for player in team.players],
+            "email": "captain@example.com",
+            "answers": {"Region": "EU"},
+        },
+        headers=team.captain.headers,
+    )
+    assert registered.status_code == 200, registered.text
+
+    [entrant] = (await event_page(client, event, event.host))["entrants"]
+
+    assert entrant == {
+        "id": ANY,
+        "name": team.name,
+        "captain": team.captain.username,
+        "status": "signed_up",
+        "registeredAt": ANY,
+        "teamId": team.public_id,
+        "teamName": team.name,
+        "players": [
+            {
+                "type": "player",
+                "username": player.username,
+                "public_id": player.profile_public_id,
+                "profile_picture": None,
+            }
+            for player in team.players
+        ],
+        "roster": [player.username for player in team.players],
+        "rosterSize": 2,
+        "gamertags": [],
+        "email": "captain@example.com",
+        "answers": {"Region": "EU"},
+        "pass": None,
+        "payMode": None,
+        "paidPlayers": [],
+    }
+
+
 # ---- pass setup ------------------------------------------------------------------
 
 
