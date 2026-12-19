@@ -91,6 +91,13 @@ async def create_team(players: int = 2, *, captains: int = 1) -> Team:
     return team
 
 
+async def add_to_team(team: Team, profile_id: uuid.UUID) -> None:
+    """Puts an existing profile on the team as a plain player."""
+
+    async with AsyncSessionLocal.begin() as db:
+        db.add(TeamMembers(team_id=team.id, profile_id=profile_id, role="player"))
+
+
 async def create_event(
     *,
     team_size: int = 2,
@@ -326,6 +333,16 @@ async def event_page(
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+async def shown_entrant(
+    client: httpx.AsyncClient, event: HostedEvent, team: Team
+) -> dict[str, Any]:
+    """The team's entrant on the event page, as the public sees it."""
+
+    page = await event_page(client, event)
+    [entrant] = [entrant for entrant in page["entrants"] if entrant["teamId"] == team.public_id]
+    return entrant
 
 
 async def cancel_as_host(client: httpx.AsyncClient, event: HostedEvent) -> httpx.Response:
