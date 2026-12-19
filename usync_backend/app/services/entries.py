@@ -60,7 +60,8 @@ async def entry_players(
     entry_ids: Iterable[uuid.UUID], db: AsyncSession
 ) -> dict[uuid.UUID, list[tuple[BracketEntryPlayers, Profiles | None]]]:
     """
-    Each entry's picked players, in the order they were picked.
+    Each entry's picked players, in the order they were picked. Players picked together share
+    `added_at` and their ids are random, so they come back in no set order.
     """
 
     entry_ids = list(entry_ids)
