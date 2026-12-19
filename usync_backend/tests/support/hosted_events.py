@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, get_args
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import AsyncSessionLocal
@@ -96,6 +96,18 @@ async def add_to_team(team: Team, profile_id: uuid.UUID) -> None:
 
     async with AsyncSessionLocal.begin() as db:
         db.add(TeamMembers(team_id=team.id, profile_id=profile_id, role="player"))
+
+
+async def let_membership_age(team: Team, player: Account, time: timedelta) -> None:
+    """Moves when the player joined the team that much further back."""
+
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(
+            update(TeamMembers)
+            .where(TeamMembers.team_id == team.id)
+            .where(TeamMembers.profile_id == player.profile_id)
+            .values(joined_at=TeamMembers.joined_at - time)
+        )
 
 
 async def create_event(
