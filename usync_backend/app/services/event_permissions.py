@@ -791,9 +791,7 @@ async def actor_entrants(
     held: list[tuple[BracketEntries, Actor]] = []
     for entry in entries:
         roles: set[Role] = set()
-        # A team deleted once its bracket went live leaves no team roles, so the profile that
-        # entered it must still be able to act for it.
-        if entry.id in playing or (entry.team_id is None and entry.profile_id in mine):
+        if entry.id in playing:
             roles.add("picked_player")
         team_role = team_roles.get(entry.team_id) if entry.team_id else None
         entry_role = entry_team_role(team_role) if team_role else None
