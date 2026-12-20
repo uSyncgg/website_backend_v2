@@ -534,8 +534,7 @@ async def delete_team(
     team = await _owned_team(user_id, team_public_id, db)
     old = storage_path(team.picture) if team.picture else None
 
-    # Not while it's in a live bracket; its sign-ups for upcoming events go with it.
-    upcoming = await before_team_deleted(team.id, db)
+    upcoming = await before_team_deleted(team, db)
 
     # Members and invites cascade with the team.
     await db.execute(delete(Teams).where(Teams.id == team.id))

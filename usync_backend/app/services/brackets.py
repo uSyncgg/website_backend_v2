@@ -2053,19 +2053,28 @@ async def sync_team(team_id: uuid.UUID, db: AsyncSession) -> None:
         await _refresh_and_notify(event, await entries_of(event.id, db), db)
 
 
-async def before_team_deleted(team_id: uuid.UUID, db: AsyncSession) -> list[uuid.UUID]:
+async def before_team_deleted(team: Teams, db: AsyncSession) -> list[uuid.UUID]:
     """
-    Drops the team's sign-ups for events that haven't started; events that have started keep the
-    entry (the team is unlinked). Returns the event ids whose statuses need refreshing.
+    Refuses (409) while the team is playing in a live bracket. Drops its sign-ups for events that
+    haven't started; finished brackets keep the entry (the team is unlinked). Returns the event ids
+    whose statuses need refreshing.
     """
 
     upcoming = []
     for entry in (
-        (await db.execute(select(BracketEntries).where(BracketEntries.team_id == team_id)))
+        (await db.execute(select(BracketEntries).where(BracketEntries.team_id == team.id)))
         .scalars()
         .all()
     ):
-        bracket = await _bracket(entry.event_id, db)
+        # Locked so the bracket can't be published between this check and the delete.
+        bracket = await _bracket(entry.event_id, db, lock=True)
+        if bracket and bracket.status == "published":
+            playing_in = event_identity.facts_of(await db.get_one(BracketEvents, entry.event_id))
+            raise HTTPException(
+                status_code=409,
+                detail=f"{team.name} is playing in {playing_in.name}. "
+                "Finish or withdraw before deleting the team.",
+            )
         if not bracket or bracket.status == "draft":
             upcoming.append(entry.event_id)
             event = await db.get(BracketEvents, entry.event_id)
