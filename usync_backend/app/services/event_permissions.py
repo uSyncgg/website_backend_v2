@@ -200,7 +200,7 @@ SIGNED_UP: frozenset[Who] = frozenset({"signed_up"})
 
 TEAM_OWNER_OR_CAPTAIN: frozenset[Who] = frozenset({"team_owner", "team_captain"})
 NOT_IN_MATCH = Refusal(NotAllowed, "Only a player in this match can do that.")
-NOT_SIGNED_UP = Refusal(NotFound, "You're not signed up.")
+NOT_REGISTERED = Refusal(NotFound, "You're not registered.")
 
 
 def _entering() -> Rule:
@@ -218,8 +218,8 @@ def _pulling_out(who: frozenset[Who]) -> Rule:
     return Rule(
         who,
         Refusal(NotAllowed, "Only the team's owner or a captain can unregister it."),
-        untied_refusal=NOT_SIGNED_UP,
-        tied=frozenset({"team_member", "picked_player"}),
+        untied_refusal=NOT_REGISTERED,
+        tied=frozenset({"picked_player"}),
     )
 
 
@@ -244,7 +244,7 @@ ENTRANT_RULES: dict[Action, Rule] = {
     "set_roster": Rule(
         TEAM_OWNER_OR_CAPTAIN,
         Refusal(NotAllowed, "Only the team's owner or a captain can pick its players."),
-        untied_refusal=NOT_SIGNED_UP,
+        untied_refusal=NOT_REGISTERED,
         tied=frozenset({"picked_player"}),
     ),
     "pull_out": _pulling_out(TEAM_OWNER_OR_CAPTAIN),
@@ -786,7 +786,9 @@ async def actor_entrants(
         if entry.id in playing or (entry.team_id is None and entry.profile_id in mine):
             roles.add("picked_player")
         team_role = team_roles.get(entry.team_id) if entry.team_id else None
-        if team_role is not None:
+        # Being on the team gives a player no part in its entry until they're picked: until then
+        # they see and are refused what anyone outside the event is.
+        if team_role is not None and team_role != "player":
             roles.add(TEAM_ROLES[team_role])
         if roles:
             held.append((entry, replace(actor, roles=actor.roles | roles)))

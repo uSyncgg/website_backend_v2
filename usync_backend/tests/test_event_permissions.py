@@ -47,7 +47,7 @@ TEAM_NOT_FOUND = Refused(404, "Team not found.")
 ONLY_TEAM_LEADS_ENTER = Refused(403, "Only the team's owner or a captain can enter it.")
 ONLY_TEAM_LEADS_PICK = Refused(403, "Only the team's owner or a captain can pick its players.")
 ONLY_TEAM_LEADS_UNREGISTER = Refused(403, "Only the team's owner or a captain can unregister it.")
-NOT_SIGNED_UP = Refused(404, "You're not signed up.")
+NOT_REGISTERED = Refused(404, "You're not registered.")
 NOT_IN_MATCH = Refused(403, "Only a player in this match can do that.")
 NOT_IN_CHAT = Refused(403, "You're not in this chat.")
 NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
@@ -198,6 +198,7 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             team_owner=ALLOWED,
             team_captain=ALLOWED,
             picked_player=ONLY_TEAM_LEADS_ENTER,
+            team_member=ONLY_TEAM_LEADS_ENTER,
             **{role: RUNS_IT_CANT_SIGN_UP for role in CANT_PLAY},
         ),
         "listed": row(SIGNUPS_CLOSED),
@@ -208,34 +209,35 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             team_owner=ALLOWED,
             team_captain=ALLOWED,
             picked_player=ONLY_TEAM_LEADS_ENTER,
+            team_member=ONLY_TEAM_LEADS_ENTER,
         ),
         "listed": row(NO_ENTRY_FEE),
     },
     "set_roster": {
         "hosted": row(
-            NOT_SIGNED_UP,
+            NOT_REGISTERED,
             team_owner=ALLOWED,
             team_captain=ALLOWED,
             picked_player=ONLY_TEAM_LEADS_PICK,
         ),
-        "listed": row(NOT_SIGNED_UP),
+        "listed": row(NOT_REGISTERED),
     },
     "pull_out": {
         "hosted": row(
-            NOT_SIGNED_UP,
+            NOT_REGISTERED,
             team_owner=ALLOWED,
             team_captain=ALLOWED,
             picked_player=ONLY_TEAM_LEADS_UNREGISTER,
         ),
-        "listed": row(NOT_SIGNED_UP),
+        "listed": row(NOT_REGISTERED),
     },
     # In a solo event the picked player can pull their own entry out too.
     "pull_out_of_solo_event": {
         "hosted": row(
-            NOT_SIGNED_UP, team_owner=ALLOWED, team_captain=ALLOWED, picked_player=ALLOWED
+            NOT_REGISTERED, team_owner=ALLOWED, team_captain=ALLOWED, picked_player=ALLOWED
         ),
     },
-    # The team is a side of r0m0; its owner and captain aren't picked for it.
+    # The team is a side of r0m0; its owner, captain and team member aren't picked for it.
     "report_result": {
         "hosted": row(NOT_IN_MATCH, picked_player=ALLOWED),
         "listed": row(SIDE_ACTIONS),

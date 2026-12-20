@@ -2,8 +2,8 @@
 Worlds, roles and actions for the event permissions table (tests/test_event_permissions.py).
 
 A world is one event, hosted or a listed LAN bracket, with everyone a role can name: its owner,
-an accepted and a pending event admin, and a team of 4 (its owner, a captain and 2 players, the
-players picked when the team is entered). An action sets the world to the state it needs, then
+an accepted and a pending event admin, and a team of 5 (its owner, a captain, 2 players picked
+when the team is entered and a player never picked). An action sets the world to the state it needs, then
 makes its request as the role's account and reports what happened as an Outcome.
 """
 
@@ -67,11 +67,13 @@ Role = Literal[
     "shown_host",
     "accepted_event_admin",
     "pending_event_admin",
-    # The team's roles. Its owner and captain aren't picked to play; its picked player is a plain
-    # member. On a listed LAN bracket the team isn't linked to any entrant (none are, today).
+    # The team's roles. Its owner and captain aren't picked to play; its picked player and team
+    # member are plain members, only the first picked. On a listed LAN bracket the team isn't
+    # linked to any entrant (none are, today).
     "team_owner",
     "team_captain",
     "picked_player",
+    "team_member",
     "usync_staff",
     "money_staff",
 ]
@@ -161,7 +163,7 @@ class World:
     public_id: str
     event_id: uuid.UUID
     owner: Account
-    # players[0] owns the team, players[1] captains it, players[2:] are plain members.
+    # players[0] owns the team, players[1] captains it; the rest are plain members, see roster.
     team: Team
     accepted_admin: Account
     accepted_admin_row: uuid.UUID
@@ -182,6 +184,20 @@ class World:
     @property
     def url(self) -> str:
         return f"/brackets/{self.public_id}"
+
+    @property
+    def roster(self) -> tuple[Account, ...]:
+        """The players picked when the team is entered, as many as the event's team size."""
+
+        return self.team.players[2:4]
+
+    @property
+    def picked_player(self) -> Account:
+        return self.roster[0]
+
+    @property
+    def unpicked_member(self) -> Account:
+        return self.team.players[4]
 
     @property
     def entrant_ids(self) -> list[uuid.UUID]:
@@ -217,15 +233,12 @@ async def _hosted_world(
     entry_fee_cents: int | None,
 ) -> World:
     event = await create_event(team_size=team_size, entry_fee_cents=entry_fee_cents)
-    team = await create_team(players=4, captains=2)
-    entry_id = None
-    if entered:
-        entry_id = await _enter(event.id, team, team.players[2 : 2 + team_size])
+    team = await create_team(players=5, captains=2)
     rivals = [await add_entry(event, await create_team(players=team_size)) for _ in range(3)]
     accepted, accepted_row, pending, pending_row = await _admins(
         client, event, event.id, event.host
     )
-    return World(
+    world = World(
         kind="hosted",
         public_id=event.public_id,
         event_id=event.id,
@@ -235,11 +248,14 @@ async def _hosted_world(
         accepted_admin_row=accepted_row,
         pending_admin=pending,
         pending_admin_row=pending_row,
-        entry_id=entry_id,
+        entry_id=None,
         rival_ids=[rival.id for rival in rivals],
         rival_captains=[rival.team.captain for rival in rivals],
         manager=event.host,
     )
+    if entered:
+        world.entry_id = await _enter(event.id, team, world.roster[:team_size])
+    return world
 
 
 async def _listed_world(client: httpx.AsyncClient, stage: Stage) -> World:
@@ -263,7 +279,7 @@ async def _listed_world(client: httpx.AsyncClient, stage: Stage) -> World:
         public_id=public_id,
         event_id=event_id,
         owner=owner,
-        team=await create_team(players=4, captains=2),
+        team=await create_team(players=5, captains=2),
         accepted_admin=accepted,
         accepted_admin_row=accepted_row,
         pending_admin=pending,
@@ -354,8 +370,8 @@ async def _reach(client: httpx.AsyncClient, world: World, stage: Stage) -> None:
         await let_no_shows_be_reported(world)
     elif stage == "decided" and world.kind == "hosted":
         # r0m0 is the team (seed 1) against the last rival (seed 4); the team wins 2-0. Each
-        # side's report comes from a picked player: the team's picked player is players[2].
-        for reporter in (world.team.players[2], world.rival_captains[-1]):
+        # side's report comes from a picked player.
+        for reporter in (world.picked_player, world.rival_captains[-1]):
             reported = await report_result(client, world, reporter, "r0m0", 2, 0)
             assert reported.status_code == 200, reported.text
     elif stage == "ruled":
@@ -398,8 +414,14 @@ async def account_for(world: World, role: Role) -> Account:
             return world.accepted_admin
         case "pending_event_admin":
             return world.pending_admin
-        case "team_owner" | "team_captain" | "picked_player":
-            return world.team.players[("team_owner", "team_captain", "picked_player").index(role)]
+        case "team_owner":
+            return world.team.players[0]
+        case "team_captain":
+            return world.team.players[1]
+        case "picked_player":
+            return world.picked_player
+        case "team_member":
+            return world.unpicked_member
         case "usync_staff":
             return await create_staff(can_manage_money=False)
         case "money_staff":
@@ -503,7 +525,7 @@ async def _publish_with_player(client: httpx.AsyncClient, world: World, actor: A
 
     if world.entry_id is None:
         raise ValueError("Publishing with a player needs the team entered.")
-    roster = world.team.players[2:4]
+    roster = world.roster
     if actor not in roster:
         async with AsyncSessionLocal.begin() as db:
             await db.execute(
@@ -702,7 +724,7 @@ def _rival(world: World) -> str:
 
 
 def _roster(world: World) -> dict[str, Any]:
-    return {"players": [player.profile_public_id for player in world.team.players[2:4]]}
+    return {"players": [player.profile_public_id for player in world.roster]}
 
 
 ACTIONS: dict[str, Action] = {
@@ -798,7 +820,7 @@ ACTIONS: dict[str, Action] = {
         _request(
             "POST",
             lambda world: f"{world.url}/registration",
-            lambda world: _team_signup(world.team, list(world.team.players[2:4])),
+            lambda world: _team_signup(world.team, list(world.roster)),
         ),
         entered=False,
     ),
@@ -808,7 +830,7 @@ ACTIONS: dict[str, Action] = {
             lambda world: f"{world.url}/auto-pay-requests",
             lambda world: {
                 "teamId": world.team.public_id,
-                "players": [world.team.players[2].profile_public_id],
+                "players": [world.picked_player.profile_public_id],
             },
         ),
         entered=False,

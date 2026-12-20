@@ -381,6 +381,34 @@ async def live_event(client: httpx.AsyncClient, **columns: Any) -> tuple[HostedE
     return event, entries
 
 
+@dataclass(frozen=True)
+class PartlyPickedEntry:
+    """An entry whose team has players it didn't pick: its owner and one plain member."""
+
+    entry: Entry
+    picked: tuple[Account, ...]
+    unpicked_member: Account
+
+    @property
+    def owner(self) -> Account:
+        return self.entry.team.captain
+
+
+async def live_event_with_partly_picked_entry(
+    client: httpx.AsyncClient,
+) -> tuple[HostedEvent, list[Entry], PartlyPickedEntry]:
+    """live_event, with its 1st entry partly picked."""
+
+    event = await create_event(team_size=2)
+    team = await create_team(players=4)
+    _owner, *picked, unpicked_member = team.players
+    entries = [await add_entry(event, team), *await add_entries(event, 3)]
+    chosen = await pick_roster(client, event, team, picked)
+    assert chosen.status_code == 200, chosen.text
+    await seed_and_publish(client, event, entry_ids(entries), event.host)
+    return event, entries, PartlyPickedEntry(entries[0], tuple(picked), unpicked_member)
+
+
 def ready_matches(page: dict[str, Any]) -> list[str]:
     """The codes of the event page's matches that are ready to play."""
 

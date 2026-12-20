@@ -243,6 +243,27 @@ async def open_chat_ids(event_id: uuid.UUID, db: AsyncSession) -> dict[uuid.UUID
     )
 
 
+async def member_chat_ids(event_id: uuid.UUID, account_id: str, db: AsyncSession) -> set[uuid.UUID]:
+    """
+    The event's open match chats the account is in, so only their members get the chat link.
+    """
+
+    return set(
+        (
+            await db.execute(
+                select(MatchChats.chat_id)
+                .join(Chats, Chats.id == MatchChats.chat_id)
+                .join(ChatMembers, ChatMembers.chat_id == MatchChats.chat_id)
+                .where(MatchChats.event_id == event_id)
+                .where(Chats.closed_at.is_(None))
+                .where(ChatMembers.account_id == uuid.UUID(account_id))
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
 # ---- closing (the background sweeper) --------------------------------------------------
 
 

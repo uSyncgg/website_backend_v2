@@ -440,6 +440,7 @@ async def _match_views(
     event: BracketEvents,
     rows: list[BracketMatches],
     viewer: tuple[BracketEntries, bool] | None,
+    account_id: str | None,
     can_manage: bool,
     db: AsyncSession,
 ) -> dict[str, MatchView]:
@@ -485,6 +486,7 @@ async def _match_views(
         )
 
     chat_ids = await match_chats.open_chat_ids(event.id, db)
+    member_of = await match_chats.member_chat_ids(event.id, account_id, db) if account_id else set()
     now = clock.now()
     out: dict[str, MatchView] = {}
     touched = {r.id for r in rows if r.status == "complete" or r.id in reports}
@@ -529,8 +531,7 @@ async def _match_views(
             and r.id not in my_disputes
             and not (following & touched),
         }
-        # The chat holds only the match's picked players, the ones who may act in it.
-        if can_manage or acting:
+        if can_manage or chat_ids.get(r.id) in member_of:
             view["chatId"] = str(chat_ids[r.id]) if r.id in chat_ids else None
         if can_manage or mine:
             view["reports"] = {
@@ -660,7 +661,9 @@ async def _event_out(
             "format": bracket.format,
             "seeds": seeds,
             "built": bsync.built_with_rows(bracket.format, seeds, rows, event.group_count, playoff),
-            "matches": await _match_views(event, rows, match_viewer, can_manage, db)
+            "matches": await _match_views(
+                event, rows, match_viewer, actor.account_id, can_manage, db
+            )
             if rows
             else {},
             "playoff": _playoff_state(playoff, rows)
