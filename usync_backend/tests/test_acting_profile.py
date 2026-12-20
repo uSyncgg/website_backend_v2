@@ -203,23 +203,3 @@ async def test_a_picked_player_reports_as_their_picked_profile(client: httpx.Asy
     await report(client, event, player)
 
     assert await reported_by(entries[0].id) == player.profile_id
-
-
-async def test_a_team_owner_who_isnt_picked_reports_as_their_player_profile(
-    client: httpx.AsyncClient,
-):
-    event = await create_event(team_size=2)
-    team = await create_team(players=3)
-    entries = [await add_entry(event, team)]
-    entries += [await add_entry(event, await create_team(players=2)) for _ in range(3)]
-    picked = await client.put(
-        f"/brackets/{event.public_id}/registration/players",
-        json={"players": [player.profile_public_id for player in team.players[1:]]},
-        headers=team.captain.headers,
-    )
-    assert picked.status_code == 200, picked.text
-    await seed_and_publish(client, event, [str(entry.id) for entry in entries], event.host)
-
-    await report(client, event, team.captain)
-
-    assert await reported_by(entries[0].id) == team.captain.profile_id

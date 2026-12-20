@@ -857,20 +857,16 @@ async def acting_profile(
     db: AsyncSession,
     *,
     sides: Sequence[uuid.UUID] = (),
-    for_entry: bool = False,
 ) -> uuid.UUID | None:
     """
     The profile the actor acts as on the event, first of:
 
     1. on `sides` (entries: a match's, or the one acted for): the actor's picked player profile
-    2. for_entry (acting for one of `sides` as its team's owner or captain, not picked): the
-       account's player profile, else its org profile, else any of its profiles
-    3. the event owner's host profile, or their oldest profile if the shown host isn't theirs
-    4. an event admin's admin profile
-    5. None: uSync staff with no profile on the event, or no one
+    2. the event owner's host profile, or their oldest profile if the shown host isn't theirs
+    3. an event admin's admin profile
+    4. None: uSync staff with no profile on the event, or no one
 
     ::param sides the entries the actor acts in (a match's sides) or for (the reporting entry)
-    ::param for_entry the caller checked the actor may act for the entry in `sides`
     """
 
     if actor.account_id is None:
@@ -885,19 +881,6 @@ async def acting_profile(
         )
         if picked is not None:
             return picked
-    if for_entry:
-        by_type: dict[ProfileType, uuid.UUID] = dict(
-            (
-                await db.execute(
-                    select(Profiles.type, Profiles.id).where(
-                        Profiles.account_id == uuid.UUID(actor.account_id)
-                    )
-                )
-            )
-            .tuples()
-            .all()
-        )
-        return by_type.get("player") or by_type.get("org") or next(iter(by_type.values()), None)
     if "event_owner" in actor.roles:
         host: uuid.UUID | None = event.event.host_profile_id
         if host is not None and await db.scalar(select(mine.where(Profiles.id == host).exists())):
