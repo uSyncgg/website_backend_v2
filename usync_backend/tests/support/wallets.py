@@ -1,14 +1,16 @@
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
 import httpx
 from sqlalchemy import select, update
 
+from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.models.wallet import LedgerTransactions, Wallets, Withdrawals
 from tests.support.accounts import Account
 from tests.support.money import write_to_ledger
+from tests.support.responses import json_object
 
 
 class WalletBalances(NamedTuple):
@@ -33,13 +35,13 @@ async def wallet_is_frozen(client: httpx.AsyncClient, account: Account) -> bool:
 async def turn_on_auto_pay(account: Account, *, lasts: timedelta = timedelta(days=7)) -> None:
     """A negative `lasts` gives auto-pay that has already run out."""
 
-    await _update_wallet(account, auto_pay_until=datetime.now(UTC) + lasts)
+    await _update_wallet(account, auto_pay_until=clock.now() + lasts)
 
 
 async def freeze_wallet(account: Account) -> None:
     """Until it's frozen, a wallet can't be funded below zero."""
 
-    await _update_wallet(account, frozen_at=datetime.now(UTC))
+    await _update_wallet(account, frozen_at=clock.now())
 
 
 async def hold_pending_withdrawal(account: Account, cents: int) -> None:
@@ -67,9 +69,7 @@ async def hold_pending_withdrawal(account: Account, cents: int) -> None:
 
 
 async def _wallet(client: httpx.AsyncClient, account: Account) -> dict[str, Any]:
-    response = await client.get("/wallet", headers=account.headers)
-    assert response.status_code == 200, response.text
-    return response.json()
+    return json_object(await client.get("/wallet", headers=account.headers))
 
 
 async def _update_wallet(account: Account, **columns: datetime) -> None:

@@ -4,6 +4,7 @@ from typing import Any
 
 from sqlalchemy import select, update
 
+from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.models.games import Games
 from app.models.host_data import (
@@ -118,7 +119,7 @@ async def create_head_to_head(
 
 
 def _last_updated(updated_at: datetime | None) -> datetime:
-    return updated_at or datetime.now(UTC).replace(tzinfo=None)
+    return updated_at or clock.now().replace(tzinfo=None)
 
 
 async def _save(

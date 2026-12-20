@@ -10,7 +10,6 @@ makes its request as the role's account and reports what happened as an Outcome.
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, get_args
 
 import httpx
@@ -28,10 +27,33 @@ from app.models.games import Games
 from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.users import Profiles
 from tests.support.accounts import Account, create_account, create_staff
+from tests.support.event_issues import let_no_shows_be_reported
 from tests.support.fake_stripe import FakeStripe
-from tests.support.hosted_events import Team, add_entry, create_event, create_team, post_event
-from tests.support.listed_brackets import create_bracket
+from tests.support.hosted_events import (
+    EventWithBracket,
+    Team,
+    add_entry,
+    award,
+    create_event,
+    create_team,
+    decisions,
+    invite_event_admin,
+    post_event,
+    publish_bracket,
+    report_result,
+    rule,
+    save_draft_bracket,
+)
+from tests.support.listed_brackets import (
+    ListedBracket,
+    add_listed_entrant,
+    build_playoff,
+    create_bracket,
+    playoff_url,
+    proposed_playoff,
+)
 from tests.support.passes import Lan, add_tier, buy_pass, create_lan
+from tests.support.responses import json_object
 
 EventKind = Literal["hosted", "listed"]
 EVENT_KINDS: tuple[EventKind, ...] = get_args(EventKind)
@@ -166,7 +188,8 @@ class World:
         return ([self.entry_id] if self.entry_id else []) + self.rival_ids
 
 
-GROUPS = {"format": "groups_double_elim", "group_count": 2, "group_best_of": 1}
+GROUP_BEST_OF = 1
+GROUPS = {"format": "groups_double_elim", "group_count": 2, "group_best_of": GROUP_BEST_OF}
 
 
 async def build_world(
@@ -200,7 +223,7 @@ async def _hosted_world(
         entry_id = await _enter(event.id, team, team.players[2 : 2 + team_size])
     rivals = [await add_entry(event, await create_team(players=team_size)) for _ in range(3)]
     accepted, accepted_row, pending, pending_row = await _admins(
-        client, event.public_id, event.id, event.host
+        client, event, event.id, event.host
     )
     return World(
         kind="hosted",
@@ -225,20 +248,16 @@ async def _listed_world(client: httpx.AsyncClient, stage: Stage) -> World:
     team_pass = await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
     groups = stage in ("groups_finished", "playoff_built")
     created = await create_bracket(client, builder, lan, **(GROUPS if groups else {}))
-    assert created.status_code == 201, created.text
-    public_id = created.json()["public_id"]
-    url = f"/admin/passes/events/{lan.event_id}/bracket/entrants"
+    public_id = json_object(created, 201)["public_id"]
     for number in range(1, (6 if groups else 4) + 1):
-        added = await client.post(
-            url, json={"name": f"Team {number}", "gamertags": []}, headers=builder.headers
-        )
-        assert added.status_code == 201, added.text
-    rival_ids = [uuid.UUID(entrant["id"]) for entrant in added.json()["entrants"]]
+        entrants = (await add_listed_entrant(client, builder, lan, f"Team {number}"))["entrants"]
+    rival_ids = [uuid.UUID(entrant["id"]) for entrant in entrants]
     async with AsyncSessionLocal() as db:
         event_id = (
             await db.execute(select(BracketEvents.id).where(BracketEvents.public_id == public_id))
         ).scalar_one()
-    accepted, accepted_row, pending, pending_row = await _admins(client, public_id, event_id, owner)
+    bracket = ListedBracket(public_id, builder, [str(rival_id) for rival_id in rival_ids])
+    accepted, accepted_row, pending, pending_row = await _admins(client, bracket, event_id, owner)
     return World(
         kind="listed",
         public_id=public_id,
@@ -287,17 +306,13 @@ async def _enter(event_id: uuid.UUID, team: Team, roster: tuple[Account, ...]) -
 
 
 async def _admins(
-    client: httpx.AsyncClient, public_id: str, event_id: uuid.UUID, owner: Account
+    client: httpx.AsyncClient, event: EventWithBracket, event_id: uuid.UUID, owner: Account
 ) -> tuple[Account, uuid.UUID, Account, uuid.UUID]:
     """The owner invites 2 event admins; the first accepts."""
 
     accepted, pending = await create_account(), await create_account()
     for admin in (accepted, pending):
-        invited = await client.post(
-            f"/brackets/{public_id}/admins",
-            json={"profile": admin.profile_public_id},
-            headers=owner.headers,
-        )
+        invited = await invite_event_admin(client, event, owner, admin)
         assert invited.status_code == 200, invited.text
     accepted_row = await _admin_row(event_id, accepted)
     response = await client.post(
@@ -328,56 +343,28 @@ async def _reach(client: httpx.AsyncClient, world: World, stage: Stage) -> None:
         return
     if world.kind == "hosted" and stage in ("groups_finished", "playoff_built"):
         return
-    manager = world.manager.headers
-    seeds = {"seeds": [str(entry_id) for entry_id in world.entrant_ids]}
-    saved = await client.put(f"{world.url}/bracket", json=seeds, headers=manager)
+    manager = world.manager
+    seeds = [str(entry_id) for entry_id in world.entrant_ids]
+    saved = await save_draft_bracket(client, world, seeds, manager)
     assert saved.status_code == 200, saved.text
     if stage == "drafted":
         return
-    published = await client.post(f"{world.url}/bracket/publish", headers=manager)
-    assert published.status_code == 200, published.text
+    published = json_object(await publish_bracket(client, world, manager))
     if stage == "no_shows_due":
-        await _let_no_shows_be_reported(world)
+        await let_no_shows_be_reported(world)
     elif stage == "decided" and world.kind == "hosted":
         # r0m0 is the team (seed 1) against the last rival (seed 4); the team wins 2-0.
         for reporter in (world.team.captain, world.rival_captains[-1]):
-            reported = await client.post(
-                f"{world.url}/matches/r0m0/reports",
-                json={"scoreA": 2, "scoreB": 0},
-                headers=reporter.headers,
-            )
+            reported = await report_result(client, world, reporter, "r0m0", 2, 0)
             assert reported.status_code == 200, reported.text
     elif stage == "ruled":
-        award = {"action": "award", "scoreA": 2, "scoreB": 0}
-        ruled = await client.post(f"{world.url}/matches/r0m0/ruling", json=award, headers=manager)
-        assert ruled.status_code == 200, ruled.text
-        decisions = await client.get(f"{world.url}/decisions", headers=manager)
-        assert decisions.status_code == 200, decisions.text
-        world.decision_id = decisions.json()[0]["id"]
+        await rule(client, world, "r0m0", award("a", best_of=3), manager)
+        world.decision_id = (await decisions(client, world, manager))[0]["id"]
     elif stage in ("groups_finished", "playoff_built"):
-        for code in published.json()["bracket"]["matches"]:
-            awarded = await client.post(
-                f"{world.url}/matches/{code}/ruling",
-                json={"action": "award", "scoreA": 1, "scoreB": 0},
-                headers=manager,
-            )
-            assert awarded.status_code == 200, awarded.text
+        for code in published["bracket"]["matches"]:
+            await rule(client, world, code, award("a", best_of=GROUP_BEST_OF), manager)
         if stage == "playoff_built":
-            built = await client.post(
-                playoff_url(world), json=await playoff_seeding(client, world), headers=manager
-            )
-            assert built.status_code == 200, built.text
-
-
-async def _let_no_shows_be_reported(world: World) -> None:
-    async with AsyncSessionLocal.begin() as db:
-        event = await db.get_one(BracketEvents, world.event_id)
-        event.event.starts_at = datetime.now(UTC) - timedelta(hours=1)
-        event.no_show_minutes = 0
-
-
-def playoff_url(world: World) -> str:
-    return f"/admin/events/{world.public_id}/bracket/playoff"
+            await build_playoff(client, world, await playoff_seeding(client, world), manager)
 
 
 async def playoff_seeding(client: httpx.AsyncClient, world: World) -> dict[str, list[str]]:
@@ -386,9 +373,7 @@ async def playoff_seeding(client: httpx.AsyncClient, world: World) -> dict[str, 
     if world.kind == "hosted":
         ids = [str(entry_id) for entry_id in world.entrant_ids]
         return {"winners": ids[:2], "losers": ids[2:]}
-    preview = await client.get(playoff_url(world), headers=world.manager.headers)
-    assert preview.status_code == 200, preview.text
-    return {"winners": preview.json()["winners"], "losers": preview.json()["losers"]}
+    return await proposed_playoff(client, world, world.manager)
 
 
 # ---- roles -------------------------------------------------------------------------

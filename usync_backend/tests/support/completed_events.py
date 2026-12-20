@@ -1,8 +1,9 @@
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 from sqlalchemy import delete, select, update
 
+from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.models.brackets import (
     BracketEvents,
@@ -32,7 +33,7 @@ async def complete_event(
     """
 
     await go_live(event, entries)
-    completed_at = datetime.now(UTC) - standings_age
+    completed_at = clock.now() - standings_age
     async with AsyncSessionLocal.begin() as db:
         bracket = (
             await db.execute(select(Brackets).where(Brackets.event_id == event.id))

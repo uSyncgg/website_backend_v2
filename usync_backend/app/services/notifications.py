@@ -1,11 +1,12 @@
 import uuid
 from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import TypedDict
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.core.results import affected_rows
 from app.models.brackets import NotificationData, Notifications
 
@@ -103,7 +104,7 @@ async def mark_read(
         update(Notifications)
         .where(Notifications.account_id == user_id)
         .where(Notifications.read.is_(False))
-        .values(read=True, read_at=datetime.now(UTC))
+        .values(read=True, read_at=clock.now())
     )
 
     if ids is not None:
@@ -120,7 +121,7 @@ async def delete_old_read(db: AsyncSession) -> int:
     Deletes notifications read more than 90 days ago (the background sweeper; the caller commits).
     """
 
-    cutoff = datetime.now(UTC) - timedelta(days=RETENTION_DAYS)
+    cutoff = clock.now() - timedelta(days=RETENTION_DAYS)
     result = await db.execute(
         delete(Notifications)
         .where(Notifications.read.is_(True))

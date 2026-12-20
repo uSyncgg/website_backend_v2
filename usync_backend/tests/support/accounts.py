@@ -1,10 +1,14 @@
 import uuid
 from dataclasses import dataclass
 
+import httpx
+
 from app.core.db import AsyncSessionLocal
 from app.models.admin import Admins
 from app.models.users import Profiles, ProfileType, UsersParent
+from tests.support.fake_supabase import FakeSupabase
 from tests.support.login import login_token
+from tests.support.outside_services import OutsideServices
 
 
 @dataclass(frozen=True)
@@ -55,13 +59,24 @@ async def create_staff(*, can_manage_money: bool = True) -> Account:
     return staff
 
 
-async def add_player_profile(account: Account) -> None:
-    """A second profile, as an account's only one can't be deleted."""
+async def add_player_profile(account: Account) -> Account:
+    """
+    A second profile, as an account's only one can't be deleted. Returns the account as that
+    profile: same id and email, the new profile's id, public id and username.
+    """
 
     unique = uuid.uuid4().hex[:12]
+    profile = Account(
+        id=account.id,
+        email=account.email,
+        profile_id=uuid.uuid4(),
+        profile_public_id=unique,
+        username=unique,
+    )
     async with AsyncSessionLocal.begin() as db:
         db.add(
             Profiles(
+                id=profile.profile_id,
                 public_id=unique,
                 account_id=account.id,
                 type="player",
@@ -69,3 +84,14 @@ async def add_player_profile(account: Account) -> None:
                 canonical_username=unique,
             )
         )
+    return profile
+
+
+async def delete_own_account(
+    client: httpx.AsyncClient, outside_services: OutsideServices, account: Account
+) -> None:
+    """The account deletes itself. A fake Supabase accepts deleting its login and files."""
+
+    outside_services.allow("supabase.invalid", FakeSupabase())
+    deleted = await client.delete("/users/me", headers=account.headers)
+    assert deleted.status_code == 204, deleted.text
