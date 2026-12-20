@@ -48,9 +48,7 @@ ONLY_TEAM_LEADS_ENTER = Refused(403, "Only the team's owner or a captain can ent
 ONLY_TEAM_LEADS_PICK = Refused(403, "Only the team's owner or a captain can pick its players.")
 ONLY_TEAM_LEADS_UNREGISTER = Refused(403, "Only the team's owner or a captain can unregister it.")
 NOT_SIGNED_UP = Refused(404, "You're not signed up.")
-NOT_IN_MATCH = Refused(
-    403, "Only a player in this match (or the team's owner or captain) can do that."
-)
+NOT_IN_MATCH = Refused(403, "Only a player in this match can do that.")
 NOT_IN_CHAT = Refused(403, "You're not in this chat.")
 NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
 STAFF_ONLY = Refused(403, "Admins only")
@@ -237,11 +235,9 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             NOT_SIGNED_UP, team_owner=ALLOWED, team_captain=ALLOWED, picked_player=ALLOWED
         ),
     },
-    # The team is a side of r0m0.
+    # The team is a side of r0m0; its owner and captain aren't picked for it.
     "report_result": {
-        "hosted": row(
-            NOT_IN_MATCH, team_owner=ALLOWED, team_captain=ALLOWED, picked_player=ALLOWED
-        ),
+        "hosted": row(NOT_IN_MATCH, picked_player=ALLOWED),
         "listed": row(SIDE_ACTIONS),
     },
     "report_no_show": {

@@ -199,9 +199,7 @@ SIGNED_UP: frozenset[Who] = frozenset({"signed_up"})
 
 
 TEAM_OWNER_OR_CAPTAIN: frozenset[Who] = frozenset({"team_owner", "team_captain"})
-NOT_IN_MATCH = Refusal(
-    NotAllowed, "Only a player in this match (or the team's owner or captain) can do that."
-)
+NOT_IN_MATCH = Refusal(NotAllowed, "Only a player in this match can do that.")
 
 
 def _entering() -> Rule:
@@ -237,9 +235,8 @@ SIDE_ACTIONS = Refusal(
     "uSync staff enter this bracket's results, so teams can't report, dispute or chat here.",
 )
 
-# A side's team owner and captains report for it as well as its picked players, until #236
-# limits that to picked players.
-MATCH_SIDE: frozenset[Who] = TEAM_OWNER_OR_CAPTAIN | {"picked_player"}
+PICKED_PLAYER: frozenset[Who] = frozenset({"picked_player"})
+MATCH_SIDE: frozenset[Who] = TEAM_OWNER_OR_CAPTAIN | PICKED_PLAYER
 ENTRANT_RULES: dict[Action, Rule] = {
     "side_action": Rule(ANYONE, SIDE_ACTIONS, listed_refusal=SIDE_ACTIONS),
     "register": _entering(),
@@ -252,7 +249,7 @@ ENTRANT_RULES: dict[Action, Rule] = {
     ),
     "pull_out": _pulling_out(TEAM_OWNER_OR_CAPTAIN),
     "pull_out_of_solo_event": _pulling_out(MATCH_SIDE),
-    "report_result": Rule(MATCH_SIDE, NOT_IN_MATCH),
+    "report_result": Rule(PICKED_PLAYER, NOT_IN_MATCH),
     "report_no_show": Rule(MATCH_SIDE, NOT_IN_MATCH),
     "dispute_after_advancing": Rule(MATCH_SIDE, NOT_IN_MATCH),
     # A manager who joined the chat is a member too, but calling an admin would be calling
