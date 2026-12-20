@@ -1,6 +1,6 @@
 import uuid
 from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import TypedDict
 
 from sqlalchemy import delete, select, update
@@ -104,7 +104,7 @@ async def mark_read(
         update(Notifications)
         .where(Notifications.account_id == user_id)
         .where(Notifications.read.is_(False))
-        .values(read=True, read_at=datetime.now(UTC))
+        .values(read=True, read_at=clock.now())
     )
 
     if ids is not None:

@@ -1,10 +1,12 @@
 import json
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 from jwt.algorithms import ECAlgorithm
+
+from app.core import clock
 
 KEY_ID = "test-key"
 _login_key = ec.generate_private_key(ec.SECP256R1())
@@ -31,7 +33,7 @@ def login_token(
             "sub": str(account_id),
             "email": email,
             "aud": "authenticated",
-            "exp": datetime.now(UTC) + timedelta(hours=1),
+            "exp": clock.now() + timedelta(hours=1),
         },
         key,
         algorithm="ES256",
