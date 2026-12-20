@@ -17,6 +17,7 @@ from tests.support.hosted_events import (
     create_team,
     event_page,
     go_live,
+    live_event_with_partly_picked_entry,
 )
 from tests.support.listed_brackets import create_bracket
 from tests.support.passes import add_tier, create_lan
@@ -214,6 +215,16 @@ async def test_dashboards_and_profiles_list_the_latest_start_first(client: httpx
     assert await listed(client, f"/brackets/profile/{host.profile_public_id}") == [
         events[0].public_id
     ]
+
+
+async def test_only_a_teams_owner_captains_and_picked_players_have_its_event_entered(
+    client: httpx.AsyncClient,
+):
+    event, _, partly_picked = await live_event_with_partly_picked_entry(client)
+
+    for account in (partly_picked.owner, *partly_picked.picked):
+        assert await listed(client, "/brackets/entered", account) == [event.public_id]
+    assert await listed(client, "/brackets/entered", partly_picked.unpicked_member) == []
 
 
 async def test_a_staff_built_bracket_is_only_on_its_hosts_dashboard(client: httpx.AsyncClient):

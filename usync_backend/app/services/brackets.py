@@ -994,11 +994,15 @@ async def entered_events(
     user_id: str, db: AsyncSession, cursor: str | None = None, limit: int = PAGE_SIZE
 ) -> EventSummaryListView:
     """
-    Events the account is in: playing for an entrant, or owning / captaining / on a team entered.
+    Events the account is in: playing for an entrant, or owning / captaining a team entered.
     """
 
     mine = select(Profiles.id).where(Profiles.account_id == user_id)
-    team_ids = list((await my_team_roles(user_id, db)).keys())
+    team_ids = [
+        team_id
+        for team_id, role in (await my_team_roles(user_id, db)).items()
+        if permissions.entry_team_role(role) is not None
+    ]
     condition: ColumnElement[bool] = BracketEntries.id.in_(
         select(BracketEntryPlayers.entry_id).where(BracketEntryPlayers.profile_id.in_(mine))
     )

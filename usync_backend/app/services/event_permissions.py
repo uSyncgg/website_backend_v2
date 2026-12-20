@@ -690,6 +690,16 @@ TEAM_ROLES: dict[str, EntrantRole] = {
 }
 
 
+def entry_team_role(team_role: str) -> EntrantRole | None:
+    """
+    The role a team role (see my_team_roles) gives on the team's entries. Being on the team gives
+    a player no part in them until they're picked: until then they see and are refused what anyone
+    outside the event is.
+    """
+
+    return None if team_role == "player" else TEAM_ROLES[team_role]
+
+
 def pulling_out(event_team_size: int) -> Action:
     return "pull_out_of_solo_event" if event_team_size == 1 else "pull_out"
 
@@ -786,10 +796,9 @@ async def actor_entrants(
         if entry.id in playing or (entry.team_id is None and entry.profile_id in mine):
             roles.add("picked_player")
         team_role = team_roles.get(entry.team_id) if entry.team_id else None
-        # Being on the team gives a player no part in its entry until they're picked: until then
-        # they see and are refused what anyone outside the event is.
-        if team_role is not None and team_role != "player":
-            roles.add(TEAM_ROLES[team_role])
+        entry_role = entry_team_role(team_role) if team_role else None
+        if entry_role is not None:
+            roles.add(entry_role)
         if roles:
             held.append((entry, replace(actor, roles=actor.roles | roles)))
     return ActorEntrants(tuple(held))
