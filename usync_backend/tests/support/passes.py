@@ -1,12 +1,13 @@
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, Literal, TypedDict, Unpack
 from zoneinfo import ZoneInfo
 
 import httpx
 from sqlalchemy import delete, func, select, update
 
+from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.models.games import Games
 from app.models.host_data import Events, LanEvents
@@ -21,6 +22,7 @@ from app.services.pass_holds import expire_stale_holds
 from main import app
 from tests.support.accounts import Account
 from tests.support.fake_stripe import FakeStripe, send_webhook
+from tests.support.responses import json_list, json_object
 
 
 @dataclass(frozen=True)
@@ -122,7 +124,7 @@ async def create_lan(
                 external_url=url,
                 archived=archived,
                 cancelled_at=cancelled_at,
-                updated_at=updated_at or datetime.now(UTC).replace(tzinfo=None),
+                updated_at=updated_at or clock.now().replace(tzinfo=None),
                 **page,
             )
         )
@@ -233,8 +235,7 @@ async def order_pass(
 
 
 async def slots_taken(client: httpx.AsyncClient, lan_pass: Pass) -> SlotsTaken:
-    response = await client.get(f"/pass-orders/event/{lan_pass.lan_slug}/passes")
-    [tier] = response.json()
+    [tier] = json_list(await client.get(f"/pass-orders/event/{lan_pass.lan_slug}/passes"))
     return SlotsTaken(tier["sold_count"], tier["pool_sold_count"])
 
 
@@ -305,9 +306,7 @@ async def start_payment(client: httpx.AsyncClient, order_id: str) -> httpx.Respo
 async def place_order(
     client: httpx.AsyncClient, lan_pass: Pass, **details: Unpack[OrderDetails]
 ) -> str:
-    ordered = await order_pass(client, lan_pass, **details)
-    assert ordered.status_code == 200
-    return ordered.json()["pass_order_id"]
+    return json_object(await order_pass(client, lan_pass, **details))["pass_order_id"]
 
 
 async def order_up_to_payment(
@@ -317,12 +316,11 @@ async def order_up_to_payment(
     **details: Unpack[OrderDetails],
 ) -> Order:
     order_id = await place_order(client, lan_pass, **details)
-    started = await start_payment(client, order_id)
-    assert started.status_code == 200
+    started = json_object(await start_payment(client, order_id))
     [payment_intent] = [
         intent
         for intent in fake_stripe.payment_intents.values()
-        if intent["client_secret"] == started.json()["client_secret"]
+        if intent["client_secret"] == started["client_secret"]
     ]
     return Order(order_id, payment_intent)
 
@@ -366,8 +364,7 @@ async def refund_in_full(client: httpx.AsyncClient, order: Order) -> None:
 
 
 async def order_status(client: httpx.AsyncClient, order_id: str) -> str:
-    receipt = await client.get(f"/pass-orders/{order_id}/receipt")
-    return receipt.json()["payment_status"]
+    return json_object(await client.get(f"/pass-orders/{order_id}/receipt"))["payment_status"]
 
 
 async def stripe_rejects_payment(client: httpx.AsyncClient, order: Order) -> None:
