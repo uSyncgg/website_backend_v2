@@ -200,6 +200,7 @@ SIGNED_UP: frozenset[Who] = frozenset({"signed_up"})
 
 TEAM_OWNER_OR_CAPTAIN: frozenset[Who] = frozenset({"team_owner", "team_captain"})
 NOT_IN_MATCH = Refusal(NotAllowed, "Only a player in this match can do that.")
+NOT_SIGNED_UP = Refusal(NotFound, "You're not signed up.")
 
 
 def _entering() -> Rule:
@@ -217,7 +218,7 @@ def _pulling_out(who: frozenset[Who]) -> Rule:
     return Rule(
         who,
         Refusal(NotAllowed, "Only the team's owner or a captain can unregister it."),
-        untied_refusal=Refusal(NotFound, "You're not signed up."),
+        untied_refusal=NOT_SIGNED_UP,
         tied=frozenset({"team_member", "picked_player"}),
     )
 
@@ -243,7 +244,7 @@ ENTRANT_RULES: dict[Action, Rule] = {
     "set_roster": Rule(
         TEAM_OWNER_OR_CAPTAIN,
         Refusal(NotAllowed, "Only the team's owner or a captain can pick its players."),
-        untied_refusal=NOT_IN_MATCH,
+        untied_refusal=NOT_SIGNED_UP,
         tied=frozenset({"picked_player"}),
     ),
     "pull_out": _pulling_out(TEAM_OWNER_OR_CAPTAIN),

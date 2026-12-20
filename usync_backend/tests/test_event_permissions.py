@@ -213,12 +213,12 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     },
     "set_roster": {
         "hosted": row(
-            NOT_IN_MATCH,
+            NOT_SIGNED_UP,
             team_owner=ALLOWED,
             team_captain=ALLOWED,
             picked_player=ONLY_TEAM_LEADS_PICK,
         ),
-        "listed": row(NOT_IN_MATCH),
+        "listed": row(NOT_SIGNED_UP),
     },
     "pull_out": {
         "hosted": row(
