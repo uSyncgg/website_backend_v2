@@ -241,15 +241,11 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "listed": row(SIDE_ACTIONS),
     },
     "report_no_show": {
-        "hosted": row(
-            NOT_IN_MATCH, team_owner=ALLOWED, team_captain=ALLOWED, picked_player=ALLOWED
-        ),
+        "hosted": row(NOT_IN_MATCH, picked_player=ALLOWED),
         "listed": row(SIDE_ACTIONS),
     },
     "dispute_after_advancing": {
-        "hosted": row(
-            NOT_IN_MATCH, team_owner=ALLOWED, team_captain=ALLOWED, picked_player=ALLOWED
-        ),
+        "hosted": row(NOT_IN_MATCH, picked_player=ALLOWED),
         "listed": row(SIDE_ACTIONS),
     },
     # Only the picked players are in a match's chat until a manager joins.

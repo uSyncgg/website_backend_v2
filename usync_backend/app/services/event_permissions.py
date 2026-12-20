@@ -236,7 +236,6 @@ SIDE_ACTIONS = Refusal(
 )
 
 PICKED_PLAYER: frozenset[Who] = frozenset({"picked_player"})
-MATCH_SIDE: frozenset[Who] = TEAM_OWNER_OR_CAPTAIN | PICKED_PLAYER
 ENTRANT_RULES: dict[Action, Rule] = {
     "side_action": Rule(ANYONE, SIDE_ACTIONS, listed_refusal=SIDE_ACTIONS),
     "register": _entering(),
@@ -248,10 +247,10 @@ ENTRANT_RULES: dict[Action, Rule] = {
         tied=frozenset({"picked_player"}),
     ),
     "pull_out": _pulling_out(TEAM_OWNER_OR_CAPTAIN),
-    "pull_out_of_solo_event": _pulling_out(MATCH_SIDE),
+    "pull_out_of_solo_event": _pulling_out(TEAM_OWNER_OR_CAPTAIN | PICKED_PLAYER),
     "report_result": Rule(PICKED_PLAYER, NOT_IN_MATCH),
-    "report_no_show": Rule(MATCH_SIDE, NOT_IN_MATCH),
-    "dispute_after_advancing": Rule(MATCH_SIDE, NOT_IN_MATCH),
+    "report_no_show": Rule(PICKED_PLAYER, NOT_IN_MATCH),
+    "dispute_after_advancing": Rule(PICKED_PLAYER, NOT_IN_MATCH),
     # A manager who joined the chat is a member too, but calling an admin would be calling
     # themselves.
     "call_admin": Rule(

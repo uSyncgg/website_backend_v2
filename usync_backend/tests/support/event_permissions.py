@@ -353,8 +353,9 @@ async def _reach(client: httpx.AsyncClient, world: World, stage: Stage) -> None:
     if stage == "no_shows_due":
         await let_no_shows_be_reported(world)
     elif stage == "decided" and world.kind == "hosted":
-        # r0m0 is the team (seed 1) against the last rival (seed 4); the team wins 2-0.
-        for reporter in (world.team.captain, world.rival_captains[-1]):
+        # r0m0 is the team (seed 1) against the last rival (seed 4); the team wins 2-0. Each
+        # side's report comes from a picked player: the team's picked player is players[2].
+        for reporter in (world.team.players[2], world.rival_captains[-1]):
             reported = await report_result(client, world, reporter, "r0m0", 2, 0)
             assert reported.status_code == 200, reported.text
     elif stage == "ruled":
