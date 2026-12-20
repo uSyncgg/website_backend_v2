@@ -7,25 +7,34 @@ from sqlalchemy import update
 from app.core.db import AsyncSessionLocal
 from app.models.brackets import Notifications
 from tests.support.accounts import Account
+from tests.support.hosted_events import HostedEvent
+from tests.support.responses import json_list
 
 
 async def notifications(client: httpx.AsyncClient, account: Account) -> dict[str, Any]:
     """What the account was told, by notification type."""
 
-    response = await client.get("/notifications", headers=account.headers)
-    assert response.status_code == 200, response.text
-    listed = response.json()
+    listed = json_list(await client.get("/notifications", headers=account.headers))
     by_type = {notification["type"]: notification["data"] for notification in listed}
     assert len(by_type) == len(listed)
     return by_type
 
 
-async def read_all_notifications(client: httpx.AsyncClient, account: Account) -> None:
-    response = await client.post("/notifications/read", json={}, headers=account.headers)
-    assert response.status_code == 200, response.text
+def about_event(event: HostedEvent) -> dict[str, str]:
+    """What every notification about the event says of it."""
+
+    return {"event_id": event.public_id, "event_name": event.name}
 
 
-async def let_notifications_age(account: Account, time: timedelta) -> None:
+async def read_all_notifications(
+    client: httpx.AsyncClient, account: Account
+) -> list[dict[str, Any]]:
+    """Marks all the account's notifications read. Returns them."""
+
+    return json_list(await client.post("/notifications/read", json={}, headers=account.headers))
+
+
+async def backdate_notifications(account: Account, by: timedelta) -> None:
     """Moves when each of the account's notifications was sent, and read, that much further back."""
 
     async with AsyncSessionLocal.begin() as db:
@@ -33,7 +42,7 @@ async def let_notifications_age(account: Account, time: timedelta) -> None:
             update(Notifications)
             .where(Notifications.account_id == account.id)
             .values(
-                created_at=Notifications.created_at - time,
-                read_at=Notifications.read_at - time,
+                created_at=Notifications.created_at - by,
+                read_at=Notifications.read_at - by,
             )
         )

@@ -5,6 +5,7 @@ import pytest
 
 from tests.support.accounts import create_account
 from tests.support.hosted_events import event_page, post_event, posted
+from tests.support.responses import assert_refused
 
 
 @pytest.mark.parametrize(
@@ -29,7 +30,7 @@ async def test_an_event_with_impossible_game_details_is_refused(
 
     refused = await post_event(client, host, **settings)
 
-    assert (refused.status_code, refused.json()["detail"]) == (422, detail)
+    assert_refused(refused, 422, detail)
 
 
 async def test_an_event_cant_be_posted_from_a_player_profile(client: httpx.AsyncClient):
@@ -37,10 +38,7 @@ async def test_an_event_cant_be_posted_from_a_player_profile(client: httpx.Async
 
     refused = await post_event(client, player)
 
-    assert (refused.status_code, refused.json()["detail"]) == (
-        403,
-        "Post events from a host or venue profile.",
-    )
+    assert_refused(refused, 403, "Post events from a host or venue profile.")
 
 
 async def test_a_created_event_shows_its_game_game_title_and_team_size_by_name(

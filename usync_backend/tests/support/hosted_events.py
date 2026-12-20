@@ -1,13 +1,14 @@
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, get_args
+from datetime import timedelta
+from typing import Any, Literal, Protocol, get_args
 
 import httpx
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.models.brackets import (
     BracketEntries,
@@ -27,9 +28,20 @@ from app.models.wallet import (
 from app.services.event_identity import NewEventFacts, add_hosted_event
 from tests.support.accounts import Account, create_account
 from tests.support.money import fund_wallet, write_to_ledger
+from tests.support.responses import json_list, json_object
 
 EventAccount = Literal["event_pool", "event_guarantee"]
 PayMode = Literal["team", "each"]
+Side = Literal["a", "b"]
+
+REGION_QUESTION = {"label": "Region", "type": "select", "options": "NA, EU", "required": True}
+
+
+class EventWithBracket(Protocol):
+    """A hosted event, or a listed LAN's bracket: either is reached by its public id."""
+
+    @property
+    def public_id(self) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -49,6 +61,7 @@ class Team:
 class HostedEvent:
     id: uuid.UUID
     public_id: str
+    name: str
     host: Account
     team_size: int
     entry_fee_cents: int | None
@@ -91,14 +104,14 @@ async def create_team(players: int = 2, *, captains: int = 1) -> Team:
     return team
 
 
-async def add_to_team(team: Team, profile_id: uuid.UUID) -> None:
-    """Puts an existing profile on the team as a plain player."""
+async def add_to_team(team: Team, player: Account) -> None:
+    """Puts the account's profile on the team as a plain player."""
 
     async with AsyncSessionLocal.begin() as db:
-        db.add(TeamMembers(team_id=team.id, profile_id=profile_id, role="player"))
+        db.add(TeamMembers(team_id=team.id, profile_id=player.profile_id, role="player"))
 
 
-async def let_membership_age(team: Team, player: Account, time: timedelta) -> None:
+async def backdate_membership(team: Team, player: Account, by: timedelta) -> None:
     """Moves when the player joined the team that much further back."""
 
     async with AsyncSessionLocal.begin() as db:
@@ -106,8 +119,13 @@ async def let_membership_age(team: Team, player: Account, time: timedelta) -> No
             update(TeamMembers)
             .where(TeamMembers.team_id == team.id)
             .where(TeamMembers.profile_id == player.profile_id)
-            .values(joined_at=TeamMembers.joined_at - time)
+            .values(joined_at=TeamMembers.joined_at - by)
         )
+
+
+async def leave_team(client: httpx.AsyncClient, team: Team, player: Account) -> None:
+    left = await client.post(f"/teams/{team.public_id}/leave", headers=player.headers)
+    assert left.status_code == 204, left.text
 
 
 async def create_event(
@@ -129,9 +147,20 @@ async def create_event(
     min_entrants.
     """
 
+    public_id = uuid.uuid4().hex[:12]
+    name: str = columns.pop("name", f"event-{public_id}")
+    facts = {
+        "name": name,
+        "event_type": "tournament",
+        "starts_at": clock.now() + timedelta(days=7),
+    }
+    for fact in ("event_type", "starts_at", "description", "venue"):
+        if fact in columns:
+            facts[fact] = columns.pop(fact)
     event = HostedEvent(
         id=uuid.uuid4(),
-        public_id=uuid.uuid4().hex[:12],
+        public_id=public_id,
+        name=name,
         host=await create_account("host"),
         team_size=team_size,
         entry_fee_cents=entry_fee_cents,
@@ -143,14 +172,6 @@ async def create_event(
         money = {"prize_funding": "entry_funded", "host_cut_bps": host_cut_bps}
     if money:
         money |= {"entry_fee_cents": entry_fee_cents, "payout_structure": list(payout_structure)}
-    facts = {
-        "name": f"event-{event.public_id}",
-        "event_type": "tournament",
-        "starts_at": datetime.now(UTC) + timedelta(days=7),
-    }
-    for name in ("name", "event_type", "starts_at", "description", "venue"):
-        if name in columns:
-            facts[name] = columns.pop(name)
     defaults = {"format": "single_elim", "best_of": 3}
     async with AsyncSessionLocal.begin() as db:
         await add_hosted_event(
@@ -234,6 +255,61 @@ async def add_entry(
     return entry
 
 
+async def add_entries(event: HostedEvent, count: int, players: int = 2) -> list[Entry]:
+    """`count` new teams of `players`, each entered as add_entry enters it."""
+
+    return [await add_entry(event, await create_team(players)) for _ in range(count)]
+
+
+def entry_ids(entries: Iterable[Entry]) -> list[str]:
+    """The entries' ids as the API takes and gives them, such as for seeding in this order."""
+
+    return [str(entry.id) for entry in entries]
+
+
+async def register(
+    client: httpx.AsyncClient,
+    event: HostedEvent,
+    team: Team,
+    pay_mode: PayMode | None = None,
+    *,
+    players: Sequence[Account] | None = None,
+    answers: dict[str, str] | None = None,
+    email: str | None = None,
+) -> httpx.Response:
+    """
+    The team's captain registers it through the app, picking its first players and giving their
+    own email, unless told which players or email. Without a pay mode, it's for a free event.
+    """
+
+    picked = team.players[: event.team_size] if players is None else players
+    body: dict[str, Any] = {
+        "teamId": team.public_id,
+        "players": [player.profile_public_id for player in picked],
+        "email": team.captain.email if email is None else email,
+    }
+    if answers is not None:
+        body["answers"] = answers
+    if pay_mode is not None:
+        body["payMode"] = pay_mode
+    return await client.post(
+        f"/brackets/{event.public_id}/registration", json=body, headers=team.captain.headers
+    )
+
+
+async def pull_out(
+    client: httpx.AsyncClient, event: HostedEvent, account: Account
+) -> httpx.Response:
+    return await client.delete(f"/brackets/{event.public_id}/registration", headers=account.headers)
+
+
+async def entered_teams(client: httpx.AsyncClient, event: HostedEvent) -> list[str]:
+    """The public ids of the teams the event page shows entered."""
+
+    page = await event_page(client, event)
+    return [entrant["teamId"] for entrant in page["entrants"]]
+
+
 async def go_live(event: HostedEvent, entries: list[Entry]) -> None:
     """Publishes the event's bracket, seeded in the order given. It has no matches."""
 
@@ -243,7 +319,7 @@ async def go_live(event: HostedEvent, entries: list[Entry]) -> None:
             event_id=event.id,
             format="single_elim",
             status="published",
-            published_at=datetime.now(UTC),
+            published_at=clock.now(),
         )
         db.add(bracket)
         await db.flush()
@@ -253,17 +329,32 @@ async def go_live(event: HostedEvent, entries: list[Entry]) -> None:
         )
 
 
+async def save_draft_bracket(
+    client: httpx.AsyncClient, event: EventWithBracket, seeds: Sequence[str], manager: Account
+) -> httpx.Response:
+    """The manager seeds the entrants (by id) in the order given."""
+
+    return await client.put(
+        f"/brackets/{event.public_id}/bracket", json={"seeds": list(seeds)}, headers=manager.headers
+    )
+
+
+async def publish_bracket(
+    client: httpx.AsyncClient, event: EventWithBracket, manager: Account
+) -> httpx.Response:
+    return await client.post(
+        f"/brackets/{event.public_id}/bracket/publish", headers=manager.headers
+    )
+
+
 async def seed_and_publish(
-    client: httpx.AsyncClient, public_id: str, seeds: list[str], manager: Account
+    client: httpx.AsyncClient, event: EventWithBracket, seeds: Sequence[str], manager: Account
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The manager's event page with the draft, then with the published bracket."""
 
-    url = f"/brackets/{public_id}/bracket"
-    draft = await client.put(url, json={"seeds": seeds}, headers=manager.headers)
-    assert draft.status_code == 200, draft.text
-    published = await client.post(f"{url}/publish", headers=manager.headers)
-    assert published.status_code == 200, published.text
-    return draft.json(), published.json()
+    draft = json_object(await save_draft_bracket(client, event, seeds, manager))
+    published = json_object(await publish_bracket(client, event, manager))
+    return draft, published
 
 
 async def live_event(client: httpx.AsyncClient, **columns: Any) -> tuple[HostedEvent, list[Entry]]:
@@ -273,15 +364,29 @@ async def live_event(client: httpx.AsyncClient, **columns: Any) -> tuple[HostedE
     """
 
     event = await create_event(team_size=2, **columns)
-    entries = [await add_entry(event, await create_team(players=2)) for _ in range(4)]
-    await seed_and_publish(
-        client, event.public_id, [str(entry.id) for entry in entries], event.host
-    )
+    entries = await add_entries(event, 4)
+    await seed_and_publish(client, event, entry_ids(entries), event.host)
     return event, entries
 
 
+def ready_matches(page: dict[str, Any]) -> list[str]:
+    """The codes of the event page's matches that are ready to play."""
+
+    return [code for code, match in page["bracket"]["matches"].items() if match["state"] == "ready"]
+
+
+def pairings(page: dict[str, Any], entries: list[Entry]) -> list[list[tuple[int, int]]]:
+    """Each round's matches with both sides known, as the seeds of their two sides."""
+
+    seed = {str(entry.id): number for number, entry in enumerate(entries, start=1)}
+    return [
+        [(seed[match["a"]], seed[match["b"]]) for match in round_ if match["a"] and match["b"]]
+        for round_ in page["bracket"]["built"]["rounds"]
+    ]
+
+
 async def report_score(
-    client: httpx.AsyncClient, event: HostedEvent, entry: Entry, score_a: int, score_b: int
+    client: httpx.AsyncClient, event: EventWithBracket, entry: Entry, score_a: int, score_b: int
 ) -> None:
     """The entry's captain reports the score of r0m0."""
 
@@ -291,7 +396,7 @@ async def report_score(
 
 async def report_result(
     client: httpx.AsyncClient,
-    event: HostedEvent,
+    event: EventWithBracket,
     account: Account,
     match: str,
     score_a: int,
@@ -304,35 +409,86 @@ async def report_result(
     )
 
 
+async def dispute_match_result(
+    client: httpx.AsyncClient, event: EventWithBracket, match: str, account: Account
+) -> httpx.Response:
+    """The account's side disputes the match's result within its Dispute Window."""
+
+    return await client.post(
+        f"/brackets/{event.public_id}/matches/{match}/dispute", headers=account.headers
+    )
+
+
+def award(winner: Side, best_of: int) -> dict[str, Any]:
+    """A ruling that gives the winner just enough games to win the match, and the loser none."""
+
+    games = best_of // 2 + 1
+    return {
+        "action": "award",
+        "scoreA": games if winner == "a" else 0,
+        "scoreB": games if winner == "b" else 0,
+    }
+
+
 async def rule_on_match(
-    client: httpx.AsyncClient, public_id: str, match: str, ruling: dict[str, Any], account: Account
+    client: httpx.AsyncClient,
+    event: EventWithBracket,
+    match: str,
+    ruling: dict[str, Any],
+    account: Account,
 ) -> httpx.Response:
     return await client.post(
-        f"/brackets/{public_id}/matches/{match}/ruling", json=ruling, headers=account.headers
+        f"/brackets/{event.public_id}/matches/{match}/ruling", json=ruling, headers=account.headers
     )
 
 
 async def rule(
-    client: httpx.AsyncClient, public_id: str, code: str, ruling: dict[str, Any], account: Account
+    client: httpx.AsyncClient,
+    event: EventWithBracket,
+    match: str,
+    ruling: dict[str, Any],
+    account: Account,
 ) -> dict[str, Any]:
     """The account's ruling on the match. Returns the event page."""
 
-    response = await rule_on_match(client, public_id, code, ruling, account)
-    assert response.status_code == 200, response.text
-    page: dict[str, Any] = response.json()
-    return page
+    return json_object(await rule_on_match(client, event, match, ruling, account))
+
+
+async def decisions(
+    client: httpx.AsyncClient, event: EventWithBracket, account: Account
+) -> list[dict[str, Any]]:
+    """The event's rulings and reverts, newest first, as the account sees them."""
+
+    return json_list(
+        await client.get(f"/brackets/{event.public_id}/decisions", headers=account.headers)
+    )
+
+
+async def revert_decision(
+    client: httpx.AsyncClient, event: EventWithBracket, decision_id: str, account: Account
+) -> httpx.Response:
+    return await client.post(
+        f"/brackets/{event.public_id}/decisions/{decision_id}/revert", headers=account.headers
+    )
+
+
+async def invite_event_admin(
+    client: httpx.AsyncClient, event: EventWithBracket, inviter: Account, invited: Account
+) -> httpx.Response:
+    return await client.post(
+        f"/brackets/{event.public_id}/admins",
+        json={"profile": invited.profile_public_id},
+        headers=inviter.headers,
+    )
 
 
 async def add_event_admin(client: httpx.AsyncClient, event: HostedEvent) -> Account:
+    """A new account the host invites to be an event admin, who accepts."""
+
     admin = await create_account()
-    invited = await client.post(
-        f"/brackets/{event.public_id}/admins",
-        json={"profile": admin.profile_public_id},
-        headers=event.host.headers,
-    )
-    assert invited.status_code == 200, invited.text
+    invited = json_object(await invite_event_admin(client, event, event.host, admin))
     accepted = await client.post(
-        f"/brackets/admin-invites/{invited.json()['admins'][0]['id']}",
+        f"/brackets/admin-invites/{invited['admins'][0]['id']}",
         json={"accept": True},
         headers=admin.headers,
     )
@@ -373,8 +529,7 @@ async def event_page(
     response = await client.get(
         f"/brackets/{public_id}", headers=account.headers if account else None
     )
-    assert response.status_code == 200, response.text
-    return response.json()
+    return json_object(response)
 
 
 async def shown_entrant(
@@ -422,9 +577,7 @@ async def post_event(client: httpx.AsyncClient, host: Account, **settings: Any) 
 async def posted(client: httpx.AsyncClient, host: Account, **settings: Any) -> str:
     """The new event's public id."""
 
-    response = await post_event(client, host, **settings)
-    assert response.status_code == 200, response.text
-    return response.json()["id"]
+    return json_object(await post_event(client, host, **settings))["id"]
 
 
 async def _call_of_duty(db: AsyncSession) -> int:

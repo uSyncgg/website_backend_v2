@@ -1,37 +1,31 @@
-from typing import Any
-
 import httpx
 
 from tests.support.accounts import Account, create_account
-from tests.support.hosted_events import Entry, event_page, live_event, rule
-
-A_WINS = {"action": "award", "scoreA": 1, "scoreB": 0}
-B_WINS = {"action": "award", "scoreA": 0, "scoreB": 1}
+from tests.support.hosted_events import (
+    award,
+    event_page,
+    live_event,
+    pairings,
+    post_event,
+    ready_matches,
+    rule,
+)
+from tests.support.responses import json_object
 
 # Hosts' format list and hosted event creation leave out listed-only formats, such as
 # Groups + Double Elimination (#160).
 
 
-async def post_event(client: httpx.AsyncClient, host: Account, fmt: str) -> httpx.Response:
-    body: dict[str, Any] = {
-        "hostProfile": host.profile_public_id,
-        "name": "Friday Night Halo",
-        "eventType": "tournament",
-        "game": "halo",
-        "gameTitle": "halo_combat_evolved",
-        "format": fmt,
-        "teamSize": "4v4",
-        "bestOf": 3,
-        "startsAt": "2030-01-01T18:00:00Z",
-    }
-    return await client.post("/brackets", json=body, headers=host.headers)
+async def post_halo_event(client: httpx.AsyncClient, host: Account, format_: str) -> httpx.Response:
+    return await post_event(
+        client, host, game="halo", gameTitle="halo_combat_evolved", format=format_
+    )
 
 
 async def test_hosts_format_list_leaves_out_listed_only_formats(client: httpx.AsyncClient):
-    meta = await client.get("/brackets/meta")
+    meta = json_object(await client.get("/brackets/meta"))
 
-    assert meta.status_code == 200, meta.text
-    assert [f["key"] for f in meta.json()["formats"]] == [
+    assert [format_["key"] for format_ in meta["formats"]] == [
         "single_elim",
         "double_elim",
         "round_robin",
@@ -42,22 +36,11 @@ async def test_hosts_format_list_leaves_out_listed_only_formats(client: httpx.As
 async def test_hosts_cant_create_an_event_with_a_listed_only_format(client: httpx.AsyncClient):
     host = await create_account("host")
 
-    refused = await post_event(client, host, "groups_double_elim")
-    allowed = await post_event(client, host, "double_elim")
+    refused = await post_halo_event(client, host, "groups_double_elim")
+    allowed = await post_halo_event(client, host, "double_elim")
 
     assert refused.status_code == 422, refused.text
-    assert allowed.status_code == 200, allowed.text
-    assert allowed.json()["format"] == "double_elim"
-
-
-def pairings(page: dict[str, Any], entries: list[Entry]) -> list[list[tuple[int, int]]]:
-    """Each round's matches, as the seeds of their two sides."""
-
-    seed = {str(entry.id): number for number, entry in enumerate(entries, start=1)}
-    return [
-        [(seed[match["a"]], seed[match["b"]]) for match in round_ if match["a"] and match["b"]]
-        for round_ in page["bracket"]["built"]["rounds"]
-    ]
+    assert json_object(allowed)["format"] == "double_elim"
 
 
 async def test_changing_a_swiss_round_1_result_leaves_round_2_pairings_as_they_are(
@@ -65,10 +48,10 @@ async def test_changing_a_swiss_round_1_result_leaves_round_2_pairings_as_they_a
 ):
     event, entries = await live_event(client, format="swiss", best_of=1)
     for code in ("sw0m0", "sw0m1"):
-        played = await rule(client, event.public_id, code, A_WINS, event.host)
+        played = await rule(client, event, code, award("a", best_of=1), event.host)
     assert pairings(played, entries) == [[(1, 3), (2, 4)], [(1, 2), (3, 4)]]
 
-    changed = await rule(client, event.public_id, "sw0m0", B_WINS, event.host)
+    changed = await rule(client, event, "sw0m0", award("b", best_of=1), event.host)
 
     assert changed["bracket"]["built"]["rounds"][0][0]["winner"] == str(entries[2].id)
     assert pairings(changed, entries) == [[(1, 3), (2, 4)], [(1, 2), (3, 4)]]
@@ -86,9 +69,7 @@ async def test_a_four_entrant_double_elimination_plays_the_grand_final_reset_in_
 
     page = await event_page(client, event, event.host)
     played = 0
-    while ready := [
-        code for code, match in page["bracket"]["matches"].items() if match["state"] == "ready"
-    ]:
+    while ready := ready_matches(page):
         code = ready[0]
         built = page["bracket"]["built"]
         [match] = [
@@ -100,7 +81,7 @@ async def test_a_four_entrant_double_elimination_plays_the_grand_final_reset_in_
         # The top seed wins every match but the first grand final, so the lower bracket side
         # takes it and forces the reset.
         a_wins = (match["a"] == top_seed) != (code == "gf1")
-        page = await rule(client, event.public_id, code, A_WINS if a_wins else B_WINS, event.host)
+        page = await rule(client, event, code, award("a" if a_wins else "b", best_of=1), event.host)
         played += 1
 
     built = page["bracket"]["built"]

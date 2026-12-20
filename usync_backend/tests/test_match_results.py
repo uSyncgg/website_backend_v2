@@ -2,16 +2,23 @@ from typing import Any
 
 import httpx
 
-from tests.support.accounts import Account
+from tests.support.event_issues import report_conflicting_scores
 from tests.support.hosted_events import (
     Entry,
     HostedEvent,
+    add_event_admin,
+    award,
+    decisions,
+    dispute_match_result,
     event_page,
     live_event,
     report_result,
     report_score,
+    revert_decision,
+    rule,
     rule_on_match,
 )
+from tests.support.responses import as_object, assert_refused, json_object
 
 # How a hosted match gets its result: the sides' reports, disputes, the host's and event admins'
 # rulings and reverts, through to a completed bracket. In live_event, r0m0 is the 1st entry against
@@ -33,22 +40,8 @@ async def decide(
         assert reported.status_code == 200, reported.text
 
 
-async def dispute(
-    client: httpx.AsyncClient, event: HostedEvent, match: str, account: Account
-) -> httpx.Response:
-    return await client.post(
-        f"/brackets/{event.public_id}/matches/{match}/dispute", headers=account.headers
-    )
-
-
-def assert_refused(response: httpx.Response, status_code: int, detail: str) -> None:
-    assert response.status_code == status_code, response.text
-    assert response.json()["detail"] == detail
-
-
 def built_match(page: dict[str, Any], round_: int, slot: int) -> dict[str, Any]:
-    match: dict[str, Any] = page["bracket"]["built"]["rounds"][round_][slot]
-    return match
+    return as_object(page["bracket"]["built"]["rounds"][round_][slot])
 
 
 async def semifinals_decided(
@@ -69,7 +62,7 @@ async def disputed_after_advancing(
     """semifinals_decided, then the 4th entry disputes losing r0m0 within the Dispute Window."""
 
     event, entries = await semifinals_decided(client)
-    disputed = await dispute(client, event, "r0m0", entries[3].team.captain)
+    disputed = await dispute_match_result(client, event, "r0m0", entries[3].team.captain)
     assert disputed.status_code == 200, disputed.text
     return event, entries
 
@@ -108,9 +101,8 @@ async def test_reports_naming_different_winners_dispute_the_match_and_stop_furth
     client: httpx.AsyncClient,
 ):
     event, entries = await live_event(client)
-    first, fourth = entries[0], entries[3]
-    await report_score(client, event, first, 2, 1)
-    await report_score(client, event, fourth, 0, 2)
+    first = entries[0]
+    await report_conflicting_scores(client, event, entries)
 
     page = await event_page(client, event)
     reported_again = await report_result(client, event, first.team.captain, "r0m0", 2, 0)
@@ -126,12 +118,9 @@ async def test_reports_naming_different_winners_dispute_the_match_and_stop_furth
 
 async def test_a_ruled_match_cant_be_disputed(client: httpx.AsyncClient):
     event, entries = await live_event(client)
-    awarded = await rule_on_match(
-        client, event.public_id, "r0m0", {"action": "award", "scoreA": 2, "scoreB": 0}, event.host
-    )
-    assert awarded.status_code == 200, awarded.text
+    await rule(client, event, "r0m0", award("a", best_of=3), event.host)
 
-    disputed = await dispute(client, event, "r0m0", entries[3].team.captain)
+    disputed = await dispute_match_result(client, event, "r0m0", entries[3].team.captain)
 
     assert_refused(disputed, 409, "This result was decided by the host or an admin, so it's final.")
 
@@ -154,25 +143,24 @@ async def test_a_dispute_after_advancing_freezes_the_next_match(client: httpx.As
 async def test_a_side_can_dispute_a_match_only_once(client: httpx.AsyncClient):
     event, entries = await disputed_after_advancing(client)
 
-    disputed_again = await dispute(client, event, "r0m0", entries[3].team.players[1])
+    disputed_again = await dispute_match_result(client, event, "r0m0", entries[3].team.players[1])
 
     assert_refused(disputed_again, 409, "You've already disputed this match.")
 
 
-async def test_awarding_the_disputed_match_to_the_other_side_moves_it_on_and_unfreezes_the_next(
+async def test_an_event_admins_award_to_the_disputing_side_moves_it_on_and_unfreezes_the_next(
     client: httpx.AsyncClient, fake_realtime: None
 ):
     event, entries = await disputed_after_advancing(client)
     fourth = entries[3]
+    admin = await add_event_admin(client, event)
 
-    awarded = await rule_on_match(
-        client, event.public_id, "r0m0", {"action": "award", "scoreA": 1, "scoreB": 2}, event.host
-    )
+    awarded = await rule_on_match(client, event, "r0m0", award("b", best_of=3), admin)
 
-    assert awarded.status_code == 200, awarded.text
-    final = built_match(awarded.json(), 1, 0)
+    page = json_object(awarded)
+    final = built_match(page, 1, 0)
     assert (final["a"], final["locked"]) == (str(fourth.id), False)
-    assert awarded.json()["bracket"]["matches"]["r1m0"]["state"] == "ready"
+    assert page["bracket"]["matches"]["r1m0"]["state"] == "ready"
 
 
 async def test_reverting_a_ruling_puts_the_earlier_winner_back_in_the_bracket(
@@ -180,20 +168,12 @@ async def test_reverting_a_ruling_puts_the_earlier_winner_back_in_the_bracket(
 ):
     event, entries = await disputed_after_advancing(client)
     first = entries[0]
-    awarded = await rule_on_match(
-        client, event.public_id, "r0m0", {"action": "award", "scoreA": 1, "scoreB": 2}, event.host
-    )
-    assert awarded.status_code == 200, awarded.text
-    decisions_url = f"/brackets/{event.public_id}/decisions"
-    decisions = await client.get(decisions_url, headers=event.host.headers)
-    assert decisions.status_code == 200, decisions.text
+    await rule(client, event, "r0m0", award("b", best_of=3), event.host)
+    [ruling] = await decisions(client, event, event.host)
 
-    reverted = await client.post(
-        f"{decisions_url}/{decisions.json()[0]['id']}/revert", headers=event.host.headers
-    )
+    reverted = await revert_decision(client, event, ruling["id"], event.host)
 
-    assert reverted.status_code == 200, reverted.text
-    page = reverted.json()
+    page = json_object(reverted)
     assert built_match(page, 0, 0)["winner"] == str(first.id)
     assert built_match(page, 1, 0)["a"] == str(first.id)
 
@@ -228,8 +208,7 @@ async def test_both_sides_agreeing_on_the_final_completes_the_bracket_with_stand
     placements = {}
     for entry in entries:
         entered = await client.get("/brackets/entered", headers=entry.team.players[1].headers)
-        assert entered.status_code == 200, entered.text
-        [summary] = entered.json()["events"]
+        [summary] = json_object(entered)["events"]
         assert summary["winner"] == first.team.name
         placements[entry] = summary["viewerPlace"]
     assert placements == {first: 1, second: 2, fourth: 3, third: 4}
@@ -241,6 +220,6 @@ async def test_ruling_on_a_decided_match_is_refused_once_the_match_it_fed_is_pla
     event, entries = await semifinals_decided(client)
     await decide(client, event, "r1m0", (entries[0], entries[1]), (3, 1))
 
-    cleared = await rule_on_match(client, event.public_id, "r0m0", {"action": "clear"}, event.host)
+    cleared = await rule_on_match(client, event, "r0m0", {"action": "clear"}, event.host)
 
     assert_refused(cleared, 409, "The match this one fed has been played. Clear that match first.")
