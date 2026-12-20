@@ -13,6 +13,7 @@ from tests.support.hosted_events import (
     decisions,
     event_page,
     live_event,
+    live_event_with_partly_picked_entry,
     ready_matches,
     report_score,
     revert_decision,
@@ -242,12 +243,12 @@ async def test_groups_have_their_entrants_and_standings(client: httpx.AsyncClien
 # ---- what each viewer gets -------------------------------------------------------
 
 
-async def test_reports_and_the_chat_link_reach_only_managers_and_the_matchs_sides(
+async def test_reports_reach_managers_and_the_matchs_sides_and_the_chat_link_its_picked_players(
     client: httpx.AsyncClient,
 ):
-    event, entries = await live_event(client)
+    event, entries, partly_picked = await live_event_with_partly_picked_entry(client)
     admin = await add_event_admin(client, event)
-    reporter, other_side = entries[0], entries[3]
+    reporter = entries[3]
     await report_score(client, event, reporter, 2, 1)
 
     async def match_seen_by(account: Account | None) -> dict[str, Any]:
@@ -265,20 +266,22 @@ async def test_reports_and_the_chat_link_reach_only_managers_and_the_matchs_side
         "canReportNoShow": False,
         "canDispute": False,
     }
-    private = {
-        "chatId": ANY,
-        "reports": {str(reporter.id): {"scoreA": 2, "scoreB": 1, "at": ANY}},
-    }
+    reports = {"reports": {str(reporter.id): {"scoreA": 2, "scoreB": 1, "at": ANY}}}
+    chat = {"chatId": ANY}
     may_act = {"canAct": True, "canReport": True}
     assert await match_seen_by(None) == public
     assert await match_seen_by(await create_account()) == public
     assert await match_seen_by(entries[1].team.captain) == public
+    # The team's owner isn't picked: they follow the match but can't act in it or open its chat.
+    assert await match_seen_by(partly_picked.owner) == public | reports
+    # A plain member who isn't picked has no part in the entry, so sees what a stranger does.
+    assert await match_seen_by(partly_picked.unpicked_member) == public
     chats = set()
     for account, expected in (
-        (event.host, public | private),
-        (admin, public | private),
-        (reporter.team.captain, public | private | may_act),
-        (other_side.team.players[1], public | private | may_act),
+        (event.host, public | reports | chat),
+        (admin, public | reports | chat),
+        (reporter.team.captain, public | reports | chat | may_act),
+        (partly_picked.picked[0], public | reports | chat | may_act),
     ):
         seen = await match_seen_by(account)
         assert seen == expected

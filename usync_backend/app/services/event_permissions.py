@@ -199,9 +199,8 @@ SIGNED_UP: frozenset[Who] = frozenset({"signed_up"})
 
 
 TEAM_OWNER_OR_CAPTAIN: frozenset[Who] = frozenset({"team_owner", "team_captain"})
-NOT_IN_MATCH = Refusal(
-    NotAllowed, "Only a player in this match (or the team's owner or captain) can do that."
-)
+NOT_IN_MATCH = Refusal(NotAllowed, "Only a player in this match can do that.")
+NOT_REGISTERED = Refusal(NotFound, "You're not registered.")
 
 
 def _entering() -> Rule:
@@ -219,8 +218,8 @@ def _pulling_out(who: frozenset[Who]) -> Rule:
     return Rule(
         who,
         Refusal(NotAllowed, "Only the team's owner or a captain can unregister it."),
-        untied_refusal=Refusal(NotFound, "You're not signed up."),
-        tied=frozenset({"team_member", "picked_player"}),
+        untied_refusal=NOT_REGISTERED,
+        tied=frozenset({"picked_player"}),
     )
 
 
@@ -237,9 +236,7 @@ SIDE_ACTIONS = Refusal(
     "uSync staff enter this bracket's results, so teams can't report, dispute or chat here.",
 )
 
-# A side's team owner and captains report for it as well as its picked players, until #236
-# limits that to picked players.
-MATCH_SIDE: frozenset[Who] = TEAM_OWNER_OR_CAPTAIN | {"picked_player"}
+PICKED_PLAYER: frozenset[Who] = frozenset({"picked_player"})
 ENTRANT_RULES: dict[Action, Rule] = {
     "side_action": Rule(ANYONE, SIDE_ACTIONS, listed_refusal=SIDE_ACTIONS),
     "register": _entering(),
@@ -247,14 +244,14 @@ ENTRANT_RULES: dict[Action, Rule] = {
     "set_roster": Rule(
         TEAM_OWNER_OR_CAPTAIN,
         Refusal(NotAllowed, "Only the team's owner or a captain can pick its players."),
-        untied_refusal=NOT_IN_MATCH,
+        untied_refusal=NOT_REGISTERED,
         tied=frozenset({"picked_player"}),
     ),
     "pull_out": _pulling_out(TEAM_OWNER_OR_CAPTAIN),
-    "pull_out_of_solo_event": _pulling_out(MATCH_SIDE),
-    "report_result": Rule(MATCH_SIDE, NOT_IN_MATCH),
-    "report_no_show": Rule(MATCH_SIDE, NOT_IN_MATCH),
-    "dispute_after_advancing": Rule(MATCH_SIDE, NOT_IN_MATCH),
+    "pull_out_of_solo_event": _pulling_out(TEAM_OWNER_OR_CAPTAIN | PICKED_PLAYER),
+    "report_result": Rule(PICKED_PLAYER, NOT_IN_MATCH),
+    "report_no_show": Rule(PICKED_PLAYER, NOT_IN_MATCH),
+    "dispute_after_advancing": Rule(PICKED_PLAYER, NOT_IN_MATCH),
     # A manager who joined the chat is a member too, but calling an admin would be calling
     # themselves.
     "call_admin": Rule(
@@ -693,6 +690,16 @@ TEAM_ROLES: dict[str, EntrantRole] = {
 }
 
 
+def entry_team_role(team_role: str) -> EntrantRole | None:
+    """
+    The role a team role (see my_team_roles) gives on the team's entries. Being on the team gives
+    a player no part in them until they're picked: until then they see and are refused what anyone
+    outside the event is.
+    """
+
+    return None if team_role == "player" else TEAM_ROLES[team_role]
+
+
 def pulling_out(event_team_size: int) -> Action:
     return "pull_out_of_solo_event" if event_team_size == 1 else "pull_out"
 
@@ -789,8 +796,9 @@ async def actor_entrants(
         if entry.id in playing or (entry.team_id is None and entry.profile_id in mine):
             roles.add("picked_player")
         team_role = team_roles.get(entry.team_id) if entry.team_id else None
-        if team_role is not None:
-            roles.add(TEAM_ROLES[team_role])
+        entry_role = entry_team_role(team_role) if team_role else None
+        if entry_role is not None:
+            roles.add(entry_role)
         if roles:
             held.append((entry, replace(actor, roles=actor.roles | roles)))
     return ActorEntrants(tuple(held))
@@ -860,20 +868,16 @@ async def acting_profile(
     db: AsyncSession,
     *,
     sides: Sequence[uuid.UUID] = (),
-    for_entry: bool = False,
 ) -> uuid.UUID | None:
     """
     The profile the actor acts as on the event, first of:
 
     1. on `sides` (entries: a match's, or the one acted for): the actor's picked player profile
-    2. for_entry (acting for one of `sides` as its team's owner or captain, not picked): the
-       account's player profile, else its org profile, else any of its profiles
-    3. the event owner's host profile, or their oldest profile if the shown host isn't theirs
-    4. an event admin's admin profile
-    5. None: uSync staff with no profile on the event, or no one
+    2. the event owner's host profile, or their oldest profile if the shown host isn't theirs
+    3. an event admin's admin profile
+    4. None: uSync staff with no profile on the event, or no one
 
     ::param sides the entries the actor acts in (a match's sides) or for (the reporting entry)
-    ::param for_entry the caller checked the actor may act for the entry in `sides`
     """
 
     if actor.account_id is None:
@@ -888,19 +892,6 @@ async def acting_profile(
         )
         if picked is not None:
             return picked
-    if for_entry:
-        by_type: dict[ProfileType, uuid.UUID] = dict(
-            (
-                await db.execute(
-                    select(Profiles.type, Profiles.id).where(
-                        Profiles.account_id == uuid.UUID(actor.account_id)
-                    )
-                )
-            )
-            .tuples()
-            .all()
-        )
-        return by_type.get("player") or by_type.get("org") or next(iter(by_type.values()), None)
     if "event_owner" in actor.roles:
         host: uuid.UUID | None = event.event.host_profile_id
         if host is not None and await db.scalar(select(mine.where(Profiles.id == host).exists())):

@@ -268,7 +268,7 @@ async def report(
             score_a=body.score_a,
             score_b=body.score_b,
             reported_by_profile_id=await permissions.acting_profile(
-                entrant, event, db, sides=[me.id], for_entry=True
+                entrant, event, db, sides=[me.id]
             ),
         )
         db.add(mine)
