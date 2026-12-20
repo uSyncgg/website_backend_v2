@@ -8,11 +8,17 @@ import pytest
 
 from tests.support.accounts import Account, create_account
 from tests.support.hosted_events import (
+    add_entries,
+    add_entry,
     add_event_admin,
     award,
+    create_event,
+    create_team,
     decisions,
+    entry_ids,
     event_page,
     live_event,
+    pick_roster,
     ready_matches,
     report_score,
     revert_decision,
@@ -242,12 +248,17 @@ async def test_groups_have_their_entrants_and_standings(client: httpx.AsyncClien
 # ---- what each viewer gets -------------------------------------------------------
 
 
-async def test_reports_and_the_chat_link_reach_only_managers_and_the_matchs_sides(
+async def test_reports_reach_managers_and_the_matchs_sides_and_the_chat_link_its_picked_players(
     client: httpx.AsyncClient,
 ):
-    event, entries = await live_event(client)
+    event = await create_event(team_size=2)
+    team = await create_team(players=3)
+    entries = [await add_entry(event, team), *await add_entries(event, 3)]
+    picked = await pick_roster(client, event, team, team.players[1:])
+    assert picked.status_code == 200, picked.text
+    await seed_and_publish(client, event, entry_ids(entries), event.host)
     admin = await add_event_admin(client, event)
-    reporter, other_side = entries[0], entries[3]
+    reporter = entries[3]
     await report_score(client, event, reporter, 2, 1)
 
     async def match_seen_by(account: Account | None) -> dict[str, Any]:
@@ -265,20 +276,20 @@ async def test_reports_and_the_chat_link_reach_only_managers_and_the_matchs_side
         "canReportNoShow": False,
         "canDispute": False,
     }
-    private = {
-        "chatId": ANY,
-        "reports": {str(reporter.id): {"scoreA": 2, "scoreB": 1, "at": ANY}},
-    }
+    reports = {"reports": {str(reporter.id): {"scoreA": 2, "scoreB": 1, "at": ANY}}}
+    chat = {"chatId": ANY}
     may_act = {"canAct": True, "canReport": True}
     assert await match_seen_by(None) == public
     assert await match_seen_by(await create_account()) == public
     assert await match_seen_by(entries[1].team.captain) == public
+    # The team's owner isn't picked: they follow the match but can't act in it or open its chat.
+    assert await match_seen_by(team.captain) == public | reports
     chats = set()
     for account, expected in (
-        (event.host, public | private),
-        (admin, public | private),
-        (reporter.team.captain, public | private | may_act),
-        (other_side.team.players[1], public | private | may_act),
+        (event.host, public | reports | chat),
+        (admin, public | reports | chat),
+        (reporter.team.captain, public | reports | chat | may_act),
+        (team.players[1], public | reports | chat | may_act),
     ):
         seen = await match_seen_by(account)
         assert seen == expected

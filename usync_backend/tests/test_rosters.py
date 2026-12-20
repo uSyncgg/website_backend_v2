@@ -1,12 +1,8 @@
-from collections.abc import Sequence
-
 import httpx
 import pytest
 
-from tests.support.accounts import Account, add_player_profile
+from tests.support.accounts import add_player_profile
 from tests.support.hosted_events import (
-    HostedEvent,
-    Team,
     add_entries,
     add_entry,
     add_event_admin,
@@ -16,22 +12,11 @@ from tests.support.hosted_events import (
     entry_ids,
     leave_team,
     live_event,
+    pick_roster,
     save_draft_bracket,
     shown_entrant,
 )
 from tests.support.responses import assert_refused, json_object
-
-
-async def pick_roster(
-    client: httpx.AsyncClient, event: HostedEvent, team: Team, players: Sequence[Account]
-) -> httpx.Response:
-    """The team's captain changes who plays for its entry."""
-
-    return await client.put(
-        f"/brackets/{event.public_id}/registration/players",
-        json={"players": [player.profile_public_id for player in players]},
-        headers=team.captain.headers,
-    )
 
 
 async def test_a_picked_player_leaving_the_team_makes_the_entry_need_players_until_replaced(

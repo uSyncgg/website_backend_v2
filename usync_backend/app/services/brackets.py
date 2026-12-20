@@ -529,8 +529,10 @@ async def _match_views(
             and r.id not in my_disputes
             and not (following & touched),
         }
-        if can_manage or mine:
+        # The chat holds only the match's picked players, the ones who may act in it.
+        if can_manage or acting:
             view["chatId"] = str(chat_ids[r.id]) if r.id in chat_ids else None
+        if can_manage or mine:
             view["reports"] = {
                 str(e): {"scoreA": x.score_a, "scoreB": x.score_b, "at": _iso(x.created_at)}
                 for e, x in rep.items()

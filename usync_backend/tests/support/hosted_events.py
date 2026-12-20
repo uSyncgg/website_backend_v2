@@ -255,6 +255,18 @@ async def add_entry(
     return entry
 
 
+async def pick_roster(
+    client: httpx.AsyncClient, event: HostedEvent, team: Team, players: Sequence[Account]
+) -> httpx.Response:
+    """The team's captain changes who plays for its entry."""
+
+    return await client.put(
+        f"/brackets/{event.public_id}/registration/players",
+        json={"players": [player.profile_public_id for player in players]},
+        headers=team.captain.headers,
+    )
+
+
 async def add_entries(event: HostedEvent, count: int, players: int = 2) -> list[Entry]:
     """`count` new teams of `players`, each entered as add_entry enters it."""
 
