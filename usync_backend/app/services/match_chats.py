@@ -155,7 +155,10 @@ async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> cha
     The host or an accepted event admin joins a match chat, seeing its whole history.
     """
 
-    event, actor = await permissions.event_for_action(user_id, public_id, "side_action", db)
+    acting = await permissions.event_for_action(
+        user_id, public_id, "side_action", db, when="join_match_chat"
+    )
+    event, actor = acting.event, acting.actor
     permissions.require(actor, "join_match_chat")
     _, _, chat = await _match_and_chat(public_id, code, db, event)
     await chats.open_chat(chat.id, db, lock=True)
@@ -184,8 +187,11 @@ async def call_admin(user_id: str, public_id: str, code: str, db: AsyncSession) 
     (one open call per match) and the chat is told.
     """
 
-    event, actor = await permissions.event_for_action(user_id, public_id, "side_action", db)
-    event, match, chat = await _match_and_chat(public_id, code, db, event)
+    acting = await permissions.event_for_action(
+        user_id, public_id, "side_action", db, when="call_admin"
+    )
+    actor = acting.actor
+    event, match, chat = await _match_and_chat(public_id, code, db, acting.event)
     me = await permissions.require_chat_member(actor, chat.id, "call_admin", db)
     await chats.open_chat(chat.id, db, lock=True)
     entry = (

@@ -24,6 +24,7 @@ from app.schemas.brackets import MatchScore, Ruling
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
+from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 from app.services import match_chats
 from app.services.entries import entries_of, entry_accounts
@@ -66,23 +67,13 @@ class ResultSnapshot(NamedTuple):
     winner_entry_id: uuid.UUID | None
 
 
-async def _live(
-    event: BracketEvents, db: AsyncSession, lock: bool = True
+async def _played(
+    acting: permissions.ActingOn, action: lifecycle.BracketAction, db: AsyncSession
 ) -> tuple[Brackets, list[BracketMatches]]:
-    bracket = (
-        (
-            await db.execute(
-                select(Brackets).where(Brackets.event_id == event.id).with_for_update()
-                if lock
-                else select(Brackets).where(Brackets.event_id == event.id)
-            )
-        )
-        .scalars()
-        .first()
-    )
-    if not bracket or bracket.status == "draft":
-        raise HTTPException(status_code=409, detail="The bracket isn't live yet.")
-    return bracket, await bsync.match_rows(bracket, db, lock=lock)
+    """The live bracket the action is on, and its matches, row-locked like the event."""
+
+    bracket = lifecycle.bracket_for(action, acting.bracket)
+    return bracket, await bsync.match_rows(bracket, db, lock=True)
 
 
 def _match(rows: list[BracketMatches], code: str) -> BracketMatches:
@@ -207,35 +198,44 @@ async def _settle(
 # ---- players -------------------------------------------------------------------
 
 
-async def _acting_side(
-    actor: permissions.Actor,
-    event: BracketEvents,
-    match: BracketMatches,
-    action: permissions.Action,
-    db: AsyncSession,
-) -> tuple[BracketEntries, permissions.Actor]:
+class _SideAction(NamedTuple):
+    event: BracketEvents
+    bracket: Brackets
+    rows: list[BracketMatches]
+    match: BracketMatches
+    side: BracketEntries
+    entrant: permissions.Actor
+
+
+async def _side_action(
+    user_id: str, public_id: str, code: str, action: lifecycle.BracketAction, db: AsyncSession
+) -> _SideAction:
     """
-    The side of the match the actor does the action for, with the actor holding its roles there,
-    or the action's refusal.
+    The live bracket and match a side of it does the action in, with the actor holding its roles on
+    that side, or the action's refusal.
     """
 
+    acting = await permissions.event_for_action(
+        user_id, public_id, "side_action", db, lock=True, when=action
+    )
+    event = acting.event
+    bracket, rows = await _played(acting, action, db)
+    match = _match(rows, code)
     sides = [
         entry
         for entry in await entries_of(event.id, db)
         if entry.id in (match.entry_a_id, match.entry_b_id)
     ]
-    return await permissions.require_entrant(actor, sides, action, db)
+    side, entrant = await permissions.require_entrant(acting.actor, sides, action, db)
+    return _SideAction(event, bracket, rows, match, side, entrant)
 
 
 async def report(
     user_id: str, public_id: str, code: str, body: MatchScore, db: AsyncSession
 ) -> BracketEvents:
-    event, actor = await permissions.event_for_action(
-        user_id, public_id, "side_action", db, lock=True
+    event, bracket, rows, match, me, entrant = await _side_action(
+        user_id, public_id, code, "report_result", db
     )
-    bracket, rows = await _live(event, db)
-    match = _match(rows, code)
-    me, entrant = await _acting_side(actor, event, match, "report_result", db)
     if match.status != "ready":
         raise HTTPException(
             status_code=409, detail="You can only report your own match while it's being played."
@@ -318,12 +318,7 @@ async def report(
 async def report_no_show(
     user_id: str, public_id: str, code: str, db: AsyncSession
 ) -> BracketEvents:
-    event, actor = await permissions.event_for_action(
-        user_id, public_id, "side_action", db, lock=True
-    )
-    _, rows = await _live(event, db)
-    match = _match(rows, code)
-    me, _ = await _acting_side(actor, event, match, "report_no_show", db)
+    event, _, _, match, me, _ = await _side_action(user_id, public_id, code, "report_no_show", db)
     if match.status != "ready":
         raise HTTPException(
             status_code=409, detail="You can only report a no-show in your own match."
@@ -371,12 +366,9 @@ async def dispute_after_advancing(
     has been reported. Freezes reporting on that next match until the host or an admin decides.
     """
 
-    event, actor = await permissions.event_for_action(
-        user_id, public_id, "side_action", db, lock=True
+    event, _, rows, match, me, _ = await _side_action(
+        user_id, public_id, code, "dispute_after_advancing", db
     )
-    _, rows = await _live(event, db)
-    match = _match(rows, code)
-    me, _ = await _acting_side(actor, event, match, "dispute_after_advancing", db)
     closes = dispute_closes_at(match)
     if closes is None:
         raise HTTPException(
@@ -494,10 +486,9 @@ async def rule(
     and unlock the next match). Rulings are final and close the match's queue items.
     """
 
-    event, actor = await permissions.event_for_action(
-        user_id, public_id, "rule_on_match", db, lock=True
-    )
-    bracket, rows = await _live(event, db)
+    acting = await permissions.event_for_action(user_id, public_id, "rule_on_match", db, lock=True)
+    event, actor = acting.event, acting.actor
+    bracket, rows = await _played(acting, "rule_on_match", db)
     match = _match(rows, code)
     await _guard_group_lock(bracket, match, db)
     me = await permissions.acting_profile(actor, event, db)
@@ -563,10 +554,9 @@ async def revert(
     match still has the result that ruling gave it.
     """
 
-    event, actor = await permissions.event_for_action(
-        user_id, public_id, "revert_ruling", db, lock=True
-    )
-    bracket, rows = await _live(event, db)
+    acting = await permissions.event_for_action(user_id, public_id, "revert_ruling", db, lock=True)
+    event, actor = acting.event, acting.actor
+    bracket, rows = await _played(acting, "revert_ruling", db)
     decision = (
         (
             await db.execute(

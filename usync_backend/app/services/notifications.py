@@ -17,6 +17,7 @@ from app.models.brackets import NotificationData, Notifications
 #   team_signed_up    { event_id, event_name, team_name }             your entry has its full roster again
 #   team_pending      { event_id, event_name, team_name, have, need }  your entry lost a player; pick another (it keeps its spot)
 #   entry_dropped     { event_id, event_name, team_name }             the bracket was published while your entry was still short
+#   sign_ups_closed   { event_id, event_name, team_name? }            sign-ups closed and seeding started; team_name: your team still needs players
 #   event_delayed     { event_id, event_name, starts_at, reason }
 #   match_ready       { event_id, event_name, match_id, opponent }    you have a match to play
 #   opponent_reported { event_id, event_name, match_id, opponent }    the other side reported a score - confirm yours

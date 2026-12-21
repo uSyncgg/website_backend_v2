@@ -113,7 +113,14 @@ class Reconciles:
     happened: bool
 
 
-Outcome = Allowed | Refused | Shows | Reconciles
+@dataclass(frozen=True)
+class Dropped:
+    """A 2xx response to an edit that left the edited field as it was (the event stage table)."""
+
+
+DROPPED = Dropped()
+
+Outcome = Allowed | Refused | Shows | Reconciles | Dropped
 
 
 def row(default: Outcome, **by_role: Outcome) -> dict[Role, Outcome]:
@@ -216,9 +223,12 @@ async def build_world(
     entered: bool,
     team_size: int = 2,
     entry_fee_cents: int | None = None,
+    guarantee_cents: int | None = None,
 ) -> World:
     if kind == "hosted":
-        world = await _hosted_world(client, stage, entered, team_size, entry_fee_cents)
+        world = await _hosted_world(
+            client, stage, entered, team_size, entry_fee_cents, guarantee_cents
+        )
     else:
         world = await _listed_world(client, stage)
     await _reach(client, world, stage)
@@ -231,8 +241,11 @@ async def _hosted_world(
     entered: bool,
     team_size: int,
     entry_fee_cents: int | None,
+    guarantee_cents: int | None,
 ) -> World:
-    event = await create_event(team_size=team_size, entry_fee_cents=entry_fee_cents)
+    event = await create_event(
+        team_size=team_size, entry_fee_cents=entry_fee_cents, guarantee_cents=guarantee_cents
+    )
     team = await create_team(players=5, captains=2)
     rivals = [await add_entry(event, await create_team(players=team_size)) for _ in range(3)]
     accepted, accepted_row, pending, pending_row = await _admins(

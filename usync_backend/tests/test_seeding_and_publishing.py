@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import pytest
@@ -9,12 +9,14 @@ from tests.support.hosted_events import (
     add_entries,
     add_entry,
     add_event_admin,
+    add_to_team,
     create_event,
     create_team,
     entered_teams,
     entry_ids,
     event_page,
     leave_team,
+    pick_roster,
     publish_bracket,
     pull_out,
     register,
@@ -37,6 +39,20 @@ async def save_draft(
     """The host seeds the entries in the order given. Returns the host's event page."""
 
     return json_object(await save_draft_bracket(client, event, entry_ids(entries), event.host))
+
+
+async def set_sign_ups(
+    client: httpx.AsyncClient, event: HostedEvent, sign_ups_open: bool
+) -> dict[str, Any]:
+    """The host closes or reopens sign-ups through the event's edit. Returns the host's page."""
+
+    return json_object(
+        await client.patch(
+            f"/brackets/{event.public_id}",
+            json={"registrationOpen": sign_ups_open},
+            headers=event.host.headers,
+        )
+    )
 
 
 def sides(round_: list[dict[str, Any]]) -> list[tuple[str, str]]:
@@ -63,6 +79,97 @@ async def test_the_public_cant_see_a_draft_bracket(client: httpx.AsyncClient):
 
     assert (await event_page(client, event))["bracket"] is None
     assert (await event_page(client, event, entries[0].team.captain))["bracket"] is None
+
+
+async def test_saving_a_draft_closes_sign_ups(client: httpx.AsyncClient):
+    event = await create_event(team_size=2)
+
+    page = await save_draft(client, event, await add_entries(event, 4))
+
+    assert (page["stage"], page["registrationOpen"]) == ("seeding", False)
+    refused = await register(client, event, await create_team(2))
+    assert_refused(refused, 409, "Sign-ups are closed.")
+
+
+async def test_reopening_sign_ups_in_seeding_keeps_the_draft_until_they_close_again(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(team_size=2)
+    entries = await add_entries(event, 4)
+    await save_draft(client, event, entries)
+
+    reopened = await set_sign_ups(client, event, True)
+
+    assert (reopened["stage"], reopened["bracket"]["seeds"]) == ("registration", entry_ids(entries))
+    late = await register(client, event, await create_team(2))
+    assert late.status_code == 200, late.text
+    closed = await set_sign_ups(client, event, False)
+    assert (closed["stage"], closed["bracket"]["seeds"]) == ("seeding", entry_ids(entries))
+
+
+@pytest.mark.parametrize("closed_by", ["save_draft", "edit"])
+async def test_closing_sign_ups_tells_picked_players_and_the_leaders_of_short_entries(
+    client: httpx.AsyncClient, closed_by: Literal["save_draft", "edit"]
+):
+    event = await create_event(team_size=2)
+    ready = await add_entries(event, 4, players=3)
+    short_team = await create_team(3, captains=2)
+    owner, captain, player = short_team.players
+    short = await add_entry(event, short_team)
+    picked = await pick_roster(client, event, short_team, [captain, player])
+    assert picked.status_code == 200, picked.text
+    await leave_team(client, short_team, player)
+    # The short team's owner also plays for a full entry.
+    await add_to_team(ready[0].team, owner)
+    repicked = await pick_roster(client, event, ready[0].team, [ready[0].team.captain, owner])
+    assert repicked.status_code == 200, repicked.text
+
+    if closed_by == "save_draft":
+        await save_draft(client, event, ready)
+    else:
+        await set_sign_ups(client, event, False)
+
+    seeding = {"sign_ups_closed": about_event(event)}
+    still_short = {"sign_ups_closed": about_event(event) | {"team_name": short.team.name}}
+    pending = {
+        "team_pending": about_event(event) | {"team_name": short.team.name, "have": 1, "need": 2}
+    }
+    assert await notifications(client, owner) == pending | still_short
+    assert await notifications(client, captain) == pending | still_short
+    for entry in ready[1:]:
+        team_captain, team_player, unpicked = entry.team.players
+        assert await notifications(client, team_captain) == seeding
+        assert await notifications(client, team_player) == seeding
+        assert await notifications(client, unpicked) == {}
+
+
+async def test_reopening_sign_ups_or_closing_them_again_tells_no_one(client: httpx.AsyncClient):
+    event = await create_event(team_size=2)
+    [entry] = await add_entries(event, 1)
+    await set_sign_ups(client, event, False)
+
+    await set_sign_ups(client, event, False)
+    await set_sign_ups(client, event, True)
+
+    for player in entry.team.players:
+        assert await notifications(client, player) == {"sign_ups_closed": about_event(event)}
+
+
+async def test_publishing_with_sign_ups_reopened_sends_no_second_sign_ups_closed_notice(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(team_size=2)
+    entries = await add_entries(event, 4)
+    await save_draft(client, event, entries)
+    await set_sign_ups(client, event, True)
+
+    published = await publish_bracket(client, event, event.host)
+
+    assert published.status_code == 200, published.text
+    assert await notifications(client, entries[0].team.captain) == {
+        "sign_ups_closed": about_event(event),
+        "match_ready": about_event(event) | {"match_id": "r0m0", "opponent": entries[3].team.name},
+    }
 
 
 async def test_publishing_a_stale_draft_rebuilds_it_for_review(client: httpx.AsyncClient):
@@ -150,6 +257,7 @@ async def test_publishing_drops_refunds_and_tells_entries_still_short_of_players
         "team_pending": about_event(event) | {"team_name": short.name, "have": 1, "need": 2},
         "entry_dropped": about_event(event) | {"team_name": short.name},
         "entry_refunded": about_event(event) | {"amount_cents": 2000},
+        "sign_ups_closed": about_event(event),
     }
 
 
@@ -169,6 +277,7 @@ async def test_every_picked_player_in_a_ready_match_is_told_about_it(client: htt
         for player in (captain, picked):
             assert await notifications(client, player) == {
                 "match_ready": about_event(event)
-                | {"match_id": match_id, "opponent": opponent.team.name}
+                | {"match_id": match_id, "opponent": opponent.team.name},
+                "sign_ups_closed": about_event(event),
             }
         assert await notifications(client, unpicked) == {}

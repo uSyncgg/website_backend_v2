@@ -1,5 +1,4 @@
 import uuid
-from datetime import timedelta
 from typing import TypedDict
 
 from sqlalchemy import delete, select
@@ -16,6 +15,7 @@ from app.models.brackets import (
     MatchReports,
 )
 from app.services import bracket_engine as engine
+from app.services import event_lifecycle as lifecycle
 
 # Keeps an event's bracket_matches rows in step with the bracket engine.
 #
@@ -32,8 +32,6 @@ from app.services import bracket_engine as engine
 # (event_standings). A later correction that changes them rewrites them, and reopening the
 # bracket removes them. For an event with money, each change starts the 24-hour payout clock again
 # (payout_due_at); the sweeper pays out once it runs out (app.services.payouts).
-
-PAYOUT_DELAY = timedelta(hours=24)
 
 
 class BracketProgress(TypedDict):
@@ -323,16 +321,9 @@ async def sync(
             await db.delete(row)
             rows.remove(row)
 
-    if engine.is_complete(bracket.format, built):
-        if bracket.status != "complete":
-            bracket.status, bracket.completed_at = "complete", now
-    elif bracket.status == "complete":
-        bracket.status, bracket.completed_at = "published", None
-    final = (
-        engine.final_standings(bracket.format, seeds, built)
-        if bracket.status == "complete"
-        else None
-    )
+    finished = engine.is_complete(bracket.format, built)
+    lifecycle.settle_completion(bracket, finished)
+    final = engine.final_standings(bracket.format, seeds, built) if finished else None
     await record_standings(event, final, db)
     await db.flush()
     return newly_ready
@@ -367,8 +358,7 @@ async def record_standings(
             for entry_id, placement in wanted.items()
         ]
     )
-    if event.prize_funding:
-        event.payout_due_at = clock.now() + PAYOUT_DELAY if wanted else None
+    lifecycle.restart_payout_clock(event, decided=bool(wanted))
     await db.flush()
     return True
 
@@ -388,7 +378,7 @@ async def standings_of_event(
             .order_by(EventStandings.placement, EventStandings.entry_id)
         )
     ).all()
-    if rows or bracket is None or bracket.status != "complete":
+    if rows or not lifecycle.bracket_complete(bracket):
         return [tuple(r) for r in rows]
     seeds = await seeds_of(bracket, db)
     final = (

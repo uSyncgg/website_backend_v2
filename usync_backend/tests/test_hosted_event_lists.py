@@ -133,7 +133,38 @@ async def test_a_staff_built_brackets_page_shows_its_lans_facts(client: httpx.As
     assert datetime.fromisoformat(page["startsAt"]) == SOON
     assert page["hostProfile"] == host.profile_public_id
     # The LAN was cancelled on its own, so its bracket wasn't.
-    assert (page["stage"], page["listedLan"]) == ("closed", True)
+    assert (page["stage"], page["listedLan"]) == ("seeding", True)
+
+
+async def test_an_event_with_sign_ups_closed_and_no_draft_shows_as_seeding_everywhere(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(starts_at=SOON)
+    entry = await add_entry(event, await create_team(players=2))
+    closed = await client.patch(
+        f"/brackets/{event.public_id}",
+        json={"registrationOpen": False},
+        headers=event.host.headers,
+    )
+    assert closed.status_code == 200, closed.text
+
+    page = await event_page(client, event, event.host)
+    [hosting] = (await client.get("/brackets/hosting", headers=event.host.headers)).json()["events"]
+    [entered] = (await client.get("/brackets/entered", headers=entry.team.captain.headers)).json()[
+        "events"
+    ]
+    [on_profile] = (await client.get(f"/brackets/profile/{event.host.profile_public_id}")).json()[
+        "events"
+    ]
+    [card] = (
+        await client.get(
+            "/brackets/discover", params={"game": "call_of_duty", "type": "tournament"}
+        )
+    ).json()["events"]
+
+    assert page["bracket"] is None
+    for shown in (closed.json(), page, hosting, entered, on_profile, card):
+        assert shown["stage"] == "seeding"
 
 
 async def test_a_cancelled_event_shows_as_cancelled(client: httpx.AsyncClient):

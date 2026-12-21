@@ -3,7 +3,7 @@ import uuid
 from typing import NamedTuple, TypedDict
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.brackets import BracketEvents, BracketMatches, BracketPlayoffSeeds, Brackets
@@ -17,6 +17,7 @@ from app.schemas.staff_passes import (
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
+from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 
 # Playoff seeding of a Groups + Double Elimination bracket (spec #159, ADR backend-0005): worked
@@ -370,7 +371,7 @@ class FinishedGroupStage(NamedTuple):
 async def _finished_groups(
     user_id: str,
     public_id: str,
-    action: permissions.Action,
+    action: lifecycle.BracketAction,
     db: AsyncSession,
     lock: bool = False,
 ) -> FinishedGroupStage:
@@ -399,7 +400,7 @@ async def _finished_groups(
 
 
 async def _group_stage_bracket(
-    user_id: str, public_id: str, action: permissions.Action, db: AsyncSession, lock: bool
+    user_id: str, public_id: str, action: lifecycle.BracketAction, db: AsyncSession, lock: bool
 ) -> tuple[BracketEvents, Brackets, int]:
     """
     A listed LAN's published Groups + Double Elimination bracket (row-locked when lock = True)
@@ -413,9 +414,5 @@ async def _group_stage_bracket(
     await permissions.require_on(user_id, event, action, db)
     if not engine.has_group_stage(event.format) or event.group_count is None:
         raise HTTPException(status_code=409, detail="This bracket has no group stage.")
-    bracket = await db.scalar(select(Brackets).where(Brackets.event_id == event.id))
-    if bracket is None or bracket.status == "draft":
-        raise HTTPException(
-            status_code=409, detail="Publish the bracket and play the group stage first."
-        )
-    return event, bracket, event.group_count
+    allowed = await lifecycle.require(action, event, db, lock=False)
+    return event, lifecycle.bracket_for(action, allowed.bracket), event.group_count
