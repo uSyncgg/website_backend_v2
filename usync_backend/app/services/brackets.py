@@ -2073,8 +2073,8 @@ async def save_draft(
     user_id: str, public_id: str, seeds: list[str], db: AsyncSession
 ) -> HostedEventView:
     """
-    Saves (or replaces) the draft seeding. The response carries the bracket it makes, so the
-    seeding page previews it straight from the server.
+    Saves (or replaces) the draft seeding, closing sign-ups. The response carries the bracket it
+    makes, so the seeding page previews it straight from the server.
     """
 
     acting = await permissions.event_for_action(user_id, public_id, "save_draft", db, lock=True)
@@ -2092,10 +2092,9 @@ async def save_draft(
             status_code=422,
             detail=f"You need at least {fmt.min_entrants} entrants to build a bracket.",
         )
-    if bracket is None:
-        bracket = await lifecycle.save_draft(
-            event, await permissions.acting_profile(acting.actor, event, db), db
-        )
+    bracket = await lifecycle.save_draft(
+        event, bracket, await permissions.acting_profile(acting.actor, event, db), db
+    )
     await _write_seeds(bracket, seeds, db)
     await db.commit()
     return await _event_out(event, user_id, db)
