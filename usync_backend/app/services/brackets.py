@@ -586,7 +586,7 @@ async def _event_out(
     if (
         access.is_listed_lan_bracket(event)
         and not can_manage
-        and (bracket is None or bracket.status == "draft")
+        and not lifecycle.bracket_published(bracket)
     ):
         # Staff are still building a listed LAN's bracket: its teams show once it's published.
         entries = []
@@ -635,9 +635,9 @@ async def _event_out(
         entrants.append(entrant)
 
     bracket_out: EventBracketView | None = None
-    if bracket and (can_manage or bracket.status != "draft"):
+    if bracket and (can_manage or lifecycle.bracket_published(bracket)):
         seeds = await bsync.seeds_of(bracket, db)
-        rows = await bsync.match_rows(bracket, db) if bracket.status != "draft" else []
+        rows = await bsync.match_rows(bracket, db) if lifecycle.bracket_published(bracket) else []
         playoff = await bsync.playoff_seeds_of(bracket, db)
         bracket_out = {
             "status": bracket.status,
@@ -885,7 +885,7 @@ async def _summaries(
         )
         viewer_match: ViewerMatchView | None = None
         winner, place, prize = None, None, None
-        if bracket and bracket.status != "draft":
+        if lifecycle.bracket_published(bracket):
             if viewer:
                 m = (
                     (
@@ -910,7 +910,7 @@ async def _summaries(
                         "id": m.code,
                         "opponent": next((e.name for e in entries if e.id == other), "TBD"),
                     }
-            if bracket.status == "complete":
+            if lifecycle.bracket_complete(bracket):
                 standings = await bsync.standings_of_event(event, bracket, db)
                 names = dict(
                     (
@@ -1070,9 +1070,9 @@ async def discover_events(
         )
         .where(
             or_(
-                Brackets.status == "published",
+                lifecycle.bracket_in_play_clause(),
                 and_(
-                    or_(Brackets.id.is_(None), Brackets.status == "draft"),
+                    ~lifecycle.bracket_published_clause(),
                     Events.starts_at >= clock.now() - DISCOVER_GRACE,
                 ),
             )
@@ -1554,8 +1554,7 @@ async def _refresh_and_notify(
     # A listed LAN's entrants never pick players: they stay signed up until staff take them out.
     if access.is_listed_lan_bracket(event):
         return
-    bracket = await access.bracket_of(event.id, db)
-    if bracket and bracket.status != "draft":
+    if lifecycle.bracket_published(await access.bracket_of(event.id, db)):
         return
     picked = await _picked_counts(event, db)
     changes = _refresh_statuses(entries, picked, facts_of(event).team_size)
@@ -1994,8 +1993,7 @@ async def sync_team(team_id: uuid.UUID, db: AsyncSession) -> None:
         .scalars()
         .all()
     ):
-        bracket = await access.bracket_of(entry.event_id, db)
-        if bracket and bracket.status != "draft":
+        if lifecycle.bracket_published(await access.bracket_of(entry.event_id, db)):
             continue
         event = await db.get_one(BracketEvents, entry.event_id)
         if facts_of(event).team_size > 1:
@@ -2037,14 +2035,13 @@ async def before_team_deleted(team: Teams, db: AsyncSession) -> list[uuid.UUID]:
             db,
         )
     }
-    statuses = {}
-    for event_id in sorted(events):
-        bracket = await access.bracket_of(event_id, db, lock=True)
-        statuses[event_id] = bracket.status if bracket else None
+    brackets = {
+        event_id: await access.bracket_of(event_id, db, lock=True) for event_id in sorted(events)
+    }
     live = [
         facts_of(event).name
         for event in events.values()
-        if statuses[event.id] == "published" and not access.is_cancelled(event)
+        if lifecycle.is_live(event, brackets[event.id])
     ]
     if live:
         raise HTTPException(
@@ -2054,7 +2051,7 @@ async def before_team_deleted(team: Teams, db: AsyncSession) -> list[uuid.UUID]:
         )
     upcoming = []
     for entry in entries:
-        if statuses[entry.event_id] in (None, "draft"):
+        if not lifecycle.bracket_published(brackets[entry.event_id]):
             upcoming.append(entry.event_id)
             await money.refund_entry(events[entry.event_id], entry, db)
             await db.delete(entry)

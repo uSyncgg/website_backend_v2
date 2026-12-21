@@ -10,7 +10,7 @@ from app.models.brackets import BracketMatches
 from app.models.host_data import Events
 from app.services import brackets
 from app.services.sweeper import sweep_once
-from tests.support.accounts import Account, add_player_profile, create_staff
+from tests.support.accounts import Account, add_player_profile, create_staff, delete_own_account
 from tests.support.completed_events import complete_event
 from tests.support.event_records import stored_event
 from tests.support.hosted_events import (
@@ -22,11 +22,13 @@ from tests.support.hosted_events import (
     create_event,
     create_team,
     event_balance,
+    go_live,
     live_event,
     report_score,
 )
 from tests.support.listed_brackets import create_bracket
 from tests.support.money import fund_wallet
+from tests.support.outside_services import OutsideServices
 from tests.support.passes import add_tier, create_lan
 from tests.support.wallets import WalletBalances, wallet_balances
 
@@ -225,6 +227,25 @@ async def test_a_host_cant_delete_their_account_with_an_unfinished_event(
     assert (by_host.status_code, by_payer.status_code) == (409, 409)
     assert f"hosting events that haven't finished: {name_of(event)}." in by_host.text
     assert f"fees for events that haven't finished: {name_of(event)}." in by_payer.text
+
+
+async def test_a_player_cant_delete_their_account_while_playing_in_a_live_prize_event(
+    client: httpx.AsyncClient, outside_services: OutsideServices
+):
+    upcoming = await create_event(entry_fee_cents=1000)
+    live = await create_event(entry_fee_cents=1000)
+    signed_up_team, playing_team = await create_team(), await create_team()
+    await add_entry(upcoming, signed_up_team)
+    await go_live(live, [await add_entry(live, playing_team)])
+
+    # The captains paid; these players only play.
+    playing = await client.delete("/users/me", headers=playing_team.players[1].headers)
+    await delete_own_account(client, outside_services, signed_up_team.players[1])
+
+    assert playing.status_code == 409
+    assert f"playing in events with prize money that haven't finished: {name_of(live)}." in (
+        playing.text
+    )
 
 
 async def test_a_hosts_events_count_towards_how_many_they_can_have(
