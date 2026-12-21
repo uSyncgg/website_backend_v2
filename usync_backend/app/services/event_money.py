@@ -27,6 +27,7 @@ from app.services import PLATFORM_FEE_PERCENT, event_identity, ledger
 from app.services import bracket_access as access
 from app.services import event_permissions as permissions
 from app.services.entries import entries_of, entry_accounts
+from app.services.naming import joined_names
 from app.services.notifications import notify
 
 # Event money (GLOSSARY.md): entry fees into an event's pool, a guaranteed prize held for the
@@ -96,11 +97,6 @@ class LedgerLink(TypedDict, total=False):
 
 def money(cents: int) -> str:
     return f"${cents / 100:,.2f}"
-
-
-def _names(names: list[str]) -> str:
-    names = sorted(set(names))
-    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 # ---- settings ----------------------------------------------------------------------------
@@ -454,11 +450,11 @@ async def plan_charges(
     problems = []
     if no_auto_pay:
         problems.append(
-            f"{_names(no_auto_pay)} {'needs' if len(set(no_auto_pay)) == 1 else 'need'} to turn on Auto-Pay"
+            f"{joined_names(no_auto_pay)} {'needs' if len(set(no_auto_pay)) == 1 else 'need'} to turn on Auto-Pay"
         )
     if short:
         problems.append(
-            f"{_names(short)} {'doesn' if len(set(short)) == 1 else 'don'}'t have enough in their wallet for the {money(fee)} entry fee"
+            f"{joined_names(short)} {'doesn' if len(set(short)) == 1 else 'don'}'t have enough in their wallet for the {money(fee)} entry fee"
         )
     if problems:
         raise HTTPException(
@@ -870,7 +866,7 @@ async def check_hosts_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSessio
         raise HTTPException(
             status_code=409,
             detail=(
-                f"You're hosting events that haven't finished: {_names(list(names))}. Finish or cancel them first."
+                f"You're hosting events that haven't finished: {joined_names(list(names))}. Finish or cancel them first."
             ),
         )
 
@@ -955,7 +951,7 @@ async def check_players_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSess
         raise HTTPException(
             status_code=409,
             detail=(
-                f"You're playing in events with prize money that haven't finished: {_names(list(names))}. Wait until they're done."
+                f"You're playing in events with prize money that haven't finished: {joined_names(list(names))}. Wait until they're done."
             ),
         )
 
@@ -995,7 +991,7 @@ async def check_account_can_go(user_id: str, db: AsyncSession) -> None:
         raise HTTPException(
             status_code=409,
             detail=(
-                f"You've paid entry fees for events that haven't finished: {_names(list(names))}. "
+                f"You've paid entry fees for events that haven't finished: {joined_names(list(names))}. "
                 "Withdraw from them (you'll be refunded) or wait until they're done."
             ),
         )

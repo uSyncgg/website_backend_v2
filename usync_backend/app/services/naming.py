@@ -3,6 +3,7 @@ import secrets
 import string
 import unicodedata
 import uuid
+from collections.abc import Iterable
 
 from better_profanity import profanity  # type: ignore[import-untyped]  # ships no types
 from fastapi import HTTPException
@@ -24,6 +25,13 @@ PUBLIC_ID_LENGTH = 10
 _SPLIT_RE = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])")
 
 profanity.load_censor_words()
+
+
+def joined_names(names: Iterable[str]) -> str:
+    """The names in alphabetical order, without repeats, as a sentence lists them: "A, B and C"."""
+
+    unique = sorted(set(names))
+    return unique[0] if len(unique) == 1 else ", ".join(unique[:-1]) + " and " + unique[-1]
 
 
 def new_public_id(prefix: str = "", length: int = PUBLIC_ID_LENGTH) -> str:

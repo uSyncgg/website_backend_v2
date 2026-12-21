@@ -65,7 +65,7 @@ from app.services.entries import (
     player_accounts,
 )
 from app.services.event_identity import facts_of
-from app.services.naming import moderate_name, new_public_id
+from app.services.naming import joined_names, moderate_name, new_public_id
 from app.services.notifications import notify
 
 # Bracket hosting: events a host or venue profile runs, their sign-ups and their brackets.
@@ -2055,32 +2055,47 @@ async def sync_team(team_id: uuid.UUID, db: AsyncSession) -> None:
 
 async def before_team_deleted(team: Teams, db: AsyncSession) -> list[uuid.UUID]:
     """
-    Refuses (409) while the team is playing in a live bracket. Drops its sign-ups for events that
-    haven't started; finished brackets keep the entry (the team is unlinked). Returns the event ids
-    whose statuses need refreshing.
+    Refuses (409) while the team is playing in a live bracket that isn't cancelled. Drops its
+    sign-ups for events that haven't started; finished brackets keep the entry (the team is
+    unlinked). Returns the event ids whose statuses need refreshing.
     """
 
-    upcoming = []
-    for entry in (
+    entries = (
         (await db.execute(select(BracketEntries).where(BracketEntries.team_id == team.id)))
         .scalars()
         .all()
-    ):
-        # Locked so the bracket can't be published between this check and the delete.
-        bracket = await _bracket(entry.event_id, db, lock=True)
-        if bracket and bracket.status == "published":
-            playing_in = event_identity.facts_of(await db.get_one(BracketEvents, entry.event_id))
-            raise HTTPException(
-                status_code=409,
-                detail=f"{team.name} is playing in {playing_in.name}. "
-                "Finish or withdraw before deleting the team.",
-            )
-        if not bracket or bracket.status == "draft":
+    )
+    # Every event before any bracket, as publish locks them, so neither can wait on the other;
+    # held until the delete, so no bracket is published in between.
+    events = {
+        event.id: event
+        for event in await event_identity.lock_events(
+            select(BracketEvents).where(
+                BracketEvents.id.in_({entry.event_id for entry in entries})
+            ),
+            db,
+        )
+    }
+    statuses = {}
+    for event_id in sorted(events):
+        bracket = await _bracket(event_id, db, lock=True)
+        statuses[event_id] = bracket.status if bracket else None
+    live = [
+        facts_of(event).name
+        for event in events.values()
+        if statuses[event.id] == "published" and not access.is_cancelled(event)
+    ]
+    if live:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{team.name} is playing in {joined_names(live)}. You can delete the team once "
+            f"{'the event is' if len(live) == 1 else 'the events are'} finished.",
+        )
+    upcoming = []
+    for entry in entries:
+        if statuses[entry.event_id] in (None, "draft"):
             upcoming.append(entry.event_id)
-            event = await db.get(BracketEvents, entry.event_id)
-            # Only an event deleted mid-request is gone, and one that held money can't be deleted.
-            if event is not None:
-                await money.refund_entry(event, entry, db)
+            await money.refund_entry(events[entry.event_id], entry, db)
             await db.delete(entry)
     await db.flush()
     return upcoming
