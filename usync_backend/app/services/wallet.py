@@ -30,7 +30,7 @@ from app.services import (
     STRIPE_PAYMENT_METHOD_TYPES,
     ledger,
 )
-from app.services import bracket_access as access
+from app.services import event_lifecycle as lifecycle
 from app.services.admin_audit import log_staff_action
 from app.services.event_identity import facts_of
 from app.services.money_alerts import format_money, send_money_alert
@@ -607,7 +607,7 @@ async def admin_cancel_event(
         {"event_id": public_id, "event_name": facts_of(event).name, "reason": reason},
     )
     await db.commit()
-    cancelled_at = access.cancelled_at(event)
+    cancelled_at = lifecycle.cancelled_at(event)
     return {
         "id": event.public_id,
         "cancelledAt": cancelled_at.isoformat() if cancelled_at else None,

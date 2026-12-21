@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal, TypeGuard, get_args
 
 from sqlalchemy import ColumnElement, Select, and_, exists, select
@@ -12,12 +12,7 @@ from app.core.errors import Conflict
 from app.models.brackets import BracketEvents, Brackets, BracketStatus, EventIssues
 from app.models.host_data import CancelReason, Events
 from app.services import event_identity
-from app.services.bracket_access import (
-    bracket_of,
-    cancelled_clause,
-    is_cancelled,
-    is_listed_lan_bracket,
-)
+from app.services.bracket_access import bracket_of, is_listed_lan_bracket
 from app.services.event_actions import Action
 
 # When a hosted event allows each named action (ADR backend-0008); who may do it is
@@ -33,6 +28,27 @@ STAGES: tuple[Stage, ...] = get_args(Stage)
 
 # The bracket statuses past the draft, which decide Live and Completed.
 _STAGE_OF_BRACKET: dict[BracketStatus, Stage] = {"published": "live", "complete": "complete"}
+
+
+def is_cancelled(event: BracketEvents) -> bool:
+    """
+    Whether the event's bracket is cancelled. A listed LAN can also be cancelled on its own, with no
+    cancel_reason, and then its bracket still runs.
+    """
+
+    return event.event.cancel_reason is not None
+
+
+def cancelled_clause() -> ColumnElement[bool]:
+    """is_cancelled as a SQL condition, for queries that join Events."""
+
+    return Events.cancel_reason.is_not(None)
+
+
+def cancelled_at(event: BracketEvents) -> datetime | None:
+    """When the bracket was cancelled, or None if it isn't."""
+
+    return event.event.cancelled_at if is_cancelled(event) else None
 
 
 def stage_of(event: BracketEvents, bracket: Brackets | None) -> Stage:
@@ -313,6 +329,16 @@ def is_live(event: BracketEvents, bracket: Brackets | None) -> bool:
     return stage_of(event, bracket) == "live"
 
 
+async def rosters_locked(event_id: uuid.UUID, db: AsyncSession) -> bool:
+    """Whether the event's bracket has been published (bracket_published), so its entries stay."""
+
+    return bracket_published(await bracket_of(event_id, db))
+
+
+def sign_ups_open(event: BracketEvents) -> bool:
+    return event.registration_open
+
+
 def _has_bracket(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
     return exists(
         select(Brackets.id)
@@ -395,7 +421,7 @@ def payout_due(limit: int) -> Select[tuple[BracketEvents]]:
 
 # ---- moving between stages -------------------------------------------------------------
 # The only writes to the stage columns (bracket status, sign-ups open, payout due, paid out,
-# cancelled) once an event exists. Each runs in the caller's transaction, on rows it has locked.
+# cancelled). Each runs in the caller's transaction, on rows it has locked.
 
 # How long final standings stand unchanged before an event with money pays out, so a result can
 # still be corrected first.

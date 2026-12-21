@@ -153,8 +153,9 @@ async def create_listed_bracket(
         group_count=body.group_count,
         group_best_of=body.group_best_of,
         location_type="in_person",
-        registration_open=False,
     )
+    # Its entrants come from the listed LAN's passes, never from sign-ups.
+    lifecycle.set_sign_ups(bracket, False)
     lifecycle.uncancel_listed_lan(lan.event)
     await add_listed_lan_bracket(bracket, lan, db, starts_at=body.starts_at, team_size=team_size)
     await db.commit()

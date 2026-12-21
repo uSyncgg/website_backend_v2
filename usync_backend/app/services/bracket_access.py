@@ -1,5 +1,4 @@
 import uuid
-from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, select
@@ -53,24 +52,3 @@ def listed_lan_bracket_clause() -> ColumnElement[bool]:
     """is_listed_lan_bracket as a SQL condition on bracket_events, for queries."""
 
     return BracketEvents.event.has(Events.hosting == "listed")
-
-
-def is_cancelled(event: BracketEvents) -> bool:
-    """
-    Whether the event's bracket is cancelled. A listed LAN can also be cancelled on its own, with no
-    cancel_reason, and then its bracket still runs.
-    """
-
-    return event.event.cancel_reason is not None
-
-
-def cancelled_clause() -> ColumnElement[bool]:
-    """is_cancelled as a SQL condition, for queries that join Events."""
-
-    return Events.cancel_reason.is_not(None)
-
-
-def cancelled_at(event: BracketEvents) -> datetime | None:
-    """When the bracket was cancelled, or None if it isn't."""
-
-    return event.event.cancelled_at if is_cancelled(event) else None

@@ -24,7 +24,6 @@ from app.models.wallet import (
 )
 from app.schemas.brackets import MoneySettings
 from app.services import PLATFORM_FEE_PERCENT, event_identity, ledger
-from app.services import bracket_access as access
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 from app.services.entries import entries_of, entry_accounts
@@ -699,12 +698,10 @@ async def refund_guarantee(event: BracketEvents, db: AsyncSession) -> int:
 async def cancel(event: BracketEvents, reason: CancelReason, db: AsyncSession) -> None:
     """
     Calls the event off: every paid entry fee and the guarantee go back to whoever paid them,
-    sign-ups close, and everyone entered and running it is told. The event stays (cancelled). A
-    second call does nothing. The caller has locked the event and commits.
+    sign-ups close, and everyone entered and running it is told. The event stays (cancelled). The
+    caller has locked the event, checked it isn't cancelled already, and commits.
     """
 
-    if access.is_cancelled(event):
-        return
     for payment_id in await _paid_ids(db, EntryPayments.event_id == event.id):
         await refund_payment(payment_id, event, db)
     await refund_guarantee(event, db)
@@ -762,7 +759,7 @@ async def event_money_out(event: BracketEvents, db: AsyncSession) -> EventMoney:
     funded = bool(
         event.prize_funding == "guaranteed" and await _guarantee_txn(event, "guarantee_fund", db)
     )
-    cancelled_at = access.cancelled_at(event)
+    cancelled_at = lifecycle.cancelled_at(event)
     return {
         "entryFeeCents": event.entry_fee_cents,
         "prizeFunding": event.prize_funding,

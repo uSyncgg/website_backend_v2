@@ -40,10 +40,11 @@ logger = logging.getLogger(__name__)
 # share is split equally among its locked roster. Leftover cents go to the best placed entry first,
 # then within a team by profile id: uSync never keeps a rounding penny.
 #
-# Safety: the event row is locked (SKIP LOCKED, so the sweeper never waits on a request), and
-# paid_out_at plus the unique event_payout transaction make a second payout impossible. If any
-# winner can't be paid (no profile or wallet) the whole payout is held, uSync is emailed, and it's
-# retried 24 hours later; nothing is paid partly.
+# Safety: the event row is locked (SKIP LOCKED, so the sweeper never waits on a request), only
+# events not yet paid out are due (event_lifecycle.payout_due), and the unique event_payout
+# transaction makes a second payout impossible. If any winner can't be paid (no profile or wallet)
+# the whole payout is held, uSync is emailed, and it's retried 24 hours later; nothing is paid
+# partly.
 
 PAYOUT_BATCH = 20
 
@@ -207,15 +208,12 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
     """
 
     if (
-        event.paid_out_at is not None
-        or (
-            await db.execute(
-                select(LedgerTransactions.id)
-                .where(LedgerTransactions.event_id == event.id)
-                .where(LedgerTransactions.kind == "event_payout")
-            )
-        ).first()
-    ):
+        await db.execute(
+            select(LedgerTransactions.id)
+            .where(LedgerTransactions.event_id == event.id)
+            .where(LedgerTransactions.kind == "event_payout")
+        )
+    ).first():
         return None
     plan = await plan_payout(event, db)
     event_accts = await event_money.event_accounts(event.id, db)

@@ -321,12 +321,9 @@ async def sync(
             await db.delete(row)
             rows.remove(row)
 
-    lifecycle.settle_completion(bracket, engine.is_complete(bracket.format, built))
-    final = (
-        engine.final_standings(bracket.format, seeds, built)
-        if bracket.status == "complete"
-        else None
-    )
+    finished = engine.is_complete(bracket.format, built)
+    lifecycle.settle_completion(bracket, finished)
+    final = engine.final_standings(bracket.format, seeds, built) if finished else None
     await record_standings(event, final, db)
     await db.flush()
     return newly_ready
@@ -381,7 +378,7 @@ async def standings_of_event(
             .order_by(EventStandings.placement, EventStandings.entry_id)
         )
     ).all()
-    if rows or bracket is None or bracket.status != "complete":
+    if rows or not lifecycle.bracket_complete(bracket):
         return [tuple(r) for r in rows]
     seeds = await seeds_of(bracket, db)
     final = (

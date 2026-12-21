@@ -1064,7 +1064,7 @@ async def discover_events(
         .where(
             Events.game_id == game.id,
             Events.event_type == event_type,
-            ~access.cancelled_clause(),
+            ~lifecycle.cancelled_clause(),
             # Not a listed LAN's bracket: the game page lists the listed LAN itself.
             Events.hosting == "hosted",
         )
@@ -1281,7 +1281,6 @@ async def create_event(
         location_type=location_type,
         entry_fee=body.entry_fee,
         prize=body.prize.strip(),
-        registration_open=body.registration_open,
         no_show_minutes=body.no_show_minutes,
         payments=body.payments,
         signup_form=body.signup_form.model_dump(by_alias=True),
@@ -1300,10 +1299,11 @@ async def create_event(
         description=body.description,
         venue=body.venue.strip() if location_type == "in_person" else "",
     )
+    lifecycle.set_sign_ups(event, body.registration_open)
     await event_identity.add_hosted_event(event, facts, db)
     for profile_public_id in dict.fromkeys(body.admins):
         await _invite_admin(event, profile_public_id, db)
-    if event.registration_open:
+    if lifecycle.sign_ups_open(event):
         await money.fund_guarantee(event, db)
     await db.commit()
     return await _event_out(event, user_id, db)
@@ -1386,7 +1386,7 @@ async def update_event(
     for key, value in values.items():
         setattr(event, key, value)
     await db.flush()
-    if event.registration_open:
+    if lifecycle.sign_ups_open(event):
         await money.fund_guarantee(event, db)
     await _refresh_and_notify(event, entries, db)
     await db.commit()
@@ -1554,7 +1554,7 @@ async def _refresh_and_notify(
     # A listed LAN's entrants never pick players: they stay signed up until staff take them out.
     if access.is_listed_lan_bracket(event):
         return
-    if lifecycle.bracket_published(await access.bracket_of(event.id, db)):
+    if await lifecycle.rosters_locked(event.id, db):
         return
     picked = await _picked_counts(event, db)
     changes = _refresh_statuses(entries, picked, facts_of(event).team_size)
@@ -1821,16 +1821,12 @@ async def request_auto_pay(
     day, so it can't be used to spam.
     """
 
-    event = await access.event_by_public_id(public_id, db)
+    acting = await permissions.event_for_entrant_action(user_id, public_id, "request_auto_pay", db)
+    event = acting.event
     if not event.entry_fee_cents:
         raise HTTPException(status_code=409, detail="This event has no entry fee to pay.")
-    await lifecycle.require("request_auto_pay", event, db, lock=False)
     team, registrant = await _entering_team(
-        await permissions.actor_for(user_id, event, db),
-        team_public_id,
-        event,
-        "request_auto_pay",
-        db,
+        acting.actor, team_public_id, event, "request_auto_pay", db
     )
     players = await _team_players(team, player_ids, 10, db)
     captain = await db.get(Profiles, registrant)
@@ -1993,7 +1989,7 @@ async def sync_team(team_id: uuid.UUID, db: AsyncSession) -> None:
         .scalars()
         .all()
     ):
-        if lifecycle.bracket_published(await access.bracket_of(entry.event_id, db)):
+        if await lifecycle.rosters_locked(entry.event_id, db):
             continue
         event = await db.get_one(BracketEvents, entry.event_id)
         if facts_of(event).team_size > 1:
