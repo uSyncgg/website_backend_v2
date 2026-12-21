@@ -24,9 +24,11 @@ from app.schemas.brackets import MatchScore, Ruling
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
+from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 from app.services import match_chats
 from app.services.entries import entries_of, entry_accounts
+from app.services.event_actions import Action
 from app.services.event_identity import facts_of
 from app.services.notifications import notify
 
@@ -66,23 +68,13 @@ class ResultSnapshot(NamedTuple):
     winner_entry_id: uuid.UUID | None
 
 
-async def _live(
-    event: BracketEvents, db: AsyncSession, lock: bool = True
+async def _played(
+    acting: permissions.ActingOn, action: lifecycle.BracketAction, db: AsyncSession
 ) -> tuple[Brackets, list[BracketMatches]]:
-    bracket = (
-        (
-            await db.execute(
-                select(Brackets).where(Brackets.event_id == event.id).with_for_update()
-                if lock
-                else select(Brackets).where(Brackets.event_id == event.id)
-            )
-        )
-        .scalars()
-        .first()
-    )
-    if not bracket or bracket.status == "draft":
-        raise HTTPException(status_code=409, detail="The bracket isn't live yet.")
-    return bracket, await bsync.match_rows(bracket, db, lock=lock)
+    """The live bracket the action is on, and its matches, row-locked like the event."""
+
+    bracket = lifecycle.bracket_for(action, acting.bracket)
+    return bracket, await bsync.match_rows(bracket, db, lock=True)
 
 
 def _match(rows: list[BracketMatches], code: str) -> BracketMatches:
@@ -211,7 +203,7 @@ async def _acting_side(
     actor: permissions.Actor,
     event: BracketEvents,
     match: BracketMatches,
-    action: permissions.Action,
+    action: Action,
     db: AsyncSession,
 ) -> tuple[BracketEntries, permissions.Actor]:
     """
@@ -230,10 +222,11 @@ async def _acting_side(
 async def report(
     user_id: str, public_id: str, code: str, body: MatchScore, db: AsyncSession
 ) -> BracketEvents:
-    event, actor = await permissions.event_for_action(
-        user_id, public_id, "side_action", db, lock=True
+    acting = await permissions.event_for_action(
+        user_id, public_id, "side_action", db, lock=True, when="report_result"
     )
-    bracket, rows = await _live(event, db)
+    event, actor = acting.event, acting.actor
+    bracket, rows = await _played(acting, "report_result", db)
     match = _match(rows, code)
     me, entrant = await _acting_side(actor, event, match, "report_result", db)
     if match.status != "ready":
@@ -318,10 +311,11 @@ async def report(
 async def report_no_show(
     user_id: str, public_id: str, code: str, db: AsyncSession
 ) -> BracketEvents:
-    event, actor = await permissions.event_for_action(
-        user_id, public_id, "side_action", db, lock=True
+    acting = await permissions.event_for_action(
+        user_id, public_id, "side_action", db, lock=True, when="report_no_show"
     )
-    _, rows = await _live(event, db)
+    event, actor = acting.event, acting.actor
+    _, rows = await _played(acting, "report_no_show", db)
     match = _match(rows, code)
     me, _ = await _acting_side(actor, event, match, "report_no_show", db)
     if match.status != "ready":
@@ -371,10 +365,11 @@ async def dispute_after_advancing(
     has been reported. Freezes reporting on that next match until the host or an admin decides.
     """
 
-    event, actor = await permissions.event_for_action(
-        user_id, public_id, "side_action", db, lock=True
+    acting = await permissions.event_for_action(
+        user_id, public_id, "side_action", db, lock=True, when="dispute_after_advancing"
     )
-    _, rows = await _live(event, db)
+    event, actor = acting.event, acting.actor
+    _, rows = await _played(acting, "dispute_after_advancing", db)
     match = _match(rows, code)
     me, _ = await _acting_side(actor, event, match, "dispute_after_advancing", db)
     closes = dispute_closes_at(match)
@@ -494,10 +489,9 @@ async def rule(
     and unlock the next match). Rulings are final and close the match's queue items.
     """
 
-    event, actor = await permissions.event_for_action(
-        user_id, public_id, "rule_on_match", db, lock=True
-    )
-    bracket, rows = await _live(event, db)
+    acting = await permissions.event_for_action(user_id, public_id, "rule_on_match", db, lock=True)
+    event, actor = acting.event, acting.actor
+    bracket, rows = await _played(acting, "rule_on_match", db)
     match = _match(rows, code)
     await _guard_group_lock(bracket, match, db)
     me = await permissions.acting_profile(actor, event, db)
@@ -563,10 +557,9 @@ async def revert(
     match still has the result that ruling gave it.
     """
 
-    event, actor = await permissions.event_for_action(
-        user_id, public_id, "revert_ruling", db, lock=True
-    )
-    bracket, rows = await _live(event, db)
+    acting = await permissions.event_for_action(user_id, public_id, "revert_ruling", db, lock=True)
+    event, actor = acting.event, acting.actor
+    bracket, rows = await _played(acting, "revert_ruling", db)
     decision = (
         (
             await db.execute(

@@ -28,6 +28,7 @@ from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import event_permissions as permissions
 from app.services import lookups
+from app.services.event_actions import Action
 from app.services.event_identity import add_listed_lan_bracket, facts_of, lock_events
 from app.services.listed_lans import CONVENTIONS, listed_lan_or_404, listed_lans
 from app.services.naming import new_public_id
@@ -358,7 +359,7 @@ async def remove_entrant(
 
 
 async def _reconciled_event(
-    user_id: str, lan_id: uuid.UUID, action: permissions.Action, db: AsyncSession
+    user_id: str, lan_id: uuid.UUID, action: Action, db: AsyncSession
 ) -> BracketEvents:
     """
     The listed LAN's bracket event, row-locked and reconciled (uncommitted). 404 if none; the
@@ -375,7 +376,7 @@ async def _reconciled_event(
 
 
 async def _editable_event(
-    user_id: str, lan_id: uuid.UUID, action: permissions.Action, db: AsyncSession
+    user_id: str, lan_id: uuid.UUID, action: Action, db: AsyncSession
 ) -> BracketEvents:
     """Like _reconciled_event, but 409 once the bracket isn't a draft: its entrants are final."""
 

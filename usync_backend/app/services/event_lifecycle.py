@@ -1,0 +1,286 @@
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Literal, get_args
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import Conflict
+from app.models.brackets import BracketEvents, Brackets, BracketStatus
+from app.services.bracket_access import bracket_of, is_cancelled
+from app.services.event_actions import Action
+
+# When a hosted event allows each named action (ADR backend-0008); who may do it is
+# event_permissions' (ADR backend-0007). An event's Event Stage is worked out from its columns
+# here and never stored. The stage table keeps the status codes and messages each action has
+# always had, including where today's rules differ from spec #28's table (marked "Today:"): only
+# the spec's listed behaviour changes may change a row.
+#
+# This module never imports money code: money modules move the money, then ask this one.
+
+Stage = Literal["registration", "seeding", "live", "complete", "paid_out", "cancelled"]
+STAGES: tuple[Stage, ...] = get_args(Stage)
+
+# The `stage` the API shows, unchanged until #28's stage tickets: `closed` for sign-ups closed with
+# no draft, `seeding` for any draft (sign-ups open or not) and Paid-Out shown as complete.
+ShownStage = Literal["registration", "closed", "seeding", "live", "complete", "cancelled"]
+
+# The bracket statuses past the draft, which decide Live and Completed.
+_STAGE_OF_BRACKET: dict[BracketStatus, Stage] = {"published": "live", "complete": "complete"}
+
+
+def stage_of(event: BracketEvents, bracket: Brackets | None) -> Stage:
+    return stage_of_status(event, bracket.status if bracket else None)
+
+
+def stage_of_status(event: BracketEvents, bracket_status: BracketStatus | None) -> Stage:
+    """stage_of, for a bracket status read alongside the event (None: no bracket)."""
+
+    if is_cancelled(event):
+        return "cancelled"
+    if event.paid_out_at is not None:
+        return "paid_out"
+    if bracket_status is not None and bracket_status != "draft":
+        return _STAGE_OF_BRACKET[bracket_status]
+    return "registration" if event.registration_open else "seeding"
+
+
+def shown_stage(event: BracketEvents, bracket_status: BracketStatus | None) -> ShownStage:
+    """The event's stage as the API shows it (see ShownStage)."""
+
+    stage = stage_of_status(event, bracket_status)
+    if stage == "paid_out":
+        return "complete"
+    if stage in ("registration", "seeding"):
+        if bracket_status == "draft":
+            return "seeding"
+        return "registration" if stage == "registration" else "closed"
+    return stage
+
+
+# ---- the stage table -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StageRule:
+    """
+    When an action is allowed: in every stage but those `refused` names, with their refusal (a 409).
+
+    ::param refused the stages that refuse it, and the message each gives
+    ::param no_op stages that allow it, but where it changes nothing
+    """
+
+    refused: Mapping[Stage, str]
+    no_op: frozenset[Stage] = frozenset()
+
+
+CANCELLED = "This event was cancelled."
+PAID_OUT = "This event has paid out its prizes, so it can't be changed."
+NOT_LIVE = "The bracket isn't live yet."
+PLAYOFF_NOT_READY = "Publish the bracket and play the group stage first."
+
+BEFORE_LIVE: tuple[Stage, ...] = ("registration", "seeding")
+LIVE_OR_COMPLETE: tuple[Stage, ...] = ("live", "complete")
+
+
+def _every_stage() -> StageRule:
+    return StageRule({})
+
+
+def _read_only(
+    refused: Mapping[Stage, str] | None = None, no_op: tuple[Stage, ...] = ()
+) -> StageRule:
+    """Refused once Paid-Out or Cancelled (their results and money stay as they are), and in `refused`."""
+
+    return StageRule(
+        {"paid_out": PAID_OUT, "cancelled": CANCELLED, **(refused or {})}, frozenset(no_op)
+    )
+
+
+def _until_live(message: str) -> StageRule:
+    return _read_only(dict.fromkeys(LIVE_OR_COMPLETE, message))
+
+
+def _once_live(message: str = NOT_LIVE) -> StageRule:
+    return _read_only(dict.fromkeys(BEFORE_LIVE, message))
+
+
+STAGE_RULES: dict[Action, StageRule] = {
+    # Views and actions before there's an event: every stage.
+    "manage_event": _every_stage(),
+    "act_as_event_owner": _every_stage(),
+    "post_event": _every_stage(),
+    "reconcile_listed_bracket_entrants": _every_stage(),
+    "edit_best_of": _read_only(),
+    # Live and Completed drop the frozen fields and refuse reopening: allowed_edits.
+    "edit_details": _read_only(),
+    # Today: Live and Completed are allowed (#260 refuses them).
+    "delay": _read_only(),
+    "remove_entrant": _until_live("The bracket is live, so the entrant list is locked."),
+    "save_draft": _until_live("The bracket is already live. Reset it to reseed."),
+    # Needs a draft: bracket_for. Today: allowed with sign-ups open, and a no-op once Live.
+    "publish": _read_only(no_op=LIVE_OR_COMPLETE),
+    "reset_draft": _until_live(
+        "The bracket is published, so it can't be reset. Contact uSync support if something's "
+        "wrong with it."
+    ),
+    "rule_on_match": _once_live(),
+    "revert_ruling": _once_live(),
+    # Today: these are allowed once Paid-Out or Cancelled too.
+    "see_decisions": _every_stage(),
+    "see_issue_queue": _every_stage(),
+    "claim_issue": _every_stage(),
+    "dismiss_issue": _every_stage(),
+    "join_match_chat": _every_stage(),
+    "delete_event": _read_only(),
+    "invite_event_admin": _read_only(),
+    "remove_event_admin": _read_only(),
+    "step_down_as_event_admin": _read_only(),
+    # Today: allowed once Paid-Out or Cancelled too.
+    "accept_admin_invite": _every_stage(),
+    "decline_admin_invite": _every_stage(),
+    # Checked inside inviting an admin, whose row decides when.
+    "be_invited_as_event_admin": _read_only(),
+    "be_invited_while_signed_up": _read_only(),
+    # Host and staff differ (ADR backend-0008): the host can't cancel once prizes are owed.
+    "cancel_event": StageRule(
+        {"complete": "The event is finished, so it can't be cancelled.", "paid_out": PAID_OUT},
+        frozenset({"cancelled"}),
+    ),
+    "cancel_any_event": StageRule({"paid_out": PAID_OUT}, frozenset({"cancelled"})),
+    # Checked before every side action; the side's own action has the stage rule.
+    "side_action": _every_stage(),
+    # Today: sign-ups stay open while the host drafts the seeding (Registration Open), and
+    # publishing rechecks the field.
+    "register": _read_only(
+        {stage: "Sign-ups are closed." for stage in ("seeding", *LIVE_OR_COMPLETE)}
+    ),
+    # Today: allowed once Paid-Out.
+    "request_auto_pay": StageRule({"cancelled": "This event has no entry fee to pay."}),
+    "set_roster": _until_live("The event has started, so its roster is locked."),
+    "pull_out": _until_live("The bracket is live - you can't unregister now."),
+    "pull_out_of_solo_event": _until_live("The bracket is live - you can't unregister now."),
+    "report_result": _once_live(),
+    "report_no_show": _once_live(),
+    "dispute_after_advancing": _once_live(),
+    # Today: allowed once Paid-Out or Cancelled too.
+    "call_admin": _every_stage(),
+    # Checked inside registering, picking players and publishing, whose rows decide when.
+    "sign_up_to_play": _every_stage(),
+    "be_picked_to_play": _every_stage(),
+    "be_published_playing": _every_stage(),
+    # A listed LAN's bracket: its stages are #170's, and its entrant edits check the draft there.
+    "create_listed_bracket": _every_stage(),
+    "see_listed_bracket_entrants": _every_stage(),
+    "add_listed_bracket_entrant": _every_stage(),
+    "change_listed_bracket_entrant": _every_stage(),
+    "remove_listed_bracket_entrant": _every_stage(),
+    # Needs a bracket: bracket_for. Today: a draft is thrown away too. Past that, a played match
+    # refuses it.
+    "reset_published_bracket": _read_only(),
+    # Today: preview and check are allowed once Paid-Out or Cancelled.
+    "preview_playoff": StageRule(dict.fromkeys(BEFORE_LIVE, PLAYOFF_NOT_READY)),
+    "check_playoff": StageRule(dict.fromkeys(BEFORE_LIVE, PLAYOFF_NOT_READY)),
+    "build_playoff": _once_live(PLAYOFF_NOT_READY),
+    "reset_playoff": _once_live(PLAYOFF_NOT_READY),
+}
+
+_WITHOUT_RULE = set(get_args(Action)) - set(STAGE_RULES)
+if _WITHOUT_RULE:
+    raise RuntimeError(f"Actions with no stage rule: {sorted(_WITHOUT_RULE)}")
+
+
+@dataclass(frozen=True)
+class Allowed:
+    """
+    The event's bracket and stage, once the stage allows the action.
+
+    ::param bracket None before a seeding is saved
+    ::param no_op the stage allows the action, but it changes nothing there
+    """
+
+    bracket: Brackets | None
+    stage: Stage
+    no_op: bool
+
+
+def require_in(action: Action, stage: Stage) -> bool:
+    """
+    Raises the stage's refusal (Conflict) unless it allows the action. True when the action changes
+    nothing in this stage.
+    """
+
+    rule = STAGE_RULES[action]
+    refusal = rule.refused.get(stage)
+    if refusal is not None:
+        raise Conflict(refusal)
+    return stage in rule.no_op
+
+
+async def require(action: Action, event: BracketEvents, db: AsyncSession, *, lock: bool) -> Allowed:
+    """
+    Loads the event's bracket (row-locked when lock = True, as the event should be) and raises the
+    stage's refusal unless it allows the action.
+    """
+
+    bracket = await bracket_of(event.id, db, lock=lock)
+    stage = stage_of(event, bracket)
+    return Allowed(bracket, stage, require_in(action, stage))
+
+
+# Actions that need the bracket itself, and what they say when there's none yet. Where the stage
+# table already refuses every stage with no bracket, it's the same message.
+BracketAction = Literal[
+    "publish",
+    "reset_published_bracket",
+    "rule_on_match",
+    "revert_ruling",
+    "report_result",
+    "report_no_show",
+    "dispute_after_advancing",
+    "preview_playoff",
+    "check_playoff",
+    "build_playoff",
+    "reset_playoff",
+]
+_NO_BRACKET: dict[BracketAction, str] = {
+    "publish": "Save a seeding first.",
+    "reset_published_bracket": "This event has no bracket.",
+    "rule_on_match": NOT_LIVE,
+    "revert_ruling": NOT_LIVE,
+    "report_result": NOT_LIVE,
+    "report_no_show": NOT_LIVE,
+    "dispute_after_advancing": NOT_LIVE,
+    "preview_playoff": PLAYOFF_NOT_READY,
+    "check_playoff": PLAYOFF_NOT_READY,
+    "build_playoff": PLAYOFF_NOT_READY,
+    "reset_playoff": PLAYOFF_NOT_READY,
+}
+
+
+def bracket_for(action: BracketAction, bracket: Brackets | None) -> Brackets:
+    """The bracket the action needs, or its refusal (Conflict) when there's none yet."""
+
+    if bracket is None:
+        raise Conflict(_NO_BRACKET[action])
+    return bracket
+
+
+# ---- editing details -----------------------------------------------------------------
+
+# So the rules entrants signed up under don't change once they're playing. Dropped silently.
+FROZEN_ONCE_LIVE = frozenset(
+    {"max_entrants", "min_entrants", "best_of", "final_best_of", "ruleset"}
+)
+
+
+def allowed_edits[Value](stage: Stage, changes: dict[str, Value]) -> dict[str, Value]:
+    """
+    The edits (by model field) the stage allows: once Live, the frozen fields are dropped and
+    reopening sign-ups is refused (Conflict).
+    """
+
+    if stage not in LIVE_OR_COMPLETE:
+        return changes
+    if changes.get("registration_open"):
+        raise Conflict("The bracket is live, so sign-ups can't reopen.")
+    return {field: value for field, value in changes.items() if field not in FROZEN_ONCE_LIVE}

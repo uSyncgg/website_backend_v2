@@ -14,13 +14,16 @@ from app.models.brackets import (
     BracketEventAdmins,
     BracketEvents,
     BracketMatches,
+    Brackets,
 )
 from app.models.chat import ChatMembers, MatchChats
 from app.models.host_data import Events
 from app.models.teams import TeamMembers, Teams
 from app.models.users import Profiles, ProfileType
+from app.services import event_lifecycle as lifecycle
 from app.services.bracket_access import event_by_public_id, is_listed_lan_bracket
 from app.services.entries import entries_of, my_team_roles, player_accounts
+from app.services.event_actions import Action
 from app.services.event_identity import lock_events
 from app.services.naming import account_profile_ids
 
@@ -64,73 +67,6 @@ HOSTING_PROFILE_TYPES: frozenset[ProfileType] = frozenset({"host", "venue"})
 
 # Money access is a capability of staff rather than a role, so rules name it on its own.
 Who = Literal[Role, "money_staff", "anyone"]
-
-Action = Literal[
-    # One action backs canManage on the event page and in event lists, so they can't disagree.
-    "manage_event",
-    # Backs isEventOwner and the staff audit log's skip, so "is this the owner" has one answer.
-    "act_as_event_owner",
-    # A listed LAN's bracket takes its entrants from paid pass orders, which only staff see.
-    "reconcile_listed_bracket_entrants",
-    "edit_best_of",
-    # Split from edit_best_of because a listed LAN's bracket only lets its best of change.
-    "edit_details",
-    "delay",
-    "remove_entrant",
-    "save_draft",
-    "publish",
-    "reset_draft",
-    "rule_on_match",
-    "see_decisions",
-    "revert_ruling",
-    "see_issue_queue",
-    "claim_issue",
-    "dismiss_issue",
-    "join_match_chat",
-    "delete_event",
-    "invite_event_admin",
-    # Split from step_down_as_event_admin because removing someone else needs the owner's say.
-    "remove_event_admin",
-    "step_down_as_event_admin",
-    "accept_admin_invite",
-    "decline_admin_invite",
-    # On the account being invited. Split in two because the service checks that it isn't
-    # already invited between them, and that order decides which refusal is shown.
-    "be_invited_as_event_admin",
-    "be_invited_while_signed_up",
-    "cancel_event",
-    # So an event's money and can't-play rules follow the account that posted it.
-    "post_event",
-    # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
-    "side_action",
-    "register",
-    "request_auto_pay",
-    "set_roster",
-    "pull_out",
-    # Split from pull_out because a solo entrant is the player, who may pull it out too.
-    "pull_out_of_solo_event",
-    "report_result",
-    "report_no_show",
-    "dispute_after_advancing",
-    "call_admin",
-    # Can't play: those running the event would be judging their own matches.
-    "sign_up_to_play",
-    "be_picked_to_play",
-    "be_published_playing",
-    # Restated per event although require_admin only lets staff through, so staff rules sit
-    # next to everyone else's.
-    "create_listed_bracket",
-    "see_listed_bracket_entrants",
-    "add_listed_bracket_entrant",
-    "change_listed_bracket_entrant",
-    "remove_listed_bracket_entrant",
-    "reset_published_bracket",
-    "preview_playoff",
-    "check_playoff",
-    "build_playoff",
-    "reset_playoff",
-    "cancel_any_event",
-]
 
 
 class Refusal(NamedTuple):
@@ -449,6 +385,23 @@ async def _staff(user_id: str | None, db: AsyncSession) -> tuple[frozenset[Role]
     return frozenset({"usync_staff"}), money_access
 
 
+@dataclass(frozen=True)
+class ActingOn:
+    """
+    The event, the signed in account acting on it, and its bracket, once both who
+    (event_permissions) and when (event_lifecycle) allow the action.
+
+    ::param bracket None before a seeding is saved
+    ::param no_op the stage allows the action, but it changes nothing there
+    """
+
+    event: BracketEvents
+    actor: Actor
+    bracket: Brackets | None
+    stage: lifecycle.Stage
+    no_op: bool
+
+
 async def event_for_action(
     user_id: str | None,
     public_id: str,
@@ -456,15 +409,20 @@ async def event_for_action(
     db: AsyncSession,
     *,
     lock: bool = False,
-    allow_cancelled: bool = False,
-) -> tuple[BracketEvents, Actor]:
+    when: Action | None = None,
+) -> ActingOn:
     """
-    The event and the signed in account acting on it, once it may do the action. The event's own
-    refusals (unknown, cancelled, paid out: see event_by_public_id) come first.
+    The event, its bracket (both row-locked when lock = True) and the signed in account acting on
+    it, once it may do the action: who, then when. An unknown event is refused first.
+
+    ::param when the action whose stage rule applies, if not `action`: a side action names the
+        side's own action
     """
 
-    event = await event_by_public_id(public_id, db, lock=lock, allow_cancelled=allow_cancelled)
-    return event, await require_on(user_id, event, action, db)
+    event = await event_by_public_id(public_id, db, lock=lock)
+    actor = await require_on(user_id, event, action, db)
+    allowed = await lifecycle.require(when or action, event, db, lock=lock)
+    return ActingOn(event, actor, allowed.bracket, allowed.stage, allowed.no_op)
 
 
 async def require_on(
@@ -564,6 +522,7 @@ async def require_on_invite(
     invitee = await _as_invitee(await actor_for(user_id, event, db), invite, db)
     held = (await _accounts_roles(event, action, db)).get(user_id, set())
     require(replace(invitee, roles=invitee.roles | held), action)
+    await lifecycle.require(action, event, db, lock=lock)
     return invite, event
 
 

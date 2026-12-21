@@ -1,0 +1,72 @@
+from typing import Literal
+
+# The named actions on an event. event_permissions decides who may do each (ADR backend-0007) and
+# event_lifecycle when (ADR backend-0008); both key their tables on these names, so they live apart
+# from either.
+
+Action = Literal[
+    # One action backs canManage on the event page and in event lists, so they can't disagree.
+    "manage_event",
+    # Backs isEventOwner and the staff audit log's skip, so "is this the owner" has one answer.
+    "act_as_event_owner",
+    # A listed LAN's bracket takes its entrants from paid pass orders, which only staff see.
+    "reconcile_listed_bracket_entrants",
+    "edit_best_of",
+    # Split from edit_best_of because a listed LAN's bracket only lets its best of change.
+    "edit_details",
+    "delay",
+    "remove_entrant",
+    "save_draft",
+    "publish",
+    "reset_draft",
+    "rule_on_match",
+    "see_decisions",
+    "revert_ruling",
+    "see_issue_queue",
+    "claim_issue",
+    "dismiss_issue",
+    "join_match_chat",
+    "delete_event",
+    "invite_event_admin",
+    # Split from step_down_as_event_admin because removing someone else needs the owner's say.
+    "remove_event_admin",
+    "step_down_as_event_admin",
+    "accept_admin_invite",
+    "decline_admin_invite",
+    # On the account being invited. Split in two because the service checks that it isn't
+    # already invited between them, and that order decides which refusal is shown.
+    "be_invited_as_event_admin",
+    "be_invited_while_signed_up",
+    "cancel_event",
+    # So an event's money and can't-play rules follow the account that posted it.
+    "post_event",
+    # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
+    "side_action",
+    "register",
+    "request_auto_pay",
+    "set_roster",
+    "pull_out",
+    # Split from pull_out because a solo entrant is the player, who may pull it out too.
+    "pull_out_of_solo_event",
+    "report_result",
+    "report_no_show",
+    "dispute_after_advancing",
+    "call_admin",
+    # Can't play: those running the event would be judging their own matches.
+    "sign_up_to_play",
+    "be_picked_to_play",
+    "be_published_playing",
+    # Restated per event although require_admin only lets staff through, so staff rules sit
+    # next to everyone else's.
+    "create_listed_bracket",
+    "see_listed_bracket_entrants",
+    "add_listed_bracket_entrant",
+    "change_listed_bracket_entrant",
+    "remove_listed_bracket_entrant",
+    "reset_published_bracket",
+    "preview_playoff",
+    "check_playoff",
+    "build_playoff",
+    "reset_playoff",
+    "cancel_any_event",
+]
