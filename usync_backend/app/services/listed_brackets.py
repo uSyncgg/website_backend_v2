@@ -26,6 +26,7 @@ from app.schemas.staff_passes import (
 )
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
+from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 from app.services import lookups
 from app.services.event_actions import Action
@@ -154,6 +155,7 @@ async def create_listed_bracket(
         location_type="in_person",
         registration_open=False,
     )
+    lifecycle.uncancel_listed_lan(lan.event)
     await add_listed_lan_bracket(bracket, lan, db, starts_at=body.starts_at, team_size=team_size)
     await db.commit()
     return StaffPassBracket(public_id=bracket.public_id, status="draft")

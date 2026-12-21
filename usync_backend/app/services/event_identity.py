@@ -160,9 +160,6 @@ async def add_listed_lan_bracket(
     check_starts_by_end_date(event, starts_at)
     event.starts_at = starts_at
     event.team_size = team_size
-    if event.cancel_reason is not None:
-        # Left by a cancelled bracket that's since been deleted. This one isn't cancelled.
-        event.cancelled_at = event.cancel_reason = None
     bracket.event_id = event.id
     bracket.event = event
     db.add(bracket)

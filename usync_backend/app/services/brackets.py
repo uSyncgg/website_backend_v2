@@ -1381,6 +1381,8 @@ async def update_event(
     if "venue" in values:
         shared["venue"] = values.pop("venue")
     await event_identity.change_facts(event, db, **shared)
+    if "registration_open" in values:
+        lifecycle.set_sign_ups(event, values.pop("registration_open"))
     for key, value in values.items():
         setattr(event, key, value)
     await db.flush()
@@ -2089,15 +2091,9 @@ async def save_draft(
             detail=f"You need at least {fmt.min_entrants} entrants to build a bracket.",
         )
     if bracket is None:
-        bracket = Brackets(
-            id=uuid.uuid4(),
-            event_id=event.id,
-            format=event.format,
-            status="draft",
-            created_by_profile_id=await permissions.acting_profile(acting.actor, event, db),
+        bracket = await lifecycle.save_draft(
+            event, await permissions.acting_profile(acting.actor, event, db), db
         )
-        db.add(bracket)
-        await db.flush()
     await _write_seeds(bracket, seeds, db)
     await db.commit()
     return await _event_out(event, user_id, db)
@@ -2169,8 +2165,7 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
 
     _check_group_sizes(bracket, event, len(seeds))
 
-    bracket.status, bracket.published_at = "published", clock.now()
-    event.registration_open = False
+    lifecycle.publish(event, bracket)
     await db.flush()
     ready = await bsync.create_matches(event, bracket, db)
     if not access.is_listed_lan_bracket(event):
@@ -2230,8 +2225,7 @@ async def _throw_away_bracket(
 ) -> None:
     if bracket:
         await db.execute(delete(EventIssues).where(EventIssues.event_id == event.id))
-        await db.delete(bracket)
-        await db.flush()
+        await lifecycle.throw_away_bracket(bracket, db)
     await _refresh_and_notify(event, await entries_of(event.id, db), db)
     await db.commit()
 

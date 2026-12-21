@@ -18,8 +18,8 @@ from app.models.brackets import (
 from app.models.users import Profiles
 from app.models.wallet import LedgerTransactions
 from app.services import bracket_access as access
+from app.services import event_lifecycle as lifecycle
 from app.services import event_money, ledger
-from app.services.bracket_sync import PAYOUT_DELAY
 from app.services.event_identity import facts_of, lock_events
 from app.services.money_alerts import send_money_alert
 from app.services.notifications import notify
@@ -252,7 +252,7 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
             .where(EventStandings.entry_id == entry_id)
             .values(prize_cents=cents)
         )
-    event.paid_out_at = clock.now()
+    lifecycle.mark_paid_out(event)
 
     base: NotificationData = {"event_id": event.public_id, "event_name": facts_of(event).name}
     for account_id, cents in plan.players.items():
@@ -307,7 +307,7 @@ async def pay_out_due(db: AsyncSession) -> tuple[int, list[tuple[str, str, str]]
                 if await pay_out(event, db):
                     paid += 1
         except PayoutHeld as why:
-            event.payout_due_at = clock.now() + PAYOUT_DELAY
+            lifecycle.hold_payout(event)
             held.append((public_id, name, str(why)))
     await db.flush()
     return paid, held
