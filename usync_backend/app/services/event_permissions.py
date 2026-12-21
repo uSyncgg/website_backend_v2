@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, NamedTuple, NoReturn
 
@@ -421,7 +421,34 @@ async def event_for_action(
 
     event = await event_by_public_id(public_id, db, lock=lock)
     actor = await require_on(user_id, event, action, db)
-    allowed = await lifecycle.require(when or action, event, db, lock=lock)
+    return await _acting_on(event, actor, when or action, db, lock=lock)
+
+
+async def event_for_entrant_action(
+    user_id: str | None,
+    public_id: str,
+    action: Action | Callable[[BracketEvents], Action],
+    db: AsyncSession,
+    *,
+    lock: bool = False,
+) -> ActingOn:
+    """
+    event_for_action for an entrant action, whose who needs the entry or team acting
+    (require_entrant, require_team_entrant), so the caller checks it after: when, then who. Its
+    stage refusals have always come first.
+
+    ::param action the action, or how to pick it from the event (pulling_out)
+    """
+
+    event = await event_by_public_id(public_id, db, lock=lock)
+    when = action(event) if callable(action) else action
+    return await _acting_on(event, await actor_for(user_id, event, db), when, db, lock=lock)
+
+
+async def _acting_on(
+    event: BracketEvents, actor: Actor, when: Action, db: AsyncSession, *, lock: bool
+) -> ActingOn:
+    allowed = await lifecycle.require(when, event, db, lock=lock)
     return ActingOn(event, actor, allowed.bracket, allowed.stage, allowed.no_op)
 
 
