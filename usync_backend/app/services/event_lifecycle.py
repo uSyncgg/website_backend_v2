@@ -23,9 +23,9 @@ from app.services.event_actions import Action
 Stage = Literal["registration", "seeding", "live", "complete", "paid_out", "cancelled"]
 STAGES: tuple[Stage, ...] = get_args(Stage)
 
-# The `stage` the API shows, unchanged until #28's stage tickets: `closed` for sign-ups closed with
-# no draft, `seeding` for any draft (sign-ups open or not) and Paid-Out shown as complete.
-ShownStage = Literal["registration", "closed", "seeding", "live", "complete", "cancelled"]
+# The `stage` the API shows, until #28's stage tickets: `seeding` for any draft (sign-ups open or
+# not) and Paid-Out shown as complete.
+ShownStage = Literal["registration", "seeding", "live", "complete", "cancelled"]
 
 # The bracket statuses past the draft, which decide Live and Completed.
 _STAGE_OF_BRACKET: dict[BracketStatus, Stage] = {"published": "live", "complete": "complete"}
@@ -53,10 +53,8 @@ def shown_stage(event: BracketEvents, bracket_status: BracketStatus | None) -> S
     stage = stage_of_status(event, bracket_status)
     if stage == "paid_out":
         return "complete"
-    if stage in ("registration", "seeding"):
-        if bracket_status == "draft":
-            return "seeding"
-        return "registration" if stage == "registration" else "closed"
+    if stage == "registration" and bracket_status == "draft":
+        return "seeding"
     return stage
 
 
