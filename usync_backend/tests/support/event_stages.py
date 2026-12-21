@@ -45,7 +45,10 @@ from tests.support.hosted_events import (
 from tests.support.responses import json_object
 
 # Today's stages, as the event page's `stage` shows them, plus paid_out (shown as complete today).
-Stage = Literal["registration", "closed", "seeding", "live", "complete", "paid_out", "cancelled"]
+# Seeding has two worlds: seeding_no_draft (sign-ups closed, no draft) and seeding (a draft).
+Stage = Literal[
+    "registration", "seeding_no_draft", "seeding", "live", "complete", "paid_out", "cancelled"
+]
 STAGES: tuple[Stage, ...] = get_args(Stage)
 
 # So the event can reach Paid-Out: a free event is never paid out.
@@ -101,7 +104,7 @@ async def reach(client: httpx.AsyncClient, world: World, stage: Stage, when_live
 
     if stage == "registration":
         return
-    if stage == "closed":
+    if stage == "seeding_no_draft":
         await _edit(client, world, registrationOpen=False)
         return
     seeds = [str(entry_id) for entry_id in world.entrant_ids]
@@ -124,9 +127,14 @@ async def reach(client: httpx.AsyncClient, world: World, stage: Stage, when_live
 async def check_reached(client: httpx.AsyncClient, world: World, stage: Stage) -> None:
     page = await _event_page(client, world)
     paid_out = page["money"]["paidOutAt"] is not None
-    assert (page["stage"], paid_out) == (
-        ("complete", True) if stage == "paid_out" else (stage, False)
-    ), page
+    if stage == "paid_out":
+        expected = ("complete", True)
+    elif stage == "seeding_no_draft":
+        expected = ("seeding", False)
+        assert page["bracket"] is None, page
+    else:
+        expected = (stage, False)
+    assert (page["stage"], paid_out) == expected, page
 
 
 # ---- what an action needs ----------------------------------------------------------

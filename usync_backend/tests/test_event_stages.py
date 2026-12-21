@@ -14,7 +14,7 @@ from tests.support.fake_stripe import FakeStripe
 # green. Only #28's listed behaviour changes flip rows, each marked "Flips" below:
 #   #260 delay is refused once Live.
 #   #261 the paid_out world shows stage paid_out (tests/support/event_stages.py check_reached).
-#   #262 the closed world shows stage seeding (check_reached); its rows stay.
+#   #262 folded Registration Closed into Seeding: the seeding_no_draft world, whose rows stayed.
 #   #263 the seeding world's draft closes sign-ups, so register is refused there.
 #
 # STAGE_TABLE[action][stage] is the outcome: ALLOWED (any 2xx), DROPPED (2xx, the edit ignored), or
@@ -40,7 +40,7 @@ FINISHED = Refused(409, "The event is finished, so it can't be cancelled.")
 HAS_MONEY = Refused(409, "Money has been paid into this event, so it can't be deleted.")
 NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
 
-BEFORE_LIVE: tuple[Stage, ...] = ("registration", "closed", "seeding")
+BEFORE_LIVE: tuple[Stage, ...] = ("registration", "seeding_no_draft", "seeding")
 
 
 def stages(default: Outcome, **by_stage: Outcome) -> dict[Stage, Outcome]:
@@ -76,7 +76,7 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "edit_other_details": read_only(),
     # Closing when already closed, or once Live, is a 2xx that changes nothing visible.
     "close_signups": read_only(),
-    # In Registration Open (and Seeding, whose sign-ups are open today) it's a 2xx no-op.
+    # In Registration Open (and the seeding world, whose sign-ups are open today) it's a 2xx no-op.
     "reopen_signups": read_only(live=CANT_REOPEN, complete=CANT_REOPEN),
     # Flipped (#260): Live and Completed are refused.
     "delay": until_live(Refused(409, "The bracket is live, so the start can't be delayed.")),
@@ -84,7 +84,7 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "save_draft": until_live(ALREADY_LIVE),
     # Live and Completed are a 2xx that changes nothing (the spec's table says Seeding only; not
     # among its behaviour changes).
-    "publish": read_only(registration=NO_SEEDING, closed=NO_SEEDING),
+    "publish": read_only(registration=NO_SEEDING, seeding_no_draft=NO_SEEDING),
     # With no draft it's a 2xx that changes nothing.
     "reset_draft": until_live(DRAFT_ONLY),
     "rule_on_match": once_live(),
@@ -130,7 +130,7 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     # A draft is thrown away (the spec's table says Live and Completed only; not among its
     # behaviour changes).
     "reset_published_bracket": read_only(
-        registration=NO_BRACKET, closed=NO_BRACKET, complete=HAS_RESULT
+        registration=NO_BRACKET, seeding_no_draft=NO_BRACKET, complete=HAS_RESULT
     ),
     "cancel_any_event": read_only(cancelled=ALLOWED),
 }

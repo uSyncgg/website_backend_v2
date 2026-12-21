@@ -1752,9 +1752,11 @@ async def register(
     (themself or a teammate), and can enter other teammates as separate entries.
     """
 
-    event = await access.event_by_public_id(public_id, db, lock=True)
-    await lifecycle.require("register", event, db, lock=True)
-    actor = await permissions.require_on(user_id, event, "sign_up_to_play", db)
+    acting = await permissions.event_for_entrant_action(
+        user_id, public_id, "register", db, lock=True
+    )
+    event, actor = acting.event, acting.actor
+    permissions.require(actor, "sign_up_to_play")
     _check_signup(event, body)
     team, registrant = await _entering_team(actor, body.team_id, event, "register", db)
     entries = await entries_of(event.id, db)
@@ -1873,14 +1875,14 @@ async def set_players(
     always a full roster. entrant_id picks which entry when they have several (solo events).
     """
 
-    event = await access.event_by_public_id(public_id, db, lock=True)
-    await lifecycle.require("set_roster", event, db, lock=True)
+    acting = await permissions.event_for_entrant_action(
+        user_id, public_id, "set_roster", db, lock=True
+    )
+    event = acting.event
     entries = await entries_of(event.id, db)
     if entrant_id:
         entries = [entry for entry in entries if str(entry.id) == entrant_id]
-    entry, _ = await permissions.require_entrant(
-        await permissions.actor_for(user_id, event, db), entries, "set_roster", db
-    )
+    entry, _ = await permissions.require_entrant(acting.actor, entries, "set_roster", db)
     team = await db.get_one(Teams, entry.team_id)
     chosen = await _full_roster(team, player_ids, facts_of(event).team_size, db)
     await _check_players(event, chosen, db, entry)
@@ -1930,6 +1932,10 @@ async def _remove_entry(event: BracketEvents, entry: BracketEntries, db: AsyncSe
     await db.commit()
 
 
+def _pulling_out(event: BracketEvents) -> Action:
+    return permissions.pulling_out(facts_of(event).team_size)
+
+
 async def unregister(
     user_id: str, public_id: str, db: AsyncSession, entrant_id: str | None = None
 ) -> HostedEventView:
@@ -1938,15 +1944,14 @@ async def unregister(
     entrant_id picks which entry when they have several.
     """
 
-    event = await access.event_by_public_id(public_id, db, lock=True)
-    pulling_out = permissions.pulling_out(facts_of(event).team_size)
-    await lifecycle.require(pulling_out, event, db, lock=True)
+    acting = await permissions.event_for_entrant_action(
+        user_id, public_id, _pulling_out, db, lock=True
+    )
+    event = acting.event
     entries = await entries_of(event.id, db)
     if entrant_id:
         entries = [entry for entry in entries if str(entry.id) == entrant_id]
-    entry, _ = await permissions.require_entrant(
-        await permissions.actor_for(user_id, event, db), entries, pulling_out, db
-    )
+    entry, _ = await permissions.require_entrant(acting.actor, entries, _pulling_out(event), db)
     await _remove_entry(event, entry, db)
     return await _event_out(event, user_id, db)
 
