@@ -278,9 +278,10 @@ class BracketEntries(Base):
     bracket is published. Both hold a spot (every entry counts towards max_entrants; there's no
     waitlist). Entries still short when the bracket is published are dropped.
 
-    team_id is never null for new hosted entries (the API checks it). It's nulled (not cascaded)
-    when the team is deleted after the event started, so the entry - and any bracket it's in -
-    survives. profile_id is the profile that entered it, nulled the same way.
+    team_id is never null for new hosted entries (the API checks it). A team can't be deleted
+    while its bracket is live; deleted after the bracket finishes, it's nulled (not cascaded) so
+    the entry and the bracket survive. profile_id is the profile that entered it, nulled the same
+    way.
 
     Entrants of a listed LAN's bracket have a source instead:
     'pass_order' (pass_order_id is the paid pass order it came from, nulled if that order is
