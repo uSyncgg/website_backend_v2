@@ -4,9 +4,11 @@ from collections.abc import Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.brackets import BracketEntries, BracketEntryPlayers
+from app.models.brackets import BracketEntries, BracketEntryPlayers, BracketEvents, NotificationData
 from app.models.teams import TeamMembers, Teams
 from app.models.users import Profiles
+from app.services import event_identity
+from app.services.notifications import notify
 
 # Plain entry and roster lookups, kept out of event_permissions so permission rules don't hide among
 # queries. It imports no other bracket service, so they can all import it.
@@ -153,3 +155,26 @@ async def player_accounts(
     ).all():
         out[entry_id].add(str(account_id))
     return out
+
+
+async def notify_sign_ups_closed(event: BracketEvents, db: AsyncSession) -> None:
+    """
+    Entrants learn seeding has started, and the owners and captains of entries still short of
+    players learn those entries need players before they're dropped at publishing.
+    """
+
+    entries = await entries_of(event.id, db)
+    about: NotificationData = {
+        "event_id": event.public_id,
+        "event_name": event_identity.facts_of(event).name,
+    }
+    told: set[str] = set()
+    short = [entry for entry in entries if entry.status == "needs_players"]
+    leaders = await leader_accounts(short, db)
+    for entry in short:
+        # One notice per short entry carries the seeding news too, so a leader who also plays
+        # elsewhere in the event isn't told it twice.
+        notify(db, leaders[entry.id], "sign_ups_closed", {**about, "team_name": entry.name})
+        told |= leaders[entry.id]
+    players = await player_accounts(entries, db)
+    notify(db, set().union(*players.values()) - told, "sign_ups_closed", about)

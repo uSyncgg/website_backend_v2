@@ -14,20 +14,19 @@ from app.models.brackets import (
     Brackets,
     BracketStatus,
     EventIssues,
-    NotificationData,
 )
 from app.models.host_data import CancelReason, Events
 from app.services import event_identity
 from app.services.bracket_access import bracket_of, is_listed_lan_bracket
-from app.services.entries import entries_of, leader_accounts, player_accounts
+from app.services.entries import notify_sign_ups_closed
 from app.services.event_actions import Action
-from app.services.notifications import notify
 
 # When a hosted event allows each named action (ADR backend-0008); who may do it is
 # event_permissions' (ADR backend-0007). An event's Event Stage is worked out from its columns
-# here and never stored, and every write that moves it between stages is here too. The stage table keeps the status codes and messages each action has
-# always had, including where today's rules differ from spec #28's table (marked "Today:"): only
-# the spec's listed behaviour changes may change a row.
+# here and never stored, and every write that moves it between stages is here too. The stage
+# table keeps the status codes and messages each action has always had, including where today's
+# rules differ from spec #28's table (marked "Today:"): only the spec's listed behaviour changes
+# may change a row.
 #
 # This module never imports money code: money modules move the money, then ask this one.
 
@@ -94,6 +93,7 @@ class StageRule:
 CANCELLED = "This event was cancelled."
 PAID_OUT = "This event has paid out its prizes, so it can't be changed."
 NOT_LIVE = "The bracket isn't live yet."
+BRACKET_LIVE_NO_PULL_OUT = "The bracket is live - you can't unregister now."
 PLAYOFF_NOT_READY = "Publish the bracket and play the group stage first."
 
 BEFORE_LIVE: tuple[Stage, ...] = ("registration", "seeding")
@@ -174,8 +174,8 @@ STAGE_RULES: dict[Action, StageRule] = {
     # Today: allowed once Paid-Out.
     "request_auto_pay": StageRule({"cancelled": "This event has no entry fee to pay."}),
     "set_roster": _until_live("The event has started, so its roster is locked."),
-    "pull_out": _until_live("The bracket is live - you can't unregister now."),
-    "pull_out_of_solo_event": _until_live("The bracket is live - you can't unregister now."),
+    "pull_out": _until_live(BRACKET_LIVE_NO_PULL_OUT),
+    "pull_out_of_solo_event": _until_live(BRACKET_LIVE_NO_PULL_OUT),
     "report_result": _once_live(),
     "report_no_show": _once_live(),
     "dispute_after_advancing": _once_live(),
@@ -450,30 +450,12 @@ async def set_sign_ups(event: BracketEvents, sign_ups_open: bool, db: AsyncSessi
 
 
 async def _close_sign_ups(event: BracketEvents, db: AsyncSession) -> None:
-    """
-    Registration Open to Seeding: entrants learn seeding has started, and the owners and captains
-    of entries still short of players learn those entries need players before they're dropped at
-    publishing.
-    """
+    """Registration Open to Seeding."""
 
     if not event.registration_open:
         return
     event.registration_open = False
-    entries = await entries_of(event.id, db)
-    about: NotificationData = {
-        "event_id": event.public_id,
-        "event_name": event_identity.facts_of(event).name,
-    }
-    told: set[str] = set()
-    short = [entry for entry in entries if entry.status == "needs_players"]
-    leaders = await leader_accounts(short, db)
-    for entry in short:
-        # One notice per short entry carries the seeding news too, so a leader who also plays
-        # elsewhere in the event isn't told it twice.
-        notify(db, leaders[entry.id], "sign_ups_closed", {**about, "team_name": entry.name})
-        told |= leaders[entry.id]
-    players = await player_accounts(entries, db)
-    notify(db, set().union(*players.values()) - told, "sign_ups_closed", about)
+    await notify_sign_ups_closed(event, db)
 
 
 async def save_draft(
@@ -503,11 +485,8 @@ async def save_draft(
 
 
 def publish(event: BracketEvents, bracket: Brackets) -> None:
-    """
-    Live: the bracket is posted and sign-ups close with it. Publishing with sign-ups reopened skips
-    Seeding, so there's no sign-ups-closed notice: short entries are dropped and told instead, and
-    the rest hear their matches are ready.
-    """
+    # Publishing with sign-ups reopened skips Seeding, so no sign-ups-closed notice goes out: the
+    # caller already tells short entries they're dropped.
 
     bracket.status, bracket.published_at = "published", clock.now()
     event.registration_open = False
