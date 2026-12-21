@@ -342,3 +342,21 @@ async def test_paid_out_event_cannot_be_cancelled(
     assert response.status_code == 409
     await check_paid(client, event, winner, runner_up)
     assert (await event_page(client, event))["money"]["cancelledAt"] is None
+
+
+async def test_a_paid_out_event_shows_as_paid_out_everywhere(client: httpx.AsyncClient):
+    event, winner, _ = await create_completed_event()
+    await sweep_once()
+
+    page = await event_page(client, event)
+    [hosting] = (await client.get("/brackets/hosting", headers=event.host.headers)).json()["events"]
+    [entered] = (await client.get("/brackets/entered", headers=winner.captain.headers)).json()[
+        "events"
+    ]
+    [on_profile] = (await client.get(f"/brackets/profile/{event.host.profile_public_id}")).json()[
+        "events"
+    ]
+
+    assert page["money"]["paidOutAt"] is not None
+    for shown in (page, hosting, entered, on_profile):
+        assert shown["stage"] == "paid_out"
