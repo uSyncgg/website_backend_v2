@@ -591,7 +591,7 @@ async def _event_out(
         # Staff are still building a listed LAN's bracket: its teams show once it's published.
         entries = []
     viewer_entrants = await permissions.actor_entrants(actor, entries, db)
-    pulling_out = permissions.pulling_out(facts.team_size)
+    pulling_out = permissions.pulling_out(event)
     viewer = viewer_entrants.viewer(pulling_out)
     match_viewer = viewer_entrants.viewer("report_result")
     # A captain can have several entrants in a solo event, and acts for each of them.
@@ -881,7 +881,7 @@ async def _summaries(
         can_manage = permissions.can(actor, "manage_event")
         entries = await entries_of(event.id, db) if user_id else []
         viewer = (await permissions.actor_entrants(actor, entries, db)).viewer(
-            permissions.pulling_out(facts.team_size)
+            permissions.pulling_out(event)
         )
         viewer_match: ViewerMatchView | None = None
         winner, place, prize = None, None, None
@@ -1929,10 +1929,6 @@ async def _remove_entry(event: BracketEvents, entry: BracketEntries, db: AsyncSe
     await db.commit()
 
 
-def _pulling_out(event: BracketEvents) -> Action:
-    return permissions.pulling_out(facts_of(event).team_size)
-
-
 async def unregister(
     user_id: str, public_id: str, db: AsyncSession, entrant_id: str | None = None
 ) -> HostedEventView:
@@ -1942,13 +1938,15 @@ async def unregister(
     """
 
     acting = await permissions.event_for_entrant_action(
-        user_id, public_id, _pulling_out, db, lock=True
+        user_id, public_id, permissions.pulling_out, db, lock=True
     )
     event = acting.event
     entries = await entries_of(event.id, db)
     if entrant_id:
         entries = [entry for entry in entries if str(entry.id) == entrant_id]
-    entry, _ = await permissions.require_entrant(acting.actor, entries, _pulling_out(event), db)
+    entry, _ = await permissions.require_entrant(
+        acting.actor, entries, permissions.pulling_out(event), db
+    )
     await _remove_entry(event, entry, db)
     return await _event_out(event, user_id, db)
 

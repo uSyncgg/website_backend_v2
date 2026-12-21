@@ -24,7 +24,7 @@ from app.services import event_lifecycle as lifecycle
 from app.services.bracket_access import event_by_public_id, is_listed_lan_bracket
 from app.services.entries import entries_of, my_team_roles, player_accounts
 from app.services.event_actions import Action
-from app.services.event_identity import lock_events
+from app.services.event_identity import facts_of, lock_events
 from app.services.naming import account_profile_ids
 
 # Who may do what to an event lives only here (ADR backend-0007), so a rule is read, changed and
@@ -686,8 +686,8 @@ def entry_team_role(team_role: str) -> EntrantRole | None:
     return None if team_role == "player" else TEAM_ROLES[team_role]
 
 
-def pulling_out(event_team_size: int) -> Action:
-    return "pull_out_of_solo_event" if event_team_size == 1 else "pull_out"
+def pulling_out(event: BracketEvents) -> Action:
+    return "pull_out_of_solo_event" if facts_of(event).team_size == 1 else "pull_out"
 
 
 async def require_team_entrant(
