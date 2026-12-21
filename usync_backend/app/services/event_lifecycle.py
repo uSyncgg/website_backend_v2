@@ -2,16 +2,17 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Literal, get_args
+from typing import Literal, TypeGuard, get_args
 
+from sqlalchemy import ColumnElement, Select, and_, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
 from app.core.errors import Conflict
-from app.models.brackets import BracketEvents, Brackets, BracketStatus
+from app.models.brackets import BracketEvents, Brackets, BracketStatus, EventIssues
 from app.models.host_data import CancelReason, Events
 from app.services import event_identity
-from app.services.bracket_access import bracket_of, is_cancelled
+from app.services.bracket_access import bracket_of, cancelled_clause, is_cancelled
 from app.services.event_actions import Action
 
 # When a hosted event allows each named action (ADR backend-0008); who may do it is
@@ -281,6 +282,110 @@ def allowed_edits[Value](stage: Stage, changes: dict[str, Value]) -> dict[str, V
     if changes.get("registration_open"):
         raise Conflict("The bracket is live, so sign-ups can't reopen.")
     return {field: value for field, value in changes.items() if field not in FROZEN_ONCE_LIVE}
+
+
+# ---- stage facts for code outside the actions ---------------------------------------------
+# Team sync and deletion, profile deletion, event views and the sweeper ask these rather than
+# reading the stage columns. The clauses are for queries on bracket_events.
+
+
+def bracket_published(bracket: Brackets | None) -> TypeGuard[Brackets]:
+    """
+    Whether the bracket has been published: Live or Completed, and still so once the event is
+    cancelled or paid out. From then on rosters are locked and its matches are public.
+    """
+
+    return bracket is not None and bracket.status != "draft"
+
+
+def bracket_complete(bracket: Brackets | None) -> TypeGuard[Brackets]:
+    """Whether every match of the bracket is decided (Completed, or since paid out or cancelled)."""
+
+    return bracket is not None and bracket.status == "complete"
+
+
+def is_live(event: BracketEvents, bracket: Brackets | None) -> bool:
+    return stage_of(event, bracket) == "live"
+
+
+def _has_bracket(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
+    return exists(
+        select(Brackets.id)
+        .where(Brackets.event_id == BracketEvents.id, *conditions)
+        .correlate(BracketEvents)
+    )
+
+
+def bracket_published_clause() -> ColumnElement[bool]:
+    """bracket_published as a SQL condition."""
+
+    return _has_bracket(Brackets.status != "draft")
+
+
+def bracket_in_play_clause() -> ColumnElement[bool]:
+    """A published bracket that isn't complete yet (Live, unless the event is cancelled)."""
+
+    return _has_bracket(Brackets.status == "published")
+
+
+def bracket_complete_clause() -> ColumnElement[bool]:
+    """bracket_complete as a SQL condition."""
+
+    return _has_bracket(Brackets.status == "complete")
+
+
+def unfinished_clause() -> ColumnElement[bool]:
+    """
+    Events still running: not Cancelled or Paid-Out, and not a free event that's Completed (an
+    event with money owes its prizes until it pays out). For queries that join Events.
+    """
+
+    free_done = and_(BracketEvents.prize_funding.is_(None), bracket_complete_clause())
+    return and_(~cancelled_clause(), BracketEvents.paid_out_at.is_(None), ~free_done)
+
+
+def auto_cancel_due(limit: int) -> Select[tuple[BracketEvents]]:
+    """
+    Events with money and a minimum whose start time has come before their bracket was published,
+    soonest first: the sweeper cancels those still short of their minimum.
+    """
+
+    return (
+        select(BracketEvents)
+        .join(BracketEvents.event)
+        .where(BracketEvents.prize_funding.is_not(None))
+        .where(~cancelled_clause())
+        .where(BracketEvents.min_entrants.is_not(None))
+        .where(Events.starts_at <= clock.now())
+        .where(~bracket_published_clause())
+        .order_by(Events.starts_at)
+        .limit(limit)
+    )
+
+
+def payout_due(limit: int) -> Select[tuple[BracketEvents]]:
+    """
+    Completed events with money whose payout is due and whose admin queue has nothing open or
+    claimed, longest due first: the sweeper pays them out.
+    """
+
+    open_issue = (
+        select(EventIssues.id)
+        .where(EventIssues.event_id == BracketEvents.id)
+        .where(EventIssues.status.in_(("open", "claimed")))
+    )
+    return (
+        select(BracketEvents)
+        .join(BracketEvents.event)
+        .where(BracketEvents.payout_due_at <= clock.now())
+        .where(BracketEvents.paid_out_at.is_(None))
+        .where(BracketEvents.prize_funding.is_not(None))
+        .where(~cancelled_clause())
+        .where(bracket_complete_clause())
+        .where(~exists(open_issue))
+        .order_by(BracketEvents.payout_due_at)
+        .limit(limit)
+    )
 
 
 # ---- moving between stages -------------------------------------------------------------
