@@ -1,5 +1,7 @@
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Literal, TypeGuard, get_args
 
 from sqlalchemy import ColumnElement, Select, and_, exists, select
@@ -8,13 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import clock
 from app.core.errors import Conflict
 from app.models.brackets import BracketEvents, Brackets, BracketStatus, EventIssues
-from app.models.host_data import Events
+from app.models.host_data import CancelReason, Events
+from app.services import event_identity
 from app.services.bracket_access import bracket_of, cancelled_clause, is_cancelled
 from app.services.event_actions import Action
 
 # When a hosted event allows each named action (ADR backend-0008); who may do it is
 # event_permissions' (ADR backend-0007). An event's Event Stage is worked out from its columns
-# here and never stored. The stage table keeps the status codes and messages each action has
+# here and never stored, and every write that moves it between stages is here too. The stage table keeps the status codes and messages each action has
 # always had, including where today's rules differ from spec #28's table (marked "Today:"): only
 # the spec's listed behaviour changes may change a row.
 #
@@ -389,3 +392,99 @@ def payout_due(limit: int) -> Select[tuple[BracketEvents]]:
         .order_by(BracketEvents.payout_due_at)
         .limit(limit)
     )
+
+
+# ---- moving between stages -------------------------------------------------------------
+# The only writes to the stage columns (bracket status, sign-ups open, payout due, paid out,
+# cancelled) once an event exists. Each runs in the caller's transaction, on rows it has locked.
+
+# How long final standings stand unchanged before an event with money pays out, so a result can
+# still be corrected first.
+PAYOUT_DELAY = timedelta(hours=24)
+
+
+def set_sign_ups(event: BracketEvents, sign_ups_open: bool) -> None:
+    event.registration_open = sign_ups_open
+
+
+async def save_draft(
+    event: BracketEvents, created_by_profile_id: uuid.UUID | None, db: AsyncSession
+) -> Brackets:
+    """Starts the event's draft bracket (the caller writes its seeds)."""
+
+    bracket = Brackets(
+        id=uuid.uuid4(),
+        event_id=event.id,
+        format=event.format,
+        status="draft",
+        created_by_profile_id=created_by_profile_id,
+    )
+    db.add(bracket)
+    await db.flush()
+    return bracket
+
+
+def publish(event: BracketEvents, bracket: Brackets) -> None:
+    """Live: the bracket is posted and sign-ups close with it."""
+
+    bracket.status, bracket.published_at = "published", clock.now()
+    event.registration_open = False
+
+
+async def throw_away_bracket(bracket: Brackets, db: AsyncSession) -> None:
+    """Back to before seeding: the bracket goes, with its matches. Sign-ups stay as they are."""
+
+    await db.delete(bracket)
+    await db.flush()
+
+
+def settle_completion(bracket: Brackets, finished: bool) -> None:
+    """
+    Completed once every match is decided; back to Live when a correction reopens one.
+    """
+
+    if finished:
+        if bracket.status != "complete":
+            bracket.status, bracket.completed_at = "complete", clock.now()
+    elif bracket.status == "complete":
+        bracket.status, bracket.completed_at = "published", None
+
+
+def restart_payout_clock(event: BracketEvents, decided: bool) -> None:
+    """
+    The final standings changed: an event with money pays out PAYOUT_DELAY from now, or not at all
+    while they're undecided.
+    """
+
+    if event.prize_funding:
+        event.payout_due_at = clock.now() + PAYOUT_DELAY if decided else None
+
+
+def hold_payout(event: BracketEvents) -> None:
+    """The payout couldn't go through: retried PAYOUT_DELAY from now."""
+
+    event.payout_due_at = clock.now() + PAYOUT_DELAY
+
+
+def mark_paid_out(event: BracketEvents) -> None:
+    event.paid_out_at = clock.now()
+
+
+async def cancel(event: BracketEvents, reason: CancelReason, db: AsyncSession) -> None:
+    """
+    Cancelled: sign-ups close and no payout is due. The money module has refunded everything first.
+    """
+
+    await event_identity.change_facts(event, db, cancelled_at=clock.now(), cancel_reason=reason)
+    event.registration_open = False
+    event.payout_due_at = None
+
+
+def uncancel_listed_lan(lan_event: Events) -> None:
+    """
+    A listed LAN's event gets a bracket again. A cancel_reason left by a cancelled bracket that's
+    since been deleted would cancel the new one.
+    """
+
+    if lan_event.cancel_reason is not None:
+        lan_event.cancelled_at = lan_event.cancel_reason = None
