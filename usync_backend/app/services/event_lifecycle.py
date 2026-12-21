@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict
 from app.models.brackets import BracketEvents, Brackets, BracketStatus
-from app.services.bracket_access import bracket_of, is_cancelled
+from app.services.bracket_access import bracket_of, is_cancelled, is_listed_lan_bracket
 from app.services.event_actions import Action
 
 # When a hosted event allows each named action (ADR backend-0008); who may do it is
@@ -184,6 +184,12 @@ STAGE_RULES: dict[Action, StageRule] = {
     "reset_playoff": _once_live(PLAYOFF_NOT_READY),
 }
 
+# A listed LAN's bracket, where its rule differs from a hosted event's: its stages are #170's.
+LISTED_LAN_BRACKET_RULES: dict[Action, StageRule] = {
+    # Spec #28 refuses a delay once Live for hosted events only.
+    "delay": _read_only(),
+}
+
 _WITHOUT_RULE = set(get_args(Action)) - set(STAGE_RULES)
 if _WITHOUT_RULE:
     raise RuntimeError(f"Actions with no stage rule: {sorted(_WITHOUT_RULE)}")
@@ -203,13 +209,13 @@ class Allowed:
     no_op: bool
 
 
-def require_in(action: Action, stage: Stage) -> bool:
+def require_in(action: Action, stage: Stage, *, listed_lan_bracket: bool = False) -> bool:
     """
     Raises the stage's refusal (Conflict) unless it allows the action. True when the action changes
     nothing in this stage.
     """
 
-    rule = STAGE_RULES[action]
+    rule = (listed_lan_bracket and LISTED_LAN_BRACKET_RULES.get(action)) or STAGE_RULES[action]
     refusal = rule.refused.get(stage)
     if refusal is not None:
         raise Conflict(refusal)
@@ -224,7 +230,11 @@ async def require(action: Action, event: BracketEvents, db: AsyncSession, *, loc
 
     bracket = await bracket_of(event.id, db, lock=lock)
     stage = stage_of(event, bracket)
-    return Allowed(bracket, stage, require_in(action, stage))
+    return Allowed(
+        bracket,
+        stage,
+        require_in(action, stage, listed_lan_bracket=is_listed_lan_bracket(event)),
+    )
 
 
 # Actions that need the bracket itself, and what they say when there's none yet. Where the stage

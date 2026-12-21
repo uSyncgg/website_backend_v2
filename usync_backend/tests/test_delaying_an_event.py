@@ -2,13 +2,24 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
+from sqlalchemy import select, update
 
+from app.core.db import AsyncSessionLocal
+from app.models.brackets import BracketEvents, Brackets
 from tests.support.completed_events import complete_event
-from tests.support.hosted_events import add_entries, create_event, event_page, go_live
+from tests.support.hosted_events import (
+    add_entries,
+    create_event,
+    event_page,
+    go_live,
+    seed_and_publish,
+)
+from tests.support.listed_brackets import listed_bracket
 from tests.support.notifications import notifications
 
 # A host delays the start only before the bracket is Live (#260): once it's underway, a "start
-# time moved" notice would mislead everyone entered.
+# time moved" notice would mislead everyone entered. A listed LAN's bracket keeps its delay in
+# every stage: its stages are #170's.
 
 STARTS_AT = datetime(2030, 1, 1, 18, tzinfo=UTC)
 
@@ -59,3 +70,28 @@ async def test_delaying_once_live_is_refused_and_tells_nobody(
     for entry in entries:
         for player in entry.team.players:
             assert "event_delayed" not in await notifications(client, player)
+
+
+@pytest.mark.parametrize("stage", ["live", "complete"])
+async def test_staff_still_delay_a_listed_lan_bracket_once_it_is_live(
+    client: httpx.AsyncClient, stage: str
+):
+    bracket = await listed_bracket(client, "single_elim", 4)
+    await seed_and_publish(client, bracket, bracket.seeds, bracket.staff)
+    if stage == "complete":
+        async with AsyncSessionLocal.begin() as db:
+            event = select(BracketEvents.id).where(BracketEvents.public_id == bracket.public_id)
+            await db.execute(
+                update(Brackets).where(Brackets.event_id.in_(event)).values(status="complete")
+            )
+
+    response = await client.post(
+        f"/brackets/{bracket.public_id}/delays",
+        json={"startsAt": "2030-01-01T19:00:00Z", "reason": "Venue opens late"},
+        headers=bracket.staff.headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert datetime.fromisoformat(response.json()["startsAt"]) == datetime(
+        2030, 1, 1, 19, tzinfo=UTC
+    )
