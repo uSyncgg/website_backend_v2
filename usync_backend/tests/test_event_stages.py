@@ -76,7 +76,7 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "edit_other_details": read_only(),
     # Closing when already closed, or once Live, is a 2xx that changes nothing visible.
     "close_signups": read_only(),
-    # In Registration Open (and the seeding world, whose sign-ups are open today) it's a 2xx no-op.
+    # In Registration Open it's a 2xx no-op.
     "reopen_signups": read_only(live=CANT_REOPEN, complete=CANT_REOPEN),
     # Flips (#260): Live and Completed are refused.
     "delay": read_only(),
@@ -107,8 +107,8 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     # Cancelling a cancelled event is a 2xx that changes nothing.
     "cancel_event": read_only(complete=FINISHED, cancelled=ALLOWED),
     # ---- entering and playing ----
-    # Flips (#263): Seeding is refused with SIGNUPS_CLOSED.
-    "register": read_only(SIGNUPS_CLOSED, registration=ALLOWED, seeding=ALLOWED),
+    # Flipped (#263): Seeding is refused with SIGNUPS_CLOSED.
+    "register": read_only(SIGNUPS_CLOSED, registration=ALLOWED),
     # Not locked: its own cancelled check refuses Cancelled, and nothing refuses Paid-Out.
     "request_auto_pay": stages(ALLOWED, cancelled=NO_ENTRY_FEE),
     "set_roster": until_live(ROSTER_LOCKED),
