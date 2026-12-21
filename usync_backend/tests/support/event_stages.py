@@ -44,7 +44,7 @@ from tests.support.hosted_events import (
 )
 from tests.support.responses import json_object
 
-# Today's stages, as the event page's `stage` shows them, plus paid_out (shown as complete today).
+# The stages, as the event page's `stage` shows them.
 # Seeding has two worlds: seeding_no_draft (sign-ups closed, no draft) and seeding (a draft).
 Stage = Literal[
     "registration", "seeding_no_draft", "seeding", "live", "complete", "paid_out", "cancelled"
@@ -128,7 +128,7 @@ async def check_reached(client: httpx.AsyncClient, world: World, stage: Stage) -
     page = await _event_page(client, world)
     paid_out = page["money"]["paidOutAt"] is not None
     if stage == "paid_out":
-        expected = ("complete", True)
+        expected = ("paid_out", True)
     elif stage == "seeding_no_draft":
         expected = ("seeding", False)
         assert page["bracket"] is None, page

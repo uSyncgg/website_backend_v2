@@ -34,9 +34,6 @@ from app.services.notifications import notify
 Stage = Literal["registration", "seeding", "live", "complete", "paid_out", "cancelled"]
 STAGES: tuple[Stage, ...] = get_args(Stage)
 
-# The `stage` the API shows, until #28's stage tickets: Paid-Out shown as complete.
-ShownStage = Literal["registration", "seeding", "live", "complete", "cancelled"]
-
 # The bracket statuses past the draft, which decide Live and Completed.
 _STAGE_OF_BRACKET: dict[BracketStatus, Stage] = {"published": "live", "complete": "complete"}
 
@@ -55,15 +52,6 @@ def stage_of_status(event: BracketEvents, bracket_status: BracketStatus | None) 
     if bracket_status is not None and bracket_status != "draft":
         return _STAGE_OF_BRACKET[bracket_status]
     return "registration" if event.registration_open else "seeding"
-
-
-def shown_stage(event: BracketEvents, bracket_status: BracketStatus | None) -> ShownStage:
-    """The event's stage as the API shows it (see ShownStage)."""
-
-    stage = stage_of_status(event, bracket_status)
-    if stage == "paid_out":
-        return "complete"
-    return stage
 
 
 # ---- the stage table -------------------------------------------------------------------
