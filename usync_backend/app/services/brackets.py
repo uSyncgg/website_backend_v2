@@ -1299,7 +1299,7 @@ async def create_event(
         description=body.description,
         venue=body.venue.strip() if location_type == "in_person" else "",
     )
-    lifecycle.set_sign_ups(event, body.registration_open)
+    lifecycle.start_sign_ups(event, body.registration_open)
     await event_identity.add_hosted_event(event, facts, db)
     for profile_public_id in dict.fromkeys(body.admins):
         await _invite_admin(event, profile_public_id, db)
@@ -1382,7 +1382,7 @@ async def update_event(
         shared["venue"] = values.pop("venue")
     await event_identity.change_facts(event, db, **shared)
     if "registration_open" in values:
-        lifecycle.set_sign_ups(event, values.pop("registration_open"))
+        await lifecycle.set_sign_ups(event, values.pop("registration_open"), db)
     for key, value in values.items():
         setattr(event, key, value)
     await db.flush()

@@ -38,12 +38,14 @@ async def test_a_disputed_match_tells_every_picked_player_the_host_and_event_adm
         assert await notifications(client, player) == {
             "match_ready": about_match | {"opponent": second.team.name},
             "score_disputed": about_match | {"opponent": second.team.name},
+            "sign_ups_closed": about_event(event),
         }
     for player in second.team.players:
         assert await notifications(client, player) == {
             "match_ready": about_match | {"opponent": first.team.name},
             "opponent_reported": about_match | {"opponent": first.team.name},
             "score_disputed": about_match | {"opponent": first.team.name},
+            "sign_ups_closed": about_event(event),
         }
     issue_opened = {
         "issue_opened": about_match
@@ -163,8 +165,9 @@ async def test_marking_notifications_read_returns_them_with_their_contents(
     event, entries = await live_event(client)
     captain = entries[0].team.captain
 
-    [notification] = await read_all_notifications(client, captain)
+    read = await read_all_notifications(client, captain)
 
+    [notification] = [n for n in read if n["type"] == "match_ready"]
     assert notification["read"] is True
     assert notification["data"] == about_event(event) | {
         "match_id": "r0m0",

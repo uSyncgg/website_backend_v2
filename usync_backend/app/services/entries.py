@@ -91,42 +91,46 @@ async def entry_accounts(
     owner and captains (who run its sign-up even when not playing).
     """
 
+    out = await player_accounts(entries, db)
+    for entry_id, leaders in (await leader_accounts(entries, db)).items():
+        out[entry_id] |= leaders
+    return out
+
+
+async def leader_accounts(
+    entries: list[BracketEntries], db: AsyncSession
+) -> dict[uuid.UUID, set[str]]:
+    """
+    { entry_id: {account ids} } of a team entry's owner and captains, whether or not they play.
+    """
+
     out: dict[uuid.UUID, set[str]] = {entry.id: set() for entry in entries}
-    if not entries:
-        return out
-    for entry_id, account_id in (
-        await db.execute(
-            select(BracketEntryPlayers.entry_id, Profiles.account_id)
-            .join(Profiles, Profiles.id == BracketEntryPlayers.profile_id)
-            .where(BracketEntryPlayers.entry_id.in_(out))
-        )
-    ).all():
-        out[entry_id].add(str(account_id))
     by_team: dict[uuid.UUID, list[uuid.UUID]] = {}
     for entry in entries:
         if entry.team_id:
             by_team.setdefault(entry.team_id, []).append(entry.id)
-    if by_team:
-        leaders = [
-            *(
-                await db.execute(
-                    select(Teams.id, Profiles.account_id)
-                    .join(Profiles, Profiles.id == Teams.owner_profile_id)
-                    .where(Teams.id.in_(by_team))
-                )
-            ).all(),
-            *(
-                await db.execute(
-                    select(TeamMembers.team_id, Profiles.account_id)
-                    .join(Profiles, Profiles.id == TeamMembers.profile_id)
-                    .where(TeamMembers.team_id.in_(by_team))
-                    .where(TeamMembers.role == "captain")
-                )
-            ).all(),
-        ]
-        for team_id, account_id in leaders:
-            for entry_id in by_team[team_id]:
-                out[entry_id].add(str(account_id))
+    if not by_team:
+        return out
+    leaders = [
+        *(
+            await db.execute(
+                select(Teams.id, Profiles.account_id)
+                .join(Profiles, Profiles.id == Teams.owner_profile_id)
+                .where(Teams.id.in_(by_team))
+            )
+        ).all(),
+        *(
+            await db.execute(
+                select(TeamMembers.team_id, Profiles.account_id)
+                .join(Profiles, Profiles.id == TeamMembers.profile_id)
+                .where(TeamMembers.team_id.in_(by_team))
+                .where(TeamMembers.role == "captain")
+            )
+        ).all(),
+    ]
+    for team_id, account_id in leaders:
+        for entry_id in by_team[team_id]:
+            out[entry_id].add(str(account_id))
     return out
 
 

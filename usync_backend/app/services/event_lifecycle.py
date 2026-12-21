@@ -9,11 +9,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
 from app.core.errors import Conflict
-from app.models.brackets import BracketEvents, Brackets, BracketStatus, EventIssues
+from app.models.brackets import (
+    BracketEvents,
+    Brackets,
+    BracketStatus,
+    EventIssues,
+    NotificationData,
+)
 from app.models.host_data import CancelReason, Events
 from app.services import event_identity
 from app.services.bracket_access import bracket_of, is_listed_lan_bracket
+from app.services.entries import entries_of, leader_accounts, player_accounts
 from app.services.event_actions import Action
+from app.services.notifications import notify
 
 # When a hosted event allows each named action (ADR backend-0008); who may do it is
 # event_permissions' (ADR backend-0007). An event's Event Stage is worked out from its columns
@@ -428,8 +436,44 @@ def payout_due(limit: int) -> Select[tuple[BracketEvents]]:
 PAYOUT_DELAY = timedelta(hours=24)
 
 
-def set_sign_ups(event: BracketEvents, sign_ups_open: bool) -> None:
+def start_sign_ups(event: BracketEvents, sign_ups_open: bool) -> None:
+    """A new event's sign-ups, set before it's added: there's nobody to tell yet."""
+
     event.registration_open = sign_ups_open
+
+
+async def set_sign_ups(event: BracketEvents, sign_ups_open: bool, db: AsyncSession) -> None:
+    if sign_ups_open:
+        event.registration_open = True
+    else:
+        await _close_sign_ups(event, db)
+
+
+async def _close_sign_ups(event: BracketEvents, db: AsyncSession) -> None:
+    """
+    Registration Open to Seeding: entrants learn seeding has started, and the owners and captains
+    of entries still short of players learn those entries need players before they're dropped at
+    publishing.
+    """
+
+    if not event.registration_open:
+        return
+    event.registration_open = False
+    entries = await entries_of(event.id, db)
+    about: NotificationData = {
+        "event_id": event.public_id,
+        "event_name": event_identity.facts_of(event).name,
+    }
+    told: set[str] = set()
+    short = [entry for entry in entries if entry.status == "needs_players"]
+    leaders = await leader_accounts(short, db)
+    for entry in short:
+        # One notice per short entry carries the seeding news too, so a leader who also plays
+        # elsewhere in the event isn't told it twice.
+        notify(db, leaders[entry.id], "sign_ups_closed", {**about, "team_name": entry.name})
+        told |= leaders[entry.id]
+    players = await player_accounts(entries, db)
+    notify(db, set().union(*players.values()) - told, "sign_ups_closed", about)
 
 
 async def save_draft(
@@ -443,7 +487,7 @@ async def save_draft(
     bracket, started when there's none yet (the caller writes its seeds).
     """
 
-    event.registration_open = False
+    await _close_sign_ups(event, db)
     if bracket is not None:
         return bracket
     bracket = Brackets(
@@ -459,7 +503,11 @@ async def save_draft(
 
 
 def publish(event: BracketEvents, bracket: Brackets) -> None:
-    """Live: the bracket is posted and sign-ups close with it."""
+    """
+    Live: the bracket is posted and sign-ups close with it. Publishing with sign-ups reopened skips
+    Seeding, so there's no sign-ups-closed notice: short entries are dropped and told instead, and
+    the rest hear their matches are ready.
+    """
 
     bracket.status, bracket.published_at = "published", clock.now()
     event.registration_open = False
