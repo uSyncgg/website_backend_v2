@@ -113,8 +113,8 @@ STAGE_RULES: dict[Action, StageRule] = {
     "edit_best_of": _read_only(),
     # Live and Completed drop the frozen fields and refuse reopening: allowed_edits.
     "edit_details": _read_only(),
-    # Today: Live and Completed are allowed (#260 refuses them).
-    "delay": _read_only(),
+    # Once underway, a "start time moved" notice would mislead everyone entered.
+    "delay": _until_live("The bracket is live, so the start can't be delayed."),
     "remove_entrant": _until_live("The bracket is live, so the entrant list is locked."),
     "save_draft": _until_live("The bracket is already live. Reset it to reseed."),
     # Needs a draft: bracket_for. Today: allowed with sign-ups open, and a no-op once Live.

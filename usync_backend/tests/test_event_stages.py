@@ -78,8 +78,8 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "close_signups": read_only(),
     # In Registration Open (and Seeding, whose sign-ups are open today) it's a 2xx no-op.
     "reopen_signups": read_only(live=CANT_REOPEN, complete=CANT_REOPEN),
-    # Flips (#260): Live and Completed are refused.
-    "delay": read_only(),
+    # Flipped (#260): Live and Completed are refused.
+    "delay": until_live(Refused(409, "The bracket is live, so the start can't be delayed.")),
     "remove_entrant": until_live(ENTRANTS_LOCKED),
     "save_draft": until_live(ALREADY_LIVE),
     # Live and Completed are a 2xx that changes nothing (the spec's table says Seeding only; not
