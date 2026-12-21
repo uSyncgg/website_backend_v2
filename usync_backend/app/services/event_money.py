@@ -25,6 +25,7 @@ from app.models.wallet import (
 from app.schemas.brackets import MoneySettings
 from app.services import PLATFORM_FEE_PERCENT, event_identity, ledger
 from app.services import bracket_access as access
+from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 from app.services.entries import entries_of, entry_accounts
 from app.services.naming import joined_names
@@ -704,11 +705,6 @@ async def cancel(event: BracketEvents, reason: CancelReason, db: AsyncSession) -
 
     if access.is_cancelled(event):
         return
-    if event.paid_out_at is not None:
-        # The money has gone to the winners and the host; there's nothing left to refund.
-        raise HTTPException(
-            status_code=409, detail="This event has paid out its prizes, so it can't be cancelled."
-        )
     for payment_id in await _paid_ids(db, EntryPayments.event_id == event.id):
         await refund_payment(payment_id, event, db)
     await refund_guarantee(event, db)
@@ -716,9 +712,7 @@ async def cancel(event: BracketEvents, reason: CancelReason, db: AsyncSession) -
     if left:
         # Only possible if money moved outside this module: stop rather than strand it.
         raise RuntimeError(f"Event {event.id} still holds money after cancelling: {left}")
-    await event_identity.change_facts(event, db, cancelled_at=clock.now(), cancel_reason=reason)
-    event.registration_open = False
-    event.payout_due_at = None
+    await lifecycle.cancel(event, reason, db)
     entries = await entry_accounts(await entries_of(event.id, db), db)
     people = set().union(*entries.values()) if entries else set()
     notify(
