@@ -39,6 +39,20 @@ async def save_draft(
     return json_object(await save_draft_bracket(client, event, entry_ids(entries), event.host))
 
 
+async def set_sign_ups(
+    client: httpx.AsyncClient, event: HostedEvent, sign_ups_open: bool
+) -> dict[str, Any]:
+    """The host closes or reopens sign-ups through the event's edit. Returns the host's page."""
+
+    return json_object(
+        await client.patch(
+            f"/brackets/{event.public_id}",
+            json={"registrationOpen": sign_ups_open},
+            headers=event.host.headers,
+        )
+    )
+
+
 def sides(round_: list[dict[str, Any]]) -> list[tuple[str, str]]:
     return [(match["a"], match["b"]) for match in round_]
 
@@ -63,6 +77,32 @@ async def test_the_public_cant_see_a_draft_bracket(client: httpx.AsyncClient):
 
     assert (await event_page(client, event))["bracket"] is None
     assert (await event_page(client, event, entries[0].team.captain))["bracket"] is None
+
+
+async def test_saving_a_draft_closes_sign_ups(client: httpx.AsyncClient):
+    event = await create_event(team_size=2)
+
+    page = await save_draft(client, event, await add_entries(event, 4))
+
+    assert (page["stage"], page["registrationOpen"]) == ("seeding", False)
+    refused = await register(client, event, await create_team(2))
+    assert_refused(refused, 409, "Sign-ups are closed.")
+
+
+async def test_reopening_sign_ups_in_seeding_keeps_the_draft_until_they_close_again(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(team_size=2)
+    entries = await add_entries(event, 4)
+    await save_draft(client, event, entries)
+
+    reopened = await set_sign_ups(client, event, True)
+
+    assert (reopened["stage"], reopened["bracket"]["seeds"]) == ("registration", entry_ids(entries))
+    late = await register(client, event, await create_team(2))
+    assert late.status_code == 200, late.text
+    closed = await set_sign_ups(client, event, False)
+    assert (closed["stage"], closed["bracket"]["seeds"]) == ("seeding", entry_ids(entries))
 
 
 async def test_publishing_a_stale_draft_rebuilds_it_for_review(client: httpx.AsyncClient):

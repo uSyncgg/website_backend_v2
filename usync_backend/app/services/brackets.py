@@ -698,7 +698,7 @@ async def _event_out(
         "signupForm": event.signup_form or {"playerFields": [], "questions": []},
         "delays": event.delays or [],
         "createdAt": _iso(event.created_at),
-        "stage": lifecycle.shown_stage(event, bracket.status if bracket else None),
+        "stage": lifecycle.stage_of(event, bracket),
         "hostProfile": host.public_id if host else None,
         "host": _profile_ref(host) if host else None,
         "money": await money.event_money_out(event, db),
@@ -939,7 +939,7 @@ async def _summaries(
                 "formatLabel": format_labels.get(event.format, event.format),
                 "teamSize": f"{facts.team_size}v{facts.team_size}",
                 "startsAt": _iso(facts.starts_at),
-                "stage": lifecycle.shown_stage(event, bracket.status if bracket else None),
+                "stage": lifecycle.stage_of(event, bracket),
                 "hostProfile": hosts.get(host_profile_id),
                 "maxEntrants": event.max_entrants,
                 "entryFeeCents": event.entry_fee_cents,
@@ -1197,7 +1197,7 @@ async def discover_events(
                 "poolCents": pools.get(event.id, 0),
                 "signedUp": signed_up.get(event.id, 0),
                 "maxEntrants": event.max_entrants,
-                "stage": lifecycle.shown_stage(event, bracket_status),
+                "stage": lifecycle.stage_of_status(event, bracket_status),
             }
         )
     return {"events": out, "nextCursor": _cursor(events[-1]) if more else None}
@@ -2073,8 +2073,8 @@ async def save_draft(
     user_id: str, public_id: str, seeds: list[str], db: AsyncSession
 ) -> HostedEventView:
     """
-    Saves (or replaces) the draft seeding. The response carries the bracket it makes, so the
-    seeding page previews it straight from the server.
+    Saves (or replaces) the draft seeding, closing sign-ups. The response carries the bracket it
+    makes, so the seeding page previews it straight from the server.
     """
 
     acting = await permissions.event_for_action(user_id, public_id, "save_draft", db, lock=True)
@@ -2092,10 +2092,9 @@ async def save_draft(
             status_code=422,
             detail=f"You need at least {fmt.min_entrants} entrants to build a bracket.",
         )
-    if bracket is None:
-        bracket = await lifecycle.save_draft(
-            event, await permissions.acting_profile(acting.actor, event, db), db
-        )
+    bracket = await lifecycle.save_draft(
+        event, bracket, await permissions.acting_profile(acting.actor, event, db), db
+    )
     await _write_seeds(bracket, seeds, db)
     await db.commit()
     return await _event_out(event, user_id, db)

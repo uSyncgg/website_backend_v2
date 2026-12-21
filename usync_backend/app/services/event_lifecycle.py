@@ -46,15 +46,6 @@ def stage_of_status(event: BracketEvents, bracket_status: BracketStatus | None) 
     return "registration" if event.registration_open else "seeding"
 
 
-def shown_stage(event: BracketEvents, bracket_status: BracketStatus | None) -> Stage:
-    """The event's stage as the API shows it: until #263, `seeding` for any draft, sign-ups open or not."""
-
-    stage = stage_of_status(event, bracket_status)
-    if stage == "registration" and bracket_status == "draft":
-        return "seeding"
-    return stage
-
-
 # ---- the stage table -------------------------------------------------------------------
 
 
@@ -147,8 +138,7 @@ STAGE_RULES: dict[Action, StageRule] = {
     "cancel_any_event": StageRule({"paid_out": PAID_OUT}, frozenset({"cancelled"})),
     # Checked before every side action; the side's own action has the stage rule.
     "side_action": _every_stage(),
-    # Today: sign-ups stay open while the host drafts the seeding (Registration Open), and
-    # publishing rechecks the field.
+    # Reopening sign-ups keeps the draft, and publishing rechecks the field.
     "register": _read_only(
         {stage: "Sign-ups are closed." for stage in ("seeding", *LIVE_OR_COMPLETE)}
     ),
@@ -402,10 +392,19 @@ def set_sign_ups(event: BracketEvents, sign_ups_open: bool) -> None:
 
 
 async def save_draft(
-    event: BracketEvents, created_by_profile_id: uuid.UUID | None, db: AsyncSession
+    event: BracketEvents,
+    bracket: Brackets | None,
+    created_by_profile_id: uuid.UUID | None,
+    db: AsyncSession,
 ) -> Brackets:
-    """Starts the event's draft bracket (the caller writes its seeds)."""
+    """
+    Seeding: sign-ups close, so no one enters after the host has seeded. Returns the event's draft
+    bracket, started when there's none yet (the caller writes its seeds).
+    """
 
+    event.registration_open = False
+    if bracket is not None:
+        return bracket
     bracket = Brackets(
         id=uuid.uuid4(),
         event_id=event.id,
