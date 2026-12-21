@@ -1382,7 +1382,7 @@ async def update_event(
         shared["venue"] = values.pop("venue")
     await event_identity.change_facts(event, db, **shared)
     if "registration_open" in values:
-        lifecycle.set_sign_ups(event, values.pop("registration_open"))
+        await lifecycle.set_sign_ups(event, values.pop("registration_open"), db)
     for key, value in values.items():
         setattr(event, key, value)
     await db.flush()
