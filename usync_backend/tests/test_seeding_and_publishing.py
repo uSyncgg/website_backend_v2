@@ -155,7 +155,7 @@ async def test_reopening_sign_ups_or_closing_them_again_tells_no_one(client: htt
         assert await notifications(client, player) == {"sign_ups_closed": about_event(event)}
 
 
-async def test_publishing_with_sign_ups_reopened_goes_live_without_a_sign_ups_closed_notice(
+async def test_publishing_with_sign_ups_reopened_sends_no_second_sign_ups_closed_notice(
     client: httpx.AsyncClient,
 ):
     event = await create_event(team_size=2)
