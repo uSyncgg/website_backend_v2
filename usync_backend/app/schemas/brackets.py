@@ -28,7 +28,25 @@ class SignupForm(CamelModel):
     questions: list[SignupQuestion] = Field(default_factory=list, max_length=20)
 
 
+# What each of an event's fields takes on its own, shared by the forms that create, edit and draft it.
+EventName = Annotated[str, Field(min_length=1, max_length=80)]
+GameKey = Annotated[str, Field(min_length=1, max_length=60)]
+# A game title's, game mode's or ruleset's key.
+GameDetailKey = Annotated[str, Field(max_length=80)]
+FormatKey = Annotated[str, Field(min_length=1, max_length=40)]
+TeamSizeText = Annotated[str, Field(pattern="^([1-9]|10)v([1-9]|10)$")]
+BestOf = Annotated[int, Field(ge=1, le=9)]
+EntrantLimit = Annotated[int, Field(ge=2, le=1024)]
+PlatformKey = Annotated[str, Field(pattern="^(pc_allowed|console_only)$")]
 Restriction = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Restrictions = Annotated[list[Restriction], Field(max_length=10)]
+# Profile public ids.
+AdminPicks = Annotated[list[str], Field(max_length=10)]
+Venue = Annotated[str, Field(max_length=200)]
+EntryFeeText = Annotated[str, Field(max_length=40)]
+PrizeText = Annotated[str, Field(max_length=200)]
+EventDescription = Annotated[str, Field(max_length=5000)]
+NoShowMinutes = Annotated[int, Field(ge=0, le=240)]
 
 
 class MoneySettings(CamelModel):
@@ -50,59 +68,57 @@ class MoneySettings(CamelModel):
 
 class EventCreate(MoneySettings):
     host_profile: str
-    name: str = Field(min_length=1, max_length=80)
+    name: EventName
     event_type: str = Field(pattern="^(league|lan|tournament)$")
-    game: str = Field(min_length=1, max_length=60, description="A game key from /brackets/meta")
-    game_title: str | None = Field(
-        default=None, max_length=80, description="A title key, for games that have titles"
+    game: GameKey = Field(description="A game key from /brackets/meta")
+    game_title: GameDetailKey | None = Field(
+        default=None, description="A title key, for games that have titles"
     )
-    game_mode: str | None = Field(
-        default=None, max_length=80, description="A mode key, for games that have modes"
+    game_mode: GameDetailKey | None = Field(
+        default=None, description="A mode key, for games that have modes"
     )
-    ruleset: str | None = Field(
-        default=None,
-        max_length=80,
-        description="A ruleset key from /brackets/meta, for games that have rulesets",
+    ruleset: GameDetailKey | None = Field(
+        default=None, description="A ruleset key from /brackets/meta, for games that have rulesets"
     )
-    format: str = Field(min_length=1, max_length=40)
-    team_size: str = Field(pattern="^([1-9]|10)v([1-9]|10)$")
-    best_of: int = Field(ge=1, le=9)
-    final_best_of: int | None = Field(default=None, ge=1, le=9)
-    max_entrants: int | None = Field(default=None, ge=2, le=1024)
-    min_entrants: int | None = Field(default=None, ge=2, le=1024)
-    platform: str = Field(default="pc_allowed", pattern="^(pc_allowed|console_only)$")
-    restrictions: list[Restriction] = Field(default_factory=list, max_length=10)
-    admins: list[str] = Field(default_factory=list, max_length=10)
+    format: FormatKey
+    team_size: TeamSizeText
+    best_of: BestOf
+    final_best_of: BestOf | None = None
+    max_entrants: EntrantLimit | None = None
+    min_entrants: EntrantLimit | None = None
+    platform: PlatformKey = "pc_allowed"
+    restrictions: Restrictions = Field(default_factory=list)
+    admins: AdminPicks = Field(default_factory=list)
     starts_at: datetime
-    venue: str = Field(default="", max_length=200)
-    entry_fee: str = Field(default="Free", max_length=40)
-    prize: str = Field(default="", max_length=200)
-    description: str = Field(default="", max_length=5000)
+    venue: Venue = ""
+    entry_fee: EntryFeeText = "Free"
+    prize: PrizeText = ""
+    description: EventDescription = ""
     # Ignored: hosts pick a ruleset instead. Still accepted so older clients don't get a 422.
     rules: str = Field(default="", max_length=5000)
     registration_open: bool = True
-    no_show_minutes: int | None = Field(default=None, ge=0, le=240)
+    no_show_minutes: NoShowMinutes | None = None
     payments: PaymentsData = Field(default_factory=PaymentsData)
     signup_form: SignupForm = Field(default_factory=SignupForm)
 
 
 class EventUpdate(MoneySettings):
-    name: str | None = Field(default=None, min_length=1, max_length=80)
-    description: str | None = Field(default=None, max_length=5000)
+    name: EventName | None = None
+    description: EventDescription | None = None
     # Ignored, as on EventCreate.
     rules: str | None = Field(default=None, max_length=5000)
     # Can change only while the bracket is a draft (dropped after, like best_of).
-    ruleset: str | None = Field(default=None, max_length=80)
-    prize: str | None = Field(default=None, max_length=200)
-    venue: str | None = Field(default=None, max_length=200)
-    best_of: int | None = Field(default=None, ge=1, le=9)
-    final_best_of: int | None = Field(default=None, ge=1, le=9)
-    max_entrants: int | None = Field(default=None, ge=2, le=1024)
-    min_entrants: int | None = Field(default=None, ge=2, le=1024)
-    platform: str | None = Field(default=None, pattern="^(pc_allowed|console_only)$")
-    restrictions: list[Restriction] | None = Field(default=None, max_length=10)
+    ruleset: GameDetailKey | None = None
+    prize: PrizeText | None = None
+    venue: Venue | None = None
+    best_of: BestOf | None = None
+    final_best_of: BestOf | None = None
+    max_entrants: EntrantLimit | None = None
+    min_entrants: EntrantLimit | None = None
+    platform: PlatformKey | None = None
+    restrictions: Restrictions | None = None
     registration_open: bool | None = None
-    no_show_minutes: int | None = Field(default=None, ge=0, le=240)
+    no_show_minutes: NoShowMinutes | None = None
 
 
 class EventDelay(CamelModel):
