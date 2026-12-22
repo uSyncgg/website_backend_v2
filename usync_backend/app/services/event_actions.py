@@ -38,8 +38,10 @@ Action = Literal[
     "be_invited_as_event_admin",
     "be_invited_while_signed_up",
     "cancel_event",
-    # So an event's money and can't-play rules follow the account that posted it.
-    "post_event",
+    # Posting is from the account's own profile, so an event's money and can't-play rules follow the
+    # account that posted it. Split in two because only a hosted event needs bracket hosting on.
+    "post_listed_event",
+    "post_hosted_event",
     # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
     "side_action",
     "register",

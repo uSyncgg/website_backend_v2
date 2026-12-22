@@ -3,8 +3,12 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.support.accounts import create_account
+from app.core import clock
+from app.services import brackets
+from tests.support.accounts import add_profile, create_account
 from tests.support.hosted_events import event_page, post_event, posted
+from tests.support.listings import create_league_parent
+from tests.support.passes import create_lan
 from tests.support.responses import assert_refused
 
 
@@ -38,7 +42,40 @@ async def test_an_event_cant_be_posted_from_a_player_profile(client: httpx.Async
 
     refused = await post_event(client, player)
 
-    assert_refused(refused, 403, "Post events from a host or venue profile.")
+    assert_refused(refused, 403, "Post events from a host profile.")
+
+
+async def test_an_account_can_only_have_so_many_published_events(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(brackets, "MAX_EVENTS_PER_HOST", 3)
+    host = await create_account("host")
+    venue = await add_profile(host, "venue")
+    await create_lan(owner=host, host=venue)
+    await create_lan(owner=host)
+    await posted(client, host)
+
+    refused = await post_event(client, host)
+
+    assert_refused(refused, 409, "An account can have up to 3 published events.")
+    await posted(client, await create_account("host"))
+
+
+async def test_cancelled_events_and_league_parents_dont_count_toward_the_event_limit(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(brackets, "MAX_EVENTS_PER_HOST", 1)
+    host = await create_account("host")
+    await create_lan(host=host, cancelled_at=clock.now())
+    await create_league_parent(
+        owner=host, name="Friday Leagues", game="Rocket League", path="/friday-leagues"
+    )
+    cancelled = await client.post(
+        f"/brackets/{await posted(client, host)}/cancel", headers=host.headers
+    )
+    assert cancelled.status_code == 200, cancelled.text
+
+    await posted(client, host)
 
 
 async def test_a_created_event_shows_its_game_game_title_and_team_size_by_name(

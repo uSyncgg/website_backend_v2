@@ -54,7 +54,8 @@ NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
 STAFF_ONLY = Refused(403, "Admins only")
 MONEY_STAFF_ONLY = Refused(403, "Only admins allowed to manage money can do this.")
 NOT_A_LISTED_BRACKET = Refused(404, "No listed LAN bracket has this id.")
-HOSTING_PROFILE_ONLY = Refused(403, "Post events from a host or venue profile.")
+HOST_PROFILE_ONLY = Refused(403, "Post events from a host profile.")
+BRACKET_HOSTING_OFF = Refused(403, "Bracket hosting is turned off for this profile.")
 SIGNED_UP_CANT_RUN_IT = Refused(
     409, "You're signed up to play in this event, so you can't be an admin of it."
 )
@@ -127,9 +128,15 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "listed": row(SIDE_ACTIONS),
     },
     # A new event, from the world's owner's host profile: only its own account may use it.
-    "post_event": {
-        "hosted": row(HOSTING_PROFILE_ONLY, event_owner=ALLOWED),
-        "listed": row(HOSTING_PROFILE_ONLY, event_owner=ALLOWED),
+    "post_hosted_event": {
+        "hosted": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
+        "listed": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
+    },
+    "post_hosted_event_from_venue_profile": {"hosted": row(HOST_PROFILE_ONLY)},
+    "post_hosted_event_from_player_profile": {"hosted": row(HOST_PROFILE_ONLY)},
+    "post_hosted_event_from_org_profile": {"hosted": row(HOST_PROFILE_ONLY)},
+    "post_hosted_event_with_bracket_hosting_off": {
+        "hosted": row(HOST_PROFILE_ONLY, event_owner=BRACKET_HOSTING_OFF),
     },
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED),
@@ -330,6 +337,13 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "manage_event": ("event_page", "event_lists"),
     "act_as_event_owner": ("event_page", "event_lists"),
     "edit_details": ("edit_other_details",),
+    "post_hosted_event": (
+        "post_hosted_event",
+        "post_hosted_event_from_venue_profile",
+        "post_hosted_event_from_player_profile",
+        "post_hosted_event_from_org_profile",
+        "post_hosted_event_with_bracket_hosting_off",
+    ),
     "remove_event_admin": ("remove_pending_event_admin", "remove_accepted_event_admin"),
     "step_down_as_event_admin": ("remove_pending_event_admin", "remove_accepted_event_admin"),
     "accept_admin_invite": ("accept_admin_invite", "accept_admin_invite_once_signed_up"),
@@ -357,12 +371,19 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
 }
 
 
+# No request checks it until listed events can be published
+# (https://github.com/uSyncgg/home-repository/issues/272), which gives it rows and empties this.
+WITHOUT_A_ROUTE: frozenset[str] = frozenset({"post_listed_event"})
+
+
 def test_every_named_action_in_the_permissions_module_has_a_rule():
     assert set(event_permissions.RULES) == set(get_args(event_permissions.Action))
 
 
 @pytest.mark.parametrize("action", get_args(event_permissions.Action))
 def test_every_named_action_in_the_permissions_module_has_a_row(action: str):
+    if action in WITHOUT_A_ROUTE:
+        return
     assert set(ROWS_OF_ACTION.get(action, (action,))) <= set(PERMISSIONS)
 
 

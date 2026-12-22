@@ -126,7 +126,8 @@ STAGE_RULES: dict[Action, StageRule] = {
     # Views and actions before there's an event: every stage.
     "manage_event": _every_stage(),
     "act_as_event_owner": _every_stage(),
-    "post_event": _every_stage(),
+    "post_listed_event": _every_stage(),
+    "post_hosted_event": _every_stage(),
     "reconcile_listed_bracket_entrants": _every_stage(),
     "edit_best_of": _read_only(),
     # Live and Completed drop the frozen fields and refuse reopening: allowed_edits.
