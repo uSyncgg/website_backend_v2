@@ -1,7 +1,7 @@
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
-from app.core.errors import DomainError
+from app.core.errors import DomainError, FieldError, InvalidFields
 
 
 async def domain_error_handler(request: Request, exc: Exception) -> Response:
@@ -11,10 +11,14 @@ async def domain_error_handler(request: Request, exc: Exception) -> Response:
     ::param request the Request object the error was raised for
     ::param exc the DomainError raised
 
-    ::return a JSON response with the error's status code and its message as the detail
+    ::return a JSON response with the error's status code and its message as the detail, plus each
+    field's error when it has them
     """
 
     # add_exception_handler() types every handler as taking any Exception.
     if not isinstance(exc, DomainError):
         raise exc
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
+    content: dict[str, str | list[FieldError]] = {"detail": exc.message}
+    if isinstance(exc, InvalidFields):
+        content["errors"] = exc.errors
+    return JSONResponse(status_code=exc.status_code, content=content)

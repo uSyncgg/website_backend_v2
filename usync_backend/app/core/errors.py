@@ -1,4 +1,6 @@
-from typing import ClassVar
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from typing import ClassVar, Self, TypedDict
 
 
 class DomainError(Exception):
@@ -38,3 +40,52 @@ class Invalid(DomainError):
     """The input breaks a business rule that schema validation can't catch."""
 
     status_code = 422
+
+
+class FieldError(TypedDict):
+    # As the client names it, so in camelCase.
+    field: str
+    message: str
+
+
+class InvalidFields(Invalid):
+    """
+    Input with problems the caller can fix one field at a time. The response lists each one, and
+    its detail is every message in a row, for clients that only show the detail.
+
+    ::param errors what's wrong, at least one
+    """
+
+    def __init__(self, errors: Sequence[FieldError]) -> None:
+        super().__init__(" ".join(error["message"] for error in errors))
+        self.errors = list(errors)
+
+    @classmethod
+    def one(cls, field: str, message: str) -> Self:
+        return cls([FieldError(field=field, message=message)])
+
+
+class FieldProblems:
+    """Gathers problems from several checks, so the caller hears about all of them at once."""
+
+    def __init__(self) -> None:
+        self._errors: list[FieldError] = []
+
+    def add(self, field: str, message: str) -> None:
+        self._errors.append(FieldError(field=field, message=message))
+
+    @contextmanager
+    def gathering(self) -> Iterator[None]:
+        """
+        Keeps the InvalidFields raised inside and carries on after the block. Anything assigned
+        inside is only safe to use once raise_if_any has passed.
+        """
+
+        try:
+            yield
+        except InvalidFields as refused:
+            self._errors.extend(refused.errors)
+
+    def raise_if_any(self) -> None:
+        if self._errors:
+            raise InvalidFields(self._errors)
