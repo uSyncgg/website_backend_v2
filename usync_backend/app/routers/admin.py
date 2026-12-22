@@ -193,11 +193,12 @@ async def staffCreateListedBracket(
     db: AsyncSession = Depends(get_db),
 ) -> StaffPassBracket:
     """
-    Creates the bracket for a listed LAN's main event: a hidden hosted event, hosted by MattRando,
-    free and closed to sign-ups. 409 if the LAN already has one.
+    Creates the bracket for a listed LAN's main event: hosted by the LAN's host, if it has one,
+    free and with registration closed. The LAN starts when its bracket does. 409 if the LAN already has
+    one, 422 if it would start after the LAN ends.
     """
 
-    return await create_listed_bracket(event_id, body, db)
+    return await create_listed_bracket(claims["sub"], event_id, body, db)
 
 
 @router.get("/passes/events/{event_id}/bracket/entrants", response_model=StaffPassEntrantsOut)
@@ -215,7 +216,7 @@ async def staffListedBracketEntrants(
     no bracket.
     """
 
-    return await list_entrants(event_id, db)
+    return await list_entrants(claims["sub"], event_id, db)
 
 
 @router.post(
@@ -237,7 +238,7 @@ async def staffAddListedBracketEntrant(
     name is taken (ignoring case) or the bracket is published.
     """
 
-    return await add_entrant(event_id, body, db)
+    return await add_entrant(claims["sub"], event_id, body, db)
 
 
 @router.patch(
@@ -259,7 +260,7 @@ async def staffChangeListedBracketEntrant(
     order entrant, while the bracket is a draft. Returns the entrant list.
     """
 
-    return await change_entrant(event_id, entrant_id, body, db)
+    return await change_entrant(claims["sub"], event_id, entrant_id, body, db)
 
 
 @router.delete(
@@ -280,7 +281,7 @@ async def staffRemoveListedBracketEntrant(
     instead). Returns the entrant list.
     """
 
-    return await remove_entrant(event_id, entrant_id, db)
+    return await remove_entrant(claims["sub"], event_id, entrant_id, db)
 
 
 @router.delete("/events/{event_id}/bracket", status_code=status.HTTP_204_NO_CONTENT)
@@ -297,7 +298,7 @@ async def adminResetBracket(
     result. Hosts can only reset a draft.
     """
 
-    await admin_reset_bracket(event_id, db)
+    await admin_reset_bracket(claims["sub"], event_id, db)
 
 
 @router.get("/events/{event_id}/bracket/playoff", response_model=StaffPlayoffPreviewOut)
@@ -316,7 +317,7 @@ async def staffListedBracketPlayoffPreview(
     group match has no result.
     """
 
-    return await playoff_preview(event_id, db)
+    return await playoff_preview(claims["sub"], event_id, db)
 
 
 @router.post("/events/{event_id}/bracket/playoff/check", response_model=StaffPlayoffCheckOut)
@@ -337,7 +338,7 @@ async def staffCheckListedBracketPlayoff(
     proposal anywhere but among tied entrants.
     """
 
-    return await check_playoff(event_id, body, db)
+    return await check_playoff(claims["sub"], event_id, body, db)
 
 
 @router.post("/events/{event_id}/bracket/playoff", response_model=EventOut)

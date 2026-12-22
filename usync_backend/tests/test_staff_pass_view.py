@@ -1,4 +1,5 @@
 import uuid
+from datetime import date
 from typing import Any
 
 import httpx
@@ -27,7 +28,9 @@ async def test_passes_tab_lists_a_listed_lan_that_sells_passes_with_its_tier_cou
     client: httpx.AsyncClient,
 ):
     staff = await create_staff(can_manage_money=False)
-    lan = await create_lan(name="Basai Crown Series", date="Dec 12-14, 2026")
+    lan = await create_lan(
+        name="Basai Crown Series", first_day=date(2026, 12, 12), last_day=date(2026, 12, 14)
+    )
     await add_tier(lan, tier_name="Spectator")
     await add_tier(lan, tier_name="Team")
 
@@ -37,7 +40,7 @@ async def test_passes_tab_lists_a_listed_lan_that_sells_passes_with_its_tier_cou
         {
             "id": str(lan.event_id),
             "name": "Basai Crown Series",
-            "date": "Dec 12-14, 2026",
+            "date": "December 12 - 14, 2026",
             "path": f"/{lan.slug}",
             "tier_count": 2,
             "total_paid": 0,
@@ -47,7 +50,7 @@ async def test_passes_tab_lists_a_listed_lan_that_sells_passes_with_its_tier_cou
     ]
 
 
-async def test_passes_tab_leaves_out_archived_unpublished_and_passless_listed_lans(
+async def test_passes_tab_leaves_out_archived_and_passless_listed_lans(
     client: httpx.AsyncClient,
 ):
     staff = await create_staff(can_manage_money=False)
@@ -55,8 +58,6 @@ async def test_passes_tab_leaves_out_archived_unpublished_and_passless_listed_la
     await add_tier(selling)
     archived = await create_lan(name="Archived", archived=True)
     await add_tier(archived)
-    unpublished = await create_lan(name="Unpublished", status="pending")
-    await add_tier(unpublished)
     await create_lan(name="No passes")
 
     events = await pass_events(client, staff)
@@ -97,7 +98,9 @@ async def pass_page(
 
 async def test_pass_page_shows_the_event_header(client: httpx.AsyncClient):
     staff = await create_staff(can_manage_money=False)
-    lan = await create_lan(name="Basai Crown Series", date="Dec 12-14, 2026")
+    lan = await create_lan(
+        name="Basai Crown Series", first_day=date(2026, 12, 12), last_day=date(2026, 12, 14)
+    )
     await add_tier(lan)
 
     page = await pass_page(client, staff.headers, lan.event_id)
@@ -106,7 +109,7 @@ async def test_pass_page_shows_the_event_header(client: httpx.AsyncClient):
     assert page.json()["event"] == {
         "id": str(lan.event_id),
         "name": "Basai Crown Series",
-        "date": "Dec 12-14, 2026",
+        "date": "December 12 - 14, 2026",
         "path": f"/{lan.slug}",
     }
 

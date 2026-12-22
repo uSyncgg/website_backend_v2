@@ -6,18 +6,24 @@ import httpx
 import pytest
 from fastapi.exceptions import ResponseValidationError
 
+from app.core import clock
 from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.completed_events import complete_event
 from tests.support.hosted_events import (
+    REGION_QUESTION,
     HostedEvent,
+    add_entries,
     add_entry,
     add_event_admin,
     cancel_as_staff,
     create_event,
     create_team,
     event_page,
+    posted,
+    register,
 )
+from tests.support.responses import api_description, json_object
 
 # The API drops any field its response types leave out, without an error. So these check exactly
 # what an event's details and money contain.
@@ -66,31 +72,23 @@ async def test_an_event_page_has_the_ruleset_and_sign_up_form_the_host_picked(
     sign_up_form = {
         "playerFields": ["Activision ID"],
         "questions": [
-            {"label": "Region", "type": "select", "options": "NA, EU", "required": True},
+            REGION_QUESTION,
             {"label": "Notes", "type": "text", "options": "", "required": False},
         ],
     }
-    created = await client.post(
-        "/brackets",
-        json={
-            "hostProfile": host.profile_public_id,
-            "name": "Hardpoint Night",
-            "eventType": "tournament",
-            "game": "call_of_duty",
-            "gameTitle": "modern_warfare_4",
-            "gameMode": "hardpoint",
-            "ruleset": "cdl",
-            "format": "single_elim",
-            "teamSize": "4v4",
-            "bestOf": 3,
-            "startsAt": (datetime.now(UTC) + timedelta(days=7)).isoformat(),
-            "signupForm": sign_up_form,
-        },
-        headers=host.headers,
+    public_id = await posted(
+        client,
+        host,
+        name="Hardpoint Night",
+        game="call_of_duty",
+        gameTitle="modern_warfare_4",
+        gameMode="hardpoint",
+        ruleset="cdl",
+        startsAt=(clock.now() + timedelta(days=7)).isoformat(),
+        signupForm=sign_up_form,
     )
-    assert created.status_code == 200, created.text
 
-    page = await event_page(client, created.json()["id"])
+    page = await event_page(client, public_id)
 
     assert page["ruleset"] == {
         "key": "cdl",
@@ -141,6 +139,94 @@ async def test_a_delayed_event_lists_each_delay(client: httpx.AsyncClient):
         {"from": second, "to": third, "reason": "", "at": ANY},
     ]
     assert all(datetime.fromisoformat(delay["at"]) for delay in delays)
+
+
+# ---- entrants ---------------------------------------------------------------------
+
+
+async def test_an_entrants_email_reaches_only_the_host_event_admins_and_its_captain(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(team_size=2)
+    admin = await add_event_admin(client, event)
+    first, second = await add_entries(event, 2)
+
+    async def emails_seen_by(account: Account | None) -> dict[str, str | None]:
+        page = await event_page(client, event, account)
+        return {entrant["id"]: entrant["email"] for entrant in page["entrants"]}
+
+    for manager in (event.host, admin):
+        assert await emails_seen_by(manager) == {
+            str(first.id): first.team.captain.email,
+            str(second.id): second.team.captain.email,
+        }
+    assert await emails_seen_by(first.team.captain) == {
+        str(first.id): first.team.captain.email,
+        str(second.id): None,
+    }
+    for visitor in (None, await create_account(), first.team.players[1]):
+        assert await emails_seen_by(visitor) == {str(first.id): None, str(second.id): None}
+
+
+async def test_a_teammate_who_isnt_the_captain_sees_their_entry_but_cant_act_for_it(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(team_size=2)
+    entry = await add_entry(event, await create_team(2))
+    captain, teammate = entry.team.players
+
+    async def viewer_seen_by(account: Account) -> tuple[Any, Any, Any]:
+        page = await event_page(client, event, account)
+        return page["viewerEntrantId"], page["viewerCanAct"], page["viewerActsFor"]
+
+    assert await viewer_seen_by(captain) == (str(entry.id), True, [str(entry.id)])
+    assert await viewer_seen_by(teammate) == (str(entry.id), False, [])
+
+
+async def test_the_host_sees_everything_an_entrant_gave_at_registration(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(
+        team_size=2, signup_form={"playerFields": [], "questions": [REGION_QUESTION]}
+    )
+    team = await create_team(2)
+    registered = await register(
+        client, event, team, email="captain@example.com", answers={"Region": "EU"}
+    )
+    assert registered.status_code == 200, registered.text
+
+    [entrant] = (await event_page(client, event, event.host))["entrants"]
+
+    # Players picked together come back in any order.
+    entrant["players"].sort(key=lambda player: player["username"])
+    entrant["roster"].sort()
+    players = sorted(team.players, key=lambda player: player.username)
+    assert entrant == {
+        "id": ANY,
+        "name": team.name,
+        "captain": team.captain.username,
+        "status": "signed_up",
+        "registeredAt": ANY,
+        "teamId": team.public_id,
+        "teamName": team.name,
+        "players": [
+            {
+                "type": "player",
+                "username": player.username,
+                "public_id": player.profile_public_id,
+                "profile_picture": None,
+            }
+            for player in players
+        ],
+        "roster": [player.username for player in players],
+        "rosterSize": 2,
+        "gamertags": [],
+        "email": "captain@example.com",
+        "answers": {"Region": "EU"},
+        "pass": None,
+        "payMode": None,
+        "paidPlayers": [],
+    }
 
 
 # ---- pass setup ------------------------------------------------------------------
@@ -225,7 +311,7 @@ async def test_a_guaranteed_event_shows_its_funded_guarantee(client: httpx.Async
 
 async def test_a_paid_out_event_has_its_placements_and_prizes(client: httpx.AsyncClient):
     event = await create_entry_funded_event()
-    winner, runner_up = [await add_entry(event, await create_team(1)) for _ in range(2)]
+    winner, runner_up = await add_entries(event, 2, players=1)
     await complete_event(event, [winner, runner_up])
 
     async def standings_and_money() -> tuple[Any, Any]:
@@ -258,11 +344,10 @@ async def test_staff_cancelling_an_event_get_when_it_was_cancelled(client: httpx
     event = await create_entry_funded_event()
     await add_entry(event, await create_team(1))
 
-    cancelled = await cancel_as_staff(client, event, await create_staff())
+    cancelled = json_object(await cancel_as_staff(client, event, await create_staff()))
 
-    assert cancelled.status_code == 200, cancelled.text
-    assert cancelled.json() == {"id": event.public_id, "cancelledAt": ANY}
-    cancelled_at = cancelled.json()["cancelledAt"]
+    assert cancelled == {"id": event.public_id, "cancelledAt": ANY}
+    cancelled_at = cancelled["cancelledAt"]
     assert datetime.fromisoformat(cancelled_at)
     page = await event_page(client, event)
     assert page["money"] == ENTRY_FUNDED | {"cancelledAt": cancelled_at, "cancelReason": "admin"}
@@ -272,7 +357,7 @@ async def test_staff_cancelling_an_event_get_when_it_was_cancelled(client: httpx
 
 
 async def test_the_api_schema_describes_an_events_details_and_money(client: httpx.AsyncClient):
-    api = (await client.get("/openapi.json")).json()
+    api = await api_description(client)
     event = api["components"]["schemas"]["EventOut"]["properties"]
 
     def ref(name: str) -> dict[str, str]:

@@ -1,11 +1,12 @@
 import uuid
 from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import TypedDict
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.core.results import affected_rows
 from app.models.brackets import NotificationData, Notifications
 
@@ -16,6 +17,7 @@ from app.models.brackets import NotificationData, Notifications
 #   team_signed_up    { event_id, event_name, team_name }             your entry has its full roster again
 #   team_pending      { event_id, event_name, team_name, have, need }  your entry lost a player; pick another (it keeps its spot)
 #   entry_dropped     { event_id, event_name, team_name }             the bracket was published while your entry was still short
+#   sign_ups_closed   { event_id, event_name, team_name? }            sign-ups closed and seeding started; team_name: your team still needs players
 #   event_delayed     { event_id, event_name, starts_at, reason }
 #   match_ready       { event_id, event_name, match_id, opponent }    you have a match to play
 #   opponent_reported { event_id, event_name, match_id, opponent }    the other side reported a score - confirm yours
@@ -103,7 +105,7 @@ async def mark_read(
         update(Notifications)
         .where(Notifications.account_id == user_id)
         .where(Notifications.read.is_(False))
-        .values(read=True, read_at=datetime.now(UTC))
+        .values(read=True, read_at=clock.now())
     )
 
     if ids is not None:
@@ -120,7 +122,7 @@ async def delete_old_read(db: AsyncSession) -> int:
     Deletes notifications read more than 90 days ago (the background sweeper; the caller commits).
     """
 
-    cutoff = datetime.now(UTC) - timedelta(days=RETENTION_DAYS)
+    cutoff = clock.now() - timedelta(days=RETENTION_DAYS)
     result = await db.execute(
         delete(Notifications)
         .where(Notifications.read.is_(True))

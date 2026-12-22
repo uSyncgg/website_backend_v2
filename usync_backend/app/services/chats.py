@@ -13,6 +13,8 @@ from app.models.brackets import BracketEntries, BracketEvents, BracketMatches
 from app.models.chat import ChatMembers, ChatMessages, Chats, MatchChats
 from app.models.users import Profiles
 from app.services import chat_broadcast
+from app.services import event_permissions as permissions
+from app.services.event_identity import facts_of
 
 # Chats in general (GLOSSARY.md "Chat"): listing a member's open chats, reading and sending
 # messages, and marking them read. What's specific to one kind of chat - when a match chat opens
@@ -86,23 +88,14 @@ def message_out(message: ChatMessages, sender: Profiles | None) -> ChatMessageVi
 
 async def member_of(user_id: str, chat_id: uuid.UUID, db: AsyncSession) -> ChatMembers:
     """
-    The signed-in account's membership of the chat (its player one, if it has several), or a 403.
+    The signed-in account's membership of the chat, or a 403. Of several (more than one of its
+    profiles in the chat), the one for its acting profile on the match's event.
     """
 
-    rows = (
-        (
-            await db.execute(
-                select(ChatMembers)
-                .where(ChatMembers.chat_id == chat_id)
-                .where(ChatMembers.account_id == user_id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if not rows:
+    members = await permissions.chat_memberships(user_id, chat_id, db)
+    if not members:
         raise HTTPException(status_code=403, detail="You're not in this chat.")
-    return min(rows, key=lambda m: m.role != "player")
+    return await permissions.acting_membership(user_id, members, db)
 
 
 async def open_chat(chat_id: uuid.UUID, db: AsyncSession, lock: bool = False) -> Chats:
@@ -347,7 +340,7 @@ async def _match_titles(chat_ids: list[uuid.UUID], db: AsyncSession) -> dict[uui
     return {
         chat_id: {
             "title": f"{name(m.entry_a_id)} vs {name(m.entry_b_id)}",
-            "subtitle": f"{e.name} · {m.code.upper()}",
+            "subtitle": f"{facts_of(e).name} · {m.code.upper()}",
             "eventPublicId": e.public_id,
             "matchCode": m.code,
         }

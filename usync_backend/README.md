@@ -38,4 +38,8 @@ rows migrations add, such as games. They only ever touch `127.0.0.1:54322`, and 
 uv run --locked pytest
 ```
 
+The migration tests use up Postgres's limit on columns per table, which counts dropped ones. When
+too few are left, the run starts with `supabase db reset --local`. That also deletes local logins and
+stored files.
+
 Run one copy at a time: each test wipes the database the others are using.

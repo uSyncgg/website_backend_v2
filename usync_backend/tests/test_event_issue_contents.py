@@ -1,11 +1,16 @@
 from unittest.mock import ANY
 
 import httpx
-from sqlalchemy import update
 
-from app.core.db import AsyncSessionLocal
-from app.models.brackets import BracketEvents
-from tests.support.hosted_events import HostedEvent, live_event, report_score
+from tests.support.event_issues import (
+    dismiss_event_issue,
+    event_issue_queue,
+    let_no_shows_be_reported,
+    report_conflicting_scores,
+    report_no_show,
+)
+from tests.support.hosted_events import live_event
+from tests.support.responses import api_schemas, json_object
 
 # The API drops any field its response types leave out, without an error. So these check exactly
 # what the Event Issue Queue contains.
@@ -16,13 +21,10 @@ async def test_a_disputed_score_shows_the_host_both_reports_open_and_closed(
 ):
     event, entries = await live_event(client)
     first, second = entries[0], entries[3]
-    await report_score(client, event, first, 2, 1)
-    await report_score(client, event, second, 0, 2)
-    url = f"/brackets/{event.public_id}/issues"
+    issue_id = await report_conflicting_scores(client, event, entries)
 
-    queue = await client.get(url, headers=event.host.headers)
+    queue = await event_issue_queue(client, event, event.host)
 
-    assert queue.status_code == 200, queue.text
     dispute = {
         "id": ANY,
         "type": "dispute",
@@ -43,29 +45,24 @@ async def test_a_disputed_score_shows_the_host_both_reports_open_and_closed(
         "closedBy": None,
         "closedAt": None,
     }
-    assert queue.json() == {"open": [dispute], "closed": []}
+    assert queue == {"open": [dispute], "closed": []}
 
-    issue_id = queue.json()["open"][0]["id"]
-    dismissed = await client.post(f"{url}/{issue_id}/dismiss", headers=event.host.headers)
+    dismissed = await dismiss_event_issue(client, event, issue_id, event.host)
 
-    assert dismissed.status_code == 200, dismissed.text
     closed = {"status": "dismissed", "closedBy": event.host.username, "closedAt": ANY}
-    assert dismissed.json() == {"open": [], "closed": [dispute | closed]}
+    assert json_object(dismissed) == {"open": [], "closed": [dispute | closed]}
 
 
 async def test_a_no_show_names_the_entrant_it_is_against(client: httpx.AsyncClient):
     event, entries = await live_event(client)
     first, second = entries[0], entries[3]
     await let_no_shows_be_reported(event)
-    reported = await client.post(
-        f"/brackets/{event.public_id}/matches/r0m0/no-show", headers=first.team.captain.headers
-    )
+    reported = await report_no_show(client, event, "r0m0", first.team.captain)
     assert reported.status_code == 200, reported.text
 
-    queue = await client.get(f"/brackets/{event.public_id}/issues", headers=event.host.headers)
+    queue = await event_issue_queue(client, event, event.host)
 
-    assert queue.status_code == 200, queue.text
-    [issue] = queue.json()["open"]
+    [issue] = queue["open"]
     assert (issue["type"], issue["raisedBy"]) == ("no_show", first.team.name)
     assert issue["data"] == {
         "summary": f"{first.team.name} says {second.team.name} didn't show up.",
@@ -74,20 +71,9 @@ async def test_a_no_show_names_the_entrant_it_is_against(client: httpx.AsyncClie
 
 
 async def test_the_api_schema_describes_an_event_issues_data(client: httpx.AsyncClient):
-    schemas = (await client.get("/openapi.json")).json()["components"]["schemas"]
+    schemas = await api_schemas(client)
 
     data = schemas["IssueOut"]["properties"]["data"]
     assert data == {"$ref": "#/components/schemas/IssueData"}
     assert set(schemas["IssueData"]["properties"]) == {"summary", "reports", "against"}
     assert "required" not in schemas["IssueData"]
-
-
-async def let_no_shows_be_reported(event: HostedEvent) -> None:
-    """Moves the event's start far enough back, with no wait once a match is ready."""
-
-    async with AsyncSessionLocal.begin() as db:
-        await db.execute(
-            update(BracketEvents)
-            .where(BracketEvents.id == event.id)
-            .values(starts_at=BracketEvents.created_at, no_show_minutes=0)
-        )

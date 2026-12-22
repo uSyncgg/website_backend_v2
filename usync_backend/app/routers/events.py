@@ -4,13 +4,14 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import (
+    VerifiedEvents,
     VerifiedEventsCache,
     get_db,
     get_verified_cache,
     verify_sitemap_token,
 )
 from app.core.limiter import limiter
-from app.models.host_data import LanEvents, LeagueEvents, ListedEvent, WagerEvents, XpEvents
+from app.models.host_data import WagerEvents, XpEvents
 from app.schemas.events import (
     LanBracketOut,
     LansOut,
@@ -27,6 +28,7 @@ from app.services.events import (
     get_lans,
     get_league_children,
     get_league_information,
+    get_league_parent,
     get_league_parents,
     get_leagues,
     get_verified_events,
@@ -47,7 +49,7 @@ EventModel = LeaguesOut | LansOut | WagersOut | XpsOut
 @router.get("/leagues/{game}/{parent}/children", response_model=list[LeaguesOut])
 async def league_children(
     game: str, parent: str, db: AsyncSession = Depends(get_db)
-) -> Sequence[LeagueEvents]:
+) -> Sequence[LeaguesOut]:
     """
     Calls functionality to return the league children within a parent.
 
@@ -64,7 +66,7 @@ async def league_children(
 @router.get("/leagues/{game}/{path:path}/information", response_model=LeagueParentsOut | LeaguesOut)
 async def league_information(
     path: str, game: str, db: AsyncSession = Depends(get_db)
-) -> LeagueEvents | LeagueParentsOut:
+) -> LeaguesOut | LeagueParentsOut:
     """
     GET route to fetch leagues or their parents.
 
@@ -75,19 +77,19 @@ async def league_information(
     ::return either a league parent or a league validated by either the LeagueParentsOut or LeaguesOut schema
     """
 
-    parent = await get_league_information(path, game, db)
+    parent = await get_league_parent(path, game, db)
 
     if parent:
         events = await get_league_children(game, parent.name, db)
         return league_nesting(events, [parent])[0]
 
-    return await get_league_information(path, game, db, parent=False)
+    return await get_league_information(path, game, db)
 
 
 @router.get("/leagues/{game}", response_model=list[LeaguesOut | LeagueParentsOut])
 async def leagues(
     game: str, db: AsyncSession = Depends(get_db)
-) -> Sequence[LeagueEvents | LeagueParentsOut]:
+) -> Sequence[LeaguesOut | LeagueParentsOut]:
     """
     Calls functionality to return all leagues related to the provided game.
 
@@ -104,7 +106,7 @@ async def leagues(
 
 
 @router.get("/lans/{game}", response_model=list[LansOut])
-async def lans(game: str, db: AsyncSession = Depends(get_db)) -> Sequence[LanEvents]:
+async def lans(game: str, db: AsyncSession = Depends(get_db)) -> Sequence[LansOut]:
     """
     Calls functionality to return all lans related to the provided game.
 
@@ -118,7 +120,7 @@ async def lans(game: str, db: AsyncSession = Depends(get_db)) -> Sequence[LanEve
 
 
 @router.get("/all_lans", response_model=list[LansOut])
-async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LanEvents]:
+async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LansOut]:
     """
     Calls functionality to return all non-archived lans.
 
@@ -131,7 +133,7 @@ async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LanEvents]:
 
 
 @router.get("/lans/{path}/information", response_model=EventModel)
-async def lan_information(path: str, db: AsyncSession = Depends(get_db)) -> LanEvents:
+async def lan_information(path: str, db: AsyncSession = Depends(get_db)) -> LansOut:
     """
     GET route to get a lan event's information.
 
@@ -208,7 +210,7 @@ async def verified_events(
     game: str,
     db: AsyncSession = Depends(get_db),
     cache: VerifiedEventsCache = Depends(get_verified_cache),
-) -> dict[str, Sequence[ListedEvent]]:
+) -> VerifiedEvents:
     """
     GET route to fetch all verified events for a specific game.
 
@@ -230,7 +232,7 @@ async def verified_events_type(
     event_type: str,
     db: AsyncSession = Depends(get_db),
     cache: VerifiedEventsCache = Depends(get_verified_cache),
-) -> dict[str, Sequence[ListedEvent]]:
+) -> VerifiedEvents:
     """
     GET route to fetch all verified events for a specific event type.
 

@@ -1,0 +1,278 @@
+import uuid
+from collections.abc import Collection
+from dataclasses import dataclass
+from datetime import datetime
+from typing import NamedTuple, TypedDict, Unpack
+
+from sqlalchemy import Select, delete, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.brackets import BracketEvents
+from app.models.games import Games
+from app.models.host_data import (
+    CancelReason,
+    Events,
+    EventType,
+    LanEvents,
+    LeagueParentEvents,
+)
+from app.models.pass_orders import EventPassTiers
+from app.services.event_dates import check_starts_by_end_date
+from app.services.event_paths import candidate_paths
+
+# An event with a bracket is two rows: `events` is its identity and holds the facts every event
+# has, and `bracket_events` holds what running the bracket needs (ADR 0002). Creating, locking,
+# changing the shared facts of, and deleting the two together all go through here.
+#
+# Until the next migration drops them, bracket_events and the listing tables also have their old
+# columns for the shared facts. The models leave those out, as nothing reads or writes them.
+#
+# A bracket uSync staff build for a listed LAN has the LAN's own event, which stays when the bracket
+# is deleted. The LAN may also be cancelled on its own, so only an event with a cancel_reason says
+# its bracket is cancelled.
+#
+# Lock order, everywhere: events, then bracket_events, then anything else (wallets last).
+
+
+@dataclass(frozen=True, kw_only=True)
+class NewEventFacts:
+    """The shared facts a new hosted event starts with."""
+
+    owner_id: uuid.UUID  # The account of its host profile.
+    host_profile_id: uuid.UUID
+    event_type: EventType
+    name: str
+    game_id: int
+    starts_at: datetime
+    team_size: int
+    description: str = ""
+    venue: str = ""
+
+
+class SharedFacts(TypedDict, total=False):
+    """The shared facts of an event with a bracket that can change."""
+
+    name: str
+    description: str
+    starts_at: datetime
+    cancelled_at: datetime
+    cancel_reason: CancelReason
+    venue: str
+
+
+class BracketFacts(NamedTuple):
+    """
+    The shared facts every event with a bracket has. On `events` they can be null, as some listed
+    events don't have them all.
+    """
+
+    name: str
+    game_id: int
+    starts_at: datetime
+    team_size: int
+
+
+def facts_of(bracket: BracketEvents) -> BracketFacts:
+    """The facts as stored on the bracket's event."""
+
+    event = bracket.event
+    if (
+        event.name is None
+        or event.game_id is None
+        or event.starts_at is None
+        or event.team_size is None
+    ):
+        raise ValueError(f"Event {event.id} has a bracket, but no name, game, start or team size")
+    return BracketFacts(event.name, event.game_id, event.starts_at, event.team_size)
+
+
+async def venues_of(brackets: Collection[BracketEvents], db: AsyncSession) -> dict[uuid.UUID, str]:
+    """{ bracket id: venue }. A LAN's is its location; other events keep theirs on the bracket."""
+
+    lan_ids = [bracket.event_id for bracket in brackets if bracket.event.event_type == "lan"]
+    locations: dict[uuid.UUID, str] = {}
+    if lan_ids:
+        rows = await db.execute(
+            select(LanEvents.event_id, LanEvents.location).where(LanEvents.event_id.in_(lan_ids))
+        )
+        locations = dict(rows.tuples().all())
+    return {bracket.id: locations.get(bracket.event_id, bracket.venue) for bracket in brackets}
+
+
+async def add_hosted_event(bracket: BracketEvents, facts: NewEventFacts, db: AsyncSession) -> None:
+    """
+    Adds a new hosted event: its `events` row with a path of its own, a LAN's venue, and its
+    bracket_events row. Flushes; the caller commits. If another event with the same name is being
+    created right now, this waits to see whether that one takes the path.
+
+    ::param bracket the new row, without its event or venue, not yet added to the session
+    """
+
+    event_id = uuid.uuid4()
+    values = {
+        "id": event_id,
+        "user_id": facts.owner_id,
+        "hosting": "hosted",
+        "event_type": facts.event_type,
+        "name": facts.name,
+        "host_profile_id": facts.host_profile_id,
+        "game_id": facts.game_id,
+        "starts_at": facts.starts_at,
+        "team_size": facts.team_size,
+        "description": facts.description,
+    }
+    parent_paths = await _league_parent_paths(facts, db)
+    for path in candidate_paths(facts.name, facts.event_type):
+        if path in parent_paths:
+            continue
+        # A clash inserts nothing rather than failing, which would undo the whole transaction.
+        added = await db.scalar(
+            insert(Events).values(**values, path=path).on_conflict_do_nothing().returning(Events.id)
+        )
+        if added is not None:
+            break
+    if facts.event_type == "lan":
+        db.add(LanEvents(event_id=event_id, location=facts.venue))
+    else:
+        bracket.venue = facts.venue
+    bracket.event_id = event_id
+    bracket.event = await db.get_one(Events, event_id)
+    db.add(bracket)
+    await db.flush()
+
+
+async def add_listed_lan_bracket(
+    bracket: BracketEvents, lan: LanEvents, db: AsyncSession, *, starts_at: datetime, team_size: int
+) -> None:
+    """
+    Adds the bracket uSync staff build for a listed LAN, on the LAN's own event, which takes the
+    bracket's start time and team size. Refused if the bracket starts after the LAN's last day.
+    Flushes; the caller commits.
+
+    ::param bracket the new row, without its event, not yet added to the session
+    ::param lan the LAN, with its event loaded and locked by the caller
+    """
+
+    event = lan.event
+    if event.name is None or event.game_id is None:
+        raise ValueError(f"Event {event.id} has no name or game, so it can't have a bracket")
+    check_starts_by_end_date(event, starts_at)
+    event.starts_at = starts_at
+    event.team_size = team_size
+    bracket.event_id = event.id
+    bracket.event = event
+    db.add(bracket)
+    await db.flush()
+
+
+async def _league_parent_paths(facts: NewEventFacts, db: AsyncSession) -> set[str]:
+    """
+    For a league, the paths of its game's league parents: they share the leagues' URLs, and are
+    looked up first. Some are stored without their leading slash.
+    """
+
+    if facts.event_type != "league":
+        return set()
+    paths = await db.scalars(
+        select(LeagueParentEvents.path)
+        .join(Games, Games.name == LeagueParentEvents.game)
+        .where(Games.id == facts.game_id)
+    )
+    return {f"/{path.strip('/').lower()}" for path in paths}
+
+
+async def lock_events(
+    query: Select[tuple[BracketEvents]], db: AsyncSession, *, skip_locked: bool = False
+) -> list[BracketEvents]:
+    """
+    Locks the events the query finds, each with its bracket, for the rest of the transaction.
+
+    ::param query a select of BracketEvents
+    ::param skip_locked leave out events another transaction has locked, instead of waiting
+
+    ::return the events as they are once locked, without any that no longer match the query
+    """
+
+    found = (
+        await db.execute(query.with_only_columns(BracketEvents.id, BracketEvents.event_id))
+    ).tuples()
+    event_ids = {bracket_id: event_id for bracket_id, event_id in found}
+    if not event_ids:
+        return []
+    # key_share, so it doesn't hold up pass orders, whose foreign key check locks the event too.
+    # In id order, so two of these at once can't each hold an event the other is waiting for.
+    locked = set(
+        await db.scalars(
+            select(Events.id)
+            .where(Events.id.in_(event_ids.values()))
+            .order_by(Events.id)
+            .with_for_update(key_share=True, skip_locked=skip_locked)
+        )
+    )
+    lockable = [bracket_id for bracket_id, event_id in event_ids.items() if event_id in locked]
+    # populate_existing, or an event this session already loaded would keep its old values.
+    events = await db.scalars(
+        query.where(BracketEvents.id.in_(lockable))
+        .with_for_update(of=BracketEvents, skip_locked=skip_locked)
+        .execution_options(populate_existing=True)
+    )
+    return list(events)
+
+
+async def change_facts(
+    event: BracketEvents, db: AsyncSession, **facts: Unpack[SharedFacts]
+) -> None:
+    """
+    Changes an event's shared facts. The caller has locked it. Refused if it would start after its
+    end date.
+    """
+
+    if "starts_at" in facts:
+        check_starts_by_end_date(event.event, facts["starts_at"])
+    on_event = {fact: value for fact, value in facts.items() if fact != "venue"}
+    if on_event:
+        await db.execute(update(Events).where(Events.id == event.event_id).values(on_event))
+    if "venue" not in facts:
+        return
+    if event.event.event_type == "lan":
+        await db.execute(
+            update(LanEvents)
+            .where(LanEvents.event_id == event.event_id)
+            .values(location=facts["venue"])
+        )
+    else:
+        event.venue = facts["venue"]
+
+
+async def hosted_with_passes(events: Collection[BracketEvents], db: AsyncSession) -> set[uuid.UUID]:
+    """The event_ids of the hosted events that have passes, so can't be deleted."""
+
+    with_passes = await db.scalars(
+        select(EventPassTiers.event_id)
+        .join(Events, Events.id == EventPassTiers.event_id)
+        .where(Events.id.in_([event.event_id for event in events]))
+        .where(Events.hosting == "hosted")
+    )
+    return set(with_passes)
+
+
+async def delete_events(events: Collection[BracketEvents], db: AsyncSession) -> None:
+    """
+    Deletes hosted events, brackets included. Of a listed LAN, only the bracket goes: the listing
+    stays. Postgres refuses to delete an event with ledger entries or passes, so check first
+    (hosted_with_passes). The caller has locked them.
+    """
+
+    hosted = (
+        select(Events.id)
+        .where(Events.id.in_([event.event_id for event in events]))
+        .where(Events.hosting == "hosted")
+        .scalar_subquery()
+    )
+    await db.execute(delete(LanEvents).where(LanEvents.event_id.in_(hosted)))
+    await db.execute(delete(Events).where(Events.id.in_(hosted)))
+    await db.execute(
+        delete(BracketEvents).where(BracketEvents.id.in_([event.id for event in events]))
+    )
+    await db.flush()

@@ -5,10 +5,11 @@ from typing import Literal, NotRequired, TypedDict, overload
 
 from fastapi import HTTPException
 from openai import AsyncOpenAI
-from pydantic import with_config
-from sqlalchemy import ColumnElement, and_, delete, func, or_, select
+from pydantic import TypeAdapter, with_config
+from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import contains_eager
 
 from app.core import clock
 from app.models.brackets import (
@@ -33,8 +34,9 @@ from app.models.brackets import (
     SignupFormData,
 )
 from app.models.games import GameModes, Games, GameTitles, Rulesets
+from app.models.host_data import Events, EventType
 from app.models.teams import TeamGames, TeamMembers, Teams
-from app.models.users import Profiles, ProfileType
+from app.models.users import Profiles, ProfileType, UsersParent
 from app.models.wallet import LedgerAccounts
 from app.schemas.brackets import (
     AdminInvite,
@@ -49,11 +51,23 @@ from app.schemas.staff_passes import StaffPlayoffBuild
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
+from app.services import event_identity, listed_brackets, lookups, match_chats, playoff_seeding
 from app.services import event_issues as issues
+from app.services import event_lifecycle as lifecycle
 from app.services import event_money as money
-from app.services import listed_brackets, lookups, match_chats, playoff_seeding
+from app.services import event_permissions as permissions
 from app.services import matches as play
-from app.services.naming import moderate_name, new_public_id
+from app.services.admin_audit import log_staff_action
+from app.services.entries import (
+    entries_of,
+    entry_accounts,
+    entry_players,
+    my_team_roles,
+    player_accounts,
+)
+from app.services.event_actions import Action
+from app.services.event_identity import facts_of
+from app.services.naming import joined_names, moderate_name, new_public_id
 from app.services.notifications import notify
 
 # Bracket hosting: events a host or venue profile runs, their sign-ups and their brackets.
@@ -81,10 +95,11 @@ from app.services.notifications import notify
 #
 # Responses use the camelCase shape the frontend's bracket pages are built on (EventOut).
 
-HOSTING_TYPES = ("host", "venue")
 MAX_EVENTS_PER_HOST = 200
 MAX_ADMINS = 10
 PAGE_SIZE = 50
+# EventCreate takes the type as text that matches a pattern, which is part of the API.
+_event_type: TypeAdapter[EventType] = TypeAdapter(EventType)
 
 
 class ProfileRefView(TypedDict):
@@ -243,7 +258,7 @@ class HostedEventView(TypedDict):
     standings: list[StandingView]
     entrants: list[EntrantView]
     canManage: bool
-    isHost: bool
+    isEventOwner: bool
     admins: list[EventAdminView]
     openIssues: int
     viewerEntrantId: str | None
@@ -282,7 +297,7 @@ class EventSummaryView(TypedDict):
     needsPlayers: int
     pending: int
     canManage: bool
-    isHost: bool
+    isEventOwner: bool
     openIssues: int
     viewerEntrantId: str | None
     viewerEntrantName: str | None
@@ -371,25 +386,6 @@ def _new_public_id() -> str:
     return new_public_id("evt-")
 
 
-async def _bracket(event_id: uuid.UUID, db: AsyncSession, lock: bool = False) -> Brackets | None:
-    query = select(Brackets).where(Brackets.event_id == event_id)
-    if lock:
-        query = query.with_for_update()
-    return (await db.execute(query)).scalars().first()
-
-
-def _stage(event: BracketEvents, bracket: Brackets | None) -> str:
-    return _stage_of(event, bracket.status if bracket else None)
-
-
-def _stage_of(event: BracketEvents, bracket_status: str | None) -> str:
-    if event.cancelled_at is not None:
-        return "cancelled"
-    if bracket_status is None:
-        return "registration" if event.registration_open else "closed"
-    return {"draft": "seeding", "published": "live", "complete": "complete"}[bracket_status]
-
-
 def _payments_out(
     payments: PaymentsData | None, can_manage: bool
 ) -> PaymentsData | PublicPaymentsView:
@@ -427,6 +423,7 @@ async def _match_views(
     event: BracketEvents,
     rows: list[BracketMatches],
     viewer: tuple[BracketEntries, bool] | None,
+    account_id: str | None,
     can_manage: bool,
     db: AsyncSession,
 ) -> dict[str, MatchView]:
@@ -472,6 +469,7 @@ async def _match_views(
         )
 
     chat_ids = await match_chats.open_chat_ids(event.id, db)
+    member_of = await match_chats.member_chat_ids(event.id, account_id, db) if account_id else set()
     now = clock.now()
     out: dict[str, MatchView] = {}
     touched = {r.id for r in rows if r.status == "complete" or r.id in reports}
@@ -516,8 +514,9 @@ async def _match_views(
             and r.id not in my_disputes
             and not (following & touched),
         }
-        if can_manage or mine:
+        if can_manage or chat_ids.get(r.id) in member_of:
             view["chatId"] = str(chat_ids[r.id]) if r.id in chat_ids else None
+        if can_manage or mine:
             view["reports"] = {
                 str(e): {"scoreA": x.score_a, "scoreB": x.score_b, "at": _iso(x.created_at)}
                 for e, x in rep.items()
@@ -538,16 +537,17 @@ def _playoff_state(
 async def _event_out(
     event: BracketEvents, user_id: str | None, db: AsyncSession
 ) -> HostedEventView:
-    entries = await access.entries_of(event.id, db)
-    players = await access.entry_players([e.id for e in entries], db)
+    facts = event_identity.facts_of(event)
+    host_profile_id = event.event.host_profile_id
+    entries = await entries_of(event.id, db)
+    players = await entry_players([entry.id for entry in entries], db)
     registrants: dict[uuid.UUID | None, Profiles] = {
         p.id: p
         for p in (
             await db.execute(
                 select(Profiles).where(
                     Profiles.id.in_(
-                        {event.host_profile_id} - {None}
-                        | {e.profile_id for e in entries if e.profile_id}
+                        {host_profile_id} - {None} | {e.profile_id for e in entries if e.profile_id}
                     )
                 )
             )
@@ -564,9 +564,8 @@ async def _event_out(
         if team_ids
         else {}
     )
-    mine = await access.my_profile_ids(user_id, db)
-    roles = await access.my_team_roles(user_id, db)
-    is_host = event.host_profile_id is not None and event.host_profile_id in mine
+    actor = await permissions.actor_for(user_id, event, db)
+    is_event_owner = permissions.can(actor, "act_as_event_owner")
     paid = (
         await money.entry_payments_out([e.id for e in entries], db) if event.entry_fee_cents else {}
     )
@@ -582,35 +581,21 @@ async def _event_out(
         .tuples()
         .all()
     )
-    can_manage = (
-        is_host
-        or any(a.status == "accepted" and p.id in mine for a, p in admin_rows)
-        or await access.manages_as_usync_staff(user_id, event, db)
-    )
-    bracket = await _bracket(event.id, db)
+    can_manage = permissions.can(actor, "manage_event")
+    bracket = await access.bracket_of(event.id, db)
     if (
         access.is_listed_lan_bracket(event)
         and not can_manage
-        and (bracket is None or bracket.status == "draft")
+        and not lifecycle.bracket_published(bracket)
     ):
         # Staff are still building a listed LAN's bracket: its teams show once it's published.
         entries = []
-    solo = event.team_size == 1
-    viewer = await access.viewer_entry(user_id, entries, db, roles, solo=solo)
-    # In matches every picked player can report and dispute, not just the owner and captains.
-    match_viewer = await access.viewer_entry(
-        user_id, entries, db, roles, solo=solo, players_act=True
-    )
-    playing = {
-        x.id for x in entries for _, p in players.get(x.id, []) if p is not None and p.id in mine
-    }
-    # Every entrant the viewer can act for: a captain can have several in a solo event.
-    acts_for = [
-        str(x.id)
-        for x in entries
-        if (x.team_id is not None and roles.get(x.team_id) in ("owner", "captain"))
-        or (solo and x.id in playing)
-    ]
+    viewer_entrants = await permissions.actor_entrants(actor, entries, db)
+    pulling_out = permissions.pulling_out(event)
+    viewer = viewer_entrants.viewer(pulling_out)
+    match_viewer = viewer_entrants.viewer("report_result")
+    # A captain can have several entrants in a solo event, and acts for each of them.
+    acts_for = [str(entry.id) for entry in viewer_entrants.may_act_for(pulling_out)]
 
     entrants: list[EntrantView] = []
     for x in entries:
@@ -650,16 +635,18 @@ async def _event_out(
         entrants.append(entrant)
 
     bracket_out: EventBracketView | None = None
-    if bracket and (can_manage or bracket.status != "draft"):
+    if bracket and (can_manage or lifecycle.bracket_published(bracket)):
         seeds = await bsync.seeds_of(bracket, db)
-        rows = await bsync.match_rows(bracket, db) if bracket.status != "draft" else []
+        rows = await bsync.match_rows(bracket, db) if lifecycle.bracket_published(bracket) else []
         playoff = await bsync.playoff_seeds_of(bracket, db)
         bracket_out = {
             "status": bracket.status,
             "format": bracket.format,
             "seeds": seeds,
             "built": bsync.built_with_rows(bracket.format, seeds, rows, event.group_count, playoff),
-            "matches": await _match_views(event, rows, match_viewer, can_manage, db)
+            "matches": await _match_views(
+                event, rows, match_viewer, actor.account_id, can_manage, db
+            )
             if rows
             else {},
             "playoff": _playoff_state(playoff, rows)
@@ -667,16 +654,16 @@ async def _event_out(
             else None,
         }
 
-    game = await db.get_one(Games, event.game_id)
+    game = await db.get_one(Games, facts.game_id)
     fmt = await lookups.bracket_format(event.format, db)
     title = await db.get(GameTitles, event.game_title_id) if event.game_title_id else None
     mode = await db.get(GameModes, event.game_mode_id) if event.game_mode_id else None
     ruleset = await db.get(Rulesets, event.ruleset_id) if event.ruleset_id else None
-    host = registrants.get(event.host_profile_id)
+    host = registrants.get(host_profile_id)
     return {
         "id": event.public_id,
-        "name": event.name,
-        "eventType": event.event_type,
+        "name": facts.name,
+        "eventType": event.event.event_type,
         "game": game.name,
         "gameKey": game.key,
         "gameTitle": title.name if title else "",
@@ -686,7 +673,7 @@ async def _event_out(
         "format": event.format,
         "formatLabel": fmt.label,
         "formatMinEntrants": fmt.min_entrants,
-        "teamSize": f"{event.team_size}v{event.team_size}",
+        "teamSize": f"{facts.team_size}v{facts.team_size}",
         "bestOf": event.best_of,
         "finalBestOf": event.final_best_of,
         "groupCount": event.group_count,
@@ -695,12 +682,12 @@ async def _event_out(
         "minEntrants": event.min_entrants,
         "platform": event.platform,
         "restrictions": event.restrictions or [],
-        "startsAt": _iso(event.starts_at),
+        "startsAt": _iso(facts.starts_at),
         "locationType": event.location_type,
-        "venue": event.venue,
+        "venue": (await event_identity.venues_of([event], db))[event.id],
         "entryFee": event.entry_fee,
         "prize": event.prize,
-        "description": event.description,
+        "description": event.event.description,
         "rules": event.rules,
         "ruleset": {"key": ruleset.key, "name": ruleset.name, "url": ruleset.url}
         if ruleset
@@ -711,7 +698,7 @@ async def _event_out(
         "signupForm": event.signup_form or {"playerFields": [], "questions": []},
         "delays": event.delays or [],
         "createdAt": _iso(event.created_at),
-        "stage": _stage(event, bracket),
+        "stage": lifecycle.stage_of(event, bracket),
         "hostProfile": host.public_id if host else None,
         "host": _profile_ref(host) if host else None,
         "money": await money.event_money_out(event, db),
@@ -721,7 +708,7 @@ async def _event_out(
         ],
         "entrants": entrants,
         "canManage": can_manage,
-        "isHost": is_host,
+        "isEventOwner": is_event_owner,
         "admins": [
             {
                 "id": str(a.id),
@@ -749,9 +736,12 @@ async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> Ho
     event = await access.event_by_public_id(public_id, db)
     # Staff load a listed LAN bracket's seeding page through here, so its entrants are reconciled
     # with paid pass orders first. Only for staff: everyone else polls this read without writing.
-    if await access.manages_as_usync_staff(user_id, event, db):
-        await db.refresh(event, with_for_update=True)
-        await listed_brackets.reconcile_entrants(event, db)
+    actor = await permissions.actor_for(user_id, event, db)
+    if permissions.can(actor, "reconcile_listed_bracket_entrants"):
+        for locked in await event_identity.lock_events(
+            select(BracketEvents).where(BracketEvents.id == event.id), db
+        ):
+            await listed_brackets.reconcile_entrants(locked, db)
         await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -760,7 +750,7 @@ async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> Ho
 
 
 def _cursor(event: BracketEvents) -> str:
-    return f"{_iso(event.starts_at)}|{event.id}"
+    return f"{_iso(event_identity.facts_of(event).starts_at)}|{event.id}"
 
 
 def _after(cursor: str | None) -> ColumnElement[bool] | None:
@@ -776,9 +766,16 @@ def _after(cursor: str | None) -> ColumnElement[bool] | None:
         at, eid = datetime.fromisoformat(at_text), uuid.UUID(id_text)
     except ValueError:
         raise HTTPException(status_code=422, detail="Bad cursor.")
-    return or_(
-        BracketEvents.starts_at < at, and_(BracketEvents.starts_at == at, BracketEvents.id < eid)
-    )
+    return or_(Events.starts_at < at, and_(Events.starts_at == at, BracketEvents.id < eid))
+
+
+def _with_events[*Columns](query: Select[tuple[*Columns]]) -> Select[tuple[*Columns]]:
+    """
+    Joins a query on BracketEvents to Events, so it can filter and sort on the shared facts, and
+    loads each bracket's event from that join instead of a second one.
+    """
+
+    return query.join(BracketEvents.event).options(contains_eager(BracketEvents.event))
 
 
 async def _page(
@@ -788,17 +785,17 @@ async def _page(
     cursor: str | None,
     limit: int,
 ) -> EventSummaryListView:
+    """::param condition which events, as a condition on BracketEvents, Events or both"""
+
     limit = max(1, min(limit, PAGE_SIZE))
-    query = select(BracketEvents).where(condition)
+    query = _with_events(select(BracketEvents)).where(condition)
     after = _after(cursor)
     if after is not None:
         query = query.where(after)
     events = list(
         (
             await db.execute(
-                query.order_by(BracketEvents.starts_at.desc(), BracketEvents.id.desc()).limit(
-                    limit + 1
-                )
+                query.order_by(Events.starts_at.desc(), BracketEvents.id.desc()).limit(limit + 1)
             )
         )
         .scalars()
@@ -860,15 +857,13 @@ async def _summaries(
         .scalars()
         .all()
     }
-    mine = await access.my_profile_ids(user_id, db)
-    admin_of = await access.admin_event_ids(user_id, db)
-    roles = await access.my_team_roles(user_id, db)
+    actors = await permissions.actors_for(user_id, events, db)
     open_counts = await issues.open_counts(ids, db)
     hosts: dict[uuid.UUID | None, str] = dict(
         (
             await db.execute(
                 select(Profiles.id, Profiles.public_id).where(
-                    Profiles.id.in_({e.host_profile_id for e in events} - {None})
+                    Profiles.id.in_({e.event.host_profile_id for e in events} - {None})
                 )
             )
         )
@@ -878,18 +873,19 @@ async def _summaries(
 
     out: list[EventSummaryView] = []
     for event in events:
+        facts = event_identity.facts_of(event)
+        host_profile_id = event.event.host_profile_id
         bracket = brackets.get(event.id)
-        is_host = event.host_profile_id is not None and event.host_profile_id in mine
-        can_manage = is_host or event.id in admin_of
-        entries = await access.entries_of(event.id, db) if user_id else []
-        viewer = (
-            await access.viewer_entry(user_id, entries, db, roles, solo=event.team_size == 1)
-            if entries
-            else None
+        actor = actors[event.id]
+        is_event_owner = permissions.can(actor, "act_as_event_owner")
+        can_manage = permissions.can(actor, "manage_event")
+        entries = await entries_of(event.id, db) if user_id else []
+        viewer = (await permissions.actor_entrants(actor, entries, db)).viewer(
+            permissions.pulling_out(event)
         )
         viewer_match: ViewerMatchView | None = None
         winner, place, prize = None, None, None
-        if bracket and bracket.status != "draft":
+        if lifecycle.bracket_published(bracket):
             if viewer:
                 m = (
                     (
@@ -914,7 +910,7 @@ async def _summaries(
                         "id": m.code,
                         "opponent": next((e.name for e in entries if e.id == other), "TBD"),
                     }
-            if bracket.status == "complete":
+            if lifecycle.bracket_complete(bracket):
                 standings = await bsync.standings_of_event(event, bracket, db)
                 names = dict(
                     (
@@ -935,16 +931,16 @@ async def _summaries(
         out.append(
             {
                 "id": event.public_id,
-                "name": event.name,
-                "eventType": event.event_type,
-                "game": games.get(event.game_id, ""),
+                "name": facts.name,
+                "eventType": event.event.event_type,
+                "game": games.get(facts.game_id, ""),
                 "gameTitle": titles.get(event.game_title_id, ""),
                 "format": event.format,
                 "formatLabel": format_labels.get(event.format, event.format),
-                "teamSize": f"{event.team_size}v{event.team_size}",
-                "startsAt": _iso(event.starts_at),
-                "stage": _stage(event, bracket),
-                "hostProfile": hosts.get(event.host_profile_id),
+                "teamSize": f"{facts.team_size}v{facts.team_size}",
+                "startsAt": _iso(facts.starts_at),
+                "stage": lifecycle.stage_of(event, bracket),
+                "hostProfile": hosts.get(host_profile_id),
                 "maxEntrants": event.max_entrants,
                 "entryFeeCents": event.entry_fee_cents,
                 "prizeFunding": event.prize_funding,
@@ -954,7 +950,7 @@ async def _summaries(
                 # Old name for needsPlayers, kept until the frontend stops reading it.
                 "pending": counts.get(event.id, {}).get("needs_players", 0),
                 "canManage": can_manage,
-                "isHost": is_host,
+                "isEventOwner": is_event_owner,
                 "openIssues": open_counts.get(event.id, 0) if can_manage else 0,
                 "viewerEntrantId": str(viewer[0].id) if viewer else None,
                 "viewerEntrantName": viewer[0].name if viewer else None,
@@ -971,27 +967,25 @@ async def hosting_events(
     user_id: str, db: AsyncSession, cursor: str | None = None, limit: int = PAGE_SIZE
 ) -> EventSummaryListView:
     """
-    Events any of the signed in account's profiles run or are an admin of, latest start first.
+    Events the signed in account owns or is an admin of, latest start first.
     """
 
-    admin_of = await access.admin_event_ids(user_id, db)
-    condition: ColumnElement[bool] = BracketEvents.host_profile_id.in_(
-        select(Profiles.id).where(Profiles.account_id == user_id)
-    )
-    if admin_of:
-        condition = condition | BracketEvents.id.in_(admin_of)
-    return await _page(condition, user_id, db, cursor, limit)
+    return await _page(permissions.managed_by_clause(user_id), user_id, db, cursor, limit)
 
 
 async def entered_events(
     user_id: str, db: AsyncSession, cursor: str | None = None, limit: int = PAGE_SIZE
 ) -> EventSummaryListView:
     """
-    Events the account is in: playing for an entrant, or owning / captaining / on a team entered.
+    Events the account is in: playing for an entrant, or owning / captaining a team entered.
     """
 
     mine = select(Profiles.id).where(Profiles.account_id == user_id)
-    team_ids = list((await access.my_team_roles(user_id, db)).keys())
+    team_ids = [
+        team_id
+        for team_id, role in (await my_team_roles(user_id, db)).items()
+        if permissions.entry_team_role(role) is not None
+    ]
     condition: ColumnElement[bool] = BracketEntries.id.in_(
         select(BracketEntryPlayers.entry_id).where(BracketEntryPlayers.profile_id.in_(mine))
     )
@@ -1016,11 +1010,11 @@ async def profile_events(
 ) -> EventSummaryListView:
     """
     Events a host or venue profile runs, for its public profile page. Listed LAN brackets are
-    left out: they're uSync's, run on its MattRando profile.
+    left out: they aren't hosted events, and the LAN has its own page.
     """
 
     host = select(Profiles.id).where(Profiles.public_id == public_id)
-    shown = BracketEvents.host_profile_id.in_(host) & ~access.listed_lan_bracket_clause()
+    shown = Events.host_profile_id.in_(host) & ~access.listed_lan_bracket_clause()
     return await _page(shown, user_id, db, cursor, limit)
 
 
@@ -1041,8 +1035,10 @@ def _after_soonest(cursor: str | None) -> ColumnElement[bool] | None:
         at, eid = datetime.fromisoformat(at_text), uuid.UUID(id_text)
     except ValueError:
         raise HTTPException(status_code=422, detail="Bad cursor.")
-    return or_(
-        BracketEvents.starts_at > at, and_(BracketEvents.starts_at == at, BracketEvents.id > eid)
+    # Its own condition, not `>` or `==` inside the or_, so the index scan can start from it.
+    return and_(
+        Events.starts_at >= at,
+        or_(Events.starts_at > at, BracketEvents.id > eid),
     )
 
 
@@ -1062,21 +1058,22 @@ async def discover_events(
     game = await lookups.game_by_key(game_key, db)
     limit = max(1, min(limit, PAGE_SIZE))
     query = (
-        select(BracketEvents, Brackets.status)
+        _with_events(select(BracketEvents, Brackets.status))
         .outerjoin(Brackets, Brackets.event_id == BracketEvents.id)
+        # ix_events_discover only holds hosted events that aren't cancelled.
         .where(
-            BracketEvents.game_id == game.id,
-            BracketEvents.event_type == event_type,
-            BracketEvents.cancelled_at.is_(None),
-            # A listed LAN's bracket: the game page lists the listed LAN itself.
-            ~access.listed_lan_bracket_clause(),
+            Events.game_id == game.id,
+            Events.event_type == event_type,
+            ~lifecycle.cancelled_clause(),
+            # Not a listed LAN's bracket: the game page lists the listed LAN itself.
+            Events.hosting == "hosted",
         )
         .where(
             or_(
-                Brackets.status == "published",
+                lifecycle.bracket_in_play_clause(),
                 and_(
-                    or_(Brackets.id.is_(None), Brackets.status == "draft"),
-                    BracketEvents.starts_at >= clock.now() - DISCOVER_GRACE,
+                    ~lifecycle.bracket_published_clause(),
+                    Events.starts_at >= clock.now() - DISCOVER_GRACE,
                 ),
             )
         )
@@ -1087,9 +1084,7 @@ async def discover_events(
     rows = (
         (
             await db.execute(
-                query.order_by(BracketEvents.starts_at.asc(), BracketEvents.id.asc()).limit(
-                    limit + 1
-                )
+                query.order_by(Events.starts_at.asc(), BracketEvents.id.asc()).limit(limit + 1)
             )
         )
         .tuples()
@@ -1133,7 +1128,7 @@ async def discover_events(
         if mode_ids
         else {}
     )
-    host_ids = {e.host_profile_id for e in events} - {None}
+    host_ids = {e.event.host_profile_id for e in events} - {None}
     hosts: dict[uuid.UUID | None, tuple[str, str]] = (
         {
             pid: (public_id, username)
@@ -1173,32 +1168,36 @@ async def discover_events(
         .all()
     )
 
+    venues = await event_identity.venues_of(events, db)
+
     out: list[HostedEventCardView] = []
     for event, bracket_status in rows:
+        facts = event_identity.facts_of(event)
+        host_public_id, host_name = hosts.get(event.event.host_profile_id, (None, None))
         out.append(
             {
                 "id": event.public_id,
-                "name": event.name,
-                "eventType": event.event_type,
-                "hostProfile": hosts.get(event.host_profile_id, (None, None))[0],
-                "hostName": hosts.get(event.host_profile_id, (None, None))[1],
+                "name": facts.name,
+                "eventType": event.event.event_type,
+                "hostProfile": host_public_id,
+                "hostName": host_name,
                 "game": game.name,
                 "gameTitle": titles.get(event.game_title_id, ""),
                 "gameMode": modes.get(event.game_mode_id, ""),
                 "format": event.format,
                 "formatLabel": format_labels.get(event.format, event.format),
-                "teamSize": f"{event.team_size}v{event.team_size}",
-                "startsAt": _iso(event.starts_at),
+                "teamSize": f"{facts.team_size}v{facts.team_size}",
+                "startsAt": _iso(facts.starts_at),
                 "platform": event.platform,
                 "locationType": event.location_type,
-                "venue": event.venue,
+                "venue": venues[event.id],
                 "entryFeeCents": event.entry_fee_cents,
                 "prizeFunding": event.prize_funding,
                 "guaranteeCents": event.guarantee_cents,
                 "poolCents": pools.get(event.id, 0),
                 "signedUp": signed_up.get(event.id, 0),
                 "maxEntrants": event.max_entrants,
-                "stage": _stage_of(event, bracket_status),
+                "stage": lifecycle.stage_of_status(event, bracket_status),
             }
         )
     return {"events": out, "nextCursor": _cursor(events[-1]) if more else None}
@@ -1223,29 +1222,27 @@ def _check_limits(
         raise HTTPException(status_code=422, detail="Finals need an odd best of.")
 
 
+def _check_not_blank(name: str | None) -> None:
+    if not (name or "").strip():
+        raise HTTPException(status_code=422, detail="Give the event a name.")
+
+
 async def create_event(
     user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI | None = None
 ) -> HostedEventView:
+    _check_not_blank(body.name)
     await moderate_name(body.name, openai, "event name")
-    host = (
-        (
-            await db.execute(
-                select(Profiles)
-                .where(Profiles.public_id == body.host_profile)
-                .where(Profiles.account_id == user_id)
-            )
-        )
-        .scalars()
-        .first()
-    )
-    if not host or host.type not in HOSTING_TYPES:
-        raise HTTPException(status_code=403, detail="Post events from a host or venue profile.")
+    host = await permissions.require_posting_as(user_id, body.host_profile, db)
     if not host.bracket_hosting:
         raise HTTPException(
             status_code=403, detail="Bracket hosting is turned off for this profile."
         )
     count = (
-        await db.execute(select(func.count()).where(BracketEvents.host_profile_id == host.id))
+        await db.execute(
+            select(func.count(BracketEvents.id))
+            .join(BracketEvents.event)
+            .where(Events.host_profile_id == host.id)
+        )
     ).scalar_one()
     if count >= MAX_EVENTS_PER_HOST:
         raise HTTPException(
@@ -1271,28 +1268,19 @@ async def create_event(
     event = BracketEvents(
         id=uuid.uuid4(),
         public_id=_new_public_id(),
-        host_profile_id=host.id,
-        name=body.name.strip(),
-        event_type=body.event_type,
-        game_id=game.id,
         game_title_id=title.id if title else None,
         game_mode_id=mode.id if mode else None,
         ruleset_id=ruleset.id if ruleset else None,
         format=fmt.key,
-        team_size=int(size_a),
         best_of=body.best_of,
         final_best_of=body.final_best_of if fmt.has_final else None,
         max_entrants=body.max_entrants,
         min_entrants=body.min_entrants,
         platform=body.platform,
         restrictions=body.restrictions,
-        starts_at=body.starts_at,
         location_type=location_type,
-        venue=body.venue.strip() if location_type == "in_person" else "",
         entry_fee=body.entry_fee,
         prize=body.prize.strip(),
-        description=body.description,
-        registration_open=body.registration_open,
         no_show_minutes=body.no_show_minutes,
         payments=body.payments,
         signup_form=body.signup_form.model_dump(by_alias=True),
@@ -1300,11 +1288,22 @@ async def create_event(
         platform_fee_bps=money.platform_fee_bps(),
         **settings,
     )
-    db.add(event)
-    await db.flush()
+    facts = event_identity.NewEventFacts(
+        owner_id=host.account_id,
+        host_profile_id=host.id,
+        event_type=_event_type.validate_python(body.event_type),
+        name=body.name.strip(),
+        game_id=game.id,
+        starts_at=body.starts_at,
+        team_size=int(size_a),
+        description=body.description,
+        venue=body.venue.strip() if location_type == "in_person" else "",
+    )
+    lifecycle.start_sign_ups(event, body.registration_open)
+    await event_identity.add_hosted_event(event, facts, db)
     for profile_public_id in dict.fromkeys(body.admins):
-        await _invite_admin(event, host, profile_public_id, db)
-    if event.registration_open:
+        await _invite_admin(event, profile_public_id, db)
+    if lifecycle.sign_ups_open(event):
         await money.fund_guarantee(event, db)
     await db.commit()
     return await _event_out(event, user_id, db)
@@ -1324,25 +1323,20 @@ async def update_event(
 ) -> HostedEventView:
     values = body.model_dump(exclude_unset=True)
     values.pop("rules", None)
-    if values.get("name"):
+    if "name" in values:
+        _check_not_blank(values["name"])
         # Before taking the row lock: the moderation call is slow.
         await moderate_name(values["name"], openai, "event name")
-    event = await access.managed_event(user_id, public_id, db, lock=True)
-    if not LISTED_LAN_BRACKET_EDITS.issuperset(values):
-        access.refuse_for_listed_lan_bracket(
-            event,
-            "A listed LAN's bracket only lets uSync staff change its best of. Its sign-ups and "
-            "money are the listed LAN's passes.",
-        )
-    bracket = await _bracket(event.id, db)
-    entries = await access.entries_of(event.id, db, lock=True)
-    if bracket and bracket.status != "draft":
-        for frozen in ("max_entrants", "min_entrants", "best_of", "final_best_of", "ruleset"):
-            values.pop(frozen, None)
-        if values.get("registration_open"):
-            raise HTTPException(
-                status_code=409, detail="The bracket is live, so sign-ups can't reopen."
-            )
+    acting = await permissions.event_for_action(
+        user_id,
+        public_id,
+        "edit_best_of" if LISTED_LAN_BRACKET_EDITS.issuperset(values) else "edit_details",
+        db,
+        lock=True,
+    )
+    event = acting.event
+    entries = await entries_of(event.id, db, lock=True)
+    values = lifecycle.allowed_edits(acting.stage, values)
     fmt = await lookups.bracket_format(event.format, db)
     if "final_best_of" in values and not fmt.has_final:
         values["final_best_of"] = None
@@ -1365,7 +1359,7 @@ async def update_event(
             detail=f"{signed_up} are already signed up, so the maximum can't go below {signed_up}.",
         )
     if "ruleset" in values:
-        game = await db.get_one(Games, event.game_id)
+        game = await db.get_one(Games, facts_of(event).game_id)
         title = await db.get(GameTitles, event.game_title_id) if event.game_title_id else None
         ruleset = await lookups.resolve_ruleset(game, title, values.pop("ruleset"), db)
         values["ruleset_id"] = ruleset.id if ruleset else None
@@ -1375,65 +1369,108 @@ async def update_event(
         await money.check_settings_editable(event, db)
         sells_passes = bool((event.payments or {}).get("enabled"))
         values.update(money.money_settings(body, event, sells_passes=sells_passes))
+    values = {
+        key: value.strip() if isinstance(value, str) and key != "description" else value
+        for key, value in values.items()
+    }
+    shared: event_identity.SharedFacts = {}
+    if "name" in values:
+        shared["name"] = values.pop("name")
+    if "description" in values:
+        shared["description"] = values.pop("description")
+    if "venue" in values:
+        shared["venue"] = values.pop("venue")
+    await event_identity.change_facts(event, db, **shared)
+    if "registration_open" in values:
+        await lifecycle.set_sign_ups(event, values.pop("registration_open"), db)
     for key, value in values.items():
-        setattr(
-            event, key, value.strip() if isinstance(value, str) and key != "description" else value
-        )
+        setattr(event, key, value)
     await db.flush()
-    if event.registration_open:
+    if lifecycle.sign_ups_open(event):
         await money.fund_guarantee(event, db)
     await _refresh_and_notify(event, entries, db)
     await db.commit()
     return await _event_out(event, user_id, db)
 
 
+async def _log_if_staff(
+    actor: permissions.Actor,
+    event: BracketEvents,
+    action: str,
+    db: AsyncSession,
+    player: str | None = None,
+) -> None:
+    """
+    Writes a change only an event's owner or uSync staff can make to the admin audit log, unless
+    its owner made it. The caller has checked access, and commits.
+
+    ::param action what they did, such as "event_delete"
+    ::param player whose admin role or invite it changed
+    """
+
+    if permissions.can(actor, "act_as_event_owner") or actor.account_id is None:
+        return
+    user_id = actor.account_id
+    email = (
+        await db.execute(select(UsersParent.email).where(UsersParent.id == uuid.UUID(user_id)))
+    ).scalar_one()
+    details = {"event_id": event.public_id, "event_name": event_identity.facts_of(event).name}
+    if player is not None:
+        details["player"] = player
+    log_staff_action(db, {"sub": user_id, "email": email}, action, details)
+
+
 async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
     """
     Deletes an event that never held money. One that did is cancelled instead (cancel_event),
-    so its ledger history stays; Postgres refuses the delete anyway (RESTRICT).
+    so its ledger history stays; Postgres refuses the delete anyway (RESTRICT). Audit logged when
+    uSync staff do it.
     """
 
-    event = await access.owned_event(user_id, public_id, db, lock=True)
+    acting = await permissions.event_for_action(user_id, public_id, "delete_event", db, lock=True)
+    event = acting.event
     if await money.has_money(event.id, db):
         raise HTTPException(
             status_code=409,
             detail="Money has been paid into this event, so it can't be deleted. Cancel it instead: everyone is refunded.",
         )
-    await db.delete(event)
+    if await event_identity.hosted_with_passes([event], db):
+        raise HTTPException(
+            status_code=409,
+            detail="This event has passes, so it can't be deleted. Cancel it instead.",
+        )
+    await _log_if_staff(acting.actor, event, "event_delete", db)
+    await event_identity.delete_events([event], db)
     await db.commit()
 
 
 async def cancel_event(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
     """
-    The host calls the event off: every entry fee and the guarantee are refunded and the event is
+    The owner calls the event off: every entry fee and the guarantee are refunded and the event is
     kept, read-only. Not once the bracket is complete (the prizes are owed by then). Repeating it
     does nothing.
     """
 
-    event = await access.event_by_public_id(public_id, db, lock=True, allow_cancelled=True)
-    if event.host_profile_id is None or event.host_profile_id not in await access.my_profile_ids(
-        user_id, db
-    ):
-        raise HTTPException(status_code=404, detail="Event not found.")
-    bracket = await _bracket(event.id, db)
-    if event.cancelled_at is None and bracket and bracket.status == "complete":
-        raise HTTPException(
-            status_code=409, detail="The event is finished, so it can't be cancelled."
-        )
-    await money.cancel(event, "host", db)
-    await db.commit()
+    acting = await permissions.event_for_action(user_id, public_id, "cancel_event", db, lock=True)
+    event = acting.event
+    if not acting.no_op:
+        await money.cancel(event, "host", db)
+        await db.commit()
     return await _event_out(event, user_id, db)
 
 
-async def admin_cancel_event(public_id: str, db: AsyncSession) -> BracketEvents:
+async def admin_cancel_event(user_id: str, public_id: str, db: AsyncSession) -> BracketEvents:
     """
     uSync staff with money access: cancel and refund any event, finished or not (the route
     writes the audit log). The caller commits.
     """
 
-    event = await access.event_by_public_id(public_id, db, lock=True, allow_cancelled=True)
-    await money.cancel(event, "admin", db)
-    return event
+    acting = await permissions.event_for_action(
+        user_id, public_id, "cancel_any_event", db, lock=True
+    )
+    if not acting.no_op:
+        await money.cancel(acting.event, "admin", db)
+    return acting.event
 
 
 async def delay_start(
@@ -1443,26 +1480,26 @@ async def delay_start(
     Moves the start time and tells everyone entered.
     """
 
-    event = await access.managed_event(user_id, public_id, db, lock=True)
+    event = (await permissions.event_for_action(user_id, public_id, "delay", db, lock=True)).event
     event.delays = [
         *(event.delays or []),
         {
-            "from": _iso(event.starts_at),
+            "from": _iso(facts_of(event).starts_at),
             "to": _iso(body.starts_at),
             "reason": body.reason.strip(),
             "at": _iso(clock.now()),
         },
     ]
-    event.starts_at = body.starts_at
-    entries = await access.entries_of(event.id, db)
-    accounts = await access.entry_accounts(entries, db)
+    await event_identity.change_facts(event, db, starts_at=body.starts_at)
+    entries = await entries_of(event.id, db)
+    accounts = await entry_accounts(entries, db)
     notify(
         db,
         set().union(*accounts.values()) if accounts else set(),
         "event_delayed",
         {
             "event_id": event.public_id,
-            "event_name": event.name,
+            "event_name": facts_of(event).name,
             "starts_at": _iso(body.starts_at),
             "reason": body.reason.strip(),
         },
@@ -1517,18 +1554,17 @@ async def _refresh_and_notify(
     # A listed LAN's entrants never pick players: they stay signed up until staff take them out.
     if access.is_listed_lan_bracket(event):
         return
-    bracket = await _bracket(event.id, db)
-    if bracket and bracket.status != "draft":
+    if await lifecycle.rosters_locked(event.id, db):
         return
     picked = await _picked_counts(event, db)
-    changes = _refresh_statuses(entries, picked, event.team_size)
+    changes = _refresh_statuses(entries, picked, facts_of(event).team_size)
     if not changes:
         return
-    accounts = await access.entry_accounts([e for e, _ in changes], db)
+    accounts = await entry_accounts([entry for entry, _ in changes], db)
     for entry, new in changes:
         data: NotificationData = {
             "event_id": event.public_id,
-            "event_name": event.name,
+            "event_name": facts_of(event).name,
             "team_name": entry.name,
         }
         if new == "signed_up":
@@ -1538,7 +1574,7 @@ async def _refresh_and_notify(
                 db,
                 accounts.get(entry.id, ()),
                 "team_pending",
-                {**data, "have": picked.get(entry.id, 0), "need": event.team_size},
+                {**data, "have": picked.get(entry.id, 0), "need": facts_of(event).team_size},
             )
 
 
@@ -1580,13 +1616,12 @@ async def _check_players(
     up), and nobody plays two events that start at the exact same time.
     """
 
-    staff = await access.staff_accounts(event, db)
-    for p in profiles:
-        if str(p.account_id) in staff:
-            raise HTTPException(
-                status_code=409,
-                detail=f"{p.username} is helping run this event, so they can't play in it.",
-            )
+    await permissions.require_for_accounts(
+        event,
+        [(profile.username, [str(profile.account_id)]) for profile in profiles],
+        "be_picked_to_play",
+        db,
+    )
     ids = [p.id for p in profiles]
     if not ids:
         return
@@ -1603,12 +1638,13 @@ async def _check_players(
         raise HTTPException(status_code=409, detail=f"{taken} is already playing in this event.")
     clash = (
         await db.execute(
-            select(Profiles.username, BracketEvents.name)
+            select(Profiles.username, Events.name)
             .join(BracketEntryPlayers, BracketEntryPlayers.profile_id == Profiles.id)
             .join(BracketEvents, BracketEvents.id == BracketEntryPlayers.event_id)
+            .join(BracketEvents.event)
             .where(BracketEntryPlayers.profile_id.in_(ids))
             .where(BracketEvents.id != event.id)
-            .where(BracketEvents.starts_at == event.starts_at)
+            .where(Events.starts_at == facts_of(event).starts_at)
         )
     ).first()
     if clash:
@@ -1646,8 +1682,12 @@ async def _team_players(
 
 
 async def _entering_team(
-    user_id: str, team_public_id: str | None, event: BracketEvents, db: AsyncSession
-) -> tuple[Teams, uuid.UUID | None]:
+    actor: permissions.Actor,
+    team_public_id: str | None,
+    event: BracketEvents,
+    action: Action,
+    db: AsyncSession,
+) -> tuple[Teams, uuid.UUID]:
     """
     The team the signed in account is entering, and the profile they enter it as: they must own or
     captain it, and it must play the event's game.
@@ -1655,41 +1695,23 @@ async def _entering_team(
 
     if not team_public_id:
         raise HTTPException(status_code=422, detail="Pick a team to enter.")
-    team = (
+    found = (
         (await db.execute(select(Teams).where(Teams.public_id == team_public_id))).scalars().first()
     )
-    role = (await access.my_team_roles(user_id, db)).get(team.id) if team else None
-    if not team or role is None:
-        raise HTTPException(status_code=404, detail="Team not found.")
-    if role not in ("owner", "captain"):
-        raise HTTPException(
-            status_code=403, detail="Only the team's owner or a captain can enter it."
-        )
+    team, registrant = await permissions.require_team_entrant(actor, found, action, db)
     plays = (
         await db.execute(
             select(TeamGames.game_id)
             .where(TeamGames.team_id == team.id)
-            .where(TeamGames.game_id == event.game_id)
+            .where(TeamGames.game_id == facts_of(event).game_id)
         )
     ).first()
     if not plays:
-        game = await db.get_one(Games, event.game_id)
+        game = await db.get_one(Games, facts_of(event).game_id)
         raise HTTPException(
             status_code=409,
             detail=f"{team.name} doesn't play {game.name}. Add it to the team's games to enter.",
         )
-    registrant = (
-        team.owner_profile_id
-        if role == "owner"
-        else (
-            await db.execute(
-                select(Profiles.id)
-                .join(TeamMembers, TeamMembers.profile_id == Profiles.id)
-                .where(TeamMembers.team_id == team.id)
-                .where(Profiles.account_id == user_id)
-            )
-        ).scalar()
-    )
     return team, registrant
 
 
@@ -1731,26 +1753,22 @@ async def register(
     (themself or a teammate), and can enter other teammates as separate entries.
     """
 
-    event = await access.event_by_public_id(public_id, db, lock=True)
-    bracket = await _bracket(event.id, db)
-    # Sign-ups stay open while the host drafts the seeding; publishing rechecks the field.
-    if (bracket and bracket.status != "draft") or not event.registration_open:
-        raise HTTPException(status_code=409, detail="Sign-ups are closed.")
-    if str(user_id) in await access.staff_accounts(event, db):
-        raise HTTPException(
-            status_code=409, detail="You're helping run this event, so you can't sign up for it."
-        )
+    acting = await permissions.event_for_entrant_action(
+        user_id, public_id, "register", db, lock=True
+    )
+    event, actor = acting.event, acting.actor
+    permissions.require(actor, "sign_up_to_play")
     _check_signup(event, body)
-    team, registrant = await _entering_team(user_id, body.team_id, event, db)
-    entries = await access.entries_of(event.id, db)
-    solo = event.team_size == 1
+    team, registrant = await _entering_team(actor, body.team_id, event, "register", db)
+    entries = await entries_of(event.id, db)
+    solo = facts_of(event).team_size == 1
     if not solo and any(e.team_id == team.id for e in entries):
         raise HTTPException(
             status_code=409, detail=f"{team.name} is already entered in this event."
         )
     if event.max_entrants is not None and len(entries) >= event.max_entrants:
         raise HTTPException(status_code=409, detail="This event is currently full.")
-    chosen = await _full_roster(team, body.players, event.team_size, db)
+    chosen = await _full_roster(team, body.players, facts_of(event).team_size, db)
     await _check_players(event, chosen, db)
     pay_mode = body.pay_mode if event.entry_fee_cents else None
     # Checks every payer (and locks their wallets) before anything is written.
@@ -1803,10 +1821,13 @@ async def request_auto_pay(
     day, so it can't be used to spam.
     """
 
-    event = await access.event_by_public_id(public_id, db)
-    if not event.entry_fee_cents or event.cancelled_at is not None:
+    acting = await permissions.event_for_entrant_action(user_id, public_id, "request_auto_pay", db)
+    event = acting.event
+    if not event.entry_fee_cents:
         raise HTTPException(status_code=409, detail="This event has no entry fee to pay.")
-    team, registrant = await _entering_team(user_id, team_public_id, event, db)
+    team, registrant = await _entering_team(
+        acting.actor, team_public_id, event, "request_auto_pay", db
+    )
     players = await _team_players(team, player_ids, 10, db)
     captain = await db.get(Profiles, registrant)
     since = clock.now() - timedelta(days=1)
@@ -1830,7 +1851,7 @@ async def request_auto_pay(
                 "auto_pay_requested",
                 {
                     "event_id": event.public_id,
-                    "event_name": event.name,
+                    "event_name": facts_of(event).name,
                     "team_name": team.name,
                     "from": captain.username if captain else "",
                     "amount_cents": event.entry_fee_cents,
@@ -1851,22 +1872,16 @@ async def set_players(
     always a full roster. entrant_id picks which entry when they have several (solo events).
     """
 
-    event = await access.event_by_public_id(public_id, db, lock=True)
-    bracket = await _bracket(event.id, db)
-    if bracket and bracket.status != "draft":
-        raise HTTPException(
-            status_code=409, detail="The event has started, so its roster is locked."
-        )
-    entry = await access.acting_entry(user_id, event, db, [entrant_id] if entrant_id else None)
-    team = await db.get(Teams, entry.team_id) if entry.team_id else None
-    if team is None or (await access.my_team_roles(user_id, db)).get(team.id) not in (
-        "owner",
-        "captain",
-    ):
-        raise HTTPException(
-            status_code=403, detail="Only the team's owner or a captain can pick its players."
-        )
-    chosen = await _full_roster(team, player_ids, event.team_size, db)
+    acting = await permissions.event_for_entrant_action(
+        user_id, public_id, "set_roster", db, lock=True
+    )
+    event = acting.event
+    entries = await entries_of(event.id, db)
+    if entrant_id:
+        entries = [entry for entry in entries if str(entry.id) == entrant_id]
+    entry, _ = await permissions.require_entrant(acting.actor, entries, "set_roster", db)
+    team = await db.get_one(Teams, entry.team_id)
+    chosen = await _full_roster(team, player_ids, facts_of(event).team_size, db)
     await _check_players(event, chosen, db, entry)
     # Each Pays Own: whoever's newly picked pays now (checked before anything changes).
     charges = (
@@ -1889,7 +1904,7 @@ async def set_players(
             for p in chosen
         ]
     )
-    if event.team_size == 1:
+    if facts_of(event).team_size == 1:
         entry.name = chosen[0].username
     try:
         await db.flush()
@@ -1901,7 +1916,7 @@ async def set_players(
         raise HTTPException(
             status_code=409, detail="One of these players is already in this event."
         )
-    await _refresh_and_notify(event, await access.entries_of(event.id, db), db)
+    await _refresh_and_notify(event, await entries_of(event.id, db), db)
     await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -1910,7 +1925,7 @@ async def _remove_entry(event: BracketEvents, entry: BracketEntries, db: AsyncSe
     await money.refund_entry(event, entry, db)
     await db.delete(entry)
     await db.flush()
-    await _refresh_and_notify(event, await access.entries_of(event.id, db), db)
+    await _refresh_and_notify(event, await entries_of(event.id, db), db)
     await db.commit()
 
 
@@ -1922,38 +1937,25 @@ async def unregister(
     entrant_id picks which entry when they have several.
     """
 
-    event = await access.event_by_public_id(public_id, db, lock=True)
-    bracket = await _bracket(event.id, db)
-    if bracket and bracket.status != "draft":
-        raise HTTPException(
-            status_code=409, detail="The bracket is live - you can't unregister now."
-        )
-    entries = await access.entries_of(event.id, db)
+    acting = await permissions.event_for_entrant_action(
+        user_id, public_id, permissions.pulling_out, db, lock=True
+    )
+    event = acting.event
+    entries = await entries_of(event.id, db)
     if entrant_id:
-        entries = [e for e in entries if str(e.id) == entrant_id]
-    found = await access.viewer_entry(user_id, entries, db, solo=event.team_size == 1)
-    if not found:
-        raise HTTPException(status_code=404, detail="You're not signed up.")
-    if not found[1]:
-        raise HTTPException(
-            status_code=403, detail="Only the team's owner or a captain can unregister it."
-        )
-    await _remove_entry(event, found[0], db)
+        entries = [entry for entry in entries if str(entry.id) == entrant_id]
+    entry, _ = await permissions.require_entrant(
+        acting.actor, entries, permissions.pulling_out(event), db
+    )
+    await _remove_entry(event, entry, db)
     return await _event_out(event, user_id, db)
 
 
 async def remove_entrant(
     user_id: str, public_id: str, entrant_id: uuid.UUID, db: AsyncSession
 ) -> HostedEventView:
-    event = await access.managed_event(user_id, public_id, db, lock=True)
-    access.refuse_for_listed_lan_bracket(
-        event, "Change a listed LAN bracket's entrants from its staff pass page."
-    )
-    bracket = await _bracket(event.id, db)
-    if bracket and bracket.status != "draft":
-        raise HTTPException(
-            status_code=409, detail="The bracket is live, so the entrant list is locked."
-        )
+    acting = await permissions.event_for_action(user_id, public_id, "remove_entrant", db, lock=True)
+    event = acting.event
     entry = await db.get(BracketEntries, entrant_id)
     if not entry or entry.event_id != event.id:
         raise HTTPException(status_code=404, detail="Entrant not found.")
@@ -1985,11 +1987,10 @@ async def sync_team(team_id: uuid.UUID, db: AsyncSession) -> None:
         .scalars()
         .all()
     ):
-        bracket = await _bracket(entry.event_id, db)
-        if bracket and bracket.status != "draft":
+        if await lifecycle.rosters_locked(entry.event_id, db):
             continue
         event = await db.get_one(BracketEvents, entry.event_id)
-        if event.team_size > 1:
+        if facts_of(event).team_size > 1:
             entry.name = team.name
         gone = delete(BracketEntryPlayers).where(BracketEntryPlayers.entry_id == entry.id)
         if members:
@@ -2002,28 +2003,51 @@ async def sync_team(team_id: uuid.UUID, db: AsyncSession) -> None:
         await db.execute(gone)
         await db.flush()
         await money.refund_unpicked(event, entry, db)
-        await _refresh_and_notify(event, await access.entries_of(event.id, db), db)
+        await _refresh_and_notify(event, await entries_of(event.id, db), db)
 
 
-async def before_team_deleted(team_id: uuid.UUID, db: AsyncSession) -> list[uuid.UUID]:
+async def before_team_deleted(team: Teams, db: AsyncSession) -> list[uuid.UUID]:
     """
-    Drops the team's sign-ups for events that haven't started; events that have started keep the
-    entry (the team is unlinked). Returns the event ids whose statuses need refreshing.
+    Refuses (409) while the team is playing in a live bracket that isn't cancelled. Drops its
+    sign-ups for events that haven't started; finished brackets keep the entry (the team is
+    unlinked). Returns the event ids whose statuses need refreshing.
     """
 
-    upcoming = []
-    for entry in (
-        (await db.execute(select(BracketEntries).where(BracketEntries.team_id == team_id)))
+    entries = (
+        (await db.execute(select(BracketEntries).where(BracketEntries.team_id == team.id)))
         .scalars()
         .all()
-    ):
-        bracket = await _bracket(entry.event_id, db)
-        if not bracket or bracket.status == "draft":
+    )
+    # Every event before any bracket, as publish locks them, so neither can wait on the other;
+    # held until the delete, so no bracket is published in between.
+    events = {
+        event.id: event
+        for event in await event_identity.lock_events(
+            select(BracketEvents).where(
+                BracketEvents.id.in_({entry.event_id for entry in entries})
+            ),
+            db,
+        )
+    }
+    brackets = {
+        event_id: await access.bracket_of(event_id, db, lock=True) for event_id in sorted(events)
+    }
+    live = [
+        facts_of(event).name
+        for event in events.values()
+        if lifecycle.is_live(event, brackets[event.id])
+    ]
+    if live:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{team.name} is playing in {joined_names(live)}. You can delete the team once "
+            f"{'the event is' if len(live) == 1 else 'the events are'} finished.",
+        )
+    upcoming = []
+    for entry in entries:
+        if not lifecycle.bracket_published(brackets[entry.event_id]):
             upcoming.append(entry.event_id)
-            event = await db.get(BracketEvents, entry.event_id)
-            # Only an event deleted mid-request is gone, and one that held money can't be deleted.
-            if event is not None:
-                await money.refund_entry(event, entry, db)
+            await money.refund_entry(events[entry.event_id], entry, db)
             await db.delete(entry)
     await db.flush()
     return upcoming
@@ -2033,7 +2057,7 @@ async def refresh_events(event_ids: Iterable[uuid.UUID], db: AsyncSession) -> No
     for event_id in event_ids:
         event = await db.get(BracketEvents, event_id)
         if event:
-            await _refresh_and_notify(event, await access.entries_of(event.id, db), db)
+            await _refresh_and_notify(event, await entries_of(event.id, db), db)
 
 
 # ---- seeding and publishing ----------------------------------------------------------
@@ -2043,17 +2067,13 @@ async def save_draft(
     user_id: str, public_id: str, seeds: list[str], db: AsyncSession
 ) -> HostedEventView:
     """
-    Saves (or replaces) the draft seeding. The response carries the bracket it makes, so the
-    seeding page previews it straight from the server.
+    Saves (or replaces) the draft seeding, closing sign-ups. The response carries the bracket it
+    makes, so the seeding page previews it straight from the server.
     """
 
-    event = await access.managed_event(user_id, public_id, db, lock=True)
-    bracket = await _bracket(event.id, db, lock=True)
-    if bracket and bracket.status != "draft":
-        raise HTTPException(
-            status_code=409, detail="The bracket is already live. Reset it to reseed."
-        )
-    entries = await access.entries_of(event.id, db)
+    acting = await permissions.event_for_action(user_id, public_id, "save_draft", db, lock=True)
+    event, bracket = acting.event, acting.bracket
+    entries = await entries_of(event.id, db)
     allowed = {str(e.id) for e in entries if e.status == "signed_up"}
     if len(set(seeds)) != len(seeds) or not set(seeds) <= allowed:
         raise HTTPException(
@@ -2066,16 +2086,9 @@ async def save_draft(
             status_code=422,
             detail=f"You need at least {fmt.min_entrants} entrants to build a bracket.",
         )
-    if bracket is None:
-        bracket = Brackets(
-            id=uuid.uuid4(),
-            event_id=event.id,
-            format=event.format,
-            status="draft",
-            created_by_profile_id=await issues.acting_profile(user_id, event, db),
-        )
-        db.add(bracket)
-        await db.flush()
+    bracket = await lifecycle.save_draft(
+        event, bracket, await permissions.acting_profile(acting.actor, event, db), db
+    )
     await _write_seeds(bracket, seeds, db)
     await db.commit()
     return await _event_out(event, user_id, db)
@@ -2102,15 +2115,14 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
     opens no match chats (its entrants have no accounts); publishing alone freezes its entrants.
     """
 
-    event = await access.managed_event(user_id, public_id, db, lock=True)
-    bracket = await _bracket(event.id, db, lock=True)
-    if not bracket:
-        raise HTTPException(status_code=409, detail="Save a seeding first.")
-    if bracket.status != "draft":
+    acting = await permissions.event_for_action(user_id, public_id, "publish", db, lock=True)
+    event = acting.event
+    bracket = lifecycle.bracket_for("publish", acting.bracket)
+    if acting.no_op:
         return await _event_out(event, user_id, db)
 
     await listed_brackets.reconcile_entrants(event, db)
-    entries = await access.entries_of(event.id, db, lock=True)
+    entries = await entries_of(event.id, db, lock=True)
     await _refresh_and_notify(event, entries, db)
     short = [e for e in entries if e.status != "signed_up"]
     if short:
@@ -2124,14 +2136,13 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
                 f"Only {len(signed_up)} signed up, and this event needs at least {event.min_entrants} to start. It can start once more sign up."
             ),
         )
-    staff = await access.staff_accounts(event, db)
-    playing = await access.player_accounts(signed_up, db)
-    for e in signed_up:
-        if playing.get(e.id, set()) & staff:
-            raise HTTPException(
-                status_code=409,
-                detail=f"{e.name} has a player who's running this event. Hosts and admins can't play in it.",
-            )
+    playing = await player_accounts(signed_up, db)
+    await permissions.require_for_accounts(
+        event,
+        [(entry.name, playing.get(entry.id, set())) for entry in signed_up],
+        "be_published_playing",
+        db,
+    )
 
     current = [str(e.id) for e in signed_up]
     seeds = await bsync.seeds_of(bracket, db)
@@ -2149,8 +2160,7 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
 
     _check_group_sizes(bracket, event, len(seeds))
 
-    bracket.status, bracket.published_at = "published", clock.now()
-    event.registration_open = False
+    lifecycle.publish(event, bracket)
     await db.flush()
     ready = await bsync.create_matches(event, bracket, db)
     if not access.is_listed_lan_bracket(event):
@@ -2188,7 +2198,7 @@ async def _drop_short_entries(
     At publishing, entries still short of players are taken out and told why. The caller commits.
     """
 
-    accounts = await access.entry_accounts(short, db)
+    accounts = await entry_accounts(short, db)
     for entry in short:
         notify(
             db,
@@ -2196,7 +2206,7 @@ async def _drop_short_entries(
             "entry_dropped",
             {
                 "event_id": event.public_id,
-                "event_name": event.name,
+                "event_name": facts_of(event).name,
                 "team_name": entry.name,
             },
         )
@@ -2210,9 +2220,8 @@ async def _throw_away_bracket(
 ) -> None:
     if bracket:
         await db.execute(delete(EventIssues).where(EventIssues.event_id == event.id))
-        await db.delete(bracket)
-        await db.flush()
-    await _refresh_and_notify(event, await access.entries_of(event.id, db), db)
+        await lifecycle.throw_away_bracket(bracket, db)
+    await _refresh_and_notify(event, await entries_of(event.id, db), db)
     await db.commit()
 
 
@@ -2222,28 +2231,23 @@ async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> Hoste
     host and admins can't reset it; only uSync staff can (admin_reset_bracket).
     """
 
-    event = await access.managed_event(user_id, public_id, db, lock=True)
-    bracket = await _bracket(event.id, db, lock=True)
-    if bracket and bracket.status != "draft":
-        raise HTTPException(
-            status_code=409,
-            detail="The bracket is published, so it can't be reset. Contact uSync support if something's wrong with it.",
-        )
-    await _throw_away_bracket(event, bracket, db)
-    return await _event_out(event, user_id, db)
+    acting = await permissions.event_for_action(user_id, public_id, "reset_draft", db, lock=True)
+    await _throw_away_bracket(acting.event, acting.bracket, db)
+    return await _event_out(acting.event, user_id, db)
 
 
-async def admin_reset_bracket(public_id: str, db: AsyncSession) -> None:
+async def admin_reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> None:
     """
     uSync staff only (the route requires an admins row): throws a published bracket away, with its
     matches, reports and queue items, as long as no match has a result yet. Entries and rosters
     stay; sign-ups stay closed until the host reopens them.
     """
 
-    event = await access.event_by_public_id(public_id, db, lock=True)
-    bracket = await _bracket(event.id, db, lock=True)
-    if not bracket:
-        raise HTTPException(status_code=409, detail="This event has no bracket.")
+    acting = await permissions.event_for_action(
+        user_id, public_id, "reset_published_bracket", db, lock=True
+    )
+    event = acting.event
+    bracket = lifecycle.bracket_for("reset_published_bracket", acting.bracket)
     played = (
         await db.execute(
             select(BracketMatches.id)
@@ -2266,38 +2270,11 @@ async def admin_reset_bracket(public_id: str, db: AsyncSession) -> None:
 
 
 # ---- admins ----------------------------------------------------------------------------
-#
-# The host (only the host) invites player profiles to help run an event. The pending invite is
-# the bell item (Accept / Decline). Once accepted they manage the event like the host, except
-# deleting it or changing admins. Someone signed up to play can't be invited; they withdraw first.
 
 
-async def _assert_not_playing(
-    event: BracketEvents, account_id: uuid.UUID, message: str, db: AsyncSession
-) -> None:
-    entries = await access.entries_of(event.id, db)
-    playing = await access.player_accounts(entries, db)
-    registrants = set(
-        (
-            await db.execute(
-                select(Profiles.account_id)
-                .join(BracketEntries, BracketEntries.profile_id == Profiles.id)
-                .where(BracketEntries.event_id == event.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if (
-        any(str(account_id) in accounts for accounts in playing.values())
-        or account_id in registrants
-    ):
-        raise HTTPException(status_code=409, detail=message)
+async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncSession) -> str:
+    """Invites the player profile to help run the event, and returns its username."""
 
-
-async def _invite_admin(
-    event: BracketEvents, host: Profiles, profile_public_id: str, db: AsyncSession
-) -> None:
     profile = (
         (await db.execute(select(Profiles).where(Profiles.public_id == profile_public_id)))
         .scalars()
@@ -2305,8 +2282,8 @@ async def _invite_admin(
     )
     if not profile or profile.type != "player":
         raise HTTPException(status_code=404, detail="Player not found.")
-    if profile.account_id == host.account_id:
-        raise HTTPException(status_code=409, detail="You already run this event.")
+    invitee = [(profile.username, [str(profile.account_id)])]
+    await permissions.require_for_accounts(event, invitee, "be_invited_as_event_admin", db)
     existing = (
         (
             await db.execute(
@@ -2328,25 +2305,24 @@ async def _invite_admin(
     ).scalar_one()
     if count >= MAX_ADMINS:
         raise HTTPException(status_code=409, detail=f"An event can have up to {MAX_ADMINS} admins.")
-    await _assert_not_playing(
-        event,
-        profile.account_id,
-        f"{profile.username} is signed up to play in this event. They need to withdraw before you can invite them as an admin.",
-        db,
-    )
+    await permissions.require_for_accounts(event, invitee, "be_invited_while_signed_up", db)
     db.add(
         BracketEventAdmins(
             id=uuid.uuid4(), event_id=event.id, profile_id=profile.id, status="pending"
         )
     )
+    return profile.username
 
 
 async def invite_admin(
     user_id: str, public_id: str, body: AdminInvite, db: AsyncSession
 ) -> HostedEventView:
-    event = await access.owned_event(user_id, public_id, db, lock=True)
-    host = await db.get_one(Profiles, event.host_profile_id)
-    await _invite_admin(event, host, body.profile, db)
+    acting = await permissions.event_for_action(
+        user_id, public_id, "invite_event_admin", db, lock=True
+    )
+    event = acting.event
+    player = await _invite_admin(event, body.profile, db)
+    await _log_if_staff(acting.actor, event, "event_admin_invite", db, player)
     await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -2355,27 +2331,25 @@ async def remove_admin(
     user_id: str, public_id: str, admin_id: uuid.UUID, db: AsyncSession
 ) -> HostedEventView:
     """
-    The host removes an admin (or cancels an invite), or an admin steps down.
+    The owner (or uSync staff, as for inviting) removes an admin or cancels an invite, or an admin
+    steps down.
     """
 
     event = await access.event_by_public_id(public_id, db, lock=True)
-    admin = (
-        (
-            await db.execute(
-                select(BracketEventAdmins)
-                .where(BracketEventAdmins.id == admin_id)
-                .where(BracketEventAdmins.event_id == event.id)
-            )
-        )
-        .scalars()
-        .first()
-    )
-    mine = await access.my_profile_ids(user_id, db)
-    if not admin or (event.host_profile_id not in mine and admin.profile_id not in mine):
-        raise HTTPException(status_code=404, detail="Admin not found.")
+    admin, actor, action = await permissions.require_removing_admin(user_id, event, admin_id, db)
+    await lifecycle.require(action, event, db, lock=True)
+    if action == "remove_event_admin":
+        player = (await db.get_one(Profiles, admin.profile_id)).username
+        await _log_if_staff(actor, event, "event_admin_remove", db, player)
     await db.delete(admin)
     await db.commit()
     return await _event_out(event, user_id, db)
+
+
+def _no_host_ref(event_name: str) -> ProfileRefView:
+    """Stands in as who sent an invite when the event has no host: the frontend needs a name."""
+
+    return {"type": "host", "username": event_name, "public_id": "", "profile_picture": None}
 
 
 async def my_admin_invites(user_id: str, db: AsyncSession) -> list[AdminInviteView]:
@@ -2384,8 +2358,10 @@ async def my_admin_invites(user_id: str, db: AsyncSession) -> list[AdminInviteVi
             await db.execute(
                 select(BracketEventAdmins, BracketEvents, Profiles, Games.name)
                 .join(BracketEvents, BracketEvents.id == BracketEventAdmins.event_id)
-                .join(Profiles, Profiles.id == BracketEvents.host_profile_id)
-                .join(Games, Games.id == BracketEvents.game_id)
+                .join(BracketEvents.event)
+                .options(contains_eager(BracketEvents.event))
+                .outerjoin(Profiles, Profiles.id == Events.host_profile_id)
+                .join(Games, Games.id == Events.game_id)
                 .where(
                     BracketEventAdmins.profile_id.in_(
                         select(Profiles.id).where(Profiles.account_id == user_id)
@@ -2398,70 +2374,44 @@ async def my_admin_invites(user_id: str, db: AsyncSession) -> list[AdminInviteVi
         .tuples()
         .all()
     )
-    return [
-        {
-            "id": str(a.id),
-            "eventId": e.public_id,
-            "eventName": e.name,
-            "game": game,
-            "startsAt": _iso(e.starts_at),
-            "host": _profile_ref(h),
-        }
-        for a, e, h, game in rows
-    ]
+    invites: list[AdminInviteView] = []
+    for invite, event, host, game in rows:
+        facts = event_identity.facts_of(event)
+        invites.append(
+            {
+                "id": str(invite.id),
+                "eventId": event.public_id,
+                "eventName": facts.name,
+                "game": game,
+                "startsAt": _iso(facts.starts_at),
+                "host": _profile_ref(host) if host else _no_host_ref(facts.name),
+            }
+        )
+    return invites
 
 
 async def respond_admin_invite(
     user_id: str, invite_id: uuid.UUID, accept: bool, db: AsyncSession
 ) -> list[AdminInviteView]:
-    invite = (
-        (
-            await db.execute(
-                select(BracketEventAdmins)
-                .where(BracketEventAdmins.id == invite_id)
-                .where(
-                    BracketEventAdmins.profile_id.in_(
-                        select(Profiles.id).where(Profiles.account_id == user_id)
-                    )
-                )
-                .where(BracketEventAdmins.status == "pending")
-            )
-        )
-        .scalars()
-        .first()
+    invite, event = await permissions.require_on_invite(
+        user_id,
+        invite_id,
+        "accept_admin_invite" if accept else "decline_admin_invite",
+        db,
+        lock=accept,
     )
-    if not invite:
-        raise HTTPException(status_code=404, detail="Invite not found.")
     if accept:
-        event = (
-            (
-                await db.execute(
-                    select(BracketEvents)
-                    .where(BracketEvents.id == invite.event_id)
-                    .with_for_update()
-                )
-            )
-            .scalars()
-            .one()
-        )
         me = await db.get_one(Profiles, invite.profile_id)
-        await _assert_not_playing(
-            event,
-            me.account_id,
-            "You're signed up to play in this event, so you can't be an admin of it. Withdraw first.",
-            db,
-        )
         invite.status = "accepted"
-        host = (
-            await db.execute(
-                select(Profiles.account_id).where(Profiles.id == event.host_profile_id)
-            )
-        ).scalar()
         notify(
             db,
-            [host],
+            [event.event.user_id],
             "admin_joined",
-            {"event_id": event.public_id, "event_name": event.name, "player": me.username},
+            {
+                "event_id": event.public_id,
+                "event_name": facts_of(event).name,
+                "player": me.username,
+            },
         )
     else:
         await db.delete(invite)
@@ -2501,13 +2451,17 @@ async def build_playoff(
 ) -> HostedEventView:
     """Staff build a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
 
-    return await _event_out(await playoff_seeding.build_playoff(public_id, body, db), user_id, db)
+    return await _event_out(
+        await playoff_seeding.build_playoff(user_id, public_id, body, db), user_id, db
+    )
 
 
 async def reset_playoff(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
     """Staff reset a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
 
-    return await _event_out(await playoff_seeding.reset_playoff(public_id, db), user_id, db)
+    return await _event_out(
+        await playoff_seeding.reset_playoff(user_id, public_id, db), user_id, db
+    )
 
 
 async def revert(
@@ -2521,8 +2475,7 @@ async def decisions(user_id: str, public_id: str, db: AsyncSession) -> list[Deci
     The event's rulings, newest first, for the host's and admins' decision history.
     """
 
-    event = await access.managed_event(user_id, public_id, db)
-    bracket = await _bracket(event.id, db)
+    bracket = (await permissions.event_for_action(user_id, public_id, "see_decisions", db)).bracket
     if not bracket:
         return []
     rows = (

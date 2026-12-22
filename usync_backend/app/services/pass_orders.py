@@ -11,7 +11,6 @@ from sqlalchemy.orm import selectinload
 from stripe import PaymentIntent, StripeClient
 
 from app.core.results import affected_rows
-from app.models.host_data import LanEvents
 from app.models.pass_orders import (
     EventPassTiers,
     PassAnswer,
@@ -27,6 +26,7 @@ from app.schemas.pass_orders import (
 )
 from app.services import PLATFORM_FEE_PERCENT, STRIPE_CURRENCY, STRIPE_PAYMENT_METHOD_TYPES
 from app.services.email import send_host_confirmation, send_receipt_email
+from app.services.listed_lans import listed_lan, listed_lan_at
 from app.services.pass_holds import RELEASED_STATUSES, UNPAID_HOLD_STATUSES, hold_expired
 
 logger = logging.getLogger(__name__)
@@ -42,14 +42,10 @@ async def get_event_passes(path: str, db: AsyncSession) -> Sequence[EventPassTie
     ::return the event's active passes
     """
 
-    path = f"/{path}"
-
-    lan_stmt = select(LanEvents).where(LanEvents.status != "pending", LanEvents.path == path)
-    lan_result = await db.execute(lan_stmt)
-    lan = lan_result.scalars().first()
+    lan = await listed_lan_at(path, db)
 
     if lan is None:
-        raise HTTPException(status_code=404, detail=f"LAN event not found: {path}")
+        raise HTTPException(status_code=404, detail=f"LAN event not found: /{path}")
 
     pass_stmt = (
         select(EventPassTiers)
@@ -451,18 +447,14 @@ async def get_pass_event_helper(
     if event_pass is None:
         raise HTTPException(status_code=404, detail="Event Pass not found")
 
-    event_stmt = select(LanEvents.name).where(LanEvents.event_id == pass_order.event_id)
-    event_name = (await db.execute(event_stmt)).scalars().first()
+    lan = await listed_lan(pass_order.event_id, db)
 
-    return event_pass, event_name
+    return event_pass, None if lan is None else lan.event.name
 
 
 async def _event_path(pass_order: PassOrders, db: AsyncSession) -> str | None:
-    # A pending LAN has no public passes page to link to.
-    stmt = select(LanEvents.path).where(
-        LanEvents.event_id == pass_order.event_id, LanEvents.status != "pending"
-    )
-    return (await db.execute(stmt)).scalar_one_or_none()
+    lan = await listed_lan(pass_order.event_id, db)
+    return None if lan is None else lan.event.path
 
 
 async def get_receipt(pass_order_id: uuid.UUID, db: AsyncSession) -> ReceiptOut:

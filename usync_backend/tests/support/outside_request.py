@@ -15,6 +15,6 @@ class OutsideRequest:
 @dataclass(frozen=True)
 class OutsideResponse:
     status: int
-    body: dict[str, Any]
+    body: dict[str, Any] | list[Any]
     # Runs before the app gets this response. Async calls only.
     before_response: Callable[[], Awaitable[None]] | None = None

@@ -1,26 +1,29 @@
 import asyncio
 from datetime import timedelta
-from typing import Any
 
 import httpx
 import pytest
 from sqlalchemy import select
 
 from app.models.wallet import Wallets
-from tests.support.accounts import Account
 from tests.support.hosted_events import (
-    HostedEvent,
+    REGION_QUESTION,
     PayMode,
-    Team,
+    add_entries,
     add_entry,
+    add_to_team,
     create_event,
     create_team,
+    entered_teams,
     event_balance,
-    event_page,
     go_live,
+    pull_out,
+    register,
+    shown_entrant,
 )
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.money import fund_wallet
+from tests.support.responses import assert_refused
 from tests.support.wallets import (
     WalletBalances,
     freeze_wallet,
@@ -28,32 +31,6 @@ from tests.support.wallets import (
     turn_on_auto_pay,
     wallet_balances,
 )
-
-
-async def register(
-    client: httpx.AsyncClient, event: HostedEvent, team: Team, pay_mode: PayMode | None
-) -> httpx.Response:
-    body: dict[str, Any] = {
-        "teamId": team.public_id,
-        "players": [player.profile_public_id for player in team.players[: event.team_size]],
-        "email": team.captain.email,
-    }
-    if pay_mode:
-        body["payMode"] = pay_mode
-    return await client.post(
-        f"/brackets/{event.public_id}/registration", json=body, headers=team.captain.headers
-    )
-
-
-async def pull_out(
-    client: httpx.AsyncClient, event: HostedEvent, account: Account
-) -> httpx.Response:
-    return await client.delete(f"/brackets/{event.public_id}/registration", headers=account.headers)
-
-
-async def entered_teams(client: httpx.AsyncClient, event: HostedEvent) -> list[str]:
-    page = await event_page(client, event)
-    return [entrant["teamId"] for entrant in page["entrants"]]
 
 
 async def test_pay_for_team_takes_every_entry_fee_from_the_captain(client: httpx.AsyncClient):
@@ -301,12 +278,112 @@ async def test_registering_for_a_free_event_moves_no_money(client: httpx.AsyncCl
         await fund_wallet(player, deposited_cents=5000, earnings_cents=1000)
         await turn_on_auto_pay(player)
 
-    response = await register(client, event, team, None)
+    response = await register(client, event, team)
 
     assert response.status_code == 200, response.text
     assert await entered_teams(client, event) == [team.public_id]
+    entrant = await shown_entrant(client, event, team)
+    assert (entrant["status"], set(entrant["roster"])) == (
+        "signed_up",
+        {player.username for player in team.players},
+    )
     for player in team.players:
         assert await wallet_balances(client, player) == WalletBalances(
             deposited=5000, earnings=1000
         )
     assert await event_balance(event) == 0
+
+
+# ---- what registration takes -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("answers", "detail"),
+    [
+        ({}, 'Answer "Region".'),
+        ({"Region": "Mars"}, 'Pick one of the options for "Region".'),
+        ({"Region": "NA", "Shoe": "9"}, "Unexpected sign-up answers: Shoe."),
+    ],
+    ids=["required question unanswered", "answer isn't an option", "unknown answer"],
+)
+async def test_registration_is_refused_unless_it_answers_the_hosts_questions(
+    client: httpx.AsyncClient, answers: dict[str, str], detail: str
+):
+    event = await create_event(signup_form={"playerFields": [], "questions": [REGION_QUESTION]})
+    team = await create_team(2)
+
+    refused = await register(client, event, team, answers=answers)
+    answered = await register(client, event, team, answers={"Region": "NA"})
+
+    assert_refused(refused, 422, detail)
+    assert answered.status_code == 200, answered.text
+
+
+@pytest.mark.parametrize(
+    ("picked", "detail"), [(1, "Pick 2 players."), (3, "Pick up to 2 players.")]
+)
+async def test_registration_takes_exactly_the_team_size_in_picked_players(
+    client: httpx.AsyncClient, picked: int, detail: str
+):
+    event = await create_event(team_size=2)
+    team = await create_team(3)
+
+    refused = await register(client, event, team, players=team.players[:picked])
+
+    assert_refused(refused, 422, detail)
+    assert await entered_teams(client, event) == []
+
+
+async def test_registration_is_refused_for_a_player_who_isnt_on_the_team(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(team_size=2)
+    team, other = await create_team(2), await create_team(2)
+
+    refused = await register(client, event, team, players=[team.captain, other.players[1]])
+
+    assert_refused(refused, 422, f"Pick players who are on {team.name}.")
+    assert await entered_teams(client, event) == []
+
+
+async def test_registration_is_refused_for_a_player_on_another_entrants_roster(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(team_size=2)
+    entered = await add_entry(event, await create_team(2))
+    taken = entered.team.players[1]
+    team = await create_team(2)
+    await add_to_team(team, taken)
+
+    refused = await register(client, event, team, players=[team.captain, taken])
+
+    assert_refused(refused, 409, f"{taken.username} is already playing in this event.")
+    assert await entered_teams(client, event) == [entered.team.public_id]
+
+
+async def test_registration_is_refused_for_a_team_that_doesnt_play_the_game(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(team_size=2)
+    team = await create_team(2)
+    changed = await client.patch(
+        f"/teams/{team.public_id}", json={"games": ["valorant"]}, headers=team.captain.headers
+    )
+    assert changed.status_code == 200, changed.text
+
+    refused = await register(client, event, team)
+
+    assert_refused(
+        refused, 409, f"{team.name} doesn't play Call of Duty. Add it to the team's games to enter."
+    )
+    assert await entered_teams(client, event) == []
+
+
+async def test_registration_for_a_full_event_is_refused(client: httpx.AsyncClient):
+    event = await create_event(team_size=2, max_entrants=2)
+    entered = await add_entries(event, 2)
+
+    refused = await register(client, event, await create_team(2))
+
+    assert_refused(refused, 409, "This event is currently full.")
+    assert await entered_teams(client, event) == [entry.team.public_id for entry in entered]

@@ -3,7 +3,7 @@ import uuid
 from typing import NamedTuple, TypedDict
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.brackets import BracketEvents, BracketMatches, BracketPlayoffSeeds, Brackets
@@ -17,6 +17,8 @@ from app.schemas.staff_passes import (
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
+from app.services import event_lifecycle as lifecycle
+from app.services import event_permissions as permissions
 
 # Playoff seeding of a Groups + Double Elimination bracket (spec #159, ADR backend-0005): worked
 # out from the final group standings, outside the bracket engine, and confirmed by staff.
@@ -186,10 +188,11 @@ def _kept_apart(tiers: list[list[str]], group_of: dict[str, str]) -> list[str] |
     return seeded if place(1) else None
 
 
-async def playoff_preview(public_id: str, db: AsyncSession) -> StaffPlayoffPreviewOut:
+async def playoff_preview(user_id: str, public_id: str, db: AsyncSession) -> StaffPlayoffPreviewOut:
     """
     The proposed playoff seeding of a listed LAN's Groups + Double Elimination bracket.
 
+    ::param user_id the signed in staff account
     ::param public_id the bracket's hosted event public id
     ::param db the database session (read-only is fine)
 
@@ -198,7 +201,7 @@ async def playoff_preview(public_id: str, db: AsyncSession) -> StaffPlayoffPrevi
     or a group match has no result
     """
 
-    groups = (await _finished_groups(public_id, db)).groups
+    groups = (await _finished_groups(user_id, public_id, "preview_playoff", db)).groups
     proposal = propose(groups)
     return StaffPlayoffPreviewOut.model_validate(
         {
@@ -220,12 +223,13 @@ async def playoff_preview(public_id: str, db: AsyncSession) -> StaffPlayoffPrevi
 
 
 async def check_playoff(
-    public_id: str, body: StaffPlayoffBuild, db: AsyncSession
+    user_id: str, public_id: str, body: StaffPlayoffBuild, db: AsyncSession
 ) -> StaffPlayoffCheckOut:
     """
     The winners round 1 group rematches the seeding staff are settling leads to, so the preview
     can warn before they confirm it. Builds nothing.
 
+    ::param user_id the signed in staff account
     ::param public_id the bracket's hosted event public id
     ::param body the winners and losers seeds, the proposal's with tied entrants reordered
     ::param db the database session (read-only is fine)
@@ -233,7 +237,7 @@ async def check_playoff(
     ::return the rematches, or 404 / 409 / 422 as build_playoff
     """
 
-    groups = (await _finished_groups(public_id, db)).groups
+    groups = (await _finished_groups(user_id, public_id, "check_playoff", db)).groups
     winners, _ = _confirmed_seeds(groups, body)
     return StaffPlayoffCheckOut(
         rematches=[
@@ -242,11 +246,14 @@ async def check_playoff(
     )
 
 
-async def build_playoff(public_id: str, body: StaffPlayoffBuild, db: AsyncSession) -> BracketEvents:
+async def build_playoff(
+    user_id: str, public_id: str, body: StaffPlayoffBuild, db: AsyncSession
+) -> BracketEvents:
     """
     Builds a listed LAN's Groups + Double Elimination playoff bracket from the seeding staff
     confirmed: stores it (ADR backend-0005), then sync creates and links its matches.
 
+    ::param user_id the signed in staff account
     ::param public_id the bracket's hosted event public id
     ::param body the winners and losers seeds, the proposal's with tied entrants reordered
     ::param db the database session; committed here
@@ -255,7 +262,9 @@ async def build_playoff(public_id: str, body: StaffPlayoffBuild, db: AsyncSessio
     proposal anywhere but among tied entrants
     """
 
-    event, bracket, rows, groups = await _finished_groups(public_id, db, lock=True)
+    event, bracket, rows, groups = await _finished_groups(
+        user_id, public_id, "build_playoff", db, lock=True
+    )
     winners, losers = _confirmed_seeds(groups, body)
     db.add_all(
         BracketPlayoffSeeds(
@@ -271,11 +280,12 @@ async def build_playoff(public_id: str, body: StaffPlayoffBuild, db: AsyncSessio
     return event
 
 
-async def reset_playoff(public_id: str, db: AsyncSession) -> BracketEvents:
+async def reset_playoff(user_id: str, public_id: str, db: AsyncSession) -> BracketEvents:
     """
     Throws a listed LAN's Groups + Double Elimination playoff bracket away (its stored seeding and
     its matches) so staff can correct a group result and build it again.
 
+    ::param user_id the signed in staff account
     ::param public_id the bracket's hosted event public id
     ::param db the database session; committed here
 
@@ -283,7 +293,9 @@ async def reset_playoff(public_id: str, db: AsyncSession) -> BracketEvents:
     playoff bracket isn't built or a playoff match has a result
     """
 
-    event, bracket, _ = await _group_stage_bracket(public_id, db, lock=True)
+    event, bracket, _ = await _group_stage_bracket(
+        user_id, public_id, "reset_playoff", db, lock=True
+    )
     if await bsync.playoff_seeds_of(bracket, db) is None:
         raise HTTPException(status_code=409, detail="The playoff bracket isn't built.")
     rows = await bsync.match_rows(bracket, db, lock=True)
@@ -357,14 +369,18 @@ class FinishedGroupStage(NamedTuple):
 
 
 async def _finished_groups(
-    public_id: str, db: AsyncSession, lock: bool = False
+    user_id: str,
+    public_id: str,
+    action: lifecycle.BracketAction,
+    db: AsyncSession,
+    lock: bool = False,
 ) -> FinishedGroupStage:
     """
     The listed LAN bracket (row-locked when lock = True), its match rows and its groups, once
     every group match has a result and before its playoff bracket is built.
     """
 
-    event, bracket, group_count = await _group_stage_bracket(public_id, db, lock)
+    event, bracket, group_count = await _group_stage_bracket(user_id, public_id, action, db, lock)
     if await bsync.playoff_seeds_of(bracket, db) is not None:
         raise HTTPException(status_code=409, detail="The playoff bracket is already built.")
     seeds = await bsync.seeds_of(bracket, db)
@@ -384,21 +400,19 @@ async def _finished_groups(
 
 
 async def _group_stage_bracket(
-    public_id: str, db: AsyncSession, lock: bool
+    user_id: str, public_id: str, action: lifecycle.BracketAction, db: AsyncSession, lock: bool
 ) -> tuple[BracketEvents, Brackets, int]:
     """
     A listed LAN's published Groups + Double Elimination bracket (row-locked when lock = True)
-    and its group count, or 404 / 409 as playoff_preview.
+    and its group count, or 404 / 409 as playoff_preview; the action's refusal unless the account
+    may do it.
     """
 
     event = await access.event_by_public_id(public_id, db, lock=lock)
     if not access.is_listed_lan_bracket(event):
         raise HTTPException(status_code=404, detail="No listed LAN bracket has this id.")
+    await permissions.require_on(user_id, event, action, db)
     if not engine.has_group_stage(event.format) or event.group_count is None:
         raise HTTPException(status_code=409, detail="This bracket has no group stage.")
-    bracket = await db.scalar(select(Brackets).where(Brackets.event_id == event.id))
-    if bracket is None or bracket.status == "draft":
-        raise HTTPException(
-            status_code=409, detail="Publish the bracket and play the group stage first."
-        )
-    return event, bracket, event.group_count
+    allowed = await lifecycle.require(action, event, db, lock=False)
+    return event, lifecycle.bracket_for(action, allowed.bracket), event.group_count

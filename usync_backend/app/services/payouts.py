@@ -3,22 +3,20 @@ import uuid
 from dataclasses import dataclass
 from fractions import Fraction
 
-from sqlalchemy import exists, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import clock
 from app.models.brackets import (
     BracketEntryPlayers,
     BracketEvents,
-    Brackets,
-    EventIssues,
     EventStandings,
     NotificationData,
 )
 from app.models.users import Profiles
 from app.models.wallet import LedgerTransactions
+from app.services import event_lifecycle as lifecycle
 from app.services import event_money, ledger
-from app.services.bracket_sync import PAYOUT_DELAY
+from app.services.event_identity import facts_of, lock_events
 from app.services.money_alerts import send_money_alert
 from app.services.notifications import notify
 
@@ -42,10 +40,11 @@ logger = logging.getLogger(__name__)
 # share is split equally among its locked roster. Leftover cents go to the best placed entry first,
 # then within a team by profile id: uSync never keeps a rounding penny.
 #
-# Safety: the event row is locked (SKIP LOCKED, so the sweeper never waits on a request), and
-# paid_out_at plus the unique event_payout transaction make a second payout impossible. If any
-# winner can't be paid (no profile or wallet) the whole payout is held, uSync is emailed, and it's
-# retried 24 hours later; nothing is paid partly.
+# Safety: the event row is locked (SKIP LOCKED, so the sweeper never waits on a request), only
+# events not yet paid out are due (event_lifecycle.payout_due), and the unique event_payout
+# transaction makes a second payout impossible. If any winner can't be paid (no profile or wallet)
+# the whole payout is held, uSync is emailed, and it's retried 24 hours later; nothing is paid
+# partly.
 
 PAYOUT_BATCH = 20
 
@@ -114,7 +113,7 @@ class Plan:
     guarantee: int
     prizes: dict[uuid.UUID, int]  # {entry id: cents}
     players: dict[str, int]  # {account id (str): cents}
-    host_account: str | None
+    owner_account: str | None
     placements: dict[uuid.UUID, int]  # {entry id: placement}
     player_places: dict[str, int]  # {account id (str): best placement they were paid for}
 
@@ -186,9 +185,9 @@ async def plan_payout(event: BracketEvents, db: AsyncSession) -> Plan:
             players[str(account_id)] = players.get(str(account_id), 0) + cents
             player_places.setdefault(str(account_id), placements[entry_id])
 
-    host_account = await event_money.host_account(event, db)
-    if host and host_account is None:
-        raise PayoutHeld("The host's profile is gone, so the host's share has nowhere to go.")
+    owner_account = event_money.owner_account(event)
+    if host and owner_account is None:
+        raise PayoutHeld("The event has no owner, so the host's share has nowhere to go.")
     return Plan(
         fee,
         host,
@@ -196,7 +195,7 @@ async def plan_payout(event: BracketEvents, db: AsyncSession) -> Plan:
         guarantee,
         prizes,
         players,
-        str(host_account) if host_account else None,
+        str(owner_account) if owner_account else None,
         placements,
         player_places,
     )
@@ -209,15 +208,12 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
     """
 
     if (
-        event.paid_out_at is not None
-        or (
-            await db.execute(
-                select(LedgerTransactions.id)
-                .where(LedgerTransactions.event_id == event.id)
-                .where(LedgerTransactions.kind == "event_payout")
-            )
-        ).first()
-    ):
+        await db.execute(
+            select(LedgerTransactions.id)
+            .where(LedgerTransactions.event_id == event.id)
+            .where(LedgerTransactions.kind == "event_payout")
+        )
+    ).first():
         return None
     plan = await plan_payout(event, db)
     event_accts = await event_money.event_accounts(event.id, db)
@@ -225,9 +221,9 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
 
     payees = {a: c for a, c in plan.players.items() if c}
     if plan.host:
-        if plan.host_account is None:
-            raise PayoutHeld(f"No wallet for accounts {[plan.host_account]}.")
-        payees[plan.host_account] = payees.get(plan.host_account, 0) + plan.host
+        if plan.owner_account is None:
+            raise PayoutHeld(f"No wallet for accounts {[plan.owner_account]}.")
+        payees[plan.owner_account] = payees.get(plan.owner_account, 0) + plan.host
     wallets = await event_money._lock_wallets(payees.keys(), db)
     missing = [a for a in payees if a not in wallets]
     if missing:
@@ -250,9 +246,9 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
             .where(EventStandings.entry_id == entry_id)
             .values(prize_cents=cents)
         )
-    event.paid_out_at = clock.now()
+    lifecycle.mark_paid_out(event)
 
-    base: NotificationData = {"event_id": event.public_id, "event_name": event.name}
+    base: NotificationData = {"event_id": event.public_id, "event_name": facts_of(event).name}
     for account_id, cents in plan.players.items():
         if cents:
             notify(
@@ -262,7 +258,7 @@ async def pay_out(event: BracketEvents, db: AsyncSession) -> Plan | None:
                 {**base, "amount_cents": cents, "placement": plan.player_places.get(account_id)},
             )
     if plan.host:
-        notify(db, [plan.host_account], "host_payout", {**base, "amount_cents": plan.host})
+        notify(db, [plan.owner_account], "host_payout", {**base, "amount_cents": plan.host})
     return plan
 
 
@@ -275,43 +271,15 @@ async def pay_out_due(db: AsyncSession) -> tuple[int, list[tuple[str, str, str]]
     The caller commits, then alerts uSync about the held ones.
     """
 
-    complete = (
-        select(Brackets.id)
-        .where(Brackets.event_id == BracketEvents.id)
-        .where(Brackets.status == "complete")
-    )
-    open_issue = (
-        select(EventIssues.id)
-        .where(EventIssues.event_id == BracketEvents.id)
-        .where(EventIssues.status.in_(("open", "claimed")))
-    )
-    due = (
-        (
-            await db.execute(
-                select(BracketEvents)
-                .where(BracketEvents.payout_due_at <= clock.now())
-                .where(BracketEvents.paid_out_at.is_(None))
-                .where(BracketEvents.prize_funding.is_not(None))
-                .where(BracketEvents.cancelled_at.is_(None))
-                .where(exists(complete))
-                .where(~exists(open_issue))
-                .order_by(BracketEvents.payout_due_at)
-                .limit(PAYOUT_BATCH)
-                .with_for_update(skip_locked=True)
-            )
-        )
-        .scalars()
-        .all()
-    )
     paid, held = 0, []
-    for event in due:
-        public_id, name = event.public_id, event.name
+    for event in await lock_events(lifecycle.payout_due(PAYOUT_BATCH), db, skip_locked=True):
+        public_id, name = event.public_id, facts_of(event).name
         try:
             async with db.begin_nested():
                 if await pay_out(event, db):
                     paid += 1
         except PayoutHeld as why:
-            event.payout_due_at = clock.now() + PAYOUT_DELAY
+            lifecycle.hold_payout(event)
             held.append((public_id, name, str(why)))
     await db.flush()
     return paid, held
