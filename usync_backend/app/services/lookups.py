@@ -1,9 +1,11 @@
+from dataclasses import dataclass
 from typing import TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import FieldProblems, InvalidFields
 from app.models.brackets import BracketFormats
 from app.models.games import GameModes, Games, GameTitleModes, GameTitles, Rulesets
 
@@ -49,6 +51,16 @@ class FormatMeta(TypedDict):
 class BracketMeta(TypedDict):
     games: list[GameMeta]
     formats: list[FormatMeta]
+
+
+@dataclass(frozen=True)
+class PickedGame:
+    """What an event is played on, each part checked against the others."""
+
+    game: Games
+    title: GameTitles | None
+    mode: GameModes | None
+    ruleset: Rulesets | None
 
 
 async def bracket_meta(db: AsyncSession) -> BracketMeta:
@@ -143,7 +155,7 @@ async def format_options(db: AsyncSession, include_listed_only: bool) -> list[Fo
 async def game_by_key(key: str, db: AsyncSession) -> Games:
     game = (await db.execute(select(Games).where(Games.key == key))).scalars().first()
     if not game:
-        raise HTTPException(status_code=422, detail="Pick one of the supported games.")
+        raise InvalidFields.one("game", "Pick one of the supported games.")
     return game
 
 
@@ -155,16 +167,22 @@ async def games_by_keys(keys: list[str], db: AsyncSession) -> list[Games]:
 
 
 async def resolve_game(
-    game_key: str, title_key: str | None, mode_key: str | None, db: AsyncSession
-) -> tuple[Games, GameTitles | None, GameModes | None]:
+    game_key: str,
+    title_key: str | None,
+    mode_key: str | None,
+    ruleset_key: str | None,
+    db: AsyncSession,
+) -> PickedGame:
     """
-    (game, title | None, mode | None) for an event, checked against each other:
+    What an event picked to play, checked against each other, with every problem reported at once:
     - the title has to belong to the game, and a game with titles needs one picked;
     - the mode has to belong to the game, and to the title when there is one; once a game has
-      modes, picking one is required.
+      modes, picking one is required;
+    - the ruleset has to be one resolve_ruleset offers.
     """
 
     game = await game_by_key(game_key, db)
+    problems = FieldProblems()
     titles = (
         (await db.execute(select(GameTitles).where(GameTitles.game_id == game.id))).scalars().all()
     )
@@ -172,11 +190,9 @@ async def resolve_game(
     if titles:
         title = next((t for t in titles if t.key == title_key), None)
         if not title:
-            raise HTTPException(status_code=422, detail=f"Pick which {game.name} game.")
+            problems.add("gameTitle", f"Pick which {game.name} game.")
     elif title_key:
-        raise HTTPException(
-            status_code=422, detail=f"{game.name} doesn't have titles to pick from."
-        )
+        problems.add("gameTitle", f"{game.name} doesn't have titles to pick from.")
 
     modes = (
         (await db.execute(select(GameModes).where(GameModes.game_id == game.id))).scalars().all()
@@ -197,18 +213,24 @@ async def resolve_game(
             allowed = [m for m in modes if m.id in title_mode_ids]
         mode = next((m for m in allowed if m.key == mode_key), None)
         if not mode:
-            raise HTTPException(status_code=422, detail="Pick a game mode this game offers.")
+            problems.add("gameMode", "Pick a game mode this game offers.")
     elif mode_key:
-        raise HTTPException(
-            status_code=422, detail=f"{game.name} doesn't have modes to pick from yet."
-        )
-    return game, title, mode
+        problems.add("gameMode", f"{game.name} doesn't have modes to pick from yet.")
+
+    ruleset = None
+    # Some rulesets belong to one title, so without the title a picked one can't be judged.
+    title_unknown = bool(titles) and title is None
+    if not (title_unknown and ruleset_key):
+        with problems.gathering():
+            ruleset = await resolve_ruleset(game, title, ruleset_key, db)
+    problems.raise_if_any()
+    return PickedGame(game, title, mode, ruleset)
 
 
 async def bracket_format(key: str, db: AsyncSession) -> BracketFormats:
     fmt = await db.get(BracketFormats, key)
     if not fmt or not fmt.enabled:
-        raise HTTPException(status_code=422, detail="Pick one of the bracket formats offered.")
+        raise InvalidFields.one("format", "Pick one of the bracket formats offered.")
     return fmt
 
 
@@ -231,12 +253,8 @@ async def resolve_ruleset(
     if offered:
         ruleset = next((r for r in offered if r.key == ruleset_key), None)
         if not ruleset:
-            raise HTTPException(
-                status_code=422, detail="Pick one of the rulesets offered for this game."
-            )
+            raise InvalidFields.one("ruleset", "Pick one of the rulesets offered for this game.")
         return ruleset
     if ruleset_key:
-        raise HTTPException(
-            status_code=422, detail=f"{game.name} doesn't have rulesets to pick from yet."
-        )
+        raise InvalidFields.one("ruleset", f"{game.name} doesn't have rulesets to pick from yet.")
     return None
