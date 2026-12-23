@@ -32,6 +32,17 @@ def assert_refused(response: httpx.Response, status_code: int, detail: str) -> N
     assert json_object(response, status_code)["detail"] == detail
 
 
+def assert_refused_for(response: httpx.Response, problems: dict[str, str]) -> None:
+    """A 422 with exactly these problems, one message for each field, in any order."""
+
+    body = json_object(response, 422)
+    errors = body["errors"]
+    assert sorted((error["field"], error["message"]) for error in errors) == sorted(
+        problems.items()
+    )
+    assert body["detail"] == " ".join(error["message"] for error in errors)
+
+
 async def api_schemas(client: httpx.AsyncClient) -> dict[str, Any]:
     """The API description's schemas, by name."""
 

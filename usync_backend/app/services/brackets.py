@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, NotRequired, TypedDict, overload
 
@@ -12,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core import clock
-from app.core.errors import Conflict
+from app.core.errors import Conflict, FieldProblems, InvalidFields
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -68,7 +69,7 @@ from app.services.entries import (
 )
 from app.services.event_actions import Action
 from app.services.event_identity import facts_of
-from app.services.naming import joined_names, moderate_name, new_public_id
+from app.services.naming import joined_names, moderate_name, name_refusal, new_public_id
 from app.services.notifications import notify
 
 # Bracket hosting: events a host profile runs, their sign-ups and their brackets.
@@ -1208,25 +1209,86 @@ async def discover_events(
 # ---- host: the event --------------------------------------------------------------
 
 
-def _check_limits(
+def _check_play_settings(
+    *,
+    best_of: int | None,
+    final_best_of: int | None,
     min_entrants: int | None,
     max_entrants: int | None,
-    final_best_of: int | None,
-    format_min: int = 2,
+    format_min: int,
 ) -> None:
-    if min_entrants is not None and max_entrants is not None and min_entrants > max_entrants:
-        raise HTTPException(status_code=422, detail="The minimum can't be more than the maximum.")
-    if max_entrants is not None and max_entrants < format_min:
-        raise HTTPException(
-            status_code=422, detail=f"This format needs at least {format_min} entrants."
-        )
+    problems = FieldProblems()
+    if best_of is not None and best_of % 2 == 0:
+        problems.add("bestOf", "Best of has to be odd.")
     if final_best_of is not None and final_best_of % 2 == 0:
-        raise HTTPException(status_code=422, detail="Finals need an odd best of.")
+        problems.add("finalBestOf", "Finals need an odd best of.")
+    if min_entrants is not None and max_entrants is not None and min_entrants > max_entrants:
+        problems.add("minEntrants", "The minimum can't be more than the maximum.")
+    if max_entrants is not None and max_entrants < format_min:
+        problems.add("maxEntrants", f"This format needs at least {format_min} entrants.")
+    problems.raise_if_any()
 
 
 def _check_not_blank(name: str | None) -> None:
     if not (name or "").strip():
-        raise HTTPException(status_code=422, detail="Give the event a name.")
+        raise InvalidFields.one("name", "Give the event a name.")
+
+
+@dataclass(frozen=True)
+class _CheckedEvent:
+    """What a new event's request resolves to, once nothing is wrong with it."""
+
+    format: BracketFormats
+    picked: lookups.PickedGame
+    team_size: int
+    location_type: Literal["in_person", "online"]
+    venue: str
+    money_columns: money.MoneyColumns
+
+
+async def _check_new_event(body: EventCreate, db: AsyncSession) -> _CheckedEvent:
+    """Checks everything about a new event but its host, and reports every problem at once."""
+
+    problems = FieldProblems()
+    with problems.gathering():
+        _check_not_blank(body.name)
+    size_a, size_b = body.team_size.split("v")
+    if size_a != size_b:
+        problems.add("teamSize", "Both sides need the same team size.")
+    format_min = 0
+    with problems.gathering():
+        fmt = await lookups.bracket_format(body.format, db)
+        if fmt.listed_only:
+            problems.add("format", "Pick one of the bracket formats offered.")
+        else:
+            format_min = fmt.min_entrants
+    with problems.gathering():
+        picked = await lookups.resolve_game(
+            body.game, body.game_title, body.game_mode, body.ruleset, db
+        )
+    with problems.gathering():
+        _check_play_settings(
+            best_of=body.best_of,
+            final_best_of=body.final_best_of,
+            min_entrants=body.min_entrants,
+            max_entrants=body.max_entrants,
+            format_min=format_min,
+        )
+    in_person = body.event_type == "lan"
+    venue = body.venue.strip() if in_person else ""
+    if in_person and not venue:
+        problems.add("venue", "Add where the LAN is held.")
+    with problems.gathering():
+        money_columns = money.money_settings(body, sells_passes=bool(body.payments.get("enabled")))
+    problems.raise_if_any()
+    return _CheckedEvent(
+        format=fmt,
+        picked=picked,
+        team_size=int(size_a),
+        location_type="in_person" if in_person else "online",
+        venue=venue,
+        money_columns=money_columns,
+    )
 
 
 async def _check_event_limit(owner_id: uuid.UUID, db: AsyncSession) -> None:
@@ -1247,41 +1309,28 @@ async def _check_event_limit(owner_id: uuid.UUID, db: AsyncSession) -> None:
 async def create_event(
     user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI | None = None
 ) -> HostedEventView:
-    _check_not_blank(body.name)
-    await moderate_name(body.name, openai, "event name")
     host = await permissions.require_posting_as(user_id, body.host_profile, "post_hosted_event", db)
     await _check_event_limit(host.account_id, db)
-    if body.best_of % 2 == 0:
-        raise HTTPException(status_code=422, detail="Best of has to be odd.")
+    checked = await _check_new_event(body, db)
+    refusal = await name_refusal(body.name, openai, "event name")
+    if refusal is not None:
+        raise InvalidFields.one("name", refusal)
 
-    size_a, size_b = body.team_size.split("v")
-    if size_a != size_b:
-        raise HTTPException(status_code=422, detail="Both sides need the same team size.")
-    fmt = await lookups.bracket_format(body.format, db)
-    if fmt.listed_only:
-        raise HTTPException(status_code=422, detail="Pick one of the bracket formats offered.")
-    game, title, mode = await lookups.resolve_game(body.game, body.game_title, body.game_mode, db)
-    ruleset = await lookups.resolve_ruleset(game, title, body.ruleset, db)
-    _check_limits(body.min_entrants, body.max_entrants, body.final_best_of, fmt.min_entrants)
-    location_type = "in_person" if body.event_type == "lan" else "online"
-    if location_type == "in_person" and not body.venue.strip():
-        raise HTTPException(status_code=422, detail="Add where the LAN is held.")
-    settings = money.money_settings(body, sells_passes=bool(body.payments.get("enabled")))
-
+    picked = checked.picked
     event = BracketEvents(
         id=uuid.uuid4(),
         public_id=_new_public_id(),
-        game_title_id=title.id if title else None,
-        game_mode_id=mode.id if mode else None,
-        ruleset_id=ruleset.id if ruleset else None,
-        format=fmt.key,
+        game_title_id=picked.title.id if picked.title else None,
+        game_mode_id=picked.mode.id if picked.mode else None,
+        ruleset_id=picked.ruleset.id if picked.ruleset else None,
+        format=checked.format.key,
         best_of=body.best_of,
-        final_best_of=body.final_best_of if fmt.has_final else None,
+        final_best_of=body.final_best_of if checked.format.has_final else None,
         max_entrants=body.max_entrants,
         min_entrants=body.min_entrants,
         platform=body.platform,
         restrictions=body.restrictions,
-        location_type=location_type,
+        location_type=checked.location_type,
         entry_fee=body.entry_fee,
         prize=body.prize.strip(),
         no_show_minutes=body.no_show_minutes,
@@ -1289,18 +1338,18 @@ async def create_event(
         signup_form=body.signup_form.model_dump(by_alias=True),
         delays=[],
         platform_fee_bps=money.platform_fee_bps(),
-        **settings,
+        **checked.money_columns,
     )
     facts = event_identity.NewEventFacts(
         owner_id=host.account_id,
         host_profile_id=host.id,
         event_type=_event_type.validate_python(body.event_type),
         name=body.name.strip(),
-        game_id=game.id,
+        game_id=picked.game.id,
         starts_at=body.starts_at,
-        team_size=int(size_a),
+        team_size=checked.team_size,
         description=body.description,
-        venue=body.venue.strip() if location_type == "in_person" else "",
+        venue=checked.venue,
     )
     lifecycle.start_sign_ups(event, body.registration_open)
     await event_identity.add_hosted_event(event, facts, db)
@@ -1343,13 +1392,12 @@ async def update_event(
     fmt = await lookups.bracket_format(event.format, db)
     if "final_best_of" in values and not fmt.has_final:
         values["final_best_of"] = None
-    if values.get("best_of") is not None and values["best_of"] % 2 == 0:
-        raise HTTPException(status_code=422, detail="Best of has to be odd.")
-    _check_limits(
-        values.get("min_entrants", event.min_entrants),
-        values.get("max_entrants", event.max_entrants),
-        values.get("final_best_of"),
-        fmt.min_entrants,
+    _check_play_settings(
+        best_of=values.get("best_of"),
+        final_best_of=values.get("final_best_of"),
+        min_entrants=values.get("min_entrants", event.min_entrants),
+        max_entrants=values.get("max_entrants", event.max_entrants),
+        format_min=fmt.min_entrants,
     )
     signed_up = sum(1 for e in entries if e.status == "signed_up")
     if (

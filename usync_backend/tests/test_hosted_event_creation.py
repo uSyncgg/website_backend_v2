@@ -6,10 +6,11 @@ import pytest
 from app.core import clock
 from app.services import brackets
 from tests.support.accounts import add_profile, create_account
+from tests.support.fake_openai import FakeOpenAI
 from tests.support.hosted_events import event_page, post_event, posted
 from tests.support.listings import create_league_parent
 from tests.support.passes import create_lan
-from tests.support.responses import assert_refused
+from tests.support.responses import assert_refused, assert_refused_for
 
 
 @pytest.mark.parametrize(
@@ -92,4 +93,167 @@ async def test_a_created_event_shows_its_game_game_title_and_team_size_by_name(
         "Halo",
         "Halo: Combat Evolved",
         "2v2",
+    )
+
+
+async def test_every_problem_with_a_new_event_is_reported_at_once_on_its_field(
+    client: httpx.AsyncClient, fake_openai: FakeOpenAI
+):
+    host = await create_account("host")
+
+    refused = await post_event(
+        client,
+        host,
+        name="  ",
+        eventType="lan",
+        venue=" ",
+        format="ladder",
+        game="call_of_duty",
+        teamSize="4v3",
+        bestOf=2,
+        finalBestOf=4,
+        minEntrants=16,
+        maxEntrants=8,
+        entryFeeCents=50,
+        prizeFunding="guaranteed",
+        guaranteeCents=150,
+        payoutStructure=[5_000],
+    )
+
+    assert_refused_for(
+        refused,
+        {
+            "name": "Give the event a name.",
+            "venue": "Add where the LAN is held.",
+            "format": "Pick one of the bracket formats offered.",
+            "gameTitle": "Pick which Call of Duty game.",
+            "gameMode": "Pick a game mode this game offers.",
+            "ruleset": "Pick one of the rulesets offered for this game.",
+            "teamSize": "Both sides need the same team size.",
+            "bestOf": "Best of has to be odd.",
+            "finalBestOf": "Finals need an odd best of.",
+            "minEntrants": "The minimum can't be more than the maximum.",
+            "entryFeeCents": "Entry fees are $1.00 to $500.00 per player.",
+            "guaranteeCents": "A guaranteed prize is a whole number of dollars.",
+            "payoutStructure": "The payout percentages have to add up to 100%.",
+        },
+    )
+    assert fake_openai.moderation_calls == 0
+
+
+ENTRY_FUNDED = {"prizeFunding": "entry_funded", "entryFeeCents": 500, "payoutStructure": [10_000]}
+
+
+@pytest.mark.parametrize(
+    ("settings", "field", "message"),
+    [
+        ({"game": "chess"}, "game", "Pick one of the supported games."),
+        (
+            {"gameTitle": "halo_3"},
+            "gameTitle",
+            "Rocket League doesn't have titles to pick from.",
+        ),
+        (
+            {"ruleset": "cdl"},
+            "ruleset",
+            "Rocket League doesn't have rulesets to pick from yet.",
+        ),
+        (
+            {
+                "game": "call_of_duty",
+                "gameMode": "hardpoint",
+                "ruleset": "codagent_mw4",
+            },
+            "gameTitle",
+            "Pick which Call of Duty game.",
+        ),
+        (
+            {"format": "groups_double_elim", "maxEntrants": 4},
+            "format",
+            "Pick one of the bracket formats offered.",
+        ),
+        (
+            {"entryFeeCents": 500},
+            "prizeFunding",
+            "Choose how the prize is paid: guaranteed by you, or from the entry fees.",
+        ),
+        (
+            ENTRY_FUNDED | {"entryFeeCents": 0},
+            "entryFeeCents",
+            "A prize paid from entry fees needs an entry fee.",
+        ),
+        (
+            ENTRY_FUNDED | {"payments": {"enabled": True}},
+            "entryFeeCents",
+            "An event can take wallet entry fees or sell passes, not both.",
+        ),
+        (
+            ENTRY_FUNDED | {"payoutStructure": None},
+            "payoutStructure",
+            "Pay between 1 and 16 places.",
+        ),
+        (
+            ENTRY_FUNDED | {"payoutStructure": [4_000, 6_000]},
+            "payoutStructure",
+            "A place can't be paid more than the place above it.",
+        ),
+        (
+            ENTRY_FUNDED | {"payoutStructure": [9_950, 50]},
+            "payoutStructure",
+            "Every paid place gets at least 1% of the prize pool, in whole hundredths of a percent.",
+        ),
+    ],
+    ids=[
+        "unknown game",
+        "game title for a game without titles",
+        "ruleset for a game without rulesets",
+        "ruleset of a game title that wasn't picked",
+        "format only for listed events",
+        "entry fee without a prize",
+        "entry-funded prize without an entry fee",
+        "entry fee and passes",
+        "no payout structure",
+        "lower place paid more",
+        "place paid too little",
+    ],
+)
+async def test_a_single_problem_with_a_new_event_is_reported_on_its_field(
+    client: httpx.AsyncClient, settings: dict[str, Any], field: str, message: str
+):
+    host = await create_account("host")
+
+    refused = await post_event(client, host, **settings)
+
+    assert_refused_for(refused, {field: message})
+
+
+async def test_an_offensive_event_name_is_refused_on_the_name(
+    client: httpx.AsyncClient, fake_openai: FakeOpenAI
+):
+    host = await create_account("host")
+    fake_openai.flags_everything = True
+
+    refused = await post_event(client, host)
+
+    assert_refused_for(refused, {"name": "This event name is not allowed. Please choose another."})
+
+
+async def test_every_problem_with_an_events_new_money_settings_is_reported_at_once(
+    client: httpx.AsyncClient,
+):
+    host = await create_account("host")
+    public_id = await posted(client, host)
+
+    refused = await client.patch(
+        f"/brackets/{public_id}",
+        json={"entryFeeCents": 50, "prizeFunding": "guaranteed", "payoutStructure": [10_000]},
+        headers=host.headers,
+    )
+
+    assert_refused_for(
+        refused,
+        {
+            "entryFeeCents": "Entry fees are $1.00 to $500.00 per player.",
+            "guaranteeCents": "A guaranteed prize is a whole number of dollars.",
+        },
     )
