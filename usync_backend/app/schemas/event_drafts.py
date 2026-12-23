@@ -65,11 +65,11 @@ SkillLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=
 ImageReference = Annotated[str, Field(max_length=2048)]
 
 
-class EventDraftFields(MoneySettings):
+class SharedDraftFields(CamelModel):
     """
-    Everything a Draft Event's form can hold, for listed and hosted events together, each field
-    checked on its own. Unset fields aren't filled in yet. Keys that no longer exist are ignored,
-    so an old draft can always be read.
+    The fields of a Draft Event's form that both listed and hosted events use, each checked on its
+    own. Unset fields aren't filled in yet. Keys it doesn't have are ignored, so an old draft can
+    always be read.
     """
 
     hosting: Hosting | None = None
@@ -87,9 +87,12 @@ class EventDraftFields(MoneySettings):
     starts_at: AwareDatetime | None = None
     header_img: ImageReference | None = None
     banner_img: ImageReference | None = None
-    admins: AdminPicks | None = None
 
-    # Hosted events only.
+
+class HostedDraftFields(MoneySettings, SharedDraftFields):
+    """What publishing a hosted event reads from a draft."""
+
+    admins: AdminPicks | None = None
     format: FormatKey | None = None
     ruleset: GameDetailKey | None = None
     final_best_of: BestOf | None = None
@@ -102,6 +105,13 @@ class EventDraftFields(MoneySettings):
     no_show_minutes: NoShowMinutes | None = None
     payments: PaymentsData | None = None
     signup_form: SignupForm | None = None
+
+
+class EventDraftFields(HostedDraftFields):
+    """
+    Everything a draft's form can hold, for listed and hosted events together, so a draft can
+    switch between them without losing anything.
+    """
 
     # Listed events only.
     external_url: ExternalUrl | None = None
@@ -126,3 +136,9 @@ class EventDraftOut(CamelModel):
     created_at: datetime
     # When it was last edited.
     updated_at: datetime
+
+
+class PublishedEventOut(CamelModel):
+    id: uuid.UUID
+    hosting: Hosting
+    path: str

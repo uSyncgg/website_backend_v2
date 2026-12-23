@@ -3126,6 +3126,55 @@
         }
       }
     },
+    "/event-drafts/{draft_id}/publish": {
+      "post": {
+        "tags": [
+          "Draft events"
+        ],
+        "summary": "Publisheventdraft",
+        "description": "Turns the draft into a live event with the same id. A 422 lists every problem with the draft,\neach on its field. Whenever it's refused, the draft stays as it was.",
+        "operationId": "publishEventDraft_event_drafts__draft_id__publish_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedEventOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/teams/me": {
       "get": {
         "tags": [
@@ -8721,76 +8770,6 @@
       },
       "EventDraftFields": {
         "properties": {
-          "entryFeeCents": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 50000.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Entryfeecents"
-          },
-          "prizeFunding": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "guaranteed",
-                  "entry_funded"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prizefunding"
-          },
-          "guaranteeCents": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 10000000.0,
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Guaranteecents"
-          },
-          "hostCutBps": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 5000.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hostcutbps"
-          },
-          "payoutStructure": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "integer"
-                },
-                "type": "array",
-                "maxItems": 16,
-                "minItems": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Payoutstructure"
-          },
           "hosting": {
             "anyOf": [
               {
@@ -8970,6 +8949,76 @@
               }
             ],
             "title": "Bannerimg"
+          },
+          "entryFeeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entryfeecents"
+          },
+          "prizeFunding": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "guaranteed",
+                  "entry_funded"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizefunding"
+          },
+          "guaranteeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guaranteecents"
+          },
+          "hostCutBps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 5000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostcutbps"
+          },
+          "payoutStructure": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array",
+                "maxItems": 16,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoutstructure"
           },
           "admins": {
             "anyOf": [
@@ -9257,80 +9306,10 @@
         },
         "type": "object",
         "title": "EventDraftFields",
-        "description": "Everything a Draft Event's form can hold, for listed and hosted events together, each field\nchecked on its own. Unset fields aren't filled in yet. Keys that no longer exist are ignored,\nso an old draft can always be read."
+        "description": "Everything a draft's form can hold, for listed and hosted events together, so a draft can\nswitch between them without losing anything."
       },
       "EventDraftForm": {
         "properties": {
-          "entryFeeCents": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 50000.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Entryfeecents"
-          },
-          "prizeFunding": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "guaranteed",
-                  "entry_funded"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prizefunding"
-          },
-          "guaranteeCents": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 10000000.0,
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Guaranteecents"
-          },
-          "hostCutBps": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 5000.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hostcutbps"
-          },
-          "payoutStructure": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "integer"
-                },
-                "type": "array",
-                "maxItems": 16,
-                "minItems": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Payoutstructure"
-          },
           "hosting": {
             "anyOf": [
               {
@@ -9510,6 +9489,76 @@
               }
             ],
             "title": "Bannerimg"
+          },
+          "entryFeeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entryfeecents"
+          },
+          "prizeFunding": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "guaranteed",
+                  "entry_funded"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizefunding"
+          },
+          "guaranteeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guaranteecents"
+          },
+          "hostCutBps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 5000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostcutbps"
+          },
+          "payoutStructure": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array",
+                "maxItems": 16,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoutstructure"
           },
           "admins": {
             "anyOf": [
@@ -13412,6 +13461,34 @@
           "tiers"
         ],
         "title": "PublicPaymentsView"
+      },
+      "PublishedEventOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "hosting": {
+            "type": "string",
+            "enum": [
+              "listed",
+              "hosted"
+            ],
+            "title": "Hosting"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "hosting",
+          "path"
+        ],
+        "title": "PublishedEventOut"
       },
       "QueueOut": {
         "properties": {

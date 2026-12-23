@@ -1,6 +1,6 @@
 import uuid
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import NamedTuple, TypedDict, Unpack
 
@@ -39,6 +39,8 @@ from app.services.event_paths import candidate_paths
 class NewEventFacts:
     """The shared facts a new hosted event starts with."""
 
+    # A published draft's, or a new one.
+    id: uuid.UUID = field(default_factory=uuid.uuid4)
     owner_id: uuid.UUID  # The account of its host profile.
     host_profile_id: uuid.UUID
     event_type: EventType
@@ -109,9 +111,8 @@ async def add_hosted_event(bracket: BracketEvents, facts: NewEventFacts, db: Asy
     ::param bracket the new row, without its event or venue, not yet added to the session
     """
 
-    event_id = uuid.uuid4()
     values = {
-        "id": event_id,
+        "id": facts.id,
         "user_id": facts.owner_id,
         "hosting": "hosted",
         "event_type": facts.event_type,
@@ -133,11 +134,11 @@ async def add_hosted_event(bracket: BracketEvents, facts: NewEventFacts, db: Asy
         if added is not None:
             break
     if facts.event_type == "lan":
-        db.add(LanEvents(event_id=event_id, location=facts.venue))
+        db.add(LanEvents(event_id=facts.id, location=facts.venue))
     else:
         bracket.venue = facts.venue
-    bracket.event_id = event_id
-    bracket.event = await db.get_one(Events, event_id)
+    bracket.event_id = facts.id
+    bracket.event = await db.get_one(Events, facts.id)
     db.add(bracket)
     await db.flush()
 

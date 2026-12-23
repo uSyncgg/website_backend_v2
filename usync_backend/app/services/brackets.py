@@ -13,7 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core import clock
-from app.core.errors import Conflict, FieldProblems, InvalidFields
+from app.core.errors import (
+    Conflict,
+    DomainError,
+    FieldProblems,
+    InvalidFields,
+    NotFound,
+    required,
+)
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -41,6 +48,8 @@ from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.users import Profiles, ProfileType, UsersParent
 from app.models.wallet import LedgerAccounts
 from app.schemas.brackets import (
+    DEFAULT_ENTRY_FEE_TEXT,
+    DEFAULT_PLATFORM,
     AdminInvite,
     EventCreate,
     EventDelay,
@@ -48,12 +57,21 @@ from app.schemas.brackets import (
     MatchScore,
     Registration,
     Ruling,
+    SignupForm,
 )
+from app.schemas.event_drafts import HostedDraftFields
 from app.schemas.staff_passes import StaffPlayoffBuild
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
-from app.services import event_identity, listed_brackets, lookups, match_chats, playoff_seeding
+from app.services import (
+    event_identity,
+    event_posting,
+    listed_brackets,
+    lookups,
+    match_chats,
+    playoff_seeding,
+)
 from app.services import event_issues as issues
 from app.services import event_lifecycle as lifecycle
 from app.services import event_money as money
@@ -1229,65 +1247,90 @@ def _check_play_settings(
     problems.raise_if_any()
 
 
-def _check_not_blank(name: str | None) -> None:
-    if not (name or "").strip():
-        raise InvalidFields.one("name", "Give the event a name.")
-
-
 @dataclass(frozen=True)
 class _CheckedEvent:
-    """What a new event's request resolves to, once nothing is wrong with it."""
+    """What a new event's form resolves to, once nothing is wrong with it."""
 
+    name: str
+    event_type: EventType
+    starts_at: datetime
     format: BracketFormats
     picked: lookups.PickedGame
     team_size: int
+    best_of: int
     location_type: Literal["in_person", "online"]
     venue: str
     money_columns: money.MoneyColumns
+    admins: list[Profiles]
 
 
-async def _check_new_event(body: EventCreate, db: AsyncSession) -> _CheckedEvent:
-    """Checks everything about a new event but its host, and reports every problem at once."""
+# A whole request, or a Draft Event's form with anything in it still missing.
+HostedEventForm = EventCreate | HostedDraftFields
 
-    problems = FieldProblems()
+
+async def _check_new_event(
+    owner_id: uuid.UUID, form: HostedEventForm, problems: FieldProblems, db: AsyncSession
+) -> _CheckedEvent:
+    """
+    Checks everything about a new event but its host, and reports every problem at once, with
+    those already found.
+    """
+
     with problems.gathering():
-        _check_not_blank(body.name)
-    size_a, size_b = body.team_size.split("v")
-    if size_a != size_b:
-        problems.add("teamSize", "Both sides need the same team size.")
+        name = event_posting.event_name(form.name)
+    with problems.gathering():
+        starts_at = event_posting.start_time(form.starts_at)
+    with problems.gathering():
+        event_type = event_posting.event_type(form.event_type)
+        if event_type == "convention":
+            problems.add("eventType", "uSync can't host a convention. List it instead.")
+    with problems.gathering():
+        size_a, size_b = required(form.team_size, "teamSize", "Pick a team size.").split("v")
+        if size_a != size_b:
+            problems.add("teamSize", "Both sides need the same team size.")
     format_min = 0
     with problems.gathering():
-        fmt = await lookups.bracket_format(body.format, db)
+        fmt = await lookups.bracket_format(form.format, db)
         if fmt.listed_only:
             problems.add("format", "Pick one of the bracket formats offered.")
         else:
             format_min = fmt.min_entrants
     with problems.gathering():
         picked = await lookups.resolve_game(
-            body.game, body.game_title, body.game_mode, body.ruleset, db
+            form.game, form.game_title, form.game_mode, form.ruleset, db
         )
     with problems.gathering():
+        best_of = required(form.best_of, "bestOf", "Pick a best of.")
+    with problems.gathering():
         _check_play_settings(
-            best_of=body.best_of,
-            final_best_of=body.final_best_of,
-            min_entrants=body.min_entrants,
-            max_entrants=body.max_entrants,
+            best_of=form.best_of,
+            final_best_of=form.final_best_of,
+            min_entrants=form.min_entrants,
+            max_entrants=form.max_entrants,
             format_min=format_min,
         )
-    in_person = body.event_type == "lan"
-    venue = body.venue.strip() if in_person else ""
+    in_person = form.event_type == "lan"
+    venue = (form.venue or "").strip() if in_person else ""
     if in_person and not venue:
         problems.add("venue", "Add where the LAN is held.")
     with problems.gathering():
-        money_columns = money.money_settings(body, sells_passes=bool(body.payments.get("enabled")))
+        sells_passes = bool((form.payments or {}).get("enabled"))
+        money_columns = money.money_settings(form, sells_passes=sells_passes)
+    with problems.gathering():
+        admins = await _check_new_admins(owner_id, form.admins or [], db)
     problems.raise_if_any()
     return _CheckedEvent(
+        name=name,
+        event_type=_event_type.validate_python(event_type),
+        starts_at=starts_at,
         format=fmt,
         picked=picked,
         team_size=int(size_a),
+        best_of=best_of,
         location_type="in_person" if in_person else "online",
         venue=venue,
         money_columns=money_columns,
+        admins=admins,
     )
 
 
@@ -1306,13 +1349,33 @@ async def _check_event_limit(owner_id: uuid.UUID, db: AsyncSession) -> None:
         raise Conflict(f"An account can have up to {MAX_EVENTS_PER_HOST} published events.")
 
 
-async def create_event(
-    user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI | None = None
-) -> HostedEventView:
-    host = await permissions.require_posting_as(user_id, body.host_profile, "post_hosted_event", db)
-    await _check_event_limit(host.account_id, db)
-    checked = await _check_new_event(body, db)
-    refusal = await name_refusal(body.name, openai, "event name")
+async def publish_hosted_event(
+    user_id: str,
+    form: HostedEventForm,
+    db: AsyncSession,
+    openai: AsyncOpenAI | None,
+    *,
+    event_id: uuid.UUID,
+    problems: FieldProblems,
+    registration_open: bool,
+) -> BracketEvents:
+    """
+    Creates the hosted event a form describes, takes its guarantee if registration opens, and
+    invites its admins. Refused with every problem at once. The caller commits.
+
+    ::param event_id the new event's id
+    ::param problems what's already wrong with the form, reported along with the rest
+    """
+
+    owner_id = uuid.UUID(user_id)
+    # Without a host profile, _check_new_event raises this problem with all the others.
+    with problems.gathering():
+        host = await permissions.require_posting_as(
+            user_id, event_posting.host_profile(form.host_profile), "post_hosted_event", db
+        )
+    await _check_event_limit(owner_id, db)
+    checked = await _check_new_event(owner_id, form, problems, db)
+    refusal = await name_refusal(checked.name, openai, "event name")
     if refusal is not None:
         raise InvalidFields.one("name", refusal)
 
@@ -1324,39 +1387,55 @@ async def create_event(
         game_mode_id=picked.mode.id if picked.mode else None,
         ruleset_id=picked.ruleset.id if picked.ruleset else None,
         format=checked.format.key,
-        best_of=body.best_of,
-        final_best_of=body.final_best_of if checked.format.has_final else None,
-        max_entrants=body.max_entrants,
-        min_entrants=body.min_entrants,
-        platform=body.platform,
-        restrictions=body.restrictions,
+        best_of=checked.best_of,
+        final_best_of=form.final_best_of if checked.format.has_final else None,
+        max_entrants=form.max_entrants,
+        min_entrants=form.min_entrants,
+        platform=form.platform or DEFAULT_PLATFORM,
+        restrictions=form.restrictions or [],
         location_type=checked.location_type,
-        entry_fee=body.entry_fee,
-        prize=body.prize.strip(),
-        no_show_minutes=body.no_show_minutes,
-        payments=body.payments,
-        signup_form=body.signup_form.model_dump(by_alias=True),
+        entry_fee=form.entry_fee or DEFAULT_ENTRY_FEE_TEXT,
+        prize=(form.prize or "").strip(),
+        no_show_minutes=form.no_show_minutes,
+        payments=form.payments or PaymentsData(),
+        signup_form=(form.signup_form or SignupForm()).model_dump(by_alias=True),
         delays=[],
         platform_fee_bps=money.platform_fee_bps(),
         **checked.money_columns,
     )
     facts = event_identity.NewEventFacts(
-        owner_id=host.account_id,
+        id=event_id,
+        owner_id=owner_id,
         host_profile_id=host.id,
-        event_type=_event_type.validate_python(body.event_type),
-        name=body.name.strip(),
+        event_type=checked.event_type,
+        name=checked.name,
         game_id=picked.game.id,
-        starts_at=body.starts_at,
+        starts_at=checked.starts_at,
         team_size=checked.team_size,
-        description=body.description,
+        description=form.description or "",
         venue=checked.venue,
     )
-    lifecycle.start_sign_ups(event, body.registration_open)
+    lifecycle.start_sign_ups(event, registration_open)
     await event_identity.add_hosted_event(event, facts, db)
-    for profile_public_id in dict.fromkeys(body.admins):
-        await _invite_admin(event, profile_public_id, db)
+    for player in checked.admins:
+        _add_admin_invite(event, player, db)
     if lifecycle.sign_ups_open(event):
         await money.fund_guarantee(event, db)
+    return event
+
+
+async def create_event(
+    user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI | None = None
+) -> HostedEventView:
+    event = await publish_hosted_event(
+        user_id,
+        body,
+        db,
+        openai,
+        event_id=uuid.uuid4(),
+        problems=FieldProblems(),
+        registration_open=body.registration_open,
+    )
     await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -1376,7 +1455,7 @@ async def update_event(
     values = body.model_dump(exclude_unset=True)
     values.pop("rules", None)
     if "name" in values:
-        _check_not_blank(values["name"])
+        event_posting.event_name(values["name"])
         # Before taking the row lock: the moderation call is slow.
         await moderate_name(values["name"], openai, "event name")
     acting = await permissions.event_for_action(
@@ -2323,16 +2402,49 @@ async def admin_reset_bracket(user_id: str, public_id: str, db: AsyncSession) ->
 # ---- admins ----------------------------------------------------------------------------
 
 
+async def _player_to_invite(profile_public_id: str, db: AsyncSession) -> Profiles:
+    profile = await db.scalar(select(Profiles).where(Profiles.public_id == profile_public_id))
+    if profile is None or profile.type != "player":
+        raise NotFound("Player not found.")
+    return profile
+
+
+def _add_admin_invite(event: BracketEvents, player: Profiles, db: AsyncSession) -> None:
+    db.add(
+        BracketEventAdmins(
+            id=uuid.uuid4(), event_id=event.id, profile_id=player.id, status="pending"
+        )
+    )
+
+
+async def _check_new_admins(
+    owner_id: uuid.UUID, picks: list[str], db: AsyncSession
+) -> list[Profiles]:
+    """
+    The players picked to help run a new event, each once. Every one that can't is reported on a
+    field of its own. The other reasons _invite_admin refuses need an event that already exists.
+    """
+
+    problems = FieldProblems()
+    players: list[Profiles] = []
+    for public_id in dict.fromkeys(picks):
+        try:
+            player = await _player_to_invite(public_id, db)
+            permissions.require_on_new_event(
+                owner_id, player.account_id, "be_invited_as_event_admin"
+            )
+        except DomainError as refused:
+            problems.add(f"admins.{public_id}", refused.message)
+        else:
+            players.append(player)
+    problems.raise_if_any()
+    return players
+
+
 async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncSession) -> str:
     """Invites the player profile to help run the event, and returns its username."""
 
-    profile = (
-        (await db.execute(select(Profiles).where(Profiles.public_id == profile_public_id)))
-        .scalars()
-        .first()
-    )
-    if not profile or profile.type != "player":
-        raise HTTPException(status_code=404, detail="Player not found.")
+    profile = await _player_to_invite(profile_public_id, db)
     invitee = [(profile.username, [str(profile.account_id)])]
     await permissions.require_for_accounts(event, invitee, "be_invited_as_event_admin", db)
     existing = (
@@ -2357,11 +2469,7 @@ async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncS
     if count >= MAX_ADMINS:
         raise HTTPException(status_code=409, detail=f"An event can have up to {MAX_ADMINS} admins.")
     await permissions.require_for_accounts(event, invitee, "be_invited_while_signed_up", db)
-    db.add(
-        BracketEventAdmins(
-            id=uuid.uuid4(), event_id=event.id, profile_id=profile.id, status="pending"
-        )
-    )
+    _add_admin_invite(event, profile, db)
     return profile.username
 
 

@@ -152,7 +152,7 @@ async def format_options(db: AsyncSession, include_listed_only: bool) -> list[Fo
     ]
 
 
-async def game_by_key(key: str, db: AsyncSession) -> Games:
+async def game_by_key(key: str | None, db: AsyncSession) -> Games:
     game = (await db.execute(select(Games).where(Games.key == key))).scalars().first()
     if not game:
         raise InvalidFields.one("game", "Pick one of the supported games.")
@@ -167,7 +167,7 @@ async def games_by_keys(keys: list[str], db: AsyncSession) -> list[Games]:
 
 
 async def resolve_game(
-    game_key: str,
+    game_key: str | None,
     title_key: str | None,
     mode_key: str | None,
     ruleset_key: str | None,
@@ -227,8 +227,8 @@ async def resolve_game(
     return PickedGame(game, title, mode, ruleset)
 
 
-async def bracket_format(key: str, db: AsyncSession) -> BracketFormats:
-    fmt = await db.get(BracketFormats, key)
+async def bracket_format(key: str | None, db: AsyncSession) -> BracketFormats:
+    fmt = await db.get(BracketFormats, key) if key else None
     if not fmt or not fmt.enabled:
         raise InvalidFields.one("format", "Pick one of the bracket formats offered.")
     return fmt

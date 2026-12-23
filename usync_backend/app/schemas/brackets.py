@@ -66,6 +66,10 @@ class MoneySettings(CamelModel):
     payout_structure: list[int] | None = Field(default=None, min_length=1, max_length=16)
 
 
+DEFAULT_PLATFORM = "pc_allowed"
+DEFAULT_ENTRY_FEE_TEXT = "Free"
+
+
 class EventCreate(MoneySettings):
     host_profile: str
     name: EventName
@@ -86,12 +90,12 @@ class EventCreate(MoneySettings):
     final_best_of: BestOf | None = None
     max_entrants: EntrantLimit | None = None
     min_entrants: EntrantLimit | None = None
-    platform: PlatformKey = "pc_allowed"
+    platform: PlatformKey = DEFAULT_PLATFORM
     restrictions: Restrictions = Field(default_factory=list)
     admins: AdminPicks = Field(default_factory=list)
     starts_at: datetime
     venue: Venue = ""
-    entry_fee: EntryFeeText = "Free"
+    entry_fee: EntryFeeText = DEFAULT_ENTRY_FEE_TEXT
     prize: PrizeText = ""
     description: EventDescription = ""
     # Ignored: hosts pick a ruleset instead. Still accepted so older clients don't get a 422.

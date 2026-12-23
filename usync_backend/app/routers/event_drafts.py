@@ -1,11 +1,12 @@
 import uuid
 
 from fastapi import APIRouter, Depends, Request, Response
+from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import LoginClaims, get_db, verify_supabase_jwt
+from app.core.dependencies import LoginClaims, get_db, get_openai, verify_supabase_jwt
 from app.core.limiter import LOOSE, MODERATE, limiter
-from app.schemas.event_drafts import EventDraftForm, EventDraftOut
+from app.schemas.event_drafts import EventDraftForm, EventDraftOut, PublishedEventOut
 from app.services import event_drafts
 
 # Draft Events. A draft is its owner's alone, so anyone else gets a 404. Forms leave out what the
@@ -66,3 +67,21 @@ async def deleteEventDraft(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     await event_drafts.delete_draft(claims["sub"], draft_id, db)
+
+
+@router.post("/{draft_id}/publish", response_model=PublishedEventOut)
+@limiter.limit(MODERATE)
+async def publishEventDraft(
+    request: Request,
+    response: Response,
+    draft_id: uuid.UUID,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    openai: AsyncOpenAI = Depends(get_openai),
+) -> event_drafts.PublishedEventView:
+    """
+    Turns the draft into a live event with the same id. A 422 lists every problem with the draft,
+    each on its field. Whenever it's refused, the draft stays as it was.
+    """
+
+    return await event_drafts.publish(claims["sub"], draft_id, db, openai)
