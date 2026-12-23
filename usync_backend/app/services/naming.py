@@ -90,7 +90,7 @@ async def openai_text_moderation(
         raise ValueError(f"This {what} is not allowed. Please choose another.")
 
 
-async def name_refusal(name: str, openai: AsyncOpenAI | None, what: str) -> str | None:
+async def name_refusal(name: str, openai: AsyncOpenAI, what: str) -> str | None:
     """
     The check for anything a user names that others will see (team names, event names): the
     profanity list, then OpenAI's moderation. Returns why the name is refused, or None if it's fine.
@@ -101,16 +101,13 @@ async def name_refusal(name: str, openai: AsyncOpenAI | None, what: str) -> str 
 
     try:
         profanity_moderation(normalized, split, what)
-        if openai is not None:
-            await openai_text_moderation([normalized, split], openai, what)
+        await openai_text_moderation([normalized, split], openai, what)
     except ValueError as e:
         return str(e)
     return None
 
 
-async def moderate_name(
-    name: str, openai: AsyncOpenAI | None, what: str, field: str = "name"
-) -> None:
+async def moderate_name(name: str, openai: AsyncOpenAI, what: str, field: str = "name") -> None:
     """name_refusal, raised as a 422 pointing at `field` in the shape of FastAPI's own errors."""
 
     refusal = await name_refusal(name, openai, what)

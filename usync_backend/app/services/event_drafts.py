@@ -111,7 +111,7 @@ async def delete_draft(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> N
 
 
 async def publish(
-    user_id: str, draft_id: uuid.UUID, db: AsyncSession, openai: AsyncOpenAI | None = None
+    user_id: str, draft_id: uuid.UUID, db: AsyncSession, openai: AsyncOpenAI
 ) -> PublishedEventView:
     """
     Turns the draft into an event with the same id. If anything about it is refused, nothing is
@@ -132,7 +132,7 @@ async def publish(
 
 
 async def _create_event(
-    user_id: str, draft: EventDrafts, db: AsyncSession, openai: AsyncOpenAI | None
+    user_id: str, draft: EventDrafts, db: AsyncSession, openai: AsyncOpenAI
 ) -> Events:
     form = draft.form
     problems = FieldProblems()
@@ -148,11 +148,9 @@ async def _create_event(
             problems=problems,
         )
     if form.get("hosting") == "hosted":
-        if form.get("eventType") != "lan":
-            form = {key: value for key, value in form.items() if key != "venue"}
         hosted = await brackets.publish_hosted_event(
             user_id,
-            _usable(HostedDraftFields, form, problems),
+            _usable(HostedDraftFields, brackets.fitting_fields(form), problems),
             db,
             openai,
             event_id=draft.id,
@@ -160,9 +158,9 @@ async def _create_event(
             registration_open=True,
         )
         return hosted.event
-    event_posting.check_shared(_usable(SharedDraftFields, form, problems), problems)
-    problems.add("hosting", "Pick whether uSync hosts this event or only lists it.")
-    raise problems.refusal()
+    raise event_posting.refusal_without_hosting(
+        _usable(SharedDraftFields, form, problems), problems
+    )
 
 
 async def delete_expired(db: AsyncSession) -> int:

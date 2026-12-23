@@ -6,15 +6,12 @@ from datetime import date, datetime
 from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import FieldProblems, InvalidFields, required
+from app.core.errors import FieldProblems, required
 from app.models.host_data import Events, LanEvents, PrizeBasis, Region, TournamentEvents
 from app.schemas.brackets import DEFAULT_PLATFORM
 from app.schemas.event_drafts import ListedDraftFields
 from app.services import event_identity, event_posting, lookups
-from app.services import event_permissions as permissions
 from app.services.event_dates import starts_after
-from app.services.event_limit import check_event_limit
-from app.services.naming import name_refusal
 
 # Publishing a Draft Event as a listed event: a tournament, a LAN or a convention that's run
 # somewhere else. It's live as soon as it's published.
@@ -59,11 +56,22 @@ class _MatchSettings:
     skills: list[str]
 
 
+@dataclass(frozen=True)
+class _ListedDetails:
+    external_url: str
+    entry_fee_cents: int
+    prize: _Prize
+    game_id: int | None
+    team_size: int | None
+    place: _Place | None
+    match_settings: _MatchSettings | None
+
+
 async def publish_listed_event(
     user_id: str,
     form: ListedDraftFields,
     db: AsyncSession,
-    openai: AsyncOpenAI | None,
+    openai: AsyncOpenAI,
     *,
     event_id: uuid.UUID,
     problems: FieldProblems,
@@ -77,19 +85,23 @@ async def publish_listed_event(
     ::param problems what's already wrong with the form, reported along with the rest
     """
 
-    owner_id = uuid.UUID(user_id)
-    with problems.gathering():
-        host = await permissions.require_posting_as(
-            user_id, event_posting.host_profile(form.host_profile), "post_listed_event", db
-        )
-    await check_event_limit(owner_id, db)
+    checked = await event_posting.check_new_event(
+        user_id,
+        form,
+        "post_listed_event",
+        lambda: _check_details(form, db),
+        db,
+        openai,
+        problems=problems,
+    )
+    event = await event_identity.add_listed_event(_facts(event_id, form, checked), db)
+    _add_type_row(event_id, form, checked.details, db)
+    await db.flush()
+    return event
 
-    with problems.gathering():
-        name = event_posting.event_name(form.name)
-    with problems.gathering():
-        starts_at = event_posting.start_time(form.starts_at)
-    with problems.gathering():
-        event_posting.event_type(form.event_type)
+
+async def _check_details(form: ListedDraftFields, db: AsyncSession) -> _ListedDetails:
+    problems = FieldProblems()
     with problems.gathering():
         external_url = required(
             form.external_url, "externalUrl", "Add the link to where the event is run."
@@ -121,49 +133,55 @@ async def publish_listed_event(
         with problems.gathering():
             place = _place(form, form.starts_at)
     problems.raise_if_any()
-
-    refusal = await name_refusal(name, openai, "event name")
-    if refusal is not None:
-        raise InvalidFields.one("name", refusal)
-
-    event = await event_identity.add_listed_event(
-        event_identity.NewListedFacts(
-            id=event_id,
-            user_id=owner_id,
-            host_profile_id=host.id,
-            event_type="lan" if place else "tournament",
-            name=name,
-            description=form.description or "",
-            game_id=game_id,
-            team_size=team_size,
-            starts_at=starts_at,
-            end_date=place.end_date if place else None,
-            timezone=place.timezone if place else None,
-            external_url=external_url,
-            entry_fee_cents=entry_fee_cents,
-            prize_cents=prize.cents,
-            prize_basis=prize.basis,
-        ),
-        db,
+    return _ListedDetails(
+        external_url, entry_fee_cents, prize, game_id, team_size, place, match_settings
     )
-    if place:
+
+
+def _facts(
+    event_id: uuid.UUID,
+    form: ListedDraftFields,
+    checked: event_posting.CheckedEvent[_ListedDetails],
+) -> event_identity.NewListedFacts:
+    details = checked.details
+    return event_identity.NewListedFacts(
+        id=event_id,
+        user_id=checked.owner_id,
+        host_profile_id=checked.host.id,
+        event_type="lan" if details.place else "tournament",
+        name=checked.shared.name,
+        description=form.description or "",
+        game_id=details.game_id,
+        team_size=details.team_size,
+        starts_at=checked.shared.starts_at,
+        end_date=details.place.end_date if details.place else None,
+        timezone=details.place.timezone if details.place else None,
+        external_url=details.external_url,
+        entry_fee_cents=details.entry_fee_cents,
+        prize_cents=details.prize.cents,
+        prize_basis=details.prize.basis,
+    )
+
+
+def _add_type_row(
+    event_id: uuid.UUID, form: ListedDraftFields, details: _ListedDetails, db: AsyncSession
+) -> None:
+    if details.place:
         # With no coordinates, the map leaves it out until addresses are looked up (#172).
-        db.add(LanEvents(event_id=event_id, location=place.location))
-    if match_settings:
-        picked = match_settings.picked
+        db.add(LanEvents(event_id=event_id, location=details.place.location))
+    if details.match_settings:
+        picked = details.match_settings.picked
         db.add(
             TournamentEvents(
                 event_id=event_id,
-                best_of=match_settings.best_of,
+                best_of=details.match_settings.best_of,
                 game_title_id=picked.title.id if picked.title else None,
                 game_mode_id=picked.mode.id if picked.mode else None,
-                regions=match_settings.regions,
+                regions=details.match_settings.regions,
                 platform=form.platform or DEFAULT_PLATFORM,
-                skills=match_settings.skills,
+                skills=details.match_settings.skills,
             )
         )
-    await db.flush()
-    return event
 
 
 def _prize(form: ListedDraftFields) -> _Prize:
