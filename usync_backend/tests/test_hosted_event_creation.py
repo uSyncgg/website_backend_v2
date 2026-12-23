@@ -10,7 +10,7 @@ from tests.support.fake_openai import FakeOpenAI
 from tests.support.hosted_events import event_page, post_event, posted
 from tests.support.listings import create_league_parent
 from tests.support.passes import create_lan
-from tests.support.responses import assert_refused, assert_refused_for
+from tests.support.responses import assert_refused, assert_refused_for, json_object
 
 
 @pytest.mark.parametrize(
@@ -256,4 +256,38 @@ async def test_every_problem_with_an_events_new_money_settings_is_reported_at_on
             "entryFeeCents": "Entry fees are $1.00 to $500.00 per player.",
             "guaranteeCents": "A guaranteed prize is a whole number of dollars.",
         },
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("startsAt", "9999-12-31T23:59:59-05:00"),
+        ("startsAt", "0001-01-01T00:00:00+05:00"),
+        ("startsAt", "9999-12-31T23:59:59"),
+        ("name", "Friday\x00Cup"),
+        ("format", "single\x00elim"),
+        ("restrictions", ["NA\x00only"]),
+        ("signupForm", {"questions": [{"label": "Region\x00"}]}),
+        ("payments", {"tiers": [{"name": "VIP\x00"}]}),
+    ],
+)
+async def test_a_value_the_database_cant_hold_is_refused_on_its_field(
+    client: httpx.AsyncClient, field: str, value: object
+):
+    host = await create_account("host")
+
+    refused = json_object(await post_event(client, host, **{field: value}), 422)
+
+    assert {problem["loc"][1] for problem in refused["detail"]} == {field}
+
+
+async def test_posting_an_event_ignores_unknown_fields_inside_its_forms(client: httpx.AsyncClient):
+    host = await create_account("host")
+
+    await posted(
+        client,
+        host,
+        signupForm={"questions": [{"label": "Region", "extra": 1}], "extra": 1},
+        payments={"tiers": [{"name": "VIP", "extra": 1}], "extra": 1},
     )

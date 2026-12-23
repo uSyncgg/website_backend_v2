@@ -101,7 +101,6 @@ class LansOut(BaseModel):
 class TournamentOut(BaseModel):
     """A listed tournament's page."""
 
-    # events.id
     event_id: uuid.UUID
     name: str
     description: str

@@ -1,6 +1,7 @@
 import asyncio
 import uuid
 from datetime import timedelta
+from typing import Any
 
 import httpx
 import pytest
@@ -10,7 +11,13 @@ from app.core.db import AsyncSessionLocal
 from app.models.host_data import EventDrafts
 from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, create_account
-from tests.support.event_drafts import draft_ids, save, saved_form, start_draft
+from tests.support.event_drafts import (
+    draft_ids,
+    save,
+    saved_form,
+    start_draft,
+    start_outdated_draft,
+)
 from tests.support.login import login_token
 from tests.support.responses import assert_refused, json_list, json_object
 
@@ -130,6 +137,16 @@ async def test_switching_hosting_keeps_the_other_kinds_fields(client: httpx.Asyn
         ("regions", ["NA", "MARS"]),
         ("startsAt", "2030-01-01T18:00:00"),
         ("timezone", "Ohio"),
+        # The server's own setting, which only Python calls a timezone.
+        ("timezone", "localtime"),
+        ("startsAt", "9999-12-31T23:59:59-05:00"),
+        ("startsAt", "0001-01-01T00:00:00+05:00"),
+        ("endDate", "9999-12-31"),
+        ("endDate", "0001-01-01"),
+        ("name", "Friday\x00Cup"),
+        ("restrictions", ["No pros", "NA\x00only"]),
+        ("payments", {"tiers": [{"name": "VIP\x00"}]}),
+        ("signupForm", {"questions": [{"label": "Region\x00"}]}),
         ("externalUrl", "http://example.gg"),
         ("externalUrl", "example.gg/friday-cup"),
         ("externalUrl", "https://example.gg/" + "x" * 2048),
@@ -145,6 +162,40 @@ async def test_a_field_that_can_never_be_right_is_refused_by_name(
 
     assert {problem["loc"][1] for problem in refused["detail"]} == {field}
     assert await saved_form(client, host, draft_id) == {"name": "Friday Cup"}
+
+
+@pytest.mark.parametrize(
+    ("form", "unknown"),
+    [
+        ({"signupForm": {"playerField": ["Discord"]}}, ["signupForm", "playerField"]),
+        (
+            {"signupForm": {"questions": [{"label": "Region", "optoins": "NA, EU"}]}},
+            ["signupForm", "questions", 0, "optoins"],
+        ),
+        ({"payments": {"enable": True}}, ["payments", "enable"]),
+        (
+            {"payments": {"tiers": [{"name": "VIP", "prcie": "25"}]}},
+            ["payments", "tiers", 0, "prcie"],
+        ),
+    ],
+)
+async def test_an_unknown_field_inside_another_is_refused_instead_of_dropped(
+    client: httpx.AsyncClient, form: dict[str, Any], unknown: list[str | int]
+):
+    host = await create_account("host")
+    saved = {
+        "signupForm": {"playerFields": ["Discord"]},
+        "payments": {"enabled": True, "tiers": [{"name": "Regular", "price": "20"}]},
+    }
+    draft_id = await start_draft(client, host, **saved)
+
+    started = json_object(await client.post("/event-drafts", json=form, headers=host.headers), 422)
+    changed = json_object(await save(client, host, draft_id, **form), 422)
+
+    for refused in (started, changed):
+        assert [problem["loc"] for problem in refused["detail"]] == [["body", *unknown]]
+    assert await saved_form(client, host, draft_id) == saved
+    assert await draft_ids(client, host) == [draft_id]
 
 
 async def test_a_host_lists_their_draft_events_newest_edit_first(client: httpx.AsyncClient):
@@ -225,14 +276,12 @@ async def test_drafts_can_be_saved_more_often_than_started(client: httpx.AsyncCl
 
 async def test_a_draft_event_from_before_the_form_changed_still_opens(client: httpx.AsyncClient):
     host = await create_account("host")
-    async with AsyncSessionLocal.begin() as db:
-        draft = EventDrafts(
-            user_id=host.id, form={"name": "Friday Cup", "bestOf": 99, "renamedField": "old"}
-        )
-        db.add(draft)
+    draft_id = await start_outdated_draft(
+        host, {"name": "Friday Cup", "bestOf": 99, "renamedField": "old"}
+    )
 
-    assert await saved_form(client, host, str(draft.id)) == {"name": "Friday Cup"}
-    assert await draft_ids(client, host) == [str(draft.id)]
+    assert await saved_form(client, host, draft_id) == {"name": "Friday Cup"}
+    assert await draft_ids(client, host) == [draft_id]
 
 
 async def draft_last_edited(host: Account, days_ago: int) -> str:
