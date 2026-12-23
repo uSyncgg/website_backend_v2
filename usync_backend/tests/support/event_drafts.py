@@ -5,6 +5,34 @@ import httpx
 from tests.support.accounts import Account
 from tests.support.responses import json_list, json_object
 
+# Complete but for their hostProfile.
+LISTED: dict[str, Any] = {
+    "hosting": "listed",
+    "name": "Friday Cup",
+    "startsAt": "2030-01-05T03:00:00Z",
+    "externalUrl": "https://example.gg/friday-cup",
+    "entryFeeCents": 0,
+}
+LISTED_TOURNAMENT: dict[str, Any] = LISTED | {
+    "eventType": "tournament",
+    "game": "rocket_league",
+    "teamSize": "3v3",
+    "bestOf": 5,
+    "regions": ["NA", "EU"],
+    "skills": ["Amateur"],
+}
+LISTED_CONVENTION: dict[str, Any] = LISTED | {
+    "eventType": "convention",
+    "location": "Columbus, OH",
+    "timezone": "America/New_York",
+    "endDate": "2030-01-06",
+}
+LISTED_LAN: dict[str, Any] = LISTED_CONVENTION | {
+    "eventType": "lan",
+    "game": "halo",
+    "teamSize": "4v4",
+}
+
 
 async def start_draft(client: httpx.AsyncClient, host: Account, **form: Any) -> str:
     """The new draft's id."""

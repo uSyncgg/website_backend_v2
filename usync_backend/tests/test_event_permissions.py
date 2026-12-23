@@ -138,6 +138,17 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "post_hosted_event_with_bracket_hosting_off": {
         "hosted": row(HOST_PROFILE_ONLY, event_owner=BRACKET_HOSTING_OFF),
     },
+    # The same, for a listed event. Bracket hosting only matters for hosted ones.
+    "post_listed_event": {
+        "hosted": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
+        "listed": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
+    },
+    "post_listed_event_from_venue_profile": {"hosted": row(HOST_PROFILE_ONLY)},
+    "post_listed_event_from_player_profile": {"hosted": row(HOST_PROFILE_ONLY)},
+    "post_listed_event_from_org_profile": {"hosted": row(HOST_PROFILE_ONLY)},
+    "post_listed_event_with_bracket_hosting_off": {
+        "hosted": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
+    },
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED),
         "listed": row(NOT_FOUND, event_owner=ALLOWED, money_staff=ALLOWED),
@@ -344,6 +355,13 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
         "post_hosted_event_from_org_profile",
         "post_hosted_event_with_bracket_hosting_off",
     ),
+    "post_listed_event": (
+        "post_listed_event",
+        "post_listed_event_from_venue_profile",
+        "post_listed_event_from_player_profile",
+        "post_listed_event_from_org_profile",
+        "post_listed_event_with_bracket_hosting_off",
+    ),
     "remove_event_admin": ("remove_pending_event_admin", "remove_accepted_event_admin"),
     "step_down_as_event_admin": ("remove_pending_event_admin", "remove_accepted_event_admin"),
     "accept_admin_invite": ("accept_admin_invite", "accept_admin_invite_once_signed_up"),
@@ -371,19 +389,12 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
 }
 
 
-# No request checks it until listed events can be published
-# (https://github.com/uSyncgg/home-repository/issues/272), which gives it rows and empties this.
-WITHOUT_A_ROUTE: frozenset[str] = frozenset({"post_listed_event"})
-
-
 def test_every_named_action_in_the_permissions_module_has_a_rule():
     assert set(event_permissions.RULES) == set(get_args(event_permissions.Action))
 
 
 @pytest.mark.parametrize("action", get_args(event_permissions.Action))
 def test_every_named_action_in_the_permissions_module_has_a_row(action: str):
-    if action in WITHOUT_A_ROUTE:
-        return
     assert set(ROWS_OF_ACTION.get(action, (action,))) <= set(PERMISSIONS)
 
 

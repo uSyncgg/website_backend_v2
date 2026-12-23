@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core import clock
-from app.core.errors import Conflict, FieldProblems, InvalidFields
+from app.core.errors import FieldProblems, InvalidFields
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -53,7 +53,14 @@ from app.schemas.staff_passes import StaffPlayoffBuild
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
-from app.services import event_identity, listed_brackets, lookups, match_chats, playoff_seeding
+from app.services import (
+    event_identity,
+    event_posting,
+    listed_brackets,
+    lookups,
+    match_chats,
+    playoff_seeding,
+)
 from app.services import event_issues as issues
 from app.services import event_lifecycle as lifecycle
 from app.services import event_money as money
@@ -69,6 +76,7 @@ from app.services.entries import (
 )
 from app.services.event_actions import Action
 from app.services.event_identity import facts_of
+from app.services.event_limit import check_event_limit
 from app.services.naming import joined_names, moderate_name, name_refusal, new_public_id
 from app.services.notifications import notify
 
@@ -97,8 +105,6 @@ from app.services.notifications import notify
 #
 # Responses use the camelCase shape the frontend's bracket pages are built on (EventOut).
 
-# Published events per owner account, listed and hosted. Cancelled ones don't count.
-MAX_EVENTS_PER_HOST = 200
 MAX_ADMINS = 10
 PAGE_SIZE = 50
 # EventCreate takes the type as text that matches a pattern, which is part of the API.
@@ -1218,8 +1224,9 @@ def _check_play_settings(
     format_min: int,
 ) -> None:
     problems = FieldProblems()
-    if best_of is not None and best_of % 2 == 0:
-        problems.add("bestOf", "Best of has to be odd.")
+    if best_of is not None:
+        with problems.gathering():
+            event_posting.odd_best_of(best_of)
     if final_best_of is not None and final_best_of % 2 == 0:
         problems.add("finalBestOf", "Finals need an odd best of.")
     if min_entrants is not None and max_entrants is not None and min_entrants > max_entrants:
@@ -1227,11 +1234,6 @@ def _check_play_settings(
     if max_entrants is not None and max_entrants < format_min:
         problems.add("maxEntrants", f"This format needs at least {format_min} entrants.")
     problems.raise_if_any()
-
-
-def _check_not_blank(name: str | None) -> None:
-    if not (name or "").strip():
-        raise InvalidFields.one("name", "Give the event a name.")
 
 
 @dataclass(frozen=True)
@@ -1251,10 +1253,9 @@ async def _check_new_event(body: EventCreate, db: AsyncSession) -> _CheckedEvent
 
     problems = FieldProblems()
     with problems.gathering():
-        _check_not_blank(body.name)
-    size_a, size_b = body.team_size.split("v")
-    if size_a != size_b:
-        problems.add("teamSize", "Both sides need the same team size.")
+        event_posting.event_name(body.name)
+    with problems.gathering():
+        team_size = event_posting.players_per_side(body.team_size)
     format_min = 0
     with problems.gathering():
         fmt = await lookups.bracket_format(body.format, db)
@@ -1284,33 +1285,18 @@ async def _check_new_event(body: EventCreate, db: AsyncSession) -> _CheckedEvent
     return _CheckedEvent(
         format=fmt,
         picked=picked,
-        team_size=int(size_a),
+        team_size=team_size,
         location_type="in_person" if in_person else "online",
         venue=venue,
         money_columns=money_columns,
     )
 
 
-async def _check_event_limit(owner_id: uuid.UUID, db: AsyncSession) -> None:
-    published = (
-        await db.execute(
-            select(func.count(Events.id))
-            .where(Events.user_id == owner_id)
-            # League parents, wagers and head-to-heads have no hosting: they aren't events.
-            .where(Events.hosting.is_not(None))
-            # Not cancelled_clause: a listed LAN can be cancelled with no cancel_reason.
-            .where(Events.cancelled_at.is_(None))
-        )
-    ).scalar_one()
-    if published >= MAX_EVENTS_PER_HOST:
-        raise Conflict(f"An account can have up to {MAX_EVENTS_PER_HOST} published events.")
-
-
 async def create_event(
     user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI | None = None
 ) -> HostedEventView:
     host = await permissions.require_posting_as(user_id, body.host_profile, "post_hosted_event", db)
-    await _check_event_limit(host.account_id, db)
+    await check_event_limit(host.account_id, db)
     checked = await _check_new_event(body, db)
     refusal = await name_refusal(body.name, openai, "event name")
     if refusal is not None:
@@ -1376,7 +1362,7 @@ async def update_event(
     values = body.model_dump(exclude_unset=True)
     values.pop("rules", None)
     if "name" in values:
-        _check_not_blank(values["name"])
+        event_posting.event_name(values["name"])
         # Before taking the row lock: the moderation call is slow.
         await moderate_name(values["name"], openai, "event name")
     acting = await permissions.event_for_action(

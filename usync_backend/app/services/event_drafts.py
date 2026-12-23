@@ -2,15 +2,23 @@ import uuid
 from datetime import datetime
 from typing import NamedTuple, TypedDict
 
+from openai import AsyncOpenAI
 from pydantic import ValidationError
+from pydantic.alias_generators import to_snake
 from sqlalchemy import ColumnElement, Text, cast, delete, func, select, update
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import Conflict, NotFound
-from app.models.host_data import EventDrafts
+from app.core.errors import Conflict, FieldProblems, NotFound
+from app.models.host_data import EventDrafts, Events, Hosting
 from app.models.users import UsersParent
-from app.schemas.event_drafts import EventDraftFields, EventDraftForm
+from app.schemas.event_drafts import (
+    EventDraftFields,
+    EventDraftForm,
+    ListedDraftFields,
+    SharedDraftFields,
+)
+from app.services import event_posting, listed_publishing
 
 # Draft Events (GLOSSARY.md). Only the account that started a draft can see or change it, and
 # saving never checks more than each field on its own: the rest waits until it's published.
@@ -23,6 +31,12 @@ class DraftEventView(TypedDict):
     form: EventDraftFields
     createdAt: datetime
     updatedAt: datetime
+
+
+class PublishedEventView(TypedDict):
+    id: uuid.UUID
+    hosting: Hosting
+    path: str
 
 
 async def start_draft(user_id: str, form: EventDraftForm, db: AsyncSession) -> DraftEventView:
@@ -97,6 +111,50 @@ async def delete_draft(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> N
     await db.commit()
 
 
+async def publish(
+    user_id: str, draft_id: uuid.UUID, db: AsyncSession, openai: AsyncOpenAI | None = None
+) -> PublishedEventView:
+    """
+    Turns the draft into an event with the same id. If anything about it is refused, nothing is
+    created and the draft stays as it was.
+    """
+
+    # Locked, so publishing it twice at once can't make two events.
+    draft = await db.scalar(select(EventDrafts).where(*_owned(user_id, draft_id)).with_for_update())
+    if draft is None:
+        raise _not_found()
+    event = await _create_event(user_id, draft, db, openai)
+    await db.delete(draft)
+    published = _published_view(event)
+    await db.commit()
+    return published
+
+
+async def _create_event(
+    user_id: str, draft: EventDrafts, db: AsyncSession, openai: AsyncOpenAI | None
+) -> Events:
+    form = draft.form
+    problems = FieldProblems()
+    if form.get("eventType") == "league":
+        problems.add("eventType", "Leagues can't be posted yet.")
+    if form.get("hosting") == "listed":
+        return await listed_publishing.publish_listed_event(
+            user_id,
+            _usable(ListedDraftFields, listed_publishing.fitting_fields(form), problems),
+            db,
+            openai,
+            event_id=draft.id,
+            problems=problems,
+        )
+    shared = _usable(SharedDraftFields, form, problems)
+    event_posting.check_shared(shared, problems)
+    if shared.hosting == "hosted":
+        problems.add("hosting", "Hosted events can't be published from a draft yet.")
+    else:
+        problems.add("hosting", "Pick whether uSync hosts this event or only lists it.")
+    raise problems.refusal()
+
+
 def _owned(user_id: str, draft_id: uuid.UUID) -> tuple[ColumnElement[bool], ...]:
     return EventDrafts.id == draft_id, EventDrafts.user_id == uuid.UUID(user_id)
 
@@ -128,13 +186,41 @@ def _view(draft: EventDrafts) -> DraftEventView:
     }
 
 
+def _published_view(event: Events) -> PublishedEventView:
+    if event.hosting is None or event.path is None:
+        raise ValueError(f"Event {event.id} was published with no hosting or path")
+    return {"id": event.id, "hosting": event.hosting, "path": event.path}
+
+
 def _readable(form: dict[str, object]) -> EventDraftFields:
     """The form without values saved before a field's limits changed, so its draft still opens."""
 
+    return _read(EventDraftFields, form).fields
+
+
+def _usable[Fields: SharedDraftFields](
+    kind: type[Fields], form: dict[str, object], problems: FieldProblems
+) -> Fields:
+    """The kind of event's fields from the form. Values saved under older limits are problems."""
+
+    read = _read(kind, form)
+    for field in read.outdated:
+        label = to_snake(field).replace("_", " ")
+        problems.add_unusable(field, f"The saved {label} isn't accepted any more. Enter it again.")
+    return read.fields
+
+
+class _Read[Fields: SharedDraftFields](NamedTuple):
+    fields: Fields
+    # The keys left out because their values break today's limits.
+    outdated: list[str]
+
+
+def _read[Fields: SharedDraftFields](kind: type[Fields], form: dict[str, object]) -> _Read[Fields]:
     try:
-        return EventDraftFields.model_validate(form)
+        return _Read(kind.model_validate(form), [])
     except ValidationError as error:
-        outdated = {problem["loc"][0] for problem in error.errors()}
-        return EventDraftFields.model_validate(
-            {key: value for key, value in form.items() if key not in outdated}
-        )
+        # One value can break several limits, and a list can break one in each item.
+        outdated = list(dict.fromkeys(str(problem["loc"][0]) for problem in error.errors()))
+        kept = {key: value for key, value in form.items() if key not in outdated}
+        return _Read(kind.model_validate(kept), outdated)

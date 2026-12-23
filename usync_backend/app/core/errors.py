@@ -70,9 +70,20 @@ class FieldProblems:
 
     def __init__(self) -> None:
         self._errors: list[FieldError] = []
+        self._unusable: set[str] = set()
 
     def add(self, field: str, message: str) -> None:
-        self._errors.append(FieldError(field=field, message=message))
+        if field not in self._unusable:
+            self._errors.append(FieldError(field=field, message=message))
+
+    def add_unusable(self, field: str, message: str) -> None:
+        """
+        A value that had to be left out before the other checks. To them it looks missing, so
+        whatever they add about the field is dropped.
+        """
+
+        self.add(field, message)
+        self._unusable.add(field)
 
     @contextmanager
     def gathering(self) -> Iterator[None]:
@@ -84,8 +95,22 @@ class FieldProblems:
         try:
             yield
         except InvalidFields as refused:
-            self._errors.extend(refused.errors)
+            for error in refused.errors:
+                self.add(error["field"], error["message"])
 
     def raise_if_any(self) -> None:
         if self._errors:
-            raise InvalidFields(self._errors)
+            raise self.refusal()
+
+    def refusal(self) -> InvalidFields:
+        """The error itself, for a caller that has just added a problem."""
+
+        return InvalidFields(self._errors)
+
+
+def required[Value](value: Value | None, field: str, message: str) -> Value:
+    """The field's value, refused with the message if it hasn't been given."""
+
+    if value is None:
+        raise InvalidFields.one(field, message)
+    return value

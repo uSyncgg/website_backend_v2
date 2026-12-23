@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypedDict
 
@@ -152,7 +153,7 @@ async def format_options(db: AsyncSession, include_listed_only: bool) -> list[Fo
     ]
 
 
-async def game_by_key(key: str, db: AsyncSession) -> Games:
+async def game_by_key(key: str | None, db: AsyncSession) -> Games:
     game = (await db.execute(select(Games).where(Games.key == key))).scalars().first()
     if not game:
         raise InvalidFields.one("game", "Pick one of the supported games.")
@@ -167,7 +168,7 @@ async def games_by_keys(keys: list[str], db: AsyncSession) -> list[Games]:
 
 
 async def resolve_game(
-    game_key: str,
+    game_key: str | None,
     title_key: str | None,
     mode_key: str | None,
     ruleset_key: str | None,
@@ -183,39 +184,13 @@ async def resolve_game(
 
     game = await game_by_key(game_key, db)
     problems = FieldProblems()
-    titles = (
-        (await db.execute(select(GameTitles).where(GameTitles.game_id == game.id))).scalars().all()
-    )
+    titles = await _titles_of(game, db)
     title = None
-    if titles:
-        title = next((t for t in titles if t.key == title_key), None)
-        if not title:
-            problems.add("gameTitle", f"Pick which {game.name} game.")
-    elif title_key:
-        problems.add("gameTitle", f"{game.name} doesn't have titles to pick from.")
-
-    modes = (
-        (await db.execute(select(GameModes).where(GameModes.game_id == game.id))).scalars().all()
-    )
+    with problems.gathering():
+        title = _pick_title(game, titles, title_key)
     mode = None
-    if modes:
-        allowed = modes
-        if title:
-            title_mode_ids = set(
-                (
-                    await db.execute(
-                        select(GameTitleModes.mode_id).where(GameTitleModes.title_id == title.id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            allowed = [m for m in modes if m.id in title_mode_ids]
-        mode = next((m for m in allowed if m.key == mode_key), None)
-        if not mode:
-            problems.add("gameMode", "Pick a game mode this game offers.")
-    elif mode_key:
-        problems.add("gameMode", f"{game.name} doesn't have modes to pick from yet.")
+    with problems.gathering():
+        mode = await _pick_mode(game, title, mode_key, db, required=True)
 
     ruleset = None
     # Some rulesets belong to one title, so without the title a picked one can't be judged.
@@ -225,6 +200,62 @@ async def resolve_game(
             ruleset = await resolve_ruleset(game, title, ruleset_key, db)
     problems.raise_if_any()
     return PickedGame(game, title, mode, ruleset)
+
+
+async def resolve_listed_game(
+    game_key: str | None, title_key: str | None, mode_key: str | None, db: AsyncSession
+) -> PickedGame:
+    """resolve_game for a listed tournament: its mode is optional, and it has no ruleset."""
+
+    game = await game_by_key(game_key, db)
+    problems = FieldProblems()
+    title = None
+    with problems.gathering():
+        title = _pick_title(game, await _titles_of(game, db), title_key)
+    with problems.gathering():
+        mode = await _pick_mode(game, title, mode_key, db, required=False)
+    problems.raise_if_any()
+    return PickedGame(game, title, mode, ruleset=None)
+
+
+async def _titles_of(game: Games, db: AsyncSession) -> Sequence[GameTitles]:
+    return (await db.scalars(select(GameTitles).where(GameTitles.game_id == game.id))).all()
+
+
+def _pick_title(
+    game: Games, titles: Sequence[GameTitles], title_key: str | None
+) -> GameTitles | None:
+    if titles:
+        title = next((t for t in titles if t.key == title_key), None)
+        if not title:
+            raise InvalidFields.one("gameTitle", f"Pick which {game.name} game.")
+        return title
+    if title_key:
+        raise InvalidFields.one("gameTitle", f"{game.name} doesn't have titles to pick from.")
+    return None
+
+
+async def _pick_mode(
+    game: Games, title: GameTitles | None, mode_key: str | None, db: AsyncSession, *, required: bool
+) -> GameModes | None:
+    if not (mode_key or required):
+        return None
+    modes = (await db.scalars(select(GameModes).where(GameModes.game_id == game.id))).all()
+    if not modes:
+        if mode_key:
+            raise InvalidFields.one("gameMode", f"{game.name} doesn't have modes to pick from yet.")
+        return None
+    if title:
+        title_mode_ids = set(
+            await db.scalars(
+                select(GameTitleModes.mode_id).where(GameTitleModes.title_id == title.id)
+            )
+        )
+        modes = [m for m in modes if m.id in title_mode_ids]
+    mode = next((m for m in modes if m.key == mode_key), None)
+    if not mode:
+        raise InvalidFields.one("gameMode", "Pick a game mode this game offers.")
+    return mode
 
 
 async def bracket_format(key: str, db: AsyncSession) -> BracketFormats:

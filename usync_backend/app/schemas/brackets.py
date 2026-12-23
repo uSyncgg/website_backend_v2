@@ -66,6 +66,9 @@ class MoneySettings(CamelModel):
     payout_structure: list[int] | None = Field(default=None, min_length=1, max_length=16)
 
 
+DEFAULT_PLATFORM = "pc_allowed"
+
+
 class EventCreate(MoneySettings):
     host_profile: str
     name: EventName
@@ -86,7 +89,7 @@ class EventCreate(MoneySettings):
     final_best_of: BestOf | None = None
     max_entrants: EntrantLimit | None = None
     min_entrants: EntrantLimit | None = None
-    platform: PlatformKey = "pc_allowed"
+    platform: PlatformKey = DEFAULT_PLATFORM
     restrictions: Restrictions = Field(default_factory=list)
     admins: AdminPicks = Field(default_factory=list)
     starts_at: datetime

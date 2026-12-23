@@ -9,6 +9,7 @@ from app.models.games import Games
 from app.models.host_data import Events, LanEvents
 from app.schemas.events import LansOut
 from app.services.event_dates import listed_lan_dates
+from app.services.event_money import money
 
 # What the API calls the game of a LAN that has none.
 CONVENTIONS = "Conventions"
@@ -64,6 +65,29 @@ async def listed_lan_or_404(
     return lan
 
 
+def _posted_details(event: Events) -> list[str]:
+    """What the host filled in, as lines of text like the ones uSync writes for its own listings."""
+
+    lines = [line.strip() for line in event.description.splitlines() if line.strip()]
+    # Older listings have no entry fee, and say their team size in their own words.
+    if event.entry_fee_cents is not None and event.team_size:
+        lines.append(f"{event.team_size}v{event.team_size}")
+    return lines
+
+
+def _posted_money(event: Events) -> list[str]:
+    lines: list[str] = []
+    if event.entry_fee_cents == 0:
+        lines.append("Free entry")
+    elif event.entry_fee_cents is not None:
+        payer = "player" if event.game_id else "person"
+        lines.append(f"{money(event.entry_fee_cents)} per {payer}")
+    if event.prize_cents:
+        basis = "guaranteed" if event.prize_basis == "guaranteed" else "based on entrants"
+        lines.append(f"{money(event.prize_cents)} prize pool, {basis}")
+    return lines
+
+
 def lan_page(lan: LanEvents) -> LansOut:
     """
     What the API shows of a listed LAN.
@@ -80,8 +104,8 @@ def lan_page(lan: LanEvents) -> LansOut:
             "name": event.name,
             "date": listed_lan_dates(event),
             "location": lan.location,
-            "details": event.details,
-            "fee_details": event.fee_details,
+            "details": event.details + _posted_details(event),
+            "fee_details": event.fee_details + _posted_money(event),
             "url": event.external_url,
             "header_img": event.header_img,
             "banner_img": event.banner_img,
