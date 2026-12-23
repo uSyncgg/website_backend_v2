@@ -1521,13 +1521,19 @@ async def _log_if_staff(
 async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
     """
     Deletes an event that never held money. One that did is cancelled instead (cancel_event),
-    so its ledger history stays; Postgres refuses the delete anyway (RESTRICT). Audit logged when
+    so its money history stays; Postgres refuses the delete anyway (RESTRICT). Audit logged when
     uSync staff do it.
     """
 
     acting = await permissions.event_for_action(user_id, public_id, "delete_event", db, lock=True)
     event = acting.event
-    if await money.bracket_held_money(event.id, db):
+    # Of a listed LAN only the bracket goes. Its passes stay with the listing, so they don't count.
+    held_money = (
+        await money.bracket_held_money(event.id, db)
+        if access.is_listed_lan_bracket(event)
+        else bool(await money.held_money([event.event_id], db))
+    )
+    if held_money:
         raise HTTPException(
             status_code=409,
             detail="Money has been paid into this event, so it can't be deleted. Cancel it instead: everyone is refunded.",

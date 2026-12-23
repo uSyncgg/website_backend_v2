@@ -26,6 +26,7 @@ from tests.support.hosted_events import (
 )
 from tests.support.listed_brackets import create_bracket
 from tests.support.listings import create_league_parent
+from tests.support.locks import requests_waiting, rows_held
 from tests.support.passes import Lan, add_tier, create_lan
 
 # Every hosted event is one event in `events`, next to its bracket. Nothing in the API shows its
@@ -402,6 +403,24 @@ async def test_deleting_a_host_profile_deletes_its_free_events_and_keeps_the_res
     for public_id in (paid, with_passes):
         kept = await stored_event(public_id)
         assert (kept.host_profile_id, kept.user_id) == (None, host.id)
+
+
+async def test_staff_cancelling_an_event_as_it_first_takes_money_need_money_access(
+    client: httpx.AsyncClient,
+):
+    event = await create_event()
+    event_id = (await stored_event(event.public_id)).id
+    staff = await create_staff(can_manage_money=False)
+
+    # The payment has the event locked, so the cancel can't judge its money until it's in.
+    async with rows_held(select(Events).where(Events.id == event_id)):
+        cancelling = asyncio.create_task(cancel_as_staff(client, event, staff))
+        await requests_waiting(1)
+        await open_event_pool(event.public_id)
+    refused = await cancelling
+
+    assert refused.status_code == 403, refused.text
+    assert (await stored_event(event.public_id)).cancelled_at is None
 
 
 async def test_an_admin_invite_still_shows_once_its_event_has_no_host(client: httpx.AsyncClient):
