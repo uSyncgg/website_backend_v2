@@ -270,7 +270,7 @@ async def test_a_hosts_events_count_towards_how_many_they_can_have(
     )
 
     assert another.status_code == 409, another.text
-    assert another.json()["detail"] == "A profile can have up to 1 events."
+    assert another.json()["detail"] == "An account can have up to 1 published events."
 
 
 # ---- matches -----------------------------------------------------------------------------
