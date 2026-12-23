@@ -9,6 +9,7 @@ from app.models.games import Games
 from app.models.host_data import Events, LanEvents
 from app.schemas.events import LansOut
 from app.services.event_dates import listed_lan_dates
+from app.services.event_identity import team_size_label
 from app.services.event_money import money
 
 # What the API calls the game of a LAN that has none.
@@ -65,23 +66,36 @@ async def listed_lan_or_404(
     return lan
 
 
-def _posted_details(event: Events) -> list[str]:
-    """What the host filled in, as lines of text like the ones uSync writes for its own listings."""
+def _is_host_posted(event: Events) -> bool:
+    """
+    Whether a listing was published from a Draft Event, so its page has to be written from what
+    its host filled in. Listings uSync wrote already say it all in their details.
+    """
 
+    # Publishing always stores an entry fee, 0 if it's free, and nothing else sets a listed
+    # event's. Its owner and host profile can't tell: claiming a listing gives it an owner, and
+    # deleting the account or profile takes them away.
+    return event.entry_fee_cents is not None
+
+
+def _details(event: Events) -> list[str]:
+    if not _is_host_posted(event):
+        return event.details
     lines = [line.strip() for line in event.description.splitlines() if line.strip()]
-    # Older listings have no entry fee, and say their team size in their own words.
-    if event.entry_fee_cents is not None and event.team_size:
-        lines.append(f"{event.team_size}v{event.team_size}")
+    if event.team_size:
+        lines.append(team_size_label(event.team_size))
     return lines
 
 
-def _posted_money(event: Events) -> list[str]:
+def _fee_details(event: Events) -> list[str]:
+    if not _is_host_posted(event):
+        return event.fee_details
     lines: list[str] = []
-    if event.entry_fee_cents == 0:
-        lines.append("Free entry")
-    elif event.entry_fee_cents is not None:
+    if event.entry_fee_cents:
         payer = "player" if event.game_id else "person"
         lines.append(f"{money(event.entry_fee_cents)} per {payer}")
+    else:
+        lines.append("Free entry")
     if event.prize_cents:
         basis = "guaranteed" if event.prize_basis == "guaranteed" else "based on entrants"
         lines.append(f"{money(event.prize_cents)} prize pool, {basis}")
@@ -104,8 +118,8 @@ def lan_page(lan: LanEvents) -> LansOut:
             "name": event.name,
             "date": listed_lan_dates(event),
             "location": lan.location,
-            "details": event.details + _posted_details(event),
-            "fee_details": event.fee_details + _posted_money(event),
+            "details": _details(event),
+            "fee_details": _fee_details(event),
             "url": event.external_url,
             "header_img": event.header_img,
             "banner_img": event.banner_img,

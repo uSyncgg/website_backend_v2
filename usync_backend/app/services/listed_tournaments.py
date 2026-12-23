@@ -6,6 +6,7 @@ from app.models.games import GameModes, Games, GameTitles
 from app.models.host_data import Events, TournamentEvents
 from app.models.users import Profiles
 from app.schemas.events import TournamentOut
+from app.services.event_identity import team_size_label
 from app.services.naming import profile_summary
 
 
@@ -41,7 +42,7 @@ async def listed_tournament_page(path: str, db: AsyncSession) -> TournamentOut:
             "game_title": game_title,
             "game_mode": game_mode,
             "platform": tournament.platform,
-            "team_size": f"{event.team_size}v{event.team_size}" if event.team_size else None,
+            "team_size": team_size_label(event.team_size) if event.team_size else None,
             "best_of": tournament.best_of,
             "regions": tournament.regions,
             "skills": tournament.skills,

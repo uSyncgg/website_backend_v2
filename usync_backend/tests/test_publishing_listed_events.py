@@ -17,6 +17,7 @@ from tests.support.event_drafts import (
 )
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.hosted_events import posted
+from tests.support.passes import create_lan
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
 
 # A host publishing a Draft Event as a listed event, which is live right away.
@@ -147,6 +148,20 @@ async def test_a_published_lan_is_listed_right_away(client: httpx.AsyncClient):
     }
     assert json_list(await client.get("/events/lans/Halo")) == [page]
     assert "/lans/friday-cup" in (await client.get("/sitemap.xml")).text
+
+
+async def test_a_lan_usync_listed_shows_only_its_own_details(client: httpx.AsyncClient):
+    lan = await create_lan(
+        owner=await create_account("host"),
+        description="Moved here from its staff-built bracket.",
+        team_size=4,
+        details=["Teams of four"],
+        fee_details=["$100 per team"],
+    )
+
+    page = json_object(await client.get(f"/events/lans/{lan.slug}/information"))
+
+    assert (page["details"], page["fee_details"]) == (["Teams of four"], ["$100 per team"])
 
 
 async def test_a_published_convention_has_no_game_or_team_size(client: httpx.AsyncClient):

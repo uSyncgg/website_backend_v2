@@ -74,6 +74,10 @@ class NewListedFacts:
     timezone: str | None = None
 
 
+def team_size_label(team_size: int) -> str:
+    return f"{team_size}v{team_size}"
+
+
 class SharedFacts(TypedDict, total=False):
     """The shared facts of an event with a bracket that can change."""
 
