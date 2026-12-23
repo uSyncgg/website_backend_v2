@@ -17,10 +17,11 @@ from app.models.users import UsersParent
 from app.schemas.event_drafts import (
     EventDraftFields,
     EventDraftForm,
+    HostedDraftFields,
     ListedDraftFields,
     SharedDraftFields,
 )
-from app.services import event_posting, listed_publishing
+from app.services import brackets, event_posting, listed_publishing
 
 # Draft Events (GLOSSARY.md). Only the account that started a draft can see or change it, and
 # saving never checks more than each field on its own: the rest waits until it's published.
@@ -149,12 +150,21 @@ async def _create_event(
             event_id=draft.id,
             problems=problems,
         )
-    shared = _usable(SharedDraftFields, form, problems)
-    event_posting.check_shared(shared, problems)
-    if shared.hosting == "hosted":
-        problems.add("hosting", "Hosted events can't be published from a draft yet.")
-    else:
-        problems.add("hosting", "Pick whether uSync hosts this event or only lists it.")
+    if form.get("hosting") == "hosted":
+        if form.get("eventType") != "lan":
+            form = {key: value for key, value in form.items() if key != "venue"}
+        hosted = await brackets.publish_hosted_event(
+            user_id,
+            _usable(HostedDraftFields, form, problems),
+            db,
+            openai,
+            event_id=draft.id,
+            problems=problems,
+            registration_open=True,
+        )
+        return hosted.event
+    event_posting.check_shared(_usable(SharedDraftFields, form, problems), problems)
+    problems.add("hosting", "Pick whether uSync hosts this event or only lists it.")
     raise problems.refusal()
 
 

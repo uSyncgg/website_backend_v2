@@ -67,6 +67,7 @@ class MoneySettings(CamelModel):
 
 
 DEFAULT_PLATFORM = "pc_allowed"
+DEFAULT_ENTRY_FEE_TEXT = "Free"
 
 
 class EventCreate(MoneySettings):
@@ -94,7 +95,7 @@ class EventCreate(MoneySettings):
     admins: AdminPicks = Field(default_factory=list)
     starts_at: datetime
     venue: Venue = ""
-    entry_fee: EntryFeeText = "Free"
+    entry_fee: EntryFeeText = DEFAULT_ENTRY_FEE_TEXT
     prize: PrizeText = ""
     description: EventDescription = ""
     # Ignored: hosts pick a ruleset instead. Still accepted so older clients don't get a 422.

@@ -495,6 +495,16 @@ async def require_posting_as(
     return profile
 
 
+def require_on_new_event(owner_id: uuid.UUID, account_id: uuid.UUID, action: Action) -> None:
+    """
+    require_for_accounts for an event that isn't stored yet, so nobody but its owner has a role
+    on it.
+    """
+
+    roles: frozenset[Role] = frozenset({"event_owner"} if account_id == owner_id else ())
+    require(Actor(str(account_id), roles, money_access=False, on_listed_lan_bracket=False), action)
+
+
 async def require_as_staff(user_id: str, action: Action, db: AsyncSession) -> None:
     """
     For staff actions before there's an event to act on (creating a listed LAN's bracket), so

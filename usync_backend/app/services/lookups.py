@@ -258,8 +258,8 @@ async def _pick_mode(
     return mode
 
 
-async def bracket_format(key: str, db: AsyncSession) -> BracketFormats:
-    fmt = await db.get(BracketFormats, key)
+async def bracket_format(key: str | None, db: AsyncSession) -> BracketFormats:
+    fmt = await db.get(BracketFormats, key) if key else None
     if not fmt or not fmt.enabled:
         raise InvalidFields.one("format", "Pick one of the bracket formats offered.")
     return fmt

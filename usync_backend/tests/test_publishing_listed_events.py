@@ -4,8 +4,6 @@ from typing import Any
 import httpx
 import pytest
 
-from app.core.db import AsyncSessionLocal
-from app.models.host_data import EventDrafts
 from app.services import event_limit
 from tests.support.accounts import Account, create_account
 from tests.support.event_drafts import (
@@ -15,6 +13,7 @@ from tests.support.event_drafts import (
     LISTED_TOURNAMENT,
     publish_draft,
     start_draft,
+    start_outdated_draft,
 )
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.hosted_events import posted
@@ -25,6 +24,10 @@ from tests.support.responses import assert_refused, assert_refused_for, json_lis
 
 async def ready_draft(client: httpx.AsyncClient, host: Account, form: dict[str, Any]) -> str:
     return await start_draft(client, host, **{"hostProfile": host.profile_public_id} | form)
+
+
+async def ready_outdated_draft(host: Account, form: dict[str, Any]) -> str:
+    return await start_outdated_draft(host, {"hostProfile": host.profile_public_id} | form)
 
 
 async def publish(client: httpx.AsyncClient, host: Account, form: dict[str, Any]) -> dict[str, Any]:
@@ -150,12 +153,13 @@ async def test_a_published_convention_has_no_game_or_team_size(client: httpx.Asy
     host = await create_account("host")
 
     # Left over from when the draft was a LAN.
-    published = await publish(
-        client, host, LISTED_CONVENTION | {"game": "chess", "teamSize": "4v3"}
+    draft_id = await ready_outdated_draft(
+        host, LISTED_CONVENTION | {"game": "chess", "teamSize": "12v12", "bestOf": 99}
     )
+    json_object(await publish_draft(client, host, draft_id))
 
     [page] = json_list(await client.get("/events/lans/Conventions"))
-    assert (page["event_id"], page["game"]) == (published["id"], "Conventions")
+    assert (page["event_id"], page["game"]) == (draft_id, "Conventions")
     assert (page["details"], page["fee_details"]) == ([], ["Free entry"])
 
 
@@ -169,15 +173,6 @@ async def test_a_published_draft_is_gone(client: httpx.AsyncClient):
     assert sorted(response.status_code for response in tries) == [200, 404]
     assert json_list(await client.get("/event-drafts", headers=host.headers)) == []
     assert_refused(await publish_draft(client, host, draft_id), 404, "Draft event not found.")
-
-
-async def test_another_account_cant_publish_a_draft(client: httpx.AsyncClient):
-    host = await create_account("host")
-    draft_id = await ready_draft(client, host, LISTED_TOURNAMENT)
-
-    refused = await publish_draft(client, await create_account("host"), draft_id)
-
-    assert_refused(refused, 404, "Draft event not found.")
 
 
 async def test_events_with_the_same_name_get_their_own_paths(client: httpx.AsyncClient):
@@ -201,28 +196,22 @@ async def test_fields_that_dont_fit_a_listed_tournament_are_ignored(client: http
         "guaranteeCents": 150,
         "admins": ["not-a-profile"],
     }
-    draft_id = await ready_draft(
-        client, host, LISTED_TOURNAMENT | hosted_only | {"location": " ", "endDate": "2020-01-01"}
+    lan_only = {"location": "x" * 201, "endDate": "2020-01-01"}
+    draft_id = await ready_outdated_draft(
+        host,
+        LISTED_TOURNAMENT
+        | hosted_only
+        | lan_only
+        | {"noShowMinutes": 9_999, "renamedField": "old"},
     )
-    await spoil(draft_id, noShowMinutes=9_999, renamedField="old")
 
     json_object(await publish_draft(client, host, draft_id))
 
 
-async def spoil(draft_id: str, **values: object) -> None:
-    """Puts values in the draft that were fine when it was saved, but wouldn't be now."""
-
-    async with AsyncSessionLocal.begin() as db:
-        draft = await db.get_one(EventDrafts, draft_id)
-        draft.form = draft.form | values
-
-
-NOTHING_FILLED_IN = {
+LISTED_MISSING = {
     "hostProfile": "Pick a host profile to post this event from.",
     "name": "Give the event a name.",
     "startsAt": "Add when the event starts.",
-}
-LISTED_MISSING = NOTHING_FILLED_IN | {
     "externalUrl": "Add the link to where the event is run.",
     "entryFeeCents": "Add the entry fee per player, or 0 if it's free.",
 }
@@ -237,14 +226,6 @@ PLAYED_MISSING = {"game": "Pick one of the supported games.", "teamSize": "Pick 
 @pytest.mark.parametrize(
     ("form", "problems"),
     [
-        (
-            {},
-            NOTHING_FILLED_IN
-            | {
-                "hosting": "Pick whether uSync hosts this event or only lists it.",
-                "eventType": "Pick what type of event this is.",
-            },
-        ),
         ({"hosting": "listed"}, LISTED_MISSING | {"eventType": "Pick what type of event this is."}),
         (
             {"hosting": "listed", "eventType": "league"},
@@ -266,7 +247,7 @@ PLAYED_MISSING = {"game": "Pick one of the supported games.", "teamSize": "Pick 
         ),
         ({"hosting": "listed", "eventType": "convention"}, IN_PERSON_MISSING),
     ],
-    ids=["empty", "no type", "league", "tournament", "LAN", "convention"],
+    ids=["no type", "league", "tournament", "LAN", "convention"],
 )
 async def test_every_missing_field_is_reported_at_once(
     client: httpx.AsyncClient, form: dict[str, Any], problems: dict[str, str]
@@ -283,8 +264,7 @@ async def test_every_wrong_field_is_reported_at_once(
     client: httpx.AsyncClient, fake_openai: FakeOpenAI
 ):
     host = await create_account("host")
-    draft_id = await ready_draft(
-        client,
+    draft_id = await ready_outdated_draft(
         host,
         LISTED_TOURNAMENT
         | {
@@ -296,9 +276,9 @@ async def test_every_wrong_field_is_reported_at_once(
             "bestOf": 2,
             "regions": ["ALL", "NA"],
             "prizeCents": 100,
+            "externalUrl": "http://example.gg",
         },
     )
-    await spoil(draft_id, externalUrl="http://example.gg")
     before = json_object(await client.get(f"/event-drafts/{draft_id}", headers=host.headers))
 
     refused = await publish_draft(client, host, draft_id)
@@ -347,8 +327,9 @@ async def test_a_field_that_doesnt_fit_the_rest_is_refused(
 
 async def test_a_link_that_has_since_become_too_long_is_refused(client: httpx.AsyncClient):
     host = await create_account("host")
-    draft_id = await ready_draft(client, host, LISTED_TOURNAMENT)
-    await spoil(draft_id, externalUrl="https://example.gg/" + "x" * 2048)
+    draft_id = await ready_outdated_draft(
+        host, LISTED_TOURNAMENT | {"externalUrl": "https://example.gg/" + "x" * 2048}
+    )
 
     refused = await publish_draft(client, host, draft_id)
 

@@ -2,6 +2,8 @@ from typing import Any
 
 import httpx
 
+from app.core.db import AsyncSessionLocal
+from app.models.host_data import EventDrafts
 from tests.support.accounts import Account
 from tests.support.responses import json_list, json_object
 
@@ -39,6 +41,15 @@ async def start_draft(client: httpx.AsyncClient, host: Account, **form: Any) -> 
 
     started = await client.post("/event-drafts", json=form, headers=host.headers)
     return json_object(started, 201)["id"]
+
+
+async def start_outdated_draft(host: Account, form: dict[str, Any]) -> str:
+    """A draft from before the form's limits changed, so the app wouldn't save it now."""
+
+    async with AsyncSessionLocal.begin() as db:
+        draft = EventDrafts(user_id=host.id, form=form)
+        db.add(draft)
+    return str(draft.id)
 
 
 async def saved_form(client: httpx.AsyncClient, host: Account, draft_id: str) -> dict[str, Any]:

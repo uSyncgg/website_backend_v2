@@ -94,6 +94,9 @@ class SharedDraftFields(CamelModel):
 class HostedDraftFields(MoneySettings, SharedDraftFields):
     """What publishing a hosted event reads from a draft."""
 
+    # Looser than what a hosted event may charge, which publishing checks: the draft may have been
+    # a listed one when this was saved.
+    entry_fee_cents: ListedCents | None = None
     admins: AdminPicks | None = None
     format: FormatKey | None = None
     ruleset: GameDetailKey | None = None
@@ -123,7 +126,6 @@ class ListedDraftFields(SharedDraftFields):
     timezone: Timezone | None = None
 
 
-# Listed first: a draft's entry fee can be more than a hosted event may charge until it's published.
 class EventDraftFields(ListedDraftFields, HostedDraftFields):
     """
     Everything a draft's form can hold, for listed and hosted events together, so a draft can
