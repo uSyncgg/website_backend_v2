@@ -60,8 +60,14 @@ async def create_staff(*, can_manage_money: bool = True) -> Account:
 
 
 async def add_player_profile(account: Account) -> Account:
+    """A second profile, as an account's only one can't be deleted. See add_profile."""
+
+    return await add_profile(account, "player")
+
+
+async def add_profile(account: Account, profile_type: ProfileType) -> Account:
     """
-    A second profile, as an account's only one can't be deleted. Returns the account as that
+    Another profile for the account, which has none of that type yet. Returns the account as that
     profile: same id and email, the new profile's id, public id and username.
     """
 
@@ -79,7 +85,7 @@ async def add_player_profile(account: Account) -> Account:
                 id=profile.profile_id,
                 public_id=unique,
                 account_id=account.id,
-                type="player",
+                type=profile_type,
                 username=unique,
                 canonical_username=unique,
             )

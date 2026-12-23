@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core import clock
-from app.core.errors import FieldProblems, InvalidFields
+from app.core.errors import Conflict, FieldProblems, InvalidFields
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -72,7 +72,7 @@ from app.services.event_identity import facts_of
 from app.services.naming import joined_names, moderate_name, name_refusal, new_public_id
 from app.services.notifications import notify
 
-# Bracket hosting: events a host or venue profile runs, their sign-ups and their brackets.
+# Bracket hosting: events a host profile runs, their sign-ups and their brackets.
 #
 # - Sign-ups: always a team, entered by its owner or a captain, who picks exactly the event's team
 #   size in players (bracket_entry_players). In a solo event (team size 1) a team can enter several
@@ -97,6 +97,7 @@ from app.services.notifications import notify
 #
 # Responses use the camelCase shape the frontend's bracket pages are built on (EventOut).
 
+# Published events per owner account, listed and hosted. Cancelled ones don't count.
 MAX_EVENTS_PER_HOST = 200
 MAX_ADMINS = 10
 PAGE_SIZE = 50
@@ -1290,25 +1291,26 @@ async def _check_new_event(body: EventCreate, db: AsyncSession) -> _CheckedEvent
     )
 
 
+async def _check_event_limit(owner_id: uuid.UUID, db: AsyncSession) -> None:
+    published = (
+        await db.execute(
+            select(func.count(Events.id))
+            .where(Events.user_id == owner_id)
+            # League parents, wagers and head-to-heads have no hosting: they aren't events.
+            .where(Events.hosting.is_not(None))
+            # Not cancelled_clause: a listed LAN can be cancelled with no cancel_reason.
+            .where(Events.cancelled_at.is_(None))
+        )
+    ).scalar_one()
+    if published >= MAX_EVENTS_PER_HOST:
+        raise Conflict(f"An account can have up to {MAX_EVENTS_PER_HOST} published events.")
+
+
 async def create_event(
     user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI | None = None
 ) -> HostedEventView:
-    host = await permissions.require_posting_as(user_id, body.host_profile, db)
-    if not host.bracket_hosting:
-        raise HTTPException(
-            status_code=403, detail="Bracket hosting is turned off for this profile."
-        )
-    count = (
-        await db.execute(
-            select(func.count(BracketEvents.id))
-            .join(BracketEvents.event)
-            .where(Events.host_profile_id == host.id)
-        )
-    ).scalar_one()
-    if count >= MAX_EVENTS_PER_HOST:
-        raise HTTPException(
-            status_code=409, detail=f"A profile can have up to {MAX_EVENTS_PER_HOST} events."
-        )
+    host = await permissions.require_posting_as(user_id, body.host_profile, "post_hosted_event", db)
+    await _check_event_limit(host.account_id, db)
     checked = await _check_new_event(body, db)
     refusal = await name_refusal(body.name, openai, "event name")
     if refusal is not None:

@@ -97,6 +97,7 @@ DETAIL_TABLES: dict[ProfileType, type[Players] | type[Hosts] | type[Organization
 }
 # Orgs run teams and enter events but never post them, so they never host brackets.
 # Only host and venue profiles (commission-based admins) can run brackets. See the Terms of Service.
+# Venues keep the setting, though they can't post events for now (event_permissions).
 NO_BRACKET_HOSTING = {"org", "player"}
 GAME_ACCOUNT_LABELS = {
     "battlenet": "Battle.net",
