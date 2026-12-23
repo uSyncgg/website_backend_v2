@@ -24,6 +24,7 @@ from app.routers import (
     brackets,
     chats,
     event_claims,
+    event_drafts,
     events,
     healthcheck,
     pass_orders,
@@ -134,6 +135,7 @@ app.include_router(webhooks.router)
 app.include_router(users.router)
 app.include_router(admin.router)
 app.include_router(event_claims.router)
+app.include_router(event_drafts.router)
 app.include_router(teams.router)
 app.include_router(brackets.router)
 app.include_router(brackets.notifications_router)

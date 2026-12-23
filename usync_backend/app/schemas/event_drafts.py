@@ -1,0 +1,128 @@
+import uuid
+from datetime import date, datetime
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+from zoneinfo import available_timezones
+
+from pydantic import AfterValidator, AwareDatetime, ConfigDict, Field, StringConstraints
+
+from app.models.brackets import PaymentsData
+from app.models.host_data import Hosting, PrizeBasis, Region
+from app.schemas.brackets import (
+    AdminPicks,
+    BestOf,
+    CamelModel,
+    EntrantLimit,
+    EntryFeeText,
+    EventDescription,
+    EventName,
+    FormatKey,
+    GameDetailKey,
+    GameKey,
+    MoneySettings,
+    NoShowMinutes,
+    PlatformKey,
+    PrizeText,
+    Restrictions,
+    SignupForm,
+    TeamSizeText,
+    Venue,
+)
+
+# A convention is published as a listed LAN, so this is the only place it has a type of its own.
+DraftEventType = Literal["league", "lan", "tournament", "convention"]
+
+TIMEZONES = frozenset(available_timezones())
+
+
+def _absolute_https(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+        is_absolute = parts.scheme == "https" and "." in (parts.hostname or "")
+    except ValueError:
+        is_absolute = False
+    # urlsplit drops line breaks and tabs instead of refusing them.
+    if not is_absolute or any(character.isspace() for character in url):
+        raise ValueError("Enter a full link that starts with https://.")
+    return url
+
+
+def _known_timezone(timezone: str) -> str:
+    if timezone not in TIMEZONES:
+        raise ValueError("Pick a timezone, such as America/New_York.")
+    return timezone
+
+
+ExternalUrl = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=2048),
+    AfterValidator(_absolute_https),
+]
+Timezone = Annotated[str, AfterValidator(_known_timezone)]
+ProfilePublicId = Annotated[str, Field(min_length=1, max_length=64)]
+SkillLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+# Kept as the client sent them until uploads exist (#172).
+ImageReference = Annotated[str, Field(max_length=2048)]
+
+
+class EventDraftFields(MoneySettings):
+    """
+    Everything a Draft Event's form can hold, for listed and hosted events together, each field
+    checked on its own. Unset fields aren't filled in yet. Keys that no longer exist are ignored,
+    so an old draft can always be read.
+    """
+
+    hosting: Hosting | None = None
+    event_type: DraftEventType | None = None
+    host_profile: ProfilePublicId | None = None
+    name: EventName | None = None
+    description: EventDescription | None = None
+    game: GameKey | None = None
+    game_title: GameDetailKey | None = None
+    game_mode: GameDetailKey | None = None
+    platform: PlatformKey | None = None
+    team_size: TeamSizeText | None = None
+    best_of: BestOf | None = None
+    # Needs its UTC offset, or publishing couldn't tell whether it has passed.
+    starts_at: AwareDatetime | None = None
+    header_img: ImageReference | None = None
+    banner_img: ImageReference | None = None
+    admins: AdminPicks | None = None
+
+    # Hosted events only.
+    format: FormatKey | None = None
+    ruleset: GameDetailKey | None = None
+    final_best_of: BestOf | None = None
+    max_entrants: EntrantLimit | None = None
+    min_entrants: EntrantLimit | None = None
+    restrictions: Restrictions | None = None
+    venue: Venue | None = None
+    entry_fee: EntryFeeText | None = None
+    prize: PrizeText | None = None
+    no_show_minutes: NoShowMinutes | None = None
+    payments: PaymentsData | None = None
+    signup_form: SignupForm | None = None
+
+    # Listed events only.
+    external_url: ExternalUrl | None = None
+    prize_cents: int | None = Field(default=None, ge=0, le=1_000_000_000)
+    prize_basis: PrizeBasis | None = None
+    regions: list[Region] | None = Field(default=None, max_length=9)
+    skills: list[SkillLabel] | None = Field(default=None, max_length=20)
+    location: Venue | None = None
+    end_date: date | None = None
+    timezone: Timezone | None = None
+
+
+class EventDraftForm(EventDraftFields):
+    """What a host saves. A key it doesn't know is refused, so a typo doesn't lose their work."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class EventDraftOut(CamelModel):
+    id: uuid.UUID
+    form: EventDraftFields
+    created_at: datetime
+    # When it was last edited.
+    updated_at: datetime
