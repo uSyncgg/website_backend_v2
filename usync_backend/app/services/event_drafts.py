@@ -13,7 +13,6 @@ from app.core import clock
 from app.core.errors import Conflict, FieldProblems, NotFound
 from app.core.results import affected_rows
 from app.models.host_data import EventDrafts, Events, Hosting
-from app.models.users import UsersParent
 from app.schemas.event_drafts import (
     EventDraftFields,
     EventDraftForm,
@@ -22,6 +21,7 @@ from app.schemas.event_drafts import (
     SharedDraftFields,
 )
 from app.services import brackets, event_posting, listed_publishing
+from app.services.account_lock import lock_account
 
 # Draft Events (GLOSSARY.md). Only the account that started a draft can see or change it, and
 # saving never checks more than each field on its own: the rest waits until it's published.
@@ -45,13 +45,8 @@ class PublishedEventView(TypedDict):
 
 async def start_draft(user_id: str, form: EventDraftForm, db: AsyncSession) -> DraftEventView:
     owner_id = uuid.UUID(user_id)
-    # Locked so drafts started at the same time can't all pass the count.
-    account = await db.scalar(
-        select(UsersParent.id).where(UsersParent.id == owner_id).with_for_update(key_share=True)
-    )
-    # Someone can log in before finishing their Account Sign-up.
-    if account is None:
-        raise NotFound("Profile not completed.")
+    # Or drafts started at the same time could all pass the count.
+    await lock_account(owner_id, db)
     drafts = (
         await db.execute(
             select(func.count()).select_from(EventDrafts).where(EventDrafts.user_id == owner_id)
@@ -123,6 +118,8 @@ async def publish(
     created and the draft stays as it was.
     """
 
+    # The event limit needs this lock too, but lock_account has to come before the draft's.
+    await lock_account(uuid.UUID(user_id), db)
     # Locked, so publishing it twice at once can't make two events.
     draft = await db.scalar(select(EventDrafts).where(*_owned(user_id, draft_id)).with_for_update())
     if draft is None:
@@ -174,9 +171,14 @@ async def delete_expired(db: AsyncSession) -> int:
     """
 
     cutoff = clock.now() - timedelta(days=RETENTION_DAYS)
-    return affected_rows(
-        await db.execute(delete(EventDrafts).where(EventDrafts.updated_at < cutoff))
+    # Skips drafts being saved or published. The sweeper may hold the wallet a publish is waiting
+    # for, so waiting for its draft would deadlock.
+    expired = (
+        select(EventDrafts.id)
+        .where(EventDrafts.updated_at < cutoff)
+        .with_for_update(skip_locked=True)
     )
+    return affected_rows(await db.execute(delete(EventDrafts).where(EventDrafts.id.in_(expired))))
 
 
 def _owned(user_id: str, draft_id: uuid.UUID) -> tuple[ColumnElement[bool], ...]:
@@ -189,7 +191,6 @@ def _not_found() -> NotFound:
 
 class _Changes(NamedTuple):
     filled_in: dict[str, object]
-    # The keys sent as null.
     cleared: list[str]
 
 

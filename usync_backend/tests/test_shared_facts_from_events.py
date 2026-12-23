@@ -251,7 +251,7 @@ async def test_a_player_cant_delete_their_account_while_playing_in_a_live_prize_
 async def test_a_hosts_events_count_towards_how_many_they_can_have(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_HOST", 1)
+    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_ACCOUNT", 1)
     event = await create_event()
 
     another = await client.post(

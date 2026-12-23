@@ -358,7 +358,7 @@ async def test_an_offensive_name_is_refused(client: httpx.AsyncClient, fake_open
 async def test_listed_events_count_toward_the_event_limit(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_HOST", 2)
+    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_ACCOUNT", 2)
     host = await create_account("host")
     await posted(client, host)
     await publish(client, host, LISTED_TOURNAMENT)

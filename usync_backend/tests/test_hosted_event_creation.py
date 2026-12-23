@@ -49,7 +49,7 @@ async def test_an_event_cant_be_posted_from_a_player_profile(client: httpx.Async
 async def test_an_account_can_only_have_so_many_published_events(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_HOST", 3)
+    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_ACCOUNT", 3)
     host = await create_account("host")
     venue = await add_profile(host, "venue")
     await create_lan(owner=host, host=venue)
@@ -65,7 +65,7 @@ async def test_an_account_can_only_have_so_many_published_events(
 async def test_cancelled_events_and_league_parents_dont_count_toward_the_event_limit(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_HOST", 1)
+    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_ACCOUNT", 1)
     host = await create_account("host")
     await create_lan(host=host, cancelled_at=clock.now())
     await create_league_parent(

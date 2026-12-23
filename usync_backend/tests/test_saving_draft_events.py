@@ -308,6 +308,21 @@ async def test_a_draft_event_is_deleted_30_days_after_its_last_edit(client: http
     assert await draft_ids(client, host) == [recent]
 
 
+async def test_the_sweeper_doesnt_wait_for_a_draft_event_in_use(client: httpx.AsyncClient):
+    host = await create_account("host")
+    old = await draft_last_edited(host, days_ago=31)
+
+    # As publishing holds it, while waiting for a wallet the sweeper may have locked.
+    async with AsyncSessionLocal.begin() as db:
+        await db.get_one(EventDrafts, uuid.UUID(old), with_for_update=True)
+        async with asyncio.timeout(10):
+            await sweep_once()
+
+    assert await draft_ids(client, host) == [old]
+    await sweep_once()
+    assert await draft_ids(client, host) == []
+
+
 async def test_saving_a_draft_event_restarts_its_30_days(client: httpx.AsyncClient):
     host = await create_account("host")
     draft_id = await draft_last_edited(host, days_ago=31)

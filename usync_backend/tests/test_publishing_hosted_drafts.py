@@ -307,6 +307,8 @@ async def test_fields_a_hosted_event_doesnt_use_are_ignored_even_when_unusable(
         "location": "x" * 201,
         # Only LANs have one.
         "venue": "x" * 201,
+        "signupForm": {"questions": [{"label": "Region", "renamedField": "old"}], "old": 1},
+        "payments": {"tiers": [{"name": "VIP", "renamedField": "old"}], "old": 1},
     }
     draft_id = await start_outdated_draft(host, hosted_form(host) | unused)
 
@@ -332,7 +334,7 @@ async def test_an_offensive_draft_name_is_refused_on_the_name(
 async def test_a_hosted_draft_follows_the_posting_permissions_and_event_limit(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_HOST", 0)
+    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_ACCOUNT", 0)
     host, other = await create_account("host"), await create_account("host")
     # The form's problems wait until the host may post at all.
     form = hosted_form(host, bestOf=2)
@@ -344,6 +346,23 @@ async def test_a_hosted_draft_follows_the_posting_permissions_and_event_limit(
     await save(client, host, draft_id, hostProfile=host.profile_public_id)
     over_limit = await publish_draft(client, host, draft_id)
     assert_refused(over_limit, 409, "An account can have up to 0 published events.")
+
+
+async def test_events_published_at_once_cant_pass_the_event_limit(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_ACCOUNT", 1)
+    host = await create_account("host")
+    first, second = [await start_draft(client, host, **hosted_form(host)) for _ in range(2)]
+
+    tries = await asyncio.gather(
+        publish_draft(client, host, first),
+        publish_draft(client, host, second),
+        post_event(client, host),
+    )
+
+    assert sorted(response.status_code for response in tries) == [200, 409, 409]
+    assert len(await hosted_events(client, host)) == 1
 
 
 @pytest.mark.parametrize("starts_at", ["2020-01-01T18:00:00Z", "2020-01-01T18:00:00"])
