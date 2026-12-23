@@ -19,7 +19,7 @@ from tests.support.fake_openai import FakeOpenAI
 from tests.support.hosted_events import event_page, post_event, posted
 from tests.support.money import fund_wallet
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
-from tests.support.wallets import WalletBalances, wallet_balances
+from tests.support.wallets import WalletBalances, freeze_wallet, wallet_balances
 
 # A host publishing a Draft Event that uSync will host.
 
@@ -96,6 +96,10 @@ async def test_another_account_cant_publish_a_draft(client: httpx.AsyncClient):
 
 
 GUARANTEED = {"prizeFunding": "guaranteed", "guaranteeCents": 10_000, "payoutStructure": [10_000]}
+FROZEN = (
+    "Your wallet is frozen after a disputed deposit, so it can't pay guaranteed prizes. "
+    "Contact uSync support."
+)
 
 
 async def test_publishing_takes_the_guarantee_from_the_hosts_wallet(client: httpx.AsyncClient):
@@ -133,6 +137,36 @@ async def test_a_wallet_short_of_the_guarantee_leaves_the_draft_and_wallet_alone
     assert await admin_invites(client, admin) == []
     await fund_wallet(host, deposited_cents=1)
     json_object(await publish_draft(client, host, draft_id))
+
+
+async def test_a_frozen_wallet_leaves_the_draft_and_wallet_alone(client: httpx.AsyncClient):
+    host = await create_account("host")
+    await fund_wallet(host, deposited_cents=15_000)
+    await freeze_wallet(host)
+    draft_id = await start_draft(client, host, **hosted_form(host, **GUARANTEED))
+    saved = await saved_form(client, host, draft_id)
+
+    refused = await publish_draft(client, host, draft_id)
+
+    assert_refused(refused, 409, FROZEN)
+    assert await saved_form(client, host, draft_id) == saved
+    assert await wallet_balances(client, host) == WalletBalances(deposited=15_000)
+    assert await hosted_events(client, host) == []
+
+
+async def test_a_frozen_wallet_cant_open_registration_for_a_guaranteed_event(
+    client: httpx.AsyncClient,
+):
+    host = await create_account("host")
+    await fund_wallet(host, deposited_cents=15_000)
+    await freeze_wallet(host)
+    public_id = await posted(client, host, registrationOpen=False, **GUARANTEED)
+
+    refused = await client.patch(
+        f"/brackets/{public_id}", json={"registrationOpen": True}, headers=host.headers
+    )
+
+    assert_refused(refused, 409, FROZEN)
 
 
 async def test_picked_admins_are_invited_only_once_the_draft_is_published(

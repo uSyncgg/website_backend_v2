@@ -330,6 +330,15 @@ async def _spendable(wallet: Wallets, db: AsyncSession) -> int:
     return sum(max(accounts[t].balance_cents, 0) for t in ledger.SPENDABLE)
 
 
+def _frozen(cant_pay: str) -> HTTPException:
+    """The refusal of a frozen wallet's own account, told what it can't pay for."""
+
+    return HTTPException(
+        status_code=409,
+        detail=f"Your wallet is frozen after a disputed deposit, so it can't pay {cant_pay}. Contact uSync support.",
+    )
+
+
 def auto_pay_on(wallet: Wallets) -> bool:
     return wallet.auto_pay_until is not None and wallet.auto_pay_until > clock.now()
 
@@ -406,10 +415,7 @@ async def plan_charges(
                 status_code=409, detail="Make a player profile first: your wallet comes with it."
             )
         if wallet.frozen_at is not None:
-            raise HTTPException(
-                status_code=409,
-                detail="Your wallet is frozen after a disputed deposit, so it can't pay entry fees. Contact uSync support.",
-            )
+            raise _frozen("entry fees")
         if await _spendable(wallet, db) < cents:
             raise HTTPException(
                 status_code=409,
@@ -660,7 +666,9 @@ async def fund_guarantee(event: BracketEvents, db: AsyncSession) -> None:
     if cents is None:
         # ck_bracket_events_money doesn't let a guaranteed event have no guarantee.
         raise RuntimeError(f"Guaranteed event {event.id} has no guarantee.")
-    if wallet is None or wallet.frozen_at is not None or await _spendable(wallet, db) < cents:
+    if wallet is not None and wallet.frozen_at is not None:
+        raise _frozen("guaranteed prizes")
+    if wallet is None or await _spendable(wallet, db) < cents:
         raise HTTPException(
             status_code=409,
             detail=(
