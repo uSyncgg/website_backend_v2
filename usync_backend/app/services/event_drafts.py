@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import NamedTuple, TypedDict
 
 from pydantic import ValidationError
@@ -7,7 +7,9 @@ from sqlalchemy import ColumnElement, Text, cast, delete, func, select, update
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import clock
 from app.core.errors import Conflict, NotFound
+from app.core.results import affected_rows
 from app.models.host_data import EventDrafts
 from app.models.users import UsersParent
 from app.schemas.event_drafts import EventDraftFields, EventDraftForm
@@ -16,6 +18,7 @@ from app.schemas.event_drafts import EventDraftFields, EventDraftForm
 # saving never checks more than each field on its own: the rest waits until it's published.
 
 MAX_DRAFTS_PER_ACCOUNT = 10
+RETENTION_DAYS = 30
 
 
 class DraftEventView(TypedDict):
@@ -95,6 +98,17 @@ async def delete_draft(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> N
     if deleted is None:
         raise _not_found()
     await db.commit()
+
+
+async def delete_expired(db: AsyncSession) -> int:
+    """
+    Deletes drafts last edited more than 30 days ago (the background sweeper; the caller commits).
+    """
+
+    cutoff = clock.now() - timedelta(days=RETENTION_DAYS)
+    return affected_rows(
+        await db.execute(delete(EventDrafts).where(EventDrafts.updated_at < cutoff))
+    )
 
 
 def _owned(user_id: str, draft_id: uuid.UUID) -> tuple[ColumnElement[bool], ...]:

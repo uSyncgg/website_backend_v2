@@ -1,12 +1,15 @@
 import asyncio
 import uuid
+from datetime import timedelta
 from typing import Any
 
 import httpx
 import pytest
 
+from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.models.host_data import EventDrafts
+from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, create_account
 from tests.support.login import login_token
 from tests.support.responses import assert_refused, json_list, json_object
@@ -255,6 +258,40 @@ async def test_a_draft_event_from_before_the_form_changed_still_opens(client: ht
 
     assert await saved_form(client, host, str(draft.id)) == {"name": "Friday Cup"}
     assert await draft_ids(client, host) == [str(draft.id)]
+
+
+async def draft_last_edited(host: Account, days_ago: int) -> str:
+    """The id of a new draft the host last edited that many days ago."""
+
+    # Added already backdated, because the database resets the time on any update.
+    async with AsyncSessionLocal.begin() as db:
+        draft = EventDrafts(
+            user_id=host.id,
+            form={"name": "Friday Cup"},
+            updated_at=clock.now() - timedelta(days=days_ago),
+        )
+        db.add(draft)
+    return str(draft.id)
+
+
+async def test_a_draft_event_is_deleted_30_days_after_its_last_edit(client: httpx.AsyncClient):
+    host = await create_account("host")
+    await draft_last_edited(host, days_ago=31)
+    recent = await draft_last_edited(host, days_ago=29)
+
+    await sweep_once()
+
+    assert await draft_ids(client, host) == [recent]
+
+
+async def test_saving_a_draft_event_restarts_its_30_days(client: httpx.AsyncClient):
+    host = await create_account("host")
+    draft_id = await draft_last_edited(host, days_ago=31)
+    assert (await save(client, host, draft_id, bestOf=5)).status_code == 200
+
+    await sweep_once()
+
+    assert await draft_ids(client, host) == [draft_id]
 
 
 async def test_draft_events_never_show_in_public(client: httpx.AsyncClient):
