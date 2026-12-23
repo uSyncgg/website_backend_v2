@@ -14,6 +14,7 @@ from app.core import clock
 from app.core.errors import FieldProblems, InvalidFields
 from app.models.brackets import BracketEntries, BracketEntryPlayers, BracketEvents
 from app.models.host_data import CancelReason, Events
+from app.models.pass_orders import PassOrders
 from app.models.users import Profiles
 from app.models.wallet import (
     EVENT_ACCOUNT_TYPES,
@@ -24,7 +25,7 @@ from app.models.wallet import (
     Wallets,
 )
 from app.schemas.brackets import MoneySettings
-from app.services import PLATFORM_FEE_PERCENT, event_identity, ledger
+from app.services import PLATFORM_FEE_PERCENT, event_identity, ledger, pass_holds
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 from app.services.entries import entries_of, entry_accounts
@@ -214,9 +215,29 @@ def platform_fee_bps() -> int:
     return PLATFORM_FEE_PERCENT * 100
 
 
-async def has_money(event_id: uuid.UUID, db: AsyncSession) -> bool:
+async def held_money(event_ids: Collection[uuid.UUID], db: AsyncSession) -> set[uuid.UUID]:
     """
-    Whether money has ever moved for the event: its ledger accounts open on the first movement.
+    Which of the events (by events.id) ever held money: an entry fee, a guarantee or a pass, even
+    if refunded since. Nobody can delete one that did, and only money staff can cancel it.
+    """
+
+    held = await db.scalars(
+        select(BracketEvents.event_id)
+        .join(LedgerAccounts, LedgerAccounts.event_id == BracketEvents.id)
+        .where(BracketEvents.event_id.in_(event_ids))
+        .union(
+            select(PassOrders.event_id).where(
+                PassOrders.event_id.in_(event_ids), pass_holds.ever_paid()
+            )
+        )
+    )
+    return set(held)
+
+
+async def bracket_held_money(event_id: uuid.UUID, db: AsyncSession) -> bool:
+    """
+    Whether the bracket itself ever held money (entry fees or a guarantee), leaving out the event's
+    passes: its ledger accounts open on the first movement. Everything else asks held_money.
     """
 
     return (
@@ -237,7 +258,7 @@ async def check_settings_editable(event: BracketEvents, db: AsyncSession) -> Non
             select(BracketEntries.id).where(BracketEntries.event_id == event.id).limit(1)
         )
     ).first()
-    if signed_up or await has_money(event.id, db):
+    if signed_up or await bracket_held_money(event.id, db):
         raise HTTPException(
             status_code=409,
             detail=(

@@ -1527,7 +1527,7 @@ async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
 
     acting = await permissions.event_for_action(user_id, public_id, "delete_event", db, lock=True)
     event = acting.event
-    if await money.has_money(event.id, db):
+    if await money.bracket_held_money(event.id, db):
         raise HTTPException(
             status_code=409,
             detail="Money has been paid into this event, so it can't be deleted. Cancel it instead: everyone is refunded.",
@@ -1559,13 +1559,15 @@ async def cancel_event(user_id: str, public_id: str, db: AsyncSession) -> Hosted
 
 async def admin_cancel_event(user_id: str, public_id: str, db: AsyncSession) -> BracketEvents:
     """
-    uSync staff with money access: cancel and refund any event, finished or not (the route
-    writes the audit log). The caller commits.
+    uSync staff cancel and refund any event, finished or not (the route writes the audit log). One
+    that held money needs money access. The caller commits.
     """
 
     acting = await permissions.event_for_action(
         user_id, public_id, "cancel_any_event", db, lock=True
     )
+    if await money.held_money([acting.event.event_id], db):
+        permissions.require(acting.actor, "cancel_event_that_held_money")
     if not acting.no_op:
         await money.cancel(acting.event, "admin", db)
     return acting.event

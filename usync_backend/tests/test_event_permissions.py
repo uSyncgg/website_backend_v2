@@ -325,6 +325,11 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "listed": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
     },
     "staff_cancel_event": {
+        "hosted": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+        "listed": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
+    # Entry fees paid into the hosted event, or a pass sold for the listed LAN.
+    "staff_cancel_event_that_held_money": {
         "hosted": row(STAFF_ONLY, usync_staff=MONEY_STAFF_ONLY, money_staff=ALLOWED),
         "listed": row(STAFF_ONLY, usync_staff=MONEY_STAFF_ONLY, money_staff=ALLOWED),
     },
@@ -386,6 +391,7 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "build_playoff": ("staff_build_playoff",),
     "reset_playoff": ("staff_reset_playoff",),
     "cancel_any_event": ("staff_cancel_event",),
+    "cancel_event_that_held_money": ("staff_cancel_event_that_held_money",),
 }
 
 
