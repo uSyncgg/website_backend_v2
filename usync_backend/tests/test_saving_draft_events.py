@@ -1,6 +1,5 @@
 import asyncio
 import uuid
-from typing import Any
 
 import httpx
 import pytest
@@ -8,40 +7,15 @@ import pytest
 from app.core.db import AsyncSessionLocal
 from app.models.host_data import EventDrafts
 from tests.support.accounts import Account, create_account
+from tests.support.event_drafts import draft_ids, save, saved_form, start_draft
 from tests.support.login import login_token
 from tests.support.responses import assert_refused, json_list, json_object
 
 # A host starting a Draft Event, saving it bit by bit, and coming back to it.
 
 
-async def start_draft(client: httpx.AsyncClient, host: Account, **form: Any) -> str:
-    """The new draft's id."""
-
-    started = await client.post("/event-drafts", json=form, headers=host.headers)
-    return json_object(started, 201)["id"]
-
-
-async def saved_form(client: httpx.AsyncClient, host: Account, draft_id: str) -> dict[str, Any]:
-    """The draft's form, as its owner finds it on reopening the draft."""
-
-    draft = json_object(await client.get(f"/event-drafts/{draft_id}", headers=host.headers))
-    assert draft["id"] == draft_id
-    return draft["form"]
-
-
-async def save(
-    client: httpx.AsyncClient, host: Account, draft_id: str, **changes: Any
-) -> httpx.Response:
-    return await client.patch(f"/event-drafts/{draft_id}", json=changes, headers=host.headers)
-
-
 async def discard(client: httpx.AsyncClient, host: Account, draft_id: str) -> httpx.Response:
     return await client.delete(f"/event-drafts/{draft_id}", headers=host.headers)
-
-
-async def draft_ids(client: httpx.AsyncClient, host: Account) -> list[str]:
-    drafts = json_list(await client.get("/event-drafts", headers=host.headers))
-    return [draft["id"] for draft in drafts]
 
 
 async def test_a_host_reopens_a_draft_event_as_they_left_it(client: httpx.AsyncClient):
@@ -89,7 +63,8 @@ async def test_two_tabs_saving_at_once_both_keep_their_fields(client: httpx.Asyn
     draft_id = await start_draft(client, host)
 
     tabs = await asyncio.gather(
-        save(client, host, draft_id, name="Friday Cup"), save(client, host, draft_id, bestOf=5)
+        save(client, host, draft_id, name="Friday Cup"),
+        save(client, host, draft_id, bestOf=5),
     )
 
     assert [tab.status_code for tab in tabs] == [200, 200]
