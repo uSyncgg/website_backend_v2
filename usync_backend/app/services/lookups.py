@@ -226,7 +226,7 @@ def _pick_title(
     game: Games, titles: Sequence[GameTitles], title_key: str | None
 ) -> GameTitles | None:
     if titles:
-        title = next((t for t in titles if t.key == title_key), None)
+        title = next((title for title in titles if title.key == title_key), None)
         if not title:
             raise InvalidFields.one("gameTitle", f"Pick which {game.name} game.")
         return title
@@ -251,18 +251,26 @@ async def _pick_mode(
                 select(GameTitleModes.mode_id).where(GameTitleModes.title_id == title.id)
             )
         )
-        modes = [m for m in modes if m.id in title_mode_ids]
-    mode = next((m for m in modes if m.key == mode_key), None)
+        modes = [mode for mode in modes if mode.id in title_mode_ids]
+    mode = next((mode for mode in modes if mode.key == mode_key), None)
     if not mode:
         raise InvalidFields.one("gameMode", "Pick a game mode this game offers.")
     return mode
 
 
-async def bracket_format(key: str | None, db: AsyncSession) -> BracketFormats:
-    fmt = await db.get(BracketFormats, key) if key else None
-    if not fmt or not fmt.enabled:
+async def bracket_format(
+    key: str | None, db: AsyncSession, *, offered_to_hosts: bool = False
+) -> BracketFormats:
+    """
+    The enabled format with this key.
+
+    ::param offered_to_hosts refuses listed-only formats too: only uSync staff may pick those
+    """
+
+    found = await db.get(BracketFormats, key) if key else None
+    if not found or not found.enabled or (offered_to_hosts and found.listed_only):
         raise InvalidFields.one("format", "Pick one of the bracket formats offered.")
-    return fmt
+    return found
 
 
 async def resolve_ruleset(
