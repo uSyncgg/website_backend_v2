@@ -98,7 +98,7 @@ def _check_shared(form: NewEventForm) -> _SharedFacts:
     with problems.gathering():
         starts_at = _start_time(form.starts_at)
     with problems.gathering():
-        event_type: str = required(form.event_type, "eventType", "Pick what type of event this is.")
+        event_type = _event_type(form.event_type)
     problems.raise_if_any()
     return _SharedFacts(name, starts_at, event_type)
 
@@ -110,6 +110,13 @@ def event_name(name: str | None) -> str:
     if not name:
         raise InvalidFields.one("name", "Give the event a name.")
     return name
+
+
+def _event_type(event_type: str | None) -> str:
+    event_type = required(event_type, "eventType", "Pick what type of event this is.")
+    if event_type == "league":
+        raise InvalidFields.one("eventType", "Leagues can't be posted yet.")
+    return event_type
 
 
 def _start_time(starts_at: datetime | None) -> datetime:

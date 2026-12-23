@@ -136,8 +136,6 @@ async def _create_event(
 ) -> Events:
     form = draft.form
     problems = FieldProblems()
-    if form.get("eventType") == "league":
-        problems.add("eventType", "Leagues can't be posted yet.")
     if form.get("hosting") == "listed":
         return await listed_publishing.publish_listed_event(
             user_id,

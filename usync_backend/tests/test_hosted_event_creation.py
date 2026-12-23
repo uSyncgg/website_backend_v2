@@ -291,3 +291,11 @@ async def test_posting_an_event_ignores_unknown_fields_inside_its_forms(client: 
         signupForm={"questions": [{"label": "Region", "extra": 1}], "extra": 1},
         payments={"tiers": [{"name": "VIP", "extra": 1}], "extra": 1},
     )
+
+
+async def test_a_league_cant_be_posted(client: httpx.AsyncClient):
+    host = await create_account("host")
+
+    refused = await post_event(client, host, eventType="league")
+
+    assert_refused_for(refused, {"eventType": "Leagues can't be posted yet."})
