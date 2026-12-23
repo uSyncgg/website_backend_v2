@@ -95,3 +95,17 @@ async def test_staff_still_delay_a_listed_lan_bracket_once_it_is_live(
     assert datetime.fromisoformat(response.json()["startsAt"]) == datetime(
         2030, 1, 1, 19, tzinfo=UTC
     )
+
+
+async def test_an_event_cant_be_delayed_to_a_date_the_database_cant_hold(
+    client: httpx.AsyncClient,
+):
+    event = await create_event(starts_at=STARTS_AT)
+
+    response = await client.post(
+        f"/brackets/{event.public_id}/delays",
+        json={"startsAt": "9999-12-31T23:59:59-05:00"},
+        headers=event.host.headers,
+    )
+
+    assert response.status_code == 422, response.text

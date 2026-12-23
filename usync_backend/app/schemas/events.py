@@ -1,7 +1,11 @@
 import uuid
+from datetime import datetime
 from typing import Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+from app.models.host_data import PrizeBasis, Region
+from app.schemas.users import ProfileSummary
 
 
 class LeaguesOut(BaseModel):
@@ -92,6 +96,34 @@ class LansOut(BaseModel):
     seo_title: str | None
     seo_description: str | None
     usync_pass: bool
+
+
+class TournamentOut(BaseModel):
+    """A listed tournament's page."""
+
+    event_id: uuid.UUID
+    name: str
+    description: str
+    # The profile shown as the host, if there is one.
+    host: ProfileSummary | None
+    game: str
+    game_title: str | None
+    game_mode: str | None
+    platform: str
+    team_size: str | None
+    best_of: int
+    regions: list[Region]
+    skills: list[str]
+    starts_at: datetime
+    # Per player. 0 is free, and null is a tournament that doesn't say.
+    entry_fee_cents: int | None
+    prize_cents: int | None
+    prize_basis: PrizeBasis | None
+    url: str
+    header_img: str
+    banner_img: str
+    verified: bool
+    path: str
 
 
 class WagersOut(BaseModel):

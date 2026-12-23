@@ -17,6 +17,7 @@ from app.schemas.events import (
     LansOut,
     LeagueParentsOut,
     LeaguesOut,
+    TournamentOut,
     WagersOut,
     XpsOut,
 )
@@ -40,6 +41,7 @@ from app.services.events import (
     league_nesting,
 )
 from app.services.listed_brackets import published_bracket
+from app.services.listed_tournaments import listed_tournament_page
 
 router = APIRouter(prefix="/events", tags=["Events"])
 
@@ -144,6 +146,15 @@ async def lan_information(path: str, db: AsyncSession = Depends(get_db)) -> Lans
     """
 
     return await get_lan_information(path, db)
+
+
+@router.get("/tournaments/{path}/information", response_model=TournamentOut)
+async def tournament_information(path: str, db: AsyncSession = Depends(get_db)) -> TournamentOut:
+    """
+    A listed tournament's page. 404 for an unknown one, a hosted one or a scraped one.
+    """
+
+    return await listed_tournament_page(path, db)
 
 
 @router.get("/lans/{path}/bracket", response_model=LanBracketOut | None)

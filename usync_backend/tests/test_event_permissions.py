@@ -54,7 +54,8 @@ NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
 STAFF_ONLY = Refused(403, "Admins only")
 MONEY_STAFF_ONLY = Refused(403, "Only admins allowed to manage money can do this.")
 NOT_A_LISTED_BRACKET = Refused(404, "No listed LAN bracket has this id.")
-HOSTING_PROFILE_ONLY = Refused(403, "Post events from a host or venue profile.")
+HOST_PROFILE_ONLY = Refused(403, "Post events from a host profile.")
+BRACKET_HOSTING_OFF = Refused(403, "Bracket hosting is turned off for this profile.")
 SIGNED_UP_CANT_RUN_IT = Refused(
     409, "You're signed up to play in this event, so you can't be an admin of it."
 )
@@ -127,9 +128,26 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "listed": row(SIDE_ACTIONS),
     },
     # A new event, from the world's owner's host profile: only its own account may use it.
-    "post_event": {
-        "hosted": row(HOSTING_PROFILE_ONLY, event_owner=ALLOWED),
-        "listed": row(HOSTING_PROFILE_ONLY, event_owner=ALLOWED),
+    "post_hosted_event": {
+        "hosted": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
+        "listed": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
+    },
+    "post_hosted_event_from_venue_profile": {"hosted": row(HOST_PROFILE_ONLY)},
+    "post_hosted_event_from_player_profile": {"hosted": row(HOST_PROFILE_ONLY)},
+    "post_hosted_event_from_org_profile": {"hosted": row(HOST_PROFILE_ONLY)},
+    "post_hosted_event_with_bracket_hosting_off": {
+        "hosted": row(HOST_PROFILE_ONLY, event_owner=BRACKET_HOSTING_OFF),
+    },
+    # The same, for a listed event. Bracket hosting only matters for hosted ones.
+    "post_listed_event": {
+        "hosted": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
+        "listed": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
+    },
+    "post_listed_event_from_venue_profile": {"hosted": row(HOST_PROFILE_ONLY)},
+    "post_listed_event_from_player_profile": {"hosted": row(HOST_PROFILE_ONLY)},
+    "post_listed_event_from_org_profile": {"hosted": row(HOST_PROFILE_ONLY)},
+    "post_listed_event_with_bracket_hosting_off": {
+        "hosted": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
     },
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED),
@@ -330,6 +348,20 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "manage_event": ("event_page", "event_lists"),
     "act_as_event_owner": ("event_page", "event_lists"),
     "edit_details": ("edit_other_details",),
+    "post_hosted_event": (
+        "post_hosted_event",
+        "post_hosted_event_from_venue_profile",
+        "post_hosted_event_from_player_profile",
+        "post_hosted_event_from_org_profile",
+        "post_hosted_event_with_bracket_hosting_off",
+    ),
+    "post_listed_event": (
+        "post_listed_event",
+        "post_listed_event_from_venue_profile",
+        "post_listed_event_from_player_profile",
+        "post_listed_event_from_org_profile",
+        "post_listed_event_with_bracket_hosting_off",
+    ),
     "remove_event_admin": ("remove_pending_event_admin", "remove_accepted_event_admin"),
     "step_down_as_event_admin": ("remove_pending_event_admin", "remove_accepted_event_admin"),
     "accept_admin_invite": ("accept_admin_invite", "accept_admin_invite_once_signed_up"),

@@ -1,8 +1,8 @@
 import uuid
 from collections.abc import Collection
-from dataclasses import dataclass
-from datetime import datetime
-from typing import NamedTuple, TypedDict, Unpack
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime
+from typing import Literal, NamedTuple, TypedDict, Unpack
 
 from sqlalchemy import Select, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -16,6 +16,7 @@ from app.models.host_data import (
     EventType,
     LanEvents,
     LeagueParentEvents,
+    PrizeBasis,
 )
 from app.models.pass_orders import EventPassTiers
 from app.services.event_dates import check_starts_by_end_date
@@ -39,6 +40,8 @@ from app.services.event_paths import candidate_paths
 class NewEventFacts:
     """The shared facts a new hosted event starts with."""
 
+    # A published draft's, or a new one.
+    id: uuid.UUID = field(default_factory=uuid.uuid4)
     owner_id: uuid.UUID  # The account of its host profile.
     host_profile_id: uuid.UUID
     event_type: EventType
@@ -48,6 +51,31 @@ class NewEventFacts:
     team_size: int
     description: str = ""
     venue: str = ""
+
+
+@dataclass(frozen=True, kw_only=True)
+class NewListedFacts:
+    """What a new listed event starts with, named as the columns of `events`."""
+
+    id: uuid.UUID  # The draft's.
+    user_id: uuid.UUID
+    host_profile_id: uuid.UUID
+    event_type: Literal["lan", "tournament"]
+    name: str
+    external_url: str
+    starts_at: datetime
+    entry_fee_cents: int  # Per player.
+    prize_cents: int | None
+    prize_basis: PrizeBasis | None
+    description: str
+    game_id: int | None = None  # Only a convention has no game or team size.
+    team_size: int | None = None
+    end_date: date | None = None  # A LAN's last day, in its timezone.
+    timezone: str | None = None
+
+
+def team_size_label(team_size: int) -> str:
+    return f"{team_size}v{team_size}"
 
 
 class SharedFacts(TypedDict, total=False):
@@ -109,9 +137,8 @@ async def add_hosted_event(bracket: BracketEvents, facts: NewEventFacts, db: Asy
     ::param bracket the new row, without its event or venue, not yet added to the session
     """
 
-    event_id = uuid.uuid4()
     values = {
-        "id": event_id,
+        "id": facts.id,
         "user_id": facts.owner_id,
         "hosting": "hosted",
         "event_type": facts.event_type,
@@ -122,24 +149,43 @@ async def add_hosted_event(bracket: BracketEvents, facts: NewEventFacts, db: Asy
         "team_size": facts.team_size,
         "description": facts.description,
     }
-    parent_paths = await _league_parent_paths(facts, db)
+    await _add_at_free_path(values, facts, db, taken=await _league_parent_paths(facts, db))
+    if facts.event_type == "lan":
+        db.add(LanEvents(event_id=facts.id, location=facts.venue))
+    else:
+        bracket.venue = facts.venue
+    bracket.event_id = facts.id
+    bracket.event = await db.get_one(Events, facts.id)
+    db.add(bracket)
+    await db.flush()
+
+
+async def add_listed_event(facts: NewListedFacts, db: AsyncSession) -> Events:
+    """
+    Adds a new listed event's `events` row, with a path of its own. The caller adds the row of the
+    event's type, and commits. Waits on a name clash as add_hosted_event does.
+    """
+
+    await _add_at_free_path({**asdict(facts), "hosting": "listed"}, facts, db)
+    return await db.get_one(Events, facts.id)
+
+
+async def _add_at_free_path(
+    values: dict[str, object],
+    facts: NewEventFacts | NewListedFacts,
+    db: AsyncSession,
+    *,
+    taken: Collection[str] = (),
+) -> None:
     for path in candidate_paths(facts.name, facts.event_type):
-        if path in parent_paths:
+        if path in taken:
             continue
         # A clash inserts nothing rather than failing, which would undo the whole transaction.
         added = await db.scalar(
             insert(Events).values(**values, path=path).on_conflict_do_nothing().returning(Events.id)
         )
         if added is not None:
-            break
-    if facts.event_type == "lan":
-        db.add(LanEvents(event_id=event_id, location=facts.venue))
-    else:
-        bracket.venue = facts.venue
-    bracket.event_id = event_id
-    bracket.event = await db.get_one(Events, event_id)
-    db.add(bracket)
-    await db.flush()
+            return
 
 
 async def add_listed_lan_bracket(

@@ -25,8 +25,9 @@ from app.models.brackets import (
 )
 from app.models.games import Games
 from app.models.teams import TeamGames, TeamMembers, Teams
-from app.models.users import Profiles
-from tests.support.accounts import Account, create_account, create_staff
+from app.models.users import Profiles, ProfileType
+from tests.support.accounts import Account, add_profile, create_account, create_staff
+from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_issues import let_no_shows_be_reported
 from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import (
@@ -688,12 +689,51 @@ async def _accept_once_signed_up(
     return outcome_of(response)
 
 
-async def _post_from_owners_profile(
-    client: httpx.AsyncClient, world: World, actor: Account
-) -> Outcome:
+type Post = Callable[[httpx.AsyncClient, Account, str], Awaitable[httpx.Response]]
+
+
+async def _post_hosted(
+    client: httpx.AsyncClient, actor: Account, host_profile: str
+) -> httpx.Response:
+    return await post_event(client, actor, hostProfile=host_profile)
+
+
+async def _post_listed(
+    client: httpx.AsyncClient, actor: Account, host_profile: str
+) -> httpx.Response:
+    draft_id = await start_draft(client, actor, **LISTED_TOURNAMENT, hostProfile=host_profile)
+    return await publish_draft(client, actor, draft_id)
+
+
+def _post_from_owners_profile(post: Post) -> Perform:
     """The account posts a new event from the event owner's host profile."""
 
-    return outcome_of(await post_event(client, actor, hostProfile=world.owner.profile_public_id))
+    async def perform(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+        return outcome_of(await post(client, actor, world.owner.profile_public_id))
+
+    return perform
+
+
+def _post_from_owners_other_profile(post: Post, profile_type: ProfileType) -> Perform:
+    """The account posts a new event from a profile of the event owner's that isn't a host one."""
+
+    async def perform(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+        profile = await add_profile(world.owner, profile_type)
+        return outcome_of(await post(client, actor, profile.profile_public_id))
+
+    return perform
+
+
+def _post_with_bracket_hosting_off(post: Post) -> Perform:
+    """The account posts from the event owner's host profile, whose bracket hosting is off."""
+
+    async def perform(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+        async with AsyncSessionLocal.begin() as db:
+            profile = await db.get_one(Profiles, world.owner.profile_id)
+            profile.bracket_hosting = False
+        return outcome_of(await post(client, actor, world.owner.profile_public_id))
+
+    return perform
 
 
 async def _create_listed_bracket(
@@ -796,7 +836,32 @@ ACTIONS: dict[str, Action] = {
     "join_match_chat": Action(
         _request("POST", lambda world: f"{world.url}/matches/r0m0/chat/join"), stage="live"
     ),
-    "post_event": Action(_post_from_owners_profile),
+    "post_hosted_event": Action(_post_from_owners_profile(_post_hosted)),
+    "post_hosted_event_from_venue_profile": Action(
+        _post_from_owners_other_profile(_post_hosted, "venue")
+    ),
+    "post_hosted_event_from_player_profile": Action(
+        _post_from_owners_other_profile(_post_hosted, "player")
+    ),
+    "post_hosted_event_from_org_profile": Action(
+        _post_from_owners_other_profile(_post_hosted, "org")
+    ),
+    "post_hosted_event_with_bracket_hosting_off": Action(
+        _post_with_bracket_hosting_off(_post_hosted)
+    ),
+    "post_listed_event": Action(_post_from_owners_profile(_post_listed)),
+    "post_listed_event_from_venue_profile": Action(
+        _post_from_owners_other_profile(_post_listed, "venue")
+    ),
+    "post_listed_event_from_player_profile": Action(
+        _post_from_owners_other_profile(_post_listed, "player")
+    ),
+    "post_listed_event_from_org_profile": Action(
+        _post_from_owners_other_profile(_post_listed, "org")
+    ),
+    "post_listed_event_with_bracket_hosting_off": Action(
+        _post_with_bracket_hosting_off(_post_listed)
+    ),
     "delete_event": Action(_request("DELETE", lambda world: world.url)),
     "invite_event_admin": Action(
         _request(

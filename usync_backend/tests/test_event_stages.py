@@ -166,7 +166,8 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
         "manage_event",
         "act_as_event_owner",
         # Before there's an event.
-        "post_event",
+        "post_listed_event",
+        "post_hosted_event",
         # Only on a listed LAN's bracket, whose stages are #170's.
         "reconcile_listed_bracket_entrants",
         "create_listed_bracket",

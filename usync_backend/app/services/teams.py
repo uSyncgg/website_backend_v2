@@ -461,7 +461,7 @@ async def update_team(
     team_public_id: str,
     body: TeamUpdate,
     db: AsyncSession,
-    openai: AsyncOpenAI | None = None,
+    openai: AsyncOpenAI,
 ) -> TeamOut:
     team = await _owned_team(user_id, team_public_id, db)
     values = body.model_dump(exclude_unset=True)

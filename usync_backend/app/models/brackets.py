@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal, NotRequired, TypedDict
 
-from pydantic import StrictBool
+from pydantic import StrictBool, with_config
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -36,6 +36,8 @@ class SignupFormData(TypedDict, total=False):
     questions: list[SignupQuestionData]
 
 
+# Set on both, or they'd refuse unknown keys only in the forms that do, and need a schema for each.
+@with_config(extra="ignore")
 class PassTierData(TypedDict, total=False):
     name: str
     # Typed in by the host, so text.
@@ -43,6 +45,7 @@ class PassTierData(TypedDict, total=False):
     capacity: str
 
 
+@with_config(extra="ignore")
 class PaymentsData(TypedDict, total=False):
     """
     The passes a host sells for an event.
@@ -123,7 +126,7 @@ class BracketFormats(Base):
 
 class BracketEvents(Base):
     """
-    SQL Alchemy model describing the bracket_events table: an event a host or venue profile runs
+    SQL Alchemy model describing the bracket_events table: an event a host profile runs
     on uSync (a league, LAN or tournament) with its entries and bracket. Its identity is its
     `events` row (event_id), which has the facts every event has: its name, game, start and so on.
 

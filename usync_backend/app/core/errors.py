@@ -1,4 +1,6 @@
-from typing import ClassVar
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from typing import ClassVar, Self, TypedDict
 
 
 class DomainError(Exception):
@@ -38,3 +40,77 @@ class Invalid(DomainError):
     """The input breaks a business rule that schema validation can't catch."""
 
     status_code = 422
+
+
+class FieldError(TypedDict):
+    # As the client names it, so in camelCase.
+    field: str
+    message: str
+
+
+class InvalidFields(Invalid):
+    """
+    Input with problems the caller can fix one field at a time. The response lists each one, and
+    its detail is every message in a row, for clients that only show the detail.
+
+    ::param errors what's wrong, at least one
+    """
+
+    def __init__(self, errors: Sequence[FieldError]) -> None:
+        super().__init__(" ".join(error["message"] for error in errors))
+        self.errors = list(errors)
+
+    @classmethod
+    def one(cls, field: str, message: str) -> Self:
+        return cls([FieldError(field=field, message=message)])
+
+
+class FieldProblems:
+    """Gathers problems from several checks, so the caller hears about all of them at once."""
+
+    def __init__(self) -> None:
+        self._errors: list[FieldError] = []
+        self._unusable: set[str] = set()
+
+    def add(self, field: str, message: str) -> None:
+        if field not in self._unusable:
+            self._errors.append(FieldError(field=field, message=message))
+
+    def add_unusable(self, field: str, message: str) -> None:
+        """
+        A value that had to be left out before the other checks. To them it looks missing, so
+        whatever they add about the field is dropped.
+        """
+
+        self.add(field, message)
+        self._unusable.add(field)
+
+    @contextmanager
+    def gathering(self) -> Iterator[None]:
+        """
+        Keeps the InvalidFields raised inside and carries on after the block. Anything assigned
+        inside is only safe to use once raise_if_any has passed.
+        """
+
+        try:
+            yield
+        except InvalidFields as refused:
+            for error in refused.errors:
+                self.add(error["field"], error["message"])
+
+    def raise_if_any(self) -> None:
+        if self._errors:
+            raise self.refusal()
+
+    def refusal(self) -> InvalidFields:
+        """The error itself, for a caller that has just added a problem."""
+
+        return InvalidFields(self._errors)
+
+
+def required[Value](value: Value | None, field: str, message: str) -> Value:
+    """The field's value, refused with the message if it hasn't been given."""
+
+    if value is None:
+        raise InvalidFields.one(field, message)
+    return value

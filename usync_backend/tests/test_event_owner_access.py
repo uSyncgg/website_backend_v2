@@ -540,7 +540,7 @@ async def test_an_event_is_posted_only_from_one_of_its_owners_profiles(client: h
 
     assert (posted.status_code, posted.json()["detail"]) == (
         403,
-        "Post events from a host or venue profile.",
+        "Post events from a host profile.",
     )
 
 

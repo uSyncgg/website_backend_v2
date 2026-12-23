@@ -1,0 +1,75 @@
+from typing import Any
+
+import httpx
+
+from app.core.db import AsyncSessionLocal
+from app.models.host_data import EventDrafts
+from tests.support.accounts import Account
+from tests.support.responses import json_list, json_object
+
+# Complete but for their hostProfile.
+LISTED: dict[str, Any] = {
+    "hosting": "listed",
+    "name": "Friday Cup",
+    "startsAt": "2030-01-05T03:00:00Z",
+    "externalUrl": "https://example.gg/friday-cup",
+    "entryFeeCents": 0,
+}
+LISTED_TOURNAMENT: dict[str, Any] = LISTED | {
+    "eventType": "tournament",
+    "game": "rocket_league",
+    "teamSize": "3v3",
+    "bestOf": 5,
+    "regions": ["NA", "EU"],
+    "skills": ["Amateur"],
+}
+LISTED_CONVENTION: dict[str, Any] = LISTED | {
+    "eventType": "convention",
+    "location": "Columbus, OH",
+    "timezone": "America/New_York",
+    "endDate": "2030-01-06",
+}
+LISTED_LAN: dict[str, Any] = LISTED_CONVENTION | {
+    "eventType": "lan",
+    "game": "halo",
+    "teamSize": "4v4",
+}
+
+
+async def start_draft(client: httpx.AsyncClient, host: Account, **form: Any) -> str:
+    """The new draft's id."""
+
+    started = await client.post("/event-drafts", json=form, headers=host.headers)
+    return json_object(started, 201)["id"]
+
+
+async def start_outdated_draft(host: Account, form: dict[str, Any]) -> str:
+    """A draft from before the form's limits changed, so the app wouldn't save it now."""
+
+    async with AsyncSessionLocal.begin() as db:
+        draft = EventDrafts(user_id=host.id, form=form)
+        db.add(draft)
+    return str(draft.id)
+
+
+async def saved_form(client: httpx.AsyncClient, host: Account, draft_id: str) -> dict[str, Any]:
+    """The draft's form, as its owner finds it on reopening the draft."""
+
+    draft = json_object(await client.get(f"/event-drafts/{draft_id}", headers=host.headers))
+    assert draft["id"] == draft_id
+    return draft["form"]
+
+
+async def save(
+    client: httpx.AsyncClient, host: Account, draft_id: str, **changes: Any
+) -> httpx.Response:
+    return await client.patch(f"/event-drafts/{draft_id}", json=changes, headers=host.headers)
+
+
+async def draft_ids(client: httpx.AsyncClient, host: Account) -> list[str]:
+    drafts = json_list(await client.get("/event-drafts", headers=host.headers))
+    return [draft["id"] for draft in drafts]
+
+
+async def publish_draft(client: httpx.AsyncClient, host: Account, draft_id: str) -> httpx.Response:
+    return await client.post(f"/event-drafts/{draft_id}/publish", headers=host.headers)

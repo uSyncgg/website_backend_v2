@@ -1,0 +1,172 @@
+import uuid
+from datetime import date, datetime
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+from zoneinfo import available_timezones
+
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
+
+from app.models.brackets import PaymentsData
+from app.models.host_data import Hosting, PrizeBasis, Region
+from app.schemas.brackets import (
+    AdminPicks,
+    BestOf,
+    CamelModel,
+    EntrantLimit,
+    EntryFeeText,
+    EventDescription,
+    EventFields,
+    EventName,
+    FormatKey,
+    GameDetailKey,
+    GameKey,
+    MoneySettings,
+    NoShowMinutes,
+    PlatformKey,
+    PrizeText,
+    Restrictions,
+    SignupForm,
+    TeamSizeText,
+    Venue,
+    within_supported_years,
+)
+
+# A convention is published as a listed LAN, so this is the only place it has a type of its own.
+DraftEventType = Literal["league", "lan", "tournament", "convention"]
+
+# "localtime" is the server's own setting. Postgres doesn't know it, and stores the others.
+TIMEZONES = frozenset(available_timezones() - {"localtime"})
+
+
+def _absolute_https(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+        is_absolute = parts.scheme == "https" and "." in (parts.hostname or "")
+    except ValueError:
+        is_absolute = False
+    # urlsplit drops line breaks and tabs instead of refusing them.
+    if not is_absolute or any(character.isspace() for character in url):
+        raise ValueError("Enter a full link that starts with https://.")
+    return url
+
+
+def _known_timezone(timezone: str) -> str:
+    if timezone not in TIMEZONES:
+        raise ValueError("Pick a timezone, such as America/New_York.")
+    return timezone
+
+
+ExternalUrl = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=2048),
+    AfterValidator(_absolute_https),
+]
+DraftStart = Annotated[AwareDatetime, AfterValidator(within_supported_years)]
+LastDay = Annotated[date, AfterValidator(within_supported_years)]
+Timezone = Annotated[str, AfterValidator(_known_timezone)]
+# What a listed event's money columns can hold. uSync never handles that money, so there's no cap.
+ListedCents = Annotated[int, Field(ge=0, le=2_147_483_647)]
+ProfilePublicId = Annotated[str, Field(min_length=1, max_length=64)]
+SkillLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+# Kept as the client sent them until uploads exist (#172).
+ImageReference = Annotated[str, Field(max_length=2048)]
+
+
+class SharedDraftFields(EventFields):
+    """
+    The fields of a Draft Event's form that both listed and hosted events use, each checked on its
+    own. Unset fields aren't filled in yet. Keys it doesn't have are ignored, so an old draft can
+    always be read.
+    """
+
+    hosting: Hosting | None = None
+    event_type: DraftEventType | None = None
+    host_profile: ProfilePublicId | None = None
+    name: EventName | None = None
+    description: EventDescription | None = None
+    game: GameKey | None = None
+    game_title: GameDetailKey | None = None
+    game_mode: GameDetailKey | None = None
+    platform: PlatformKey | None = None
+    team_size: TeamSizeText | None = None
+    best_of: BestOf | None = None
+    # Needs its UTC offset, or publishing couldn't tell whether it has passed.
+    starts_at: DraftStart | None = None
+    header_img: ImageReference | None = None
+    banner_img: ImageReference | None = None
+
+
+class HostedDraftFields(MoneySettings, SharedDraftFields):
+    """What publishing a hosted event reads from a draft."""
+
+    # Looser than what a hosted event may charge, which publishing checks: the draft may have been
+    # a listed one when this was saved.
+    entry_fee_cents: ListedCents | None = None
+    admins: AdminPicks | None = None
+    format: FormatKey | None = None
+    ruleset: GameDetailKey | None = None
+    final_best_of: BestOf | None = None
+    max_entrants: EntrantLimit | None = None
+    min_entrants: EntrantLimit | None = None
+    restrictions: Restrictions | None = None
+    venue: Venue | None = None
+    entry_fee: EntryFeeText | None = None
+    prize: PrizeText | None = None
+    no_show_minutes: NoShowMinutes | None = None
+    payments: PaymentsData | None = None
+    signup_form: SignupForm | None = None
+
+
+class ListedDraftFields(SharedDraftFields):
+    """What publishing a listed event reads from a draft."""
+
+    external_url: ExternalUrl | None = None
+    entry_fee_cents: ListedCents | None = None
+    prize_cents: ListedCents | None = None
+    prize_basis: PrizeBasis | None = None
+    regions: list[Region] | None = Field(default=None, max_length=9)
+    skills: list[SkillLabel] | None = Field(default=None, max_length=20)
+    location: Venue | None = None
+    end_date: LastDay | None = None
+    timezone: Timezone | None = None
+
+
+class EventDraftFields(ListedDraftFields, HostedDraftFields):
+    """
+    Everything a draft's form can hold, for listed and hosted events together, so a draft can
+    switch between them without losing anything.
+    """
+
+
+class EventDraftForm(EventDraftFields):
+    """What a host saves. A key it doesn't know is refused, so a typo doesn't lose their work."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def refuse_unknown_keys_at_any_depth(cls, sent: object) -> object:
+        # The config stops at the form's own keys: the types inside it are shared with
+        # POST /brackets, which ignores unknown ones.
+        EventDraftFields.model_validate(sent, extra="forbid")
+        return sent
+
+
+class EventDraftOut(CamelModel):
+    id: uuid.UUID
+    form: EventDraftFields
+    created_at: datetime
+    updated_at: datetime
+
+
+class PublishedEventOut(CamelModel):
+    id: uuid.UUID
+    hosting: Hosting
+    path: str

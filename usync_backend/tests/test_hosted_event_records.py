@@ -111,8 +111,10 @@ async def test_a_hosted_lan_has_its_venue_but_no_coordinates(client: httpx.Async
 async def test_hosted_events_arent_in_the_listings(client: httpx.AsyncClient):
     host = await create_account("host")
     staff = await create_staff()
-    for event_type in ("lan", "league", "tournament"):
+    for event_type in ("lan", "tournament"):
         await posted(client, host, eventType=event_type)
+    # Can't be posted for now, so it's stored, and create_event stores Call of Duty events.
+    await create_event(name="Friday Cup", event_type="league")
 
     everywhere = [
         await client.get(url, headers=staff.headers)
@@ -120,7 +122,9 @@ async def test_hosted_events_arent_in_the_listings(client: httpx.AsyncClient):
             "/events/lans/Rocket League",
             "/events/all_lans",
             "/events/leagues/Rocket League",
+            "/events/leagues/Call of Duty",
             "/events/Rocket League/verified",
+            "/events/Call of Duty/verified",
             "/sitemap.xml",
             "/admin/events",
         )
@@ -173,7 +177,7 @@ async def test_a_path_is_made_from_the_name(client: httpx.AsyncClient, name: str
     assert await path_of(await posted(client, host, name=name)) == path
 
 
-@pytest.mark.parametrize("event_type", ["tournament", "lan", "league"])
+@pytest.mark.parametrize("event_type", ["tournament", "lan"])
 async def test_a_second_event_with_the_same_name_gets_a_suffix(
     client: httpx.AsyncClient, event_type: str
 ):
@@ -227,19 +231,30 @@ async def test_a_name_with_no_letters_for_a_path_still_gets_one(
     assert re.fullmatch(r"/tournament-[a-z0-9]{5}", path)
 
 
+async def test_a_second_league_with_the_same_name_gets_a_suffix():
+    # Leagues can't be posted for now, so these are stored the way posting one stored them.
+    first = await create_event(name="Friday Cup", event_type="league")
+    second = await create_event(name="Friday Cup", event_type="league")
+
+    assert await path_of(first.public_id) == "/friday-cup"
+    assert re.fullmatch(r"/friday-cup-[a-z0-9]{5}", await path_of(second.public_id))
+
+
 # Prod has both.
-@pytest.mark.parametrize("parent_path", ["friday-cup", "/friday-cup"])
-async def test_a_leagues_path_avoids_its_games_league_parents(
-    client: httpx.AsyncClient, parent_path: str
-):
-    host = await create_account("host")
-    await create_league_parent(name="Friday Leagues", game="Rocket League", path=parent_path)
+@pytest.mark.parametrize("slash", ["", "/"])
+async def test_a_leagues_path_avoids_its_games_league_parents(slash: str):
+    await create_league_parent(
+        name="Friday Leagues", game="Call of Duty", path=f"{slash}friday-cup"
+    )
+    await create_league_parent(
+        name="Saturday Leagues", game="Rocket League", path=f"{slash}saturday-cup"
+    )
 
-    clashing = await path_of(await posted(client, host, eventType="league"))
-    other_game = await path_of(await posted(client, host, eventType="league", game="valorant"))
+    clashing = await create_event(name="Friday Cup", event_type="league")
+    other_game = await create_event(name="Saturday Cup", event_type="league")
 
-    assert clashing.startswith("/friday-cup-")
-    assert other_game == "/friday-cup"
+    assert (await path_of(clashing.public_id)).startswith("/friday-cup-")
+    assert await path_of(other_game.public_id) == "/saturday-cup"
 
 
 # ---- editing and cancelling ------------------------------------------------------

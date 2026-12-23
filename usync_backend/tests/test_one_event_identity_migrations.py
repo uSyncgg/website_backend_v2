@@ -8,7 +8,7 @@ from sqlalchemy import update
 from app.core.db import AsyncSessionLocal
 from app.models.host_data import Events, LeagueEvents
 from tests.support.accounts import Account, create_account, create_staff
-from tests.support.hosted_events import posted
+from tests.support.hosted_events import create_event, posted
 from tests.support.listed_brackets import create_bracket
 from tests.support.listings import create_league
 from tests.support.migration_events import add_bracket_event
@@ -135,8 +135,16 @@ async def test_everything_goes_back_after_the_app_created_and_changed_events(
                 description="New.",
                 venue="Toledo, OH",
             )
-            for event_type in ("lan", "league", "tournament")
+            for event_type in ("lan", "tournament")
         }
+        # Can't be posted for now, so it's stored, with a host of its own.
+        league_event = await create_event(
+            name="New Cup",
+            event_type="league",
+            team_size=3,
+            starts_at=datetime(2030, 1, 1, 18, tzinfo=UTC),
+            description="New.",
+        )
         edits = {"name": "Edited Cup", "description": "Edited.", "venue": "Dayton, OH"}
         await requested(client, host, "PATCH", "/brackets/evt-edited", edits)
         delay = {"startsAt": "2030-01-03T18:00:00Z"}
@@ -265,7 +273,12 @@ async def test_everything_goes_back_after_the_app_created_and_changed_events(
             "listed_lan_id": None,
         }
         assert moved_facts(new["lan"]) == new_facts
-        assert moved_facts(new["league"]) == new_facts | {"event_type": "league", "venue": ""}
+        assert moved_facts(league_event.public_id) == new_facts | {
+            "event_type": "league",
+            "host_profile_id": league_event.host.profile_id,
+            "game_id": games["Call of Duty"],
+            "venue": "",
+        }
         cancelled = moved_facts(new["tournament"])
         assert cancelled["cancelled_at"] is not None
         assert cancelled == new_facts | {

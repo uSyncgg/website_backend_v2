@@ -1,5 +1,6 @@
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, NotRequired, TypedDict, overload
 
@@ -12,6 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core import clock
+from app.core.errors import (
+    DomainError,
+    FieldProblems,
+    NotFound,
+    required,
+)
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -39,6 +46,8 @@ from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.users import Profiles, ProfileType, UsersParent
 from app.models.wallet import LedgerAccounts
 from app.schemas.brackets import (
+    DEFAULT_ENTRY_FEE_TEXT,
+    DEFAULT_PLATFORM,
     AdminInvite,
     EventCreate,
     EventDelay,
@@ -46,12 +55,21 @@ from app.schemas.brackets import (
     MatchScore,
     Registration,
     Ruling,
+    SignupForm,
 )
+from app.schemas.event_drafts import HostedDraftFields
 from app.schemas.staff_passes import StaffPlayoffBuild
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
-from app.services import event_identity, listed_brackets, lookups, match_chats, playoff_seeding
+from app.services import (
+    event_identity,
+    event_posting,
+    listed_brackets,
+    lookups,
+    match_chats,
+    playoff_seeding,
+)
 from app.services import event_issues as issues
 from app.services import event_lifecycle as lifecycle
 from app.services import event_money as money
@@ -70,7 +88,7 @@ from app.services.event_identity import facts_of
 from app.services.naming import joined_names, moderate_name, new_public_id
 from app.services.notifications import notify
 
-# Bracket hosting: events a host or venue profile runs, their sign-ups and their brackets.
+# Bracket hosting: events a host profile runs, their sign-ups and their brackets.
 #
 # - Sign-ups: always a team, entered by its owner or a captain, who picks exactly the event's team
 #   size in players (bracket_entry_players). In a solo event (team size 1) a team can enter several
@@ -95,7 +113,6 @@ from app.services.notifications import notify
 #
 # Responses use the camelCase shape the frontend's bracket pages are built on (EventOut).
 
-MAX_EVENTS_PER_HOST = 200
 MAX_ADMINS = 10
 PAGE_SIZE = 50
 # EventCreate takes the type as text that matches a pattern, which is part of the API.
@@ -1206,105 +1223,182 @@ async def discover_events(
 # ---- host: the event --------------------------------------------------------------
 
 
-def _check_limits(
+def _check_play_settings(
+    *,
+    final_best_of: int | None,
     min_entrants: int | None,
     max_entrants: int | None,
-    final_best_of: int | None,
-    format_min: int = 2,
+    format_min: int,
 ) -> None:
-    if min_entrants is not None and max_entrants is not None and min_entrants > max_entrants:
-        raise HTTPException(status_code=422, detail="The minimum can't be more than the maximum.")
-    if max_entrants is not None and max_entrants < format_min:
-        raise HTTPException(
-            status_code=422, detail=f"This format needs at least {format_min} entrants."
-        )
+    problems = FieldProblems()
     if final_best_of is not None and final_best_of % 2 == 0:
-        raise HTTPException(status_code=422, detail="Finals need an odd best of.")
+        problems.add("finalBestOf", "Finals need an odd best of.")
+    if min_entrants is not None and max_entrants is not None and min_entrants > max_entrants:
+        problems.add("minEntrants", "The minimum can't be more than the maximum.")
+    if max_entrants is not None and max_entrants < format_min:
+        problems.add("maxEntrants", f"This format needs at least {format_min} entrants.")
+    problems.raise_if_any()
 
 
-def _check_not_blank(name: str | None) -> None:
-    if not (name or "").strip():
-        raise HTTPException(status_code=422, detail="Give the event a name.")
+def fitting_fields(form: Mapping[str, object]) -> dict[str, object]:
+    """The form without the fields its type of hosted event doesn't have, whatever is in them."""
+
+    is_lan = form.get("eventType") == "lan"
+    return {field: value for field, value in form.items() if is_lan or field != "venue"}
+
+
+@dataclass(frozen=True)
+class _HostedDetails:
+    format: BracketFormats
+    picked: lookups.PickedGame
+    team_size: int
+    best_of: int
+    # Empty for an online event.
+    venue: str
+    money_columns: money.MoneyColumns
+    admins: list[Profiles]
+
+
+HostedEventForm = EventCreate | HostedDraftFields
+
+
+async def _check_hosted_details(
+    owner_id: uuid.UUID, form: HostedEventForm, db: AsyncSession
+) -> _HostedDetails:
+    problems = FieldProblems()
+    if form.event_type == "convention":
+        problems.add("eventType", "uSync can't host a convention. List it instead.")
+    with problems.gathering():
+        team_size = event_posting.players_per_side(form.team_size)
+    format_min = 0
+    with problems.gathering():
+        bracket_format = await lookups.bracket_format(form.format, db, offered_to_hosts=True)
+        format_min = bracket_format.min_entrants
+    with problems.gathering():
+        picked = await lookups.resolve_game(
+            form.game, form.game_title, form.game_mode, form.ruleset, db
+        )
+    with problems.gathering():
+        best_of = event_posting.odd_best_of(form.best_of)
+    with problems.gathering():
+        _check_play_settings(
+            final_best_of=form.final_best_of,
+            min_entrants=form.min_entrants,
+            max_entrants=form.max_entrants,
+            format_min=format_min,
+        )
+    with problems.gathering():
+        venue = _venue(form)
+    with problems.gathering():
+        sells_passes = bool((form.payments or {}).get("enabled"))
+        money_columns = money.money_settings(form, sells_passes=sells_passes)
+    with problems.gathering():
+        admins = await _check_new_admins(owner_id, form.admins or [], db)
+    problems.raise_if_any()
+    return _HostedDetails(bracket_format, picked, team_size, best_of, venue, money_columns, admins)
+
+
+def _venue(form: HostedEventForm) -> str:
+    if form.event_type != "lan":
+        return ""
+    return required((form.venue or "").strip() or None, "venue", "Add where the LAN is held.")
+
+
+async def publish_hosted_event(
+    user_id: str,
+    form: HostedEventForm,
+    db: AsyncSession,
+    openai: AsyncOpenAI,
+    *,
+    event_id: uuid.UUID,
+    problems: FieldProblems,
+    registration_open: bool,
+) -> BracketEvents:
+    """
+    Creates the hosted event a form describes, takes its guarantee if registration opens, and
+    invites its admins. Refused with every problem at once. The caller commits.
+
+    ::param event_id the new event's id
+    ::param problems what's already wrong with the form, reported along with the rest
+    """
+
+    checked = await event_posting.check_new_event(
+        user_id,
+        form,
+        "post_hosted_event",
+        lambda: _check_hosted_details(uuid.UUID(user_id), form, db),
+        db,
+        openai,
+        problems=problems,
+    )
+    event = _new_bracket_event(form, checked.details)
+    lifecycle.start_sign_ups(event, registration_open)
+    await event_identity.add_hosted_event(event, _new_event_facts(event_id, form, checked), db)
+    for player in checked.details.admins:
+        _add_admin_invite(event, player, db)
+    if lifecycle.sign_ups_open(event):
+        await money.fund_guarantee(event, db)
+    return event
+
+
+def _new_bracket_event(form: HostedEventForm, details: _HostedDetails) -> BracketEvents:
+    picked = details.picked
+    return BracketEvents(
+        id=uuid.uuid4(),
+        public_id=_new_public_id(),
+        game_title_id=picked.title.id if picked.title else None,
+        game_mode_id=picked.mode.id if picked.mode else None,
+        ruleset_id=picked.ruleset.id if picked.ruleset else None,
+        format=details.format.key,
+        best_of=details.best_of,
+        final_best_of=form.final_best_of if details.format.has_final else None,
+        max_entrants=form.max_entrants,
+        min_entrants=form.min_entrants,
+        platform=form.platform or DEFAULT_PLATFORM,
+        restrictions=form.restrictions or [],
+        location_type="in_person" if form.event_type == "lan" else "online",
+        entry_fee=form.entry_fee or DEFAULT_ENTRY_FEE_TEXT,
+        prize=(form.prize or "").strip(),
+        no_show_minutes=form.no_show_minutes,
+        payments=form.payments or PaymentsData(),
+        signup_form=(form.signup_form or SignupForm()).model_dump(by_alias=True),
+        delays=[],
+        platform_fee_bps=money.platform_fee_bps(),
+        **details.money_columns,
+    )
+
+
+def _new_event_facts(
+    event_id: uuid.UUID,
+    form: HostedEventForm,
+    checked: event_posting.CheckedEvent[_HostedDetails],
+) -> event_identity.NewEventFacts:
+    return event_identity.NewEventFacts(
+        id=event_id,
+        owner_id=checked.owner_id,
+        host_profile_id=checked.host.id,
+        event_type=_event_type.validate_python(checked.shared.event_type),
+        name=checked.shared.name,
+        game_id=checked.details.picked.game.id,
+        starts_at=checked.shared.starts_at,
+        team_size=checked.details.team_size,
+        description=form.description or "",
+        venue=checked.details.venue,
+    )
 
 
 async def create_event(
-    user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI | None = None
+    user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI
 ) -> HostedEventView:
-    _check_not_blank(body.name)
-    await moderate_name(body.name, openai, "event name")
-    host = await permissions.require_posting_as(user_id, body.host_profile, db)
-    if not host.bracket_hosting:
-        raise HTTPException(
-            status_code=403, detail="Bracket hosting is turned off for this profile."
-        )
-    count = (
-        await db.execute(
-            select(func.count(BracketEvents.id))
-            .join(BracketEvents.event)
-            .where(Events.host_profile_id == host.id)
-        )
-    ).scalar_one()
-    if count >= MAX_EVENTS_PER_HOST:
-        raise HTTPException(
-            status_code=409, detail=f"A profile can have up to {MAX_EVENTS_PER_HOST} events."
-        )
-    if body.best_of % 2 == 0:
-        raise HTTPException(status_code=422, detail="Best of has to be odd.")
-
-    size_a, size_b = body.team_size.split("v")
-    if size_a != size_b:
-        raise HTTPException(status_code=422, detail="Both sides need the same team size.")
-    fmt = await lookups.bracket_format(body.format, db)
-    if fmt.listed_only:
-        raise HTTPException(status_code=422, detail="Pick one of the bracket formats offered.")
-    game, title, mode = await lookups.resolve_game(body.game, body.game_title, body.game_mode, db)
-    ruleset = await lookups.resolve_ruleset(game, title, body.ruleset, db)
-    _check_limits(body.min_entrants, body.max_entrants, body.final_best_of, fmt.min_entrants)
-    location_type = "in_person" if body.event_type == "lan" else "online"
-    if location_type == "in_person" and not body.venue.strip():
-        raise HTTPException(status_code=422, detail="Add where the LAN is held.")
-    settings = money.money_settings(body, sells_passes=bool(body.payments.get("enabled")))
-
-    event = BracketEvents(
-        id=uuid.uuid4(),
-        public_id=_new_public_id(),
-        game_title_id=title.id if title else None,
-        game_mode_id=mode.id if mode else None,
-        ruleset_id=ruleset.id if ruleset else None,
-        format=fmt.key,
-        best_of=body.best_of,
-        final_best_of=body.final_best_of if fmt.has_final else None,
-        max_entrants=body.max_entrants,
-        min_entrants=body.min_entrants,
-        platform=body.platform,
-        restrictions=body.restrictions,
-        location_type=location_type,
-        entry_fee=body.entry_fee,
-        prize=body.prize.strip(),
-        no_show_minutes=body.no_show_minutes,
-        payments=body.payments,
-        signup_form=body.signup_form.model_dump(by_alias=True),
-        delays=[],
-        platform_fee_bps=money.platform_fee_bps(),
-        **settings,
+    event = await publish_hosted_event(
+        user_id,
+        body,
+        db,
+        openai,
+        event_id=uuid.uuid4(),
+        problems=FieldProblems(),
+        registration_open=body.registration_open,
     )
-    facts = event_identity.NewEventFacts(
-        owner_id=host.account_id,
-        host_profile_id=host.id,
-        event_type=_event_type.validate_python(body.event_type),
-        name=body.name.strip(),
-        game_id=game.id,
-        starts_at=body.starts_at,
-        team_size=int(size_a),
-        description=body.description,
-        venue=body.venue.strip() if location_type == "in_person" else "",
-    )
-    lifecycle.start_sign_ups(event, body.registration_open)
-    await event_identity.add_hosted_event(event, facts, db)
-    for profile_public_id in dict.fromkeys(body.admins):
-        await _invite_admin(event, profile_public_id, db)
-    if lifecycle.sign_ups_open(event):
-        await money.fund_guarantee(event, db)
     await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -1319,12 +1413,12 @@ async def update_event(
     public_id: str,
     body: EventUpdate,
     db: AsyncSession,
-    openai: AsyncOpenAI | None = None,
+    openai: AsyncOpenAI,
 ) -> HostedEventView:
     values = body.model_dump(exclude_unset=True)
     values.pop("rules", None)
     if "name" in values:
-        _check_not_blank(values["name"])
+        event_posting.event_name(values["name"])
         # Before taking the row lock: the moderation call is slow.
         await moderate_name(values["name"], openai, "event name")
     acting = await permissions.event_for_action(
@@ -1337,17 +1431,21 @@ async def update_event(
     event = acting.event
     entries = await entries_of(event.id, db, lock=True)
     values = lifecycle.allowed_edits(acting.stage, values)
-    fmt = await lookups.bracket_format(event.format, db)
-    if "final_best_of" in values and not fmt.has_final:
+    bracket_format = await lookups.bracket_format(event.format, db)
+    if "final_best_of" in values and not bracket_format.has_final:
         values["final_best_of"] = None
-    if values.get("best_of") is not None and values["best_of"] % 2 == 0:
-        raise HTTPException(status_code=422, detail="Best of has to be odd.")
-    _check_limits(
-        values.get("min_entrants", event.min_entrants),
-        values.get("max_entrants", event.max_entrants),
-        values.get("final_best_of"),
-        fmt.min_entrants,
-    )
+    problems = FieldProblems()
+    if values.get("best_of") is not None:
+        with problems.gathering():
+            event_posting.odd_best_of(values["best_of"])
+    with problems.gathering():
+        _check_play_settings(
+            final_best_of=values.get("final_best_of"),
+            min_entrants=values.get("min_entrants", event.min_entrants),
+            max_entrants=values.get("max_entrants", event.max_entrants),
+            format_min=bracket_format.min_entrants,
+        )
+    problems.raise_if_any()
     signed_up = sum(1 for e in entries if e.status == "signed_up")
     if (
         "max_entrants" in values
@@ -2272,16 +2370,49 @@ async def admin_reset_bracket(user_id: str, public_id: str, db: AsyncSession) ->
 # ---- admins ----------------------------------------------------------------------------
 
 
+async def _player_to_invite(profile_public_id: str, db: AsyncSession) -> Profiles:
+    profile = await db.scalar(select(Profiles).where(Profiles.public_id == profile_public_id))
+    if profile is None or profile.type != "player":
+        raise NotFound("Player not found.")
+    return profile
+
+
+def _add_admin_invite(event: BracketEvents, player: Profiles, db: AsyncSession) -> None:
+    db.add(
+        BracketEventAdmins(
+            id=uuid.uuid4(), event_id=event.id, profile_id=player.id, status="pending"
+        )
+    )
+
+
+async def _check_new_admins(
+    owner_id: uuid.UUID, picks: list[str], db: AsyncSession
+) -> list[Profiles]:
+    """
+    The players picked to help run a new event, each once. Every one that can't is reported on a
+    field of its own. The other reasons _invite_admin refuses need an event that already exists.
+    """
+
+    problems = FieldProblems()
+    players: list[Profiles] = []
+    for public_id in dict.fromkeys(picks):
+        try:
+            player = await _player_to_invite(public_id, db)
+            permissions.require_on_new_event(
+                owner_id, player.account_id, "be_invited_as_event_admin"
+            )
+        except DomainError as refused:
+            problems.add(f"admins.{public_id}", refused.message)
+        else:
+            players.append(player)
+    problems.raise_if_any()
+    return players
+
+
 async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncSession) -> str:
     """Invites the player profile to help run the event, and returns its username."""
 
-    profile = (
-        (await db.execute(select(Profiles).where(Profiles.public_id == profile_public_id)))
-        .scalars()
-        .first()
-    )
-    if not profile or profile.type != "player":
-        raise HTTPException(status_code=404, detail="Player not found.")
+    profile = await _player_to_invite(profile_public_id, db)
     invitee = [(profile.username, [str(profile.account_id)])]
     await permissions.require_for_accounts(event, invitee, "be_invited_as_event_admin", db)
     existing = (
@@ -2306,11 +2437,7 @@ async def _invite_admin(event: BracketEvents, profile_public_id: str, db: AsyncS
     if count >= MAX_ADMINS:
         raise HTTPException(status_code=409, detail=f"An event can have up to {MAX_ADMINS} admins.")
     await permissions.require_for_accounts(event, invitee, "be_invited_while_signed_up", db)
-    db.add(
-        BracketEventAdmins(
-            id=uuid.uuid4(), event_id=event.id, profile_id=profile.id, status="pending"
-        )
-    )
+    _add_admin_invite(event, profile, db)
     return profile.username
 
 

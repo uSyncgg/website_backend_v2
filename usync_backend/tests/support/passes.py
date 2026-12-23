@@ -62,6 +62,8 @@ class OrderDetails(TypedDict, total=False):
 class LanPage(TypedDict, total=False):
     """What else a listed LAN's page shows. Anything left out is empty."""
 
+    description: str
+    team_size: int
     details: list[str]
     fee_details: list[str]
     header_img: str

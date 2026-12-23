@@ -8,7 +8,7 @@ from sqlalchemy import update
 from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketMatches
 from app.models.host_data import Events
-from app.services import brackets
+from app.services import event_limit
 from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, add_player_profile, create_staff, delete_own_account
 from tests.support.completed_events import complete_event
@@ -251,7 +251,7 @@ async def test_a_player_cant_delete_their_account_while_playing_in_a_live_prize_
 async def test_a_hosts_events_count_towards_how_many_they_can_have(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(brackets, "MAX_EVENTS_PER_HOST", 1)
+    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_ACCOUNT", 1)
     event = await create_event()
 
     another = await client.post(
@@ -270,7 +270,7 @@ async def test_a_hosts_events_count_towards_how_many_they_can_have(
     )
 
     assert another.status_code == 409, another.text
-    assert another.json()["detail"] == "A profile can have up to 1 events."
+    assert another.json()["detail"] == "An account can have up to 1 published events."
 
 
 # ---- matches -----------------------------------------------------------------------------

@@ -57,13 +57,16 @@ Role = Literal[
     # Plays for an entry or entered one: such an account can't also help run the event.
     "signed_up",
     "usync_staff",
-    # Posting an event, before it exists: the account's own host or venue profile.
+    # Posting an event, before it exists: the account's own host profile.
     "hosting_profile_owner",
+    # Posting from a profile with bracket hosting off.
+    "without_bracket_hosting",
     EntrantRole,
 ]
 
-# Players don't host: an event is posted from a profile made for running events.
-HOSTING_PROFILE_TYPES: frozenset[ProfileType] = frozenset({"host", "venue"})
+# Players and orgs don't host: an event is posted from a profile made for running events. Venues
+# can't host for now.
+HOSTING_PROFILE_TYPES: frozenset[ProfileType] = frozenset({"host"})
 
 # Money access is a capability of staff rather than a role, so rules name it on its own.
 Who = Literal[Role, "money_staff", "anyone"]
@@ -132,6 +135,8 @@ INVITEE: frozenset[Who] = frozenset({"invitee"})
 # Pending admins are included: an invite already makes them part of running the event.
 RUNS_THE_EVENT: frozenset[Who] = frozenset({"event_owner", "event_admin", "pending_event_admin"})
 SIGNED_UP: frozenset[Who] = frozenset({"signed_up"})
+HOSTING_PROFILE_OWNER: frozenset[Who] = frozenset({"hosting_profile_owner"})
+HOST_PROFILE_ONLY = Refusal(NotAllowed, "Post events from a host profile.")
 
 
 TEAM_OWNER_OR_CAPTAIN: frozenset[Who] = frozenset({"team_owner", "team_captain"})
@@ -270,9 +275,12 @@ RULES: dict[Action, Rule] = {
     ),
     # Staff cancel through their own route, which refunds and audit logs as staff.
     "cancel_event": Rule(OWNER, EVENT_NOT_FOUND),
-    "post_event": Rule(
-        frozenset({"hosting_profile_owner"}),
-        Refusal(NotAllowed, "Post events from a host or venue profile."),
+    "post_listed_event": Rule(HOSTING_PROFILE_OWNER, HOST_PROFILE_ONLY),
+    "post_hosted_event": Rule(
+        HOSTING_PROFILE_OWNER,
+        HOST_PROFILE_ONLY,
+        barred=frozenset({"without_bracket_hosting"}),
+        barred_refusal=Refusal(NotAllowed, "Bracket hosting is turned off for this profile."),
     ),
     **ENTRANT_RULES,
     "create_listed_bracket": Rule(STAFF, STAFF_ONLY),
@@ -462,21 +470,39 @@ async def require_on(
     return actor
 
 
-async def require_posting_as(user_id: str, profile_public_id: str, db: AsyncSession) -> Profiles:
+async def require_posting_as(
+    user_id: str,
+    profile_public_id: str,
+    action: Literal["post_listed_event", "post_hosted_event"],
+    db: AsyncSession,
+) -> Profiles:
     """
-    The host or venue profile the signed in account posts an event as, once it may. Like staff
-    creating a listed LAN's bracket, this comes before there's an event, so the profile is the
-    only thing the account can hold a role on.
+    The host profile the signed in account posts an event as, once it may. Like staff creating a
+    listed LAN's bracket, this comes before there's an event, so the profile is the only thing the
+    account can hold a role on.
     """
 
     profile = await db.scalar(select(Profiles).where(Profiles.public_id == profile_public_id))
     if profile is None:
-        _refuse_unrelated(None, "post_event")
-    roles: frozenset[Role] = frozenset()
+        _refuse_unrelated(None, action)
+    roles: set[Role] = set()
     if str(profile.account_id) == user_id and profile.type in HOSTING_PROFILE_TYPES:
-        roles = frozenset({"hosting_profile_owner"})
-    require(Actor(user_id, roles, money_access=False, on_listed_lan_bracket=False), "post_event")
+        roles.add("hosting_profile_owner")
+    if not profile.bracket_hosting:
+        roles.add("without_bracket_hosting")
+    actor = Actor(user_id, frozenset(roles), money_access=False, on_listed_lan_bracket=False)
+    require(actor, action)
     return profile
+
+
+def require_on_new_event(owner_id: uuid.UUID, account_id: uuid.UUID, action: Action) -> None:
+    """
+    require_for_accounts for an event that isn't stored yet, so nobody but its owner has a role
+    on it.
+    """
+
+    roles: frozenset[Role] = frozenset({"event_owner"} if account_id == owner_id else ())
+    require(Actor(str(account_id), roles, money_access=False, on_listed_lan_bracket=False), action)
 
 
 async def require_as_staff(user_id: str, action: Action, db: AsyncSession) -> None:

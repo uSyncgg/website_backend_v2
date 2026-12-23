@@ -7,7 +7,7 @@ from sqlalchemy import delete, select, text
 from app.core.db import AsyncSessionLocal
 from app.core.results import affected_rows
 from app.models.teams import TeamInvites
-from app.services import event_issues, event_money, match_chats, matches, payouts
+from app.services import event_drafts, event_issues, event_money, match_chats, matches, payouts
 from app.services.notifications import delete_old_read
 
 logger = logging.getLogger(__name__)
@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 #   a result close themselves;
 # - read notifications older than 90 days, and answered team invites older than 90 days, are
 #   deleted;
+# - draft events nobody has edited for 30 days are deleted;
 # - events with money that reach their start time short of their minimum entrants are cancelled
 #   and everyone is refunded (each event row-locked with SKIP LOCKED, so a request working on it
 #   isn't waited on; the next tick picks it up);
@@ -50,6 +51,7 @@ async def sweep_once() -> None:
         await event_issues.housekeep(db)
         chats_closed = await match_chats.sweep(db)
         removed = await delete_old_read(db)
+        drafts = await event_drafts.delete_expired(db)
         cutoff = datetime.now(UTC) - timedelta(days=INVITE_RETENTION_DAYS)
         invites = affected_rows(
             await db.execute(
@@ -62,14 +64,15 @@ async def sweep_once() -> None:
         await payouts.alert_held(held)
         if chats_closed:
             logger.info("Bracket sweep: %s match chats closed.", chats_closed)
-        if raised or stalled or removed or invites or cancelled or paid:
+        if raised or stalled or removed or invites or drafts or cancelled or paid:
             logger.info(
-                "Bracket sweep: %s one-sided reports and %s stalled matches queued, %s notifications and %s invites deleted, "
+                "Bracket sweep: %s one-sided reports and %s stalled matches queued, %s notifications, %s invites and %s draft events deleted, "
                 "%s events cancelled below their minimum, %s paid out.",
                 raised,
                 stalled,
                 removed,
                 invites,
+                drafts,
                 cancelled,
                 paid,
             )

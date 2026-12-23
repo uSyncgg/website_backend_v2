@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
+from app.core.errors import FieldProblems, InvalidFields
 from app.models.brackets import BracketEntries, BracketEntryPlayers, BracketEvents
 from app.models.host_data import CancelReason, Events
 from app.models.users import Profiles
@@ -103,21 +104,19 @@ def money(cents: int) -> str:
 
 
 def _check_payout_structure(shares: list[int] | None) -> list[int]:
-    if not isinstance(shares, list) or not 1 <= len(shares) <= MAX_PAID_PLACES:
-        raise HTTPException(status_code=422, detail=f"Pay between 1 and {MAX_PAID_PLACES} places.")
-    if any(not isinstance(s, int) or isinstance(s, bool) or s < 100 for s in shares):
-        raise HTTPException(
-            status_code=422,
-            detail="Every paid place gets at least 1% of the prize pool, in whole hundredths of a percent.",
+    if not shares or len(shares) > MAX_PAID_PLACES:
+        raise InvalidFields.one("payoutStructure", f"Pay between 1 and {MAX_PAID_PLACES} places.")
+    problems = FieldProblems()
+    if any(share < 100 for share in shares):
+        problems.add(
+            "payoutStructure",
+            "Every paid place gets at least 1% of the prize pool, in whole hundredths of a percent.",
         )
     if any(lower_place > higher_place for higher_place, lower_place in pairwise(shares)):
-        raise HTTPException(
-            status_code=422, detail="A place can't be paid more than the place above it."
-        )
+        problems.add("payoutStructure", "A place can't be paid more than the place above it.")
     if sum(shares) != 10_000:
-        raise HTTPException(
-            status_code=422, detail="The payout percentages have to add up to 100%."
-        )
+        problems.add("payoutStructure", "The payout percentages have to add up to 100%.")
+    problems.raise_if_any()
     return shares
 
 
@@ -166,60 +165,49 @@ def money_settings(
     fee = merged["entry_fee_cents"] or None
     funding = merged["prize_funding"] or None
 
+    problems = FieldProblems()
     if fee is not None and not ENTRY_FEE_MIN_CENTS <= fee <= ENTRY_FEE_MAX_CENTS:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Entry fees are {money(ENTRY_FEE_MIN_CENTS)} to {money(ENTRY_FEE_MAX_CENTS)} per player.",
+        problems.add(
+            "entryFeeCents",
+            f"Entry fees are {money(ENTRY_FEE_MIN_CENTS)} to {money(ENTRY_FEE_MAX_CENTS)} per player.",
         )
     if fee is not None and sells_passes:
-        raise HTTPException(
-            status_code=422, detail="An event can take wallet entry fees or sell passes, not both."
+        problems.add(
+            "entryFeeCents", "An event can take wallet entry fees or sell passes, not both."
         )
 
+    settings: MoneyColumns = {
+        "entry_fee_cents": fee,
+        "prize_funding": funding,
+        "guarantee_cents": None,
+        "host_cut_bps": None,
+        "payout_structure": None,
+    }
     if funding is None:
         if fee is not None:
-            raise HTTPException(
-                status_code=422,
-                detail="Choose how the prize is paid: guaranteed by you, or from the entry fees.",
+            problems.add(
+                "prizeFunding",
+                "Choose how the prize is paid: guaranteed by you, or from the entry fees.",
             )
-        return {
-            "entry_fee_cents": None,
-            "prize_funding": None,
-            "guarantee_cents": None,
-            "host_cut_bps": None,
-            "payout_structure": None,
-        }
-    if funding == "entry_funded":
+    elif funding == "entry_funded":
         if fee is None:
-            raise HTTPException(
-                status_code=422, detail="A prize paid from entry fees needs an entry fee."
-            )
+            problems.add("entryFeeCents", "A prize paid from entry fees needs an entry fee.")
         cut = merged["host_cut_bps"] or 0
         if not 0 <= cut <= HOST_CUT_MAX_BPS:
-            raise HTTPException(
-                status_code=422, detail="Your cut can be 0% to 50% of the entry fees."
-            )
-        return {
-            "entry_fee_cents": fee,
-            "prize_funding": funding,
-            "guarantee_cents": None,
-            "host_cut_bps": cut,
-            "payout_structure": _check_payout_structure(merged["payout_structure"]),
-        }
-    if funding == "guaranteed":
+            problems.add("hostCutBps", "Your cut can be 0% to 50% of the entry fees.")
+        settings["host_cut_bps"] = cut
+    elif funding == "guaranteed":
         guarantee = merged["guarantee_cents"]
         if not guarantee or guarantee <= 0 or guarantee % 100:
-            raise HTTPException(
-                status_code=422, detail="A guaranteed prize is a whole number of dollars."
-            )
-        return {
-            "entry_fee_cents": fee,
-            "prize_funding": funding,
-            "guarantee_cents": guarantee,
-            "host_cut_bps": None,
-            "payout_structure": _check_payout_structure(merged["payout_structure"]),
-        }
-    raise HTTPException(status_code=422, detail="Unknown prize funding.")
+            problems.add("guaranteeCents", "A guaranteed prize is a whole number of dollars.")
+        settings["guarantee_cents"] = guarantee
+    else:
+        problems.add("prizeFunding", "Unknown prize funding.")
+    if funding in ("entry_funded", "guaranteed"):
+        with problems.gathering():
+            settings["payout_structure"] = _check_payout_structure(merged["payout_structure"])
+    problems.raise_if_any()
+    return settings
 
 
 def platform_fee_bps() -> int:
@@ -342,6 +330,15 @@ async def _spendable(wallet: Wallets, db: AsyncSession) -> int:
     return sum(max(accounts[t].balance_cents, 0) for t in ledger.SPENDABLE)
 
 
+def _frozen(cant_pay: str) -> HTTPException:
+    """The refusal of a frozen wallet's own account, told what it can't pay for."""
+
+    return HTTPException(
+        status_code=409,
+        detail=f"Your wallet is frozen after a disputed deposit, so it can't pay {cant_pay}. Contact uSync support.",
+    )
+
+
 def auto_pay_on(wallet: Wallets) -> bool:
     return wallet.auto_pay_until is not None and wallet.auto_pay_until > clock.now()
 
@@ -418,10 +415,7 @@ async def plan_charges(
                 status_code=409, detail="Make a player profile first: your wallet comes with it."
             )
         if wallet.frozen_at is not None:
-            raise HTTPException(
-                status_code=409,
-                detail="Your wallet is frozen after a disputed deposit, so it can't pay entry fees. Contact uSync support.",
-            )
+            raise _frozen("entry fees")
         if await _spendable(wallet, db) < cents:
             raise HTTPException(
                 status_code=409,
@@ -672,7 +666,9 @@ async def fund_guarantee(event: BracketEvents, db: AsyncSession) -> None:
     if cents is None:
         # ck_bracket_events_money doesn't let a guaranteed event have no guarantee.
         raise RuntimeError(f"Guaranteed event {event.id} has no guarantee.")
-    if wallet is None or wallet.frozen_at is not None or await _spendable(wallet, db) < cents:
+    if wallet is not None and wallet.frozen_at is not None:
+        raise _frozen("guaranteed prizes")
+    if wallet is None or await _spendable(wallet, db) < cents:
         raise HTTPException(
             status_code=409,
             detail=(
