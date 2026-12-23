@@ -7,11 +7,12 @@ from sqlalchemy.orm import contains_eager
 from app.models.games import Games
 from app.models.host_data import Events, LeagueEvents
 from app.schemas.events import LeaguesOut
+from app.services import event_lifecycle as lifecycle
 
 
 def listed_leagues() -> Select[tuple[LeagueEvents]]:
     """
-    Every listed league, divisions included, with its event and game loaded. Start every listed
+    Every listed league, divisions, Past and Cancelled Events included, with its event and game loaded. Start every listed
     league query here: hosted leagues can't be shown or claimed as listings. Filter on
     LeagueEvents, Events or Games.
     """
@@ -59,6 +60,7 @@ def league_page(league: LeagueEvents) -> LeaguesOut:
             "header_img": event.header_img,
             "banner_img": event.banner_img,
             "verified": event.verified,
+            "stage": lifecycle.listed_stage_of(event),
             "path": event.path,
             "group": league.group,
             "is_hs": league.is_hs,

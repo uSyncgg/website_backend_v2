@@ -12,6 +12,7 @@ from app.models.host_data import (
     WagerEvents,
     XpEvents,
 )
+from app.services import event_lifecycle as lifecycle
 from app.services.listed_lans import lan_page, listed_lans
 from app.services.listed_leagues import league_page, listed_leagues
 
@@ -68,7 +69,8 @@ def _format_sitemap_entries(entries: dict[str, list[ListedPage]]) -> list[Sitema
 
 async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[ListedPage]:
     """
-    Asynchronous helper function to fetch all sitemap entries based on event.
+    Asynchronous helper function to fetch all sitemap entries based on event. Past Events stay, as they
+    keep bringing in search traffic; Cancelled ones go.
 
     ::param db the Asynchronous database Session
     ::param event the string containing the event
@@ -77,7 +79,7 @@ async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[ListedPag
     """
 
     if event == "lans":
-        lans = (await db.scalars(listed_lans())).all()
+        lans = (await db.scalars(listed_lans().where(~lifecycle.event_cancelled_clause()))).all()
         return [
             {
                 "path": (page := lan_page(lan)).path,
@@ -88,7 +90,9 @@ async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[ListedPag
         ]
 
     if event == "leagues":
-        leagues = (await db.scalars(listed_leagues())).all()
+        leagues = (
+            await db.scalars(listed_leagues().where(~lifecycle.event_cancelled_clause()))
+        ).all()
         return [
             {
                 "path": (league_out := league_page(league)).path,

@@ -1068,8 +1068,8 @@ async def discover_events(
 ) -> HostedEventCardListView:
     """
     The Hosted Events a game's Leagues / LANs / Tournaments page lists, soonest first: every one of
-    that game and type that isn't cancelled or complete. One whose start is more than
-    DISCOVER_GRACE past without a published bracket is left out.
+    that game and type but Past and Cancelled Events. One whose start is more than DISCOVER_GRACE
+    past without a published bracket is left out.
     """
 
     game = await lookups.game_by_key(game_key, db)
@@ -1084,15 +1084,11 @@ async def discover_events(
             ~lifecycle.cancelled_clause(),
             # Not a listed LAN's bracket: the game page lists the listed LAN itself.
             Events.hosting == "hosted",
-        )
-        .where(
+            ~lifecycle.past_event_clause(),
             or_(
-                lifecycle.bracket_in_play_clause(),
-                and_(
-                    ~lifecycle.bracket_published_clause(),
-                    Events.starts_at >= clock.now() - DISCOVER_GRACE,
-                ),
-            )
+                lifecycle.bracket_published_clause(),
+                Events.starts_at >= clock.now() - DISCOVER_GRACE,
+            ),
         )
     )
     after = _after_soonest(cursor)

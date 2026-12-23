@@ -25,6 +25,7 @@ from app.schemas.staff_passes import (
     StaffSharedPassCapacity,
 )
 from app.services import PassOrderStatus
+from app.services import event_lifecycle as lifecycle
 from app.services.listed_brackets import linked_bracket
 from app.services.listed_lans import lan_page, listed_lans
 from app.services.pass_holds import inside_pass_hold
@@ -35,7 +36,7 @@ from app.services.pass_holds import inside_pass_hold
 
 async def get_pass_events(db: AsyncSession) -> StaffPassEventsOut:
     """
-    Every non-archived listed LAN with at least one pass tier, by name.
+    Every listed LAN with at least one pass tier that isn't a Past Event, by name.
 
     ::param db the read-only database session
 
@@ -53,7 +54,7 @@ async def get_pass_events(db: AsyncSession) -> StaffPassEventsOut:
             await db.execute(
                 listed_lans()
                 .add_columns(tier_count_query)
-                .where(Events.archived.is_(False), tier_count_query > 0)
+                .where(~lifecycle.past_event_clause(), tier_count_query > 0)
                 .order_by(Events.name, LanEvents.event_id)
             )
         )
@@ -80,7 +81,7 @@ async def get_pass_event(
     event_id: uuid.UUID, status: PassOrderStatus, db: AsyncSession
 ) -> StaffPassEventOut:
     """
-    One listed LAN's pass page. Unlike the Passes tab, archived LANs are shown, so a link to
+    One listed LAN's pass page. Unlike the Passes tab, Past Events are shown, so a link to
     one keeps working.
 
     ::param event_id the listed LAN's event id

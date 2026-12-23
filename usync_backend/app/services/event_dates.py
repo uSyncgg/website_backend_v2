@@ -27,10 +27,12 @@ def venue_dates(starts_at: datetime, end_date: date, timezone: str) -> str:
     return f"{first_day:%B} {first_day.day} - {end_date.day}, {end_date.year}"
 
 
-def starts_after(end_date: date, timezone: str, starts_at: datetime) -> bool:
-    """Whether a start is later than an event's last day at the venue."""
+def is_after_last_day(end_date: date, timezone: str, at: datetime) -> bool:
+    """Whether a time is later than an event's last day at the venue."""
 
-    return starts_at.astimezone(ZoneInfo(timezone)).date() > end_date
+    # By the date at the venue, not by midnight as an instant: when the clocks change, a midnight
+    # can be skipped or come twice, but every instant has one date.
+    return at.astimezone(ZoneInfo(timezone)).date() > end_date
 
 
 def check_starts_by_end_date(event: Events, starts_at: datetime) -> None:
@@ -38,7 +40,7 @@ def check_starts_by_end_date(event: Events, starts_at: datetime) -> None:
 
     if event.end_date is None or event.timezone is None:
         return
-    if starts_after(event.end_date, event.timezone, starts_at):
+    if is_after_last_day(event.end_date, event.timezone, starts_at):
         raise Invalid(f"This event ends on {_day(event.end_date)}, so it can't start after that.")
 
 

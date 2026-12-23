@@ -8,6 +8,7 @@ from sqlalchemy.orm import contains_eager
 from app.models.games import Games
 from app.models.host_data import Events, LanEvents
 from app.schemas.events import LansOut
+from app.services import event_lifecycle as lifecycle
 from app.services.event_dates import listed_lan_dates
 from app.services.event_identity import team_size_label
 from app.services.event_money import money
@@ -20,7 +21,7 @@ def listed_lans() -> Select[tuple[LanEvents]]:
     """
     Every listed LAN, with its event and game loaded. Start every listed LAN query here: hosted
     LANs are in lan_events too, and can't be shown, claimed or sold passes for as listings.
-    Archived and cancelled ones are included. Filter on LanEvents, Events or Games.
+    Past and Cancelled Events are included. Filter on LanEvents, Events or Games.
     """
 
     return (
@@ -112,6 +113,7 @@ def lan_page(lan: LanEvents) -> LansOut:
     """
 
     event = lan.event
+    stage = lifecycle.listed_stage_of(event)
     return LansOut.model_validate(
         {
             "event_id": lan.event_id,
@@ -124,7 +126,8 @@ def lan_page(lan: LanEvents) -> LansOut:
             "header_img": event.header_img,
             "banner_img": event.banner_img,
             "verified": event.verified,
-            "archived": event.archived,
+            "stage": stage,
+            "archived": stage == "complete",
             "path": event.path,
             # The map leaves out a LAN at 0, 0.
             "lat": lan.lat or 0.0,

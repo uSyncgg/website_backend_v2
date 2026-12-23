@@ -81,7 +81,8 @@ class Events(Base):
     seo_title: Mapped[str | None] = mapped_column(Text)
     seo_description: Mapped[str | None] = mapped_column(Text)
     verified: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
-    archived: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    # Unused, and dropped by a later migration: event_lifecycle works out which are Past Events.
+    archived: Mapped[bool] = mapped_column(server_default=text("false"))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancel_reason: Mapped[CancelReason | None] = mapped_column(Text)
     # What a listed event's page says it costs and pays. Hosted events' money is on bracket_events.

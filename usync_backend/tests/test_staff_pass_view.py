@@ -29,7 +29,7 @@ async def test_passes_tab_lists_a_listed_lan_that_sells_passes_with_its_tier_cou
 ):
     staff = await create_staff(can_manage_money=False)
     lan = await create_lan(
-        name="Basai Crown Series", first_day=date(2026, 12, 12), last_day=date(2026, 12, 14)
+        name="Basai Crown Series", first_day=date(2030, 12, 12), last_day=date(2030, 12, 14)
     )
     await add_tier(lan, tier_name="Spectator")
     await add_tier(lan, tier_name="Team")
@@ -40,7 +40,7 @@ async def test_passes_tab_lists_a_listed_lan_that_sells_passes_with_its_tier_cou
         {
             "id": str(lan.event_id),
             "name": "Basai Crown Series",
-            "date": "December 12 - 14, 2026",
+            "date": "December 12 - 14, 2030",
             "path": f"/{lan.slug}",
             "tier_count": 2,
             "total_paid": 0,
@@ -50,14 +50,14 @@ async def test_passes_tab_lists_a_listed_lan_that_sells_passes_with_its_tier_cou
     ]
 
 
-async def test_passes_tab_leaves_out_archived_and_passless_listed_lans(
+async def test_passes_tab_leaves_out_past_and_passless_listed_lans(
     client: httpx.AsyncClient,
 ):
     staff = await create_staff(can_manage_money=False)
     selling = await create_lan(name="Selling")
     await add_tier(selling)
-    archived = await create_lan(name="Archived", archived=True)
-    await add_tier(archived)
+    past = await create_lan(name="Past", first_day=date(2025, 1, 1))
+    await add_tier(past)
     await create_lan(name="No passes")
 
     events = await pass_events(client, staff)
@@ -125,9 +125,9 @@ async def test_pass_page_of_an_unknown_event_or_one_without_pass_tiers_is_not_fo
         assert page.status_code == 404
 
 
-async def test_pass_page_still_shows_an_archived_listed_lan(client: httpx.AsyncClient):
+async def test_pass_page_still_shows_a_past_listed_lan(client: httpx.AsyncClient):
     staff = await create_staff(can_manage_money=False)
-    lan = await create_lan(name="Last year", archived=True)
+    lan = await create_lan(name="Last year", first_day=date(2025, 1, 1))
     await add_tier(lan)
 
     page = await pass_page(client, staff.headers, lan.event_id)
