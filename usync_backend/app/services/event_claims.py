@@ -19,6 +19,7 @@ from app.models.host_data import (
 )
 from app.models.users import Profiles
 from app.schemas.event_claims import ClaimTargetOut, EventClaimIn
+from app.services import event_lifecycle as lifecycle
 from app.services.email import send_event_claim_notification
 from app.services.images import read_image_upload
 from app.services.listed_lans import lan_page, listed_lan
@@ -72,14 +73,17 @@ async def _find_event(event_id: uuid.UUID, db: AsyncSession) -> ClaimTarget:
 
     lan = await listed_lan(event_id, db)
     if lan is not None:
-        page = lan_page(lan)
-        return ClaimTarget(page.name, "lan", lan.event.user_id, page.stage == "cancelled")
+        return ClaimTarget(
+            lan_page(lan).name, "lan", lan.event.user_id, lifecycle.is_cancelled(lan.event)
+        )
 
     league = await listed_league(event_id, db)
     if league is not None:
-        league_out = league_page(league)
         return ClaimTarget(
-            league_out.name, "league", league.event.user_id, league_out.stage == "cancelled"
+            league_page(league).name,
+            "league",
+            league.event.user_id,
+            lifecycle.is_cancelled(league.event),
         )
 
     listings = union_all(

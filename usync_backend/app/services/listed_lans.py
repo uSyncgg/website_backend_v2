@@ -113,7 +113,6 @@ def lan_page(lan: LanEvents) -> LansOut:
     """
 
     event = lan.event
-    stage = lifecycle.listed_stage_of(event)
     return LansOut.model_validate(
         {
             "event_id": lan.event_id,
@@ -126,8 +125,8 @@ def lan_page(lan: LanEvents) -> LansOut:
             "header_img": event.header_img,
             "banner_img": event.banner_img,
             "verified": event.verified,
-            "stage": stage,
-            "archived": stage == "complete",
+            "stage": lifecycle.listed_stage_of(event),
+            "archived": lifecycle.is_past_listed_event(event),
             "path": event.path,
             # The map leaves out a LAN at 0, 0.
             "lat": lan.lat or 0.0,

@@ -54,8 +54,11 @@ ListedStage = Literal["upcoming", "underway", "complete", "cancelled"]
 _STAGE_OF_BRACKET: dict[BracketStatus, Stage] = {"published": "live", "complete": "complete"}
 
 
-def is_cancelled(event: BracketEvents) -> bool:
-    return event.event.cancelled_at is not None
+def is_cancelled(event: Events | BracketEvents) -> bool:
+    """::param event the event's own row, or its bracket's"""
+
+    own = event.event if isinstance(event, BracketEvents) else event
+    return own.cancelled_at is not None
 
 
 def cancelled_clause() -> ColumnElement[bool]:
@@ -97,7 +100,7 @@ def listed_stage_of(event: Events) -> ListedStage:
     """
 
     now = clock.now()
-    if event.cancelled_at is not None:
+    if is_cancelled(event):
         return "cancelled"
     if event.starts_at is None or event.starts_at > now:
         return "upcoming"
@@ -111,6 +114,12 @@ def listed_stage_of(event: Events) -> ListedStage:
 # ---- Past Events and listings ----------------------------------------------------------
 # For queries on Events, listed and hosted. Not for listed platforms or league parents: they aren't
 # events, so they have no stage.
+
+
+def is_past_listed_event(event: Events) -> bool:
+    """past_event_clause, for a listed event already loaded."""
+
+    return listed_stage_of(event) == "complete"
 
 
 def past_event_clause() -> ColumnElement[bool]:
