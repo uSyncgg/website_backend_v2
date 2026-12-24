@@ -121,7 +121,7 @@ async def create_listed_bracket(
 
     has_tiers = select(EventPassTiers.id).where(EventPassTiers.event_id == LanEvents.event_id)
     # The lock makes a second, concurrent create wait and then see the first bracket. key_share, so
-    # it doesn't hold up pass orders, whose foreign key check locks the event too.
+    # it doesn't hold up new rows that point at the event, whose foreign key check locks it too.
     lan = await db.scalar(
         listed_lans()
         .where(LanEvents.event_id == lan_id, has_tiers.exists())
