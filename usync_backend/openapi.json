@@ -2536,7 +2536,7 @@
           "Admin"
         ],
         "summary": "Admincancelevent",
-        "description": "Cancels a listed or hosted event (by its id, or its bracket's public id) with everything in it,\nand refunds every entry fee and the guaranteed prize. Final. One that held money needs an admin\nallowed to manage money. Audit logged.",
+        "description": "Cancels a listed or hosted event (by its id, or its bracket's public id) with everything in it,\nand refunds every entry fee and the guaranteed prize. Final. Only Money Staff can cancel one that\nheld money. Audit logged.",
         "operationId": "adminCancelEvent_admin_events__event_id__cancel_post",
         "security": [
           {

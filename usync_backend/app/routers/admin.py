@@ -400,8 +400,8 @@ async def adminCancelEvent(
 ) -> CancelledEvent:
     """
     Cancels a listed or hosted event (by its id, or its bracket's public id) with everything in it,
-    and refunds every entry fee and the guaranteed prize. Final. One that held money needs an admin
-    allowed to manage money. Audit logged.
+    and refunds every entry fee and the guaranteed prize. Final. Only Money Staff can cancel one that
+    held money. Audit logged.
     """
 
     return await cancel_as_staff(claims, event_id, body.reason, db, after_commit)
