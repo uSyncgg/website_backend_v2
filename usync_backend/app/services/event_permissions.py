@@ -458,8 +458,26 @@ async def event_for_action(
     event = await event_by_public_id(public_id, db, lock=lock)
     actor = await actor_for(user_id, event, db)
     chosen = action(actor) if callable(action) else action
-    require(actor, chosen)
-    return await _acting_on(event, actor, when or chosen, db, lock=lock)
+    return await require_on_bracket(actor, event, chosen, db, lock=lock, when=when)
+
+
+async def require_on_bracket(
+    actor: Actor,
+    event: BracketEvents,
+    action: Action,
+    db: AsyncSession,
+    *,
+    lock: bool,
+    when: Action | None = None,
+) -> ActingOn:
+    """
+    event_for_action, for an event and actor already loaded: who, then when.
+
+    ::param lock row-lock the bracket, as the caller has the event
+    """
+
+    require(actor, action)
+    return await _acting_on(event, actor, when or action, db, lock=lock)
 
 
 @dataclass(frozen=True)
@@ -582,9 +600,8 @@ async def require_posting_as(
     db: AsyncSession,
 ) -> Profiles:
     """
-    The host profile the signed in account posts an event as, once it may. Like staff creating a
-    listed LAN's bracket, this comes before there's an event, so the profile is the only thing the
-    account can hold a role on.
+    The host profile the signed in account posts an event as, once it may. This comes before
+    there's an event, so the profile is the only thing the account can hold a role on.
     """
 
     profile = await db.scalar(select(Profiles).where(Profiles.public_id == profile_public_id))
@@ -608,16 +625,6 @@ def require_on_new_event(owner_id: uuid.UUID, account_id: uuid.UUID, action: Act
 
     roles: frozenset[Role] = frozenset({"event_owner"} if account_id == owner_id else ())
     require(Actor(str(account_id), roles, money_access=False, on_listed_lan_bracket=False), action)
-
-
-async def require_as_staff(user_id: str, action: Action, db: AsyncSession) -> None:
-    """
-    For staff actions before there's an event to act on (creating a listed LAN's bracket), so
-    the account holds no role but staff.
-    """
-
-    staff_roles, money_access = await _staff(user_id, db)
-    require(Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=True), action)
 
 
 def _profiles_of(account_id: str) -> Select[tuple[uuid.UUID]]:

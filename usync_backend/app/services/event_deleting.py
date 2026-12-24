@@ -97,8 +97,9 @@ async def can_delete(actor: permissions.Actor, event: BracketEvents, db: AsyncSe
 
     try:
         if access.is_listed_lan_bracket(event):
-            permissions.require(actor, "delete_listed_bracket")
-            await lifecycle.require("delete_listed_bracket", event, db, lock=False)
+            await permissions.require_on_bracket(
+                actor, event, "delete_listed_bracket", db, lock=False
+            )
             await _require_no_bracket_money(event, db)
         else:
             target = EventAndBracket(event.event, event)

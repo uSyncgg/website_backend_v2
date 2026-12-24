@@ -391,8 +391,14 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
 }
 
 # Actions on a whole event, listed or hosted, rather than on its bracket.
-WholeEventAction = Literal["cancel_event", "cancel_any_event", "delete_event", "delete_any_event"]
-ListedEventAction = WholeEventAction | Literal["create_listed_bracket"]
+WholeEventAction = Literal[
+    "cancel_event",
+    "cancel_any_event",
+    "delete_event",
+    "delete_any_event",
+    # Only on a listed LAN, while it has no bracket to act on.
+    "create_listed_bracket",
+]
 
 _STARTED_CANT_DELAY = "This event has started, so only uSync can delay it. Contact uSync support."
 
@@ -463,12 +469,6 @@ def _apply[InStage: str](rule: StageRule[InStage], stage: InStage) -> bool:
     return stage in rule.no_op
 
 
-def require_on_listed(action: ListedEventAction, event: Events) -> bool:
-    """_apply for a listed event, by its own stage."""
-
-    return _apply(LISTED_STAGE_RULES[action], listed_stage_of(event))
-
-
 async def require_on_whole(
     action: WholeEventAction, target: EventAndBracket, db: AsyncSession, *, lock: bool
 ) -> bool:
@@ -481,7 +481,7 @@ async def require_on_whole(
 
     event = target.event
     if event.hosting == "listed":
-        no_op = require_on_listed(action, event)
+        no_op = _apply(LISTED_STAGE_RULES[action], listed_stage_of(event))
         if action == "delete_event" and _cancelled_after_start(event):
             raise Conflict(_STARTED_CANT_DELETE)
         return no_op
