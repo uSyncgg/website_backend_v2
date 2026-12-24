@@ -338,6 +338,8 @@ LISTED_ACTIONS: dict[str, ListedAction] = {
     "cancel_any_event": ListedAction("staff_cancel_event_by_event_id", "usync_staff"),
     "delete_event": ListedAction("delete_event_before_cancelling_it", "event_owner"),
     "delete_any_event": ListedAction("delete_event_before_cancelling_it", "usync_staff"),
+    "delay": ListedAction("delay", "event_owner"),
+    "delay_any_lan": ListedAction("delay", "usync_staff"),
     "delete_listed_bracket": ListedAction("delete_listed_bracket", "money_staff"),
     "see_listed_bracket_entrants": ListedAction("staff_list_entrants", "usync_staff"),
     "add_listed_bracket_entrant": ListedAction("staff_add_entrant", "usync_staff"),

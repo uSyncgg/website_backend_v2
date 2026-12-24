@@ -1537,7 +1537,10 @@ async def delay_start(
     Moves the start time and tells everyone entered.
     """
 
-    event = (await permissions.event_for_action(user_id, public_id, "delay", db, lock=True)).event
+    acting = await permissions.event_for_action(
+        user_id, public_id, permissions.delaying, db, lock=True
+    )
+    event = acting.event
     event.delays = [
         *(event.delays or []),
         {

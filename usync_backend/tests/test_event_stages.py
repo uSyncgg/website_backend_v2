@@ -159,6 +159,9 @@ CONTACT_USYNC = Refused(
 CANT_DELETE_STARTED = Refused(
     409, "This event has started, so only uSync can delete it. Contact uSync support."
 )
+CANT_DELAY_STARTED = Refused(
+    409, "This event has started, so only uSync can delay it. Contact uSync support."
+)
 
 
 def listed_stages(default: Outcome, **by_stage: Outcome) -> dict[ListedStage, Outcome]:
@@ -182,6 +185,14 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
         cancelled=ALLOWED,
     ),
     "delete_any_event": listed_stages(ALLOWED),
+    # Its owner can't make a LAN that has started Upcoming again.
+    "delay": listed_stages(
+        ALLOWED,
+        underway=CANT_DELAY_STARTED,
+        complete=CANT_DELAY_STARTED,
+        cancelled=CANCELLED,
+    ),
+    "delay_any_lan": listed_stages(ALLOWED, cancelled=CANCELLED),
     "delete_listed_bracket": listed_stages(ALLOWED, cancelled=CANCELLED),
     "see_listed_bracket_entrants": listed_stages(ALLOWED),
     "add_listed_bracket_entrant": listed_stages(ALLOWED, cancelled=CANCELLED),

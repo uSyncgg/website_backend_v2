@@ -306,8 +306,10 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "edit_best_of": _read_only(),
     # Live and Completed drop the frozen fields and refuse reopening: allowed_edits.
     "edit_details": _read_only(),
-    # Once underway, a "start time moved" notice would mislead everyone entered.
+    # Once underway, a "start time moved" notice would mislead everyone entered. A listed LAN's own
+    # stage decides instead (LISTED_STAGE_RULES), and staff only delay those.
     "delay": _until_live("The bracket is live, so the start can't be delayed."),
+    "delay_any_lan": _every_stage(),
     "remove_entrant": _until_live("The bracket is live, so the entrant list is locked."),
     "save_draft": _until_live("The bracket is already live. Reset it to reseed."),
     # Needs a draft: bracket_for. Today: allowed with sign-ups open, and a no-op once Live.
@@ -388,15 +390,11 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "reset_playoff": _once_live(PLAYOFF_NOT_READY),
 }
 
-# A listed LAN's bracket, where its rule differs from a hosted event's.
-LISTED_LAN_BRACKET_RULES: dict[Action, StageRule[Stage]] = {
-    # Spec #28 refuses a delay once Live for hosted events only.
-    "delay": _read_only(),
-}
-
 # Actions on a whole event, listed or hosted, rather than on its bracket.
 WholeEventAction = Literal["cancel_event", "cancel_any_event", "delete_event", "delete_any_event"]
 ListedEventAction = WholeEventAction | Literal["create_listed_bracket"]
+
+_STARTED_CANT_DELAY = "This event has started, so only uSync can delay it. Contact uSync support."
 
 _STARTED_CONTACT_USYNC = (
     "This event has started, so only uSync can cancel it. Contact uSync support."
@@ -404,7 +402,17 @@ _STARTED_CONTACT_USYNC = (
 _STARTED_CANT_DELETE = "This event has started, so only uSync can delete it. Contact uSync support."
 
 # When a listed event allows an action, by its own stage. A listed LAN's bracket has no say.
-LISTED_STAGE_RULES: dict[ListedEventAction, StageRule[ListedStage]] = {
+LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
+    # Once it has started, a later start would make it Upcoming again, when its owner can cancel
+    # and delete it and team passes are on sale.
+    "delay": StageRule(
+        {
+            "underway": _STARTED_CANT_DELAY,
+            "complete": _STARTED_CANT_DELAY,
+            "cancelled": CANCELLED,
+        }
+    ),
+    "delay_any_lan": StageRule({"cancelled": CANCELLED}),
     "cancel_event": StageRule(
         {"underway": _STARTED_CONTACT_USYNC, "complete": _STARTED_CONTACT_USYNC},
         frozenset({"cancelled"}),
@@ -443,17 +451,12 @@ class Allowed:
     no_op: bool
 
 
-def require_in(action: Action, stage: Stage, *, listed_lan_bracket: bool = False) -> bool:
+def _apply[InStage: str](rule: StageRule[InStage], stage: InStage) -> bool:
     """
     Raises the stage's refusal (Conflict) unless it allows the action. True when the action changes
     nothing in this stage.
     """
 
-    rule = (listed_lan_bracket and LISTED_LAN_BRACKET_RULES.get(action)) or STAGE_RULES[action]
-    return _apply(rule, stage)
-
-
-def _apply[InStage: str](rule: StageRule[InStage], stage: InStage) -> bool:
     refusal = rule.refused.get(stage)
     if refusal is not None:
         raise Conflict(refusal)
@@ -461,7 +464,7 @@ def _apply[InStage: str](rule: StageRule[InStage], stage: InStage) -> bool:
 
 
 def require_on_listed(action: ListedEventAction, event: Events) -> bool:
-    """require_in for a listed event, by its own stage."""
+    """_apply for a listed event, by its own stage."""
 
     return _apply(LISTED_STAGE_RULES[action], listed_stage_of(event))
 
@@ -470,7 +473,7 @@ async def require_on_whole(
     action: WholeEventAction, target: EventAndBracket, db: AsyncSession, *, lock: bool
 ) -> bool:
     """
-    require_in for a listed or hosted event. Its owner also can't delete one that was cancelled only
+    _apply for a listed or hosted event. Its owner also can't delete one that was cancelled only
     after it had begun, whoever cancelled it.
 
     ::param lock row-lock the bracket, as the caller has the event
@@ -523,16 +526,17 @@ async def _went_live(event: BracketEvents, bracket: Brackets | None, db: AsyncSe
 async def require(action: Action, event: BracketEvents, db: AsyncSession, *, lock: bool) -> Allowed:
     """
     Loads the event's bracket (row-locked when lock = True, as the event should be) and raises the
-    stage's refusal unless it allows the action.
+    stage's refusal unless it allows the action. On a listed LAN's bracket, the LAN's own stage
+    decides the actions it has a rule for.
     """
 
     bracket = await bracket_of(event.id, db, lock=lock)
     stage = stage_of(event, bracket)
-    return Allowed(
-        bracket,
-        stage,
-        require_in(action, stage, listed_lan_bracket=is_listed_lan_bracket(event)),
-    )
+    if is_listed_lan_bracket(event) and action in LISTED_STAGE_RULES:
+        no_op = _apply(LISTED_STAGE_RULES[action], listed_stage_of(event.event))
+    else:
+        no_op = _apply(STAGE_RULES[action], stage)
+    return Allowed(bracket, stage, no_op)
 
 
 # Actions that need the bracket itself, and what they say when there's none yet. Where the stage

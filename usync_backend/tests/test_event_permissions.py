@@ -51,6 +51,7 @@ NOT_REGISTERED = Refused(404, "You're not registered.")
 NOT_IN_MATCH = Refused(403, "Only a player in this match can do that.")
 NOT_IN_CHAT = Refused(403, "You're not in this chat.")
 NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
+LAN_STARTED = Refused(409, "This event has started, so only uSync can delay it.")
 CANCEL_FIRST = Refused(409, "Cancel this event first, then delete it.")
 STAFF_ONLY = Refused(403, "Admins only")
 MONEY_STAFF_ONLY = Refused(403, "Only admins allowed to manage money can do this.")
@@ -113,6 +114,16 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "edit_best_of": managing(),
     "edit_other_details": managing(listed=LISTED_BEST_OF_ONLY),
     "delay": managing(),
+    # Only staff can move the start of a LAN that has already started.
+    "delay_once_its_lan_started": {
+        "listed": row(
+            NOT_FOUND,
+            event_owner=LAN_STARTED,
+            accepted_event_admin=LAN_STARTED,
+            usync_staff=ALLOWED,
+            money_staff=ALLOWED,
+        ),
+    },
     "remove_entrant": managing(listed=LISTED_ENTRANTS),
     "save_draft": managing(),
     "publish": managing(),
@@ -377,6 +388,7 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "manage_event": ("event_page", "event_lists"),
     "act_as_event_owner": ("event_page", "event_lists"),
     "edit_details": ("edit_other_details",),
+    "delay_any_lan": ("delay", "delay_once_its_lan_started"),
     "post_hosted_event": (
         "post_hosted_event",
         "post_hosted_event_from_venue_profile",

@@ -15,6 +15,7 @@ Action = Literal[
     # Split from edit_best_of because a listed LAN's bracket only lets its best of change.
     "edit_details",
     "delay",
+    "delay_any_lan",
     "remove_entrant",
     "save_draft",
     "publish",

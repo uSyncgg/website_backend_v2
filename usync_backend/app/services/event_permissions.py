@@ -231,6 +231,8 @@ RULES: dict[Action, Rule] = {
         )
     ),
     "delay": _managing(),
+    # Staff only run listed LANs' brackets.
+    "delay_any_lan": Rule(frozenset(), EVENT_NOT_FOUND, STAFF),
     "remove_entrant": _managing(
         Refusal(Conflict, "Change a listed LAN bracket's entrants from its staff pass page.")
     ),
@@ -420,10 +422,16 @@ class ActingOn:
     no_op: bool
 
 
+def delaying(actor: Actor) -> Action:
+    """Which action an account delays an event by. Staff who also run the event act as staff."""
+
+    return "delay_any_lan" if can(actor, "delay_any_lan") else "delay"
+
+
 async def event_for_action(
     user_id: str | None,
     public_id: str,
-    action: Action,
+    action: Action | Callable[[Actor], Action],
     db: AsyncSession,
     *,
     lock: bool = False,
@@ -433,13 +441,16 @@ async def event_for_action(
     The event, its bracket (both row-locked when lock = True) and the signed in account acting on
     it, once it may do the action: who, then when. An unknown event is refused first.
 
+    ::param action the action, or how to pick it from the actor (delaying)
     ::param when the action whose stage rule applies, if not `action`: a side action names the
         side's own action
     """
 
     event = await event_by_public_id(public_id, db, lock=lock)
-    actor = await require_on(user_id, event, action, db)
-    return await _acting_on(event, actor, when or action, db, lock=lock)
+    actor = await actor_for(user_id, event, db)
+    chosen = action(actor) if callable(action) else action
+    require(actor, chosen)
+    return await _acting_on(event, actor, when or chosen, db, lock=lock)
 
 
 @dataclass(frozen=True)
