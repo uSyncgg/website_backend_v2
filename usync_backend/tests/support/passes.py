@@ -285,6 +285,10 @@ async def order_paid_at(order_id: str) -> datetime | None:
         return paid_at.scalar_one()
 
 
+async def has_paid_date(order_id: str) -> bool:
+    return await order_paid_at(order_id) is not None
+
+
 async def mark_email_unsent(order_id: str, recipient: Literal["buyer", "host"]) -> None:
     """Makes an order look like the app stopped before sending this email."""
 

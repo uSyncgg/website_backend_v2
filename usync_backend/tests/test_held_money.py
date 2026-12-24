@@ -2,16 +2,14 @@ from typing import Unpack
 
 import httpx
 import pytest
-from sqlalchemy import select
 
-from app.core.db import AsyncSessionLocal
-from app.models.admin import AdminAuditLog
 from tests.support.accounts import (
     add_player_profile,
     create_account,
     create_staff,
     delete_own_account,
 )
+from tests.support.audit_log import staff_actions_logged
 from tests.support.event_records import is_stored, stored_event
 from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import (
@@ -82,12 +80,6 @@ async def place(
             return await order_with_status(client, fake_stripe, lan_pass, order, **details)
 
 
-async def staff_cancels_logged() -> list[tuple[str, object]]:
-    async with AsyncSessionLocal() as db:
-        rows = await db.scalars(select(AdminAuditLog).where(AdminAuditLog.action == "event_cancel"))
-        return [(row.admin_email, row.details) for row in rows]
-
-
 async def test_any_staff_can_cancel_an_event_that_never_held_money(client: httpx.AsyncClient):
     event = await create_event(team_size=2)
     await add_entry(event, await create_team(2))
@@ -103,7 +95,7 @@ async def test_any_staff_can_cancel_an_event_that_never_held_money(client: httpx
         "event_name": page["name"],
         "reason": "The host disappeared",
     }
-    assert await staff_cancels_logged() == [(staff.email, details)]
+    assert await staff_actions_logged("event_cancel") == [(staff.email, details)]
 
 
 @pytest.mark.parametrize("order", EVER_PAID)
@@ -118,7 +110,7 @@ async def test_only_money_staff_can_cancel_an_event_whose_pass_was_ever_paid_for
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"] == "Only admins allowed to manage money can do this."
     assert (await event_page(client, event))["stage"] == "registration"
-    assert await staff_cancels_logged() == []
+    assert await staff_actions_logged("event_cancel") == []
 
     cancelled = await cancel_as_staff(client, event, await create_staff())
 

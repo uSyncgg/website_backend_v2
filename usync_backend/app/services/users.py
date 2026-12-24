@@ -48,6 +48,7 @@ from app.schemas.users import (
     VenueUpdate,
 )
 from app.services import event_deleting, event_money
+from app.services.account_lock import lock_account_if_any
 from app.services.event_claims import PROOF_BUCKET
 from app.services.naming import (
     canonical_username,
@@ -1061,13 +1062,9 @@ async def delete_profile(
     becomes the default first, since the default_profile FK won't let it point at a deleted row.
     """
 
-    # Lock the account row so two deletes at once can't both pass the "not the last profile"
-    # check and leave the account with no profiles. key_share, so whoever has one of its events
-    # locked can still notify the account, instead of deadlocking with this.
-    result = await db.execute(
-        select(UsersParent).where(UsersParent.id == user_id).with_for_update(key_share=True)
-    )
-    user = result.scalars().first()
+    # So two deletes at once can't both pass the "not the last profile" check and leave the account
+    # with no profiles, and no event is published from the profile meanwhile.
+    user = await lock_account_if_any(uuid.UUID(user_id), db)
 
     if not user:
         raise HTTPException(status_code=404, detail="Profile not found.")
@@ -1120,6 +1117,10 @@ async def delete_account(user_id: str, db: AsyncSession, supabase: AsyncClient) 
     App data goes first so a failure never leaves a public profile nobody can log into.
     Every step is safe to retry: a missing users row just deletes nothing.
     """
+
+    # So no event is published meanwhile, to be left up without an owner. It's already gone when an
+    # earlier attempt stopped after the commit below.
+    await lock_account_if_any(uuid.UUID(user_id), db)
 
     # Money first: a wallet that isn't empty (or is frozen) blocks deletion, and so do unfinished
     # events it owns, live events with prize money it plays in and entry fees it has paid.

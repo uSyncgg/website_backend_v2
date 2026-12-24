@@ -75,6 +75,16 @@ def ever_paid() -> ColumnElement[bool]:
     return or_(PassOrders.paid_at.is_not(None), PassOrders.payment_status.in_(("paid", "refunded")))
 
 
+def owed_a_refund() -> ColumnElement[bool]:
+    """
+    SQL for a pass order that staff have to refund once its event is cancelled: paid, and not
+    refunded or charged back since. A late payment on a released order isn't one: staff are emailed
+    about it when it lands.
+    """
+
+    return PassOrders.payment_status == "paid"
+
+
 async def lock_orders(event_id: uuid.UUID, db: AsyncSession) -> None:
     """
     Locks the event's pass orders until the transaction ends, so none is paid or released meanwhile.
@@ -240,7 +250,7 @@ async def _release_unpaid(
     condition: ColumnElement[bool], stripeClient: StripeClient, *, limit: int | None = None
 ) -> int:
     async with AsyncSessionLocal() as db:
-        unpaid_stmt = (
+        unpaid_orders_query = (
             select(
                 PassOrders.id,
                 PassOrders.stripe_payment_intent_id,
@@ -251,11 +261,11 @@ async def _release_unpaid(
             .order_by(PassOrders.created_at)
             .limit(limit)
         )
-        unpaid = (await db.execute(unpaid_stmt)).tuples().all()
+        unpaid_orders = (await db.execute(unpaid_orders_query)).tuples().all()
         await db.rollback()
 
         released = 0
-        for pass_order_id, payment_intent_id, new_status in unpaid:
+        for pass_order_id, payment_intent_id, new_status in unpaid_orders:
             try:
                 # Cancel at Stripe first. If the buyer is mid-payment, Stripe refuses and we leave
                 # the slot alone; the succeeded webhook will mark it paid, or the next sweep retries.

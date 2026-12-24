@@ -30,7 +30,12 @@ from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 from app.services import lookups
 from app.services.event_actions import Action
-from app.services.event_identity import add_listed_lan_bracket, facts_of, lock_events
+from app.services.event_identity import (
+    EventAndBracket,
+    add_listed_lan_bracket,
+    facts_of,
+    lock_events,
+)
 from app.services.listed_lans import CONVENTIONS, listed_lan_or_404, listed_lans
 from app.services.naming import new_public_id
 
@@ -131,8 +136,9 @@ async def create_listed_bracket(
         raise HTTPException(status_code=404, detail="No listed LAN with pass tiers has this id.")
     if await linked_bracket(lan_id, db) is not None:
         raise HTTPException(status_code=409, detail="This listed LAN already has a bracket.")
-    await permissions.require_as_staff(user_id, "create_listed_bracket", db)
-    lifecycle.require_on_listed("create_listed_bracket", lan.event)
+    target = EventAndBracket(lan.event, None)
+    actor = await permissions.actor_on_whole(user_id, target, db)
+    await permissions.require_on_whole(actor, target, "create_listed_bracket", db, lock=True)
 
     team_size = await _competitor_team_size(lan_id, db)
     game = _game_of(lan)
@@ -373,8 +379,8 @@ async def _reconciled_event(
     if not locked:
         raise HTTPException(status_code=404, detail="This listed LAN has no bracket.")
     [event] = locked
-    await permissions.require_on(user_id, event, action, db)
-    await lifecycle.require(action, event, db, lock=False)
+    actor = await permissions.actor_for(user_id, event, db)
+    await permissions.require_on_bracket(actor, event, action, db, lock=False)
     await reconcile_entrants(event, db)
     return event
 

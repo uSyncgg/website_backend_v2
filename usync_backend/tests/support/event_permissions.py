@@ -10,6 +10,7 @@ makes its request as the role's account and reports what happened as an Outcome.
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Literal, get_args
 
 import httpx
@@ -56,6 +57,7 @@ from tests.support.listed_brackets import (
 )
 from tests.support.passes import Lan, add_tier, buy_pass, create_lan
 from tests.support.responses import json_object
+from tests.support.whole_events import staff_cancel, start_lan
 
 EventKind = Literal["hosted", "listed"]
 EVENT_KINDS: tuple[EventKind, ...] = get_args(EventKind)
@@ -781,15 +783,34 @@ def _roster(world: World) -> dict[str, Any]:
     return {"players": [player.profile_public_id for player in world.roster]}
 
 
-_cancel_as_staff = _request(
-    "POST",
-    lambda world: f"/admin/events/{world.public_id}/cancel",
-    lambda world: {"reason": "The host disappeared"},
-)
+async def _cancel_as_staff(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await staff_cancel(client, world.public_id, actor))
 
 
 async def _whole_event_id(world: World) -> uuid.UUID:
+    if world.lan is not None:
+        return world.lan.event_id
     return (await stored_event(world.public_id)).id
+
+
+async def _delay(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """Later on the event's last day, if it has one: it can't start after that."""
+
+    last_day = (await stored_event(world.public_id)).end_date or date(2030, 1, 1)
+    return outcome_of(
+        await client.post(
+            f"{world.url}/delays", json={"startsAt": f"{last_day}T19:00:00Z"}, headers=actor.headers
+        )
+    )
+
+
+async def _delay_once_its_lan_started(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    if world.lan is None:
+        raise ValueError("Only a listed LAN bracket's world has a LAN to start.")
+    await start_lan(world.lan)
+    return await _delay(client, world, actor)
 
 
 async def _cancel_by_event_id(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
@@ -823,13 +844,7 @@ def _once_cancelled(perform: Perform) -> Perform:
 async def _cancel_as_staff_by_event_id(
     client: httpx.AsyncClient, world: World, actor: Account
 ) -> Outcome:
-    return outcome_of(
-        await client.post(
-            f"/admin/events/{await _whole_event_id(world)}/cancel",
-            json={"reason": "The host disappeared"},
-            headers=actor.headers,
-        )
-    )
+    return outcome_of(await staff_cancel(client, await _whole_event_id(world), actor))
 
 
 async def _cancel_as_staff_once_it_held_money(
@@ -850,13 +865,8 @@ ACTIONS: dict[str, Action] = {
     "edit_other_details": Action(
         _request("PATCH", lambda world: world.url, lambda world: {"prize": "A trophy"})
     ),
-    "delay": Action(
-        _request(
-            "POST",
-            lambda world: f"{world.url}/delays",
-            lambda world: {"startsAt": "2030-01-01T19:00:00Z"},
-        )
-    ),
+    "delay": Action(_delay),
+    "delay_once_its_lan_started": Action(_delay_once_its_lan_started),
     "remove_entrant": Action(
         _request("DELETE", lambda world: f"{world.url}/entrants/{_rival(world)}")
     ),

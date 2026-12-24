@@ -85,8 +85,8 @@ class Rule:
     ::param who may do it on any event
     ::param refusal raised for everyone else
     ::param also_on_listed may also do it on a listed LAN's bracket
-    ::param listed_refusal the action doesn't apply to a listed LAN's bracket: raised there even
-        for those `who` allows (others still get `refusal`)
+    ::param listed_refusal the action doesn't apply to a listed LAN's bracket, or to a listed LAN
+        that has one: raised there even for those `who` allows (others still get `refusal`)
     ::param untied_refusal raised instead of `refusal` for those holding none of `tied`
     ::param tied who gets `refusal` rather than `untied_refusal` (those `who` allows aside)
     ::param barred refused even if `who` allows them
@@ -231,6 +231,8 @@ RULES: dict[Action, Rule] = {
         )
     ),
     "delay": _managing(),
+    # Staff only run listed LANs' brackets.
+    "delay_any_lan": Rule(frozenset(), EVENT_NOT_FOUND, STAFF),
     "remove_entrant": _managing(
         Refusal(Conflict, "Change a listed LAN bracket's entrants from its staff pass page.")
     ),
@@ -246,7 +248,16 @@ RULES: dict[Action, Rule] = {
     # Not staff: a listed LAN's bracket has no match chats, and staff don't run hosted events.
     "join_match_chat": Rule(MANAGERS, EVENT_NOT_FOUND),
     # The whole event. Staff delete through the same route as owners (deleting).
-    "delete_event": Rule(OWNER, EVENT_NOT_FOUND),
+    "delete_event": Rule(
+        OWNER,
+        EVENT_NOT_FOUND,
+        # Staff entered its results, so its owner can't erase them by deleting the whole LAN.
+        listed_refusal=Refusal(
+            Conflict,
+            "uSync staff built this event's bracket, so only uSync can delete it. Contact uSync "
+            "support.",
+        ),
+    ),
     "delete_any_event": Rule(STAFF, EVENT_NOT_FOUND),
     # Not the LAN's owner: staff built the bracket and entered its results.
     "delete_listed_bracket": Rule(frozenset(), EVENT_NOT_FOUND, MONEY_STAFF),
@@ -420,10 +431,16 @@ class ActingOn:
     no_op: bool
 
 
+def delaying(actor: Actor) -> Action:
+    """Which action an account delays an event by. Staff who also run the event act as staff."""
+
+    return "delay_any_lan" if can(actor, "delay_any_lan") else "delay"
+
+
 async def event_for_action(
     user_id: str | None,
     public_id: str,
-    action: Action,
+    action: Action | Callable[[Actor], Action],
     db: AsyncSession,
     *,
     lock: bool = False,
@@ -433,12 +450,33 @@ async def event_for_action(
     The event, its bracket (both row-locked when lock = True) and the signed in account acting on
     it, once it may do the action: who, then when. An unknown event is refused first.
 
+    ::param action the action, or how to pick it from the actor (delaying)
     ::param when the action whose stage rule applies, if not `action`: a side action names the
         side's own action
     """
 
     event = await event_by_public_id(public_id, db, lock=lock)
-    actor = await require_on(user_id, event, action, db)
+    actor = await actor_for(user_id, event, db)
+    chosen = action(actor) if callable(action) else action
+    return await require_on_bracket(actor, event, chosen, db, lock=lock, when=when)
+
+
+async def require_on_bracket(
+    actor: Actor,
+    event: BracketEvents,
+    action: Action,
+    db: AsyncSession,
+    *,
+    lock: bool,
+    when: Action | None = None,
+) -> ActingOn:
+    """
+    event_for_action, for an event and actor already loaded: who, then when.
+
+    ::param lock row-lock the bracket, as the caller has the event
+    """
+
+    require(actor, action)
     return await _acting_on(event, actor, when or action, db, lock=lock)
 
 
@@ -462,25 +500,34 @@ def deleting(actor: Actor) -> lifecycle.WholeEventAction:
 
 
 async def whole_event_for_action(
-    user_id: str,
-    event_id: str,
-    action: lifecycle.WholeEventAction | Callable[[Actor], lifecycle.WholeEventAction],
-    db: AsyncSession,
+    user_id: str, event_id: str, action: lifecycle.WholeEventAction, db: AsyncSession
 ) -> ActingOnWhole:
     """
     event_for_action, always row-locked, for an action on a whole event. A listed event's own stage
     decides when, even if it has a staff-built bracket.
 
     ::param event_id the event's own id, or its bracket's public id
-    ::param action the action, or how to pick it from the actor (deleting)
     """
 
-    target = await lock_event(event_id, db)
+    target, actor = await locked_whole_event(user_id, event_id, db)
+    return await require_on_whole(actor, target, action, db, lock=True)
+
+
+async def locked_whole_event(
+    user_id: str, event_id: str, db: AsyncSession, *, by_listed_bracket: bool = True
+) -> tuple[EventAndBracket, Actor]:
+    """
+    The whole event, row-locked, and the signed in account acting on it. Not Found for an unknown
+    event. The caller still has to require an action (require_on_whole).
+
+    ::param event_id the event's own id, or its bracket's public id
+    ::param by_listed_bracket whether a listed LAN is also found by its bracket's public id
+    """
+
+    target = await lock_event(event_id, db, by_listed_bracket=by_listed_bracket)
     if target is None:
         _raise(EVENT_NOT_FOUND)
-    actor = await actor_on_whole(user_id, target, db)
-    chosen = action(actor) if callable(action) else action
-    return await require_on_whole(actor, target, chosen, db, lock=True)
+    return target, await actor_on_whole(user_id, target, db)
 
 
 async def actor_on_whole(user_id: str, target: EventAndBracket, db: AsyncSession) -> Actor:
@@ -553,9 +600,8 @@ async def require_posting_as(
     db: AsyncSession,
 ) -> Profiles:
     """
-    The host profile the signed in account posts an event as, once it may. Like staff creating a
-    listed LAN's bracket, this comes before there's an event, so the profile is the only thing the
-    account can hold a role on.
+    The host profile the signed in account posts an event as, once it may. This comes before
+    there's an event, so the profile is the only thing the account can hold a role on.
     """
 
     profile = await db.scalar(select(Profiles).where(Profiles.public_id == profile_public_id))
@@ -579,16 +625,6 @@ def require_on_new_event(owner_id: uuid.UUID, account_id: uuid.UUID, action: Act
 
     roles: frozenset[Role] = frozenset({"event_owner"} if account_id == owner_id else ())
     require(Actor(str(account_id), roles, money_access=False, on_listed_lan_bracket=False), action)
-
-
-async def require_as_staff(user_id: str, action: Action, db: AsyncSession) -> None:
-    """
-    For staff actions before there's an event to act on (creating a listed LAN's bracket), so
-    the account holds no role but staff.
-    """
-
-    staff_roles, money_access = await _staff(user_id, db)
-    require(Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=True), action)
 
 
 def _profiles_of(account_id: str) -> Select[tuple[uuid.UUID]]:

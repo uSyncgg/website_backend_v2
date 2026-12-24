@@ -396,15 +396,15 @@ async def adminCancelEvent(
     body: EventCancelIn,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-    after: AfterCommit = Depends(get_after_commit),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> CancelledEvent:
     """
     Cancels a listed or hosted event (by its id, or its bracket's public id) with everything in it,
-    and refunds every entry fee and the guaranteed prize. Final. One that held money needs an admin
-    allowed to manage money. Audit logged.
+    and refunds every entry fee and the guaranteed prize. Final. Only Money Staff can cancel one that
+    held money. Audit logged.
     """
 
-    return await cancel_as_staff(claims, event_id, body.reason, db, after)
+    return await cancel_as_staff(claims, event_id, body.reason, db, after_commit)
 
 
 @router.get("/wallets/summary", response_model=AdminWalletSummaryOut)

@@ -29,7 +29,7 @@ class CancelledEvent(TypedDict):
 
 
 async def cancel_as_owner(
-    user_id: str, event_id: str, db: AsyncSession, after: AfterCommit
+    user_id: str, event_id: str, db: AsyncSession, after_commit: AfterCommit
 ) -> CancelledEvent:
     """
     The event's owner calls it off.
@@ -40,12 +40,12 @@ async def cancel_as_owner(
     acting = await permissions.whole_event_for_action(user_id, event_id, "cancel_event", db)
     if not acting.no_op:
         await money.cancel(acting.target, "host", db)
-        await _commit_and_follow_up(acting.target, db, after)
+        await _commit_and_follow_up(acting.target, db, after_commit)
     return _cancelled(acting.target)
 
 
 async def cancel_as_staff(
-    staff: LoginClaims, event_id: str, reason: str, db: AsyncSession, after: AfterCommit
+    staff: LoginClaims, event_id: str, reason: str, db: AsyncSession, after_commit: AfterCommit
 ) -> CancelledEvent:
     """
     uSync staff cancel any event, finished or not (e.g. a broken one that can't pay out). One that
@@ -69,7 +69,7 @@ async def cancel_as_staff(
         "event_cancel",
         {"event_id": target.public_id, "event_name": target.name, "reason": reason},
     )
-    await _commit_and_follow_up(target, db, after)
+    await _commit_and_follow_up(target, db, after_commit)
     return _cancelled(target)
 
 
@@ -82,13 +82,13 @@ def _cancelled(target: EventAndBracket) -> CancelledEvent:
 
 
 async def _commit_and_follow_up(
-    target: EventAndBracket, db: AsyncSession, after: AfterCommit
+    target: EventAndBracket, db: AsyncSession, after_commit: AfterCommit
 ) -> None:
     await db.commit()
-    after.listing_caches.clear()
+    after_commit.listing_caches.clear()
     # After the response, as Stripe is asked about one order at a time.
-    after.background_tasks.add_task(
-        pass_holds.release_cancelled_event, target.event.id, after.stripe
+    after_commit.background_tasks.add_task(
+        pass_holds.release_cancelled_event, target.event.id, after_commit.stripe
     )
     await _ask_staff_to_refund_passes(target.event.id, target.name, db)
 
@@ -99,7 +99,7 @@ async def _ask_staff_to_refund_passes(event_id: uuid.UUID, name: str, db: AsyncS
             await db.execute(
                 select(
                     func.count(), func.coalesce(func.sum(PassOrders.total_snapshot_cents), 0)
-                ).where(PassOrders.event_id == event_id, PassOrders.payment_status == "paid")
+                ).where(PassOrders.event_id == event_id, pass_holds.owed_a_refund())
             )
         )
         .tuples()

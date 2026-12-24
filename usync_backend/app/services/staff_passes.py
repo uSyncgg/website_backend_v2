@@ -28,7 +28,7 @@ from app.services import PassOrderStatus
 from app.services import event_lifecycle as lifecycle
 from app.services.listed_brackets import linked_bracket
 from app.services.listed_lans import lan_page, listed_lans
-from app.services.pass_holds import inside_pass_hold
+from app.services.pass_holds import inside_pass_hold, owed_a_refund
 
 # Read-only queries behind the Staff Pass View. Pass tiers only ever belong to listed LANs, so
 # "events that sell passes" means listed LANs with at least one pass tier.
@@ -50,9 +50,7 @@ async def get_pass_events(db: AsyncSession) -> StaffPassEventsOut:
         .correlate(LanEvents)
         .scalar_subquery()
     )
-    owes_refunds = exists().where(
-        PassOrders.event_id == LanEvents.event_id, PassOrders.payment_status == "paid"
-    )
+    owes_refunds = exists().where(PassOrders.event_id == LanEvents.event_id, owed_a_refund())
     lans_with_tier_counts = (
         (
             await db.execute(

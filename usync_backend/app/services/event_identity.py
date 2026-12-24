@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from typing import Literal, NamedTuple, TypedDict, Unpack
 
-from sqlalchemy import ColumnElement, Select, delete, select, update
+from sqlalchemy import ColumnElement, Select, and_, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -249,12 +249,15 @@ async def _league_parent_paths(facts: NewEventFacts, db: AsyncSession) -> set[st
     return {f"/{path.strip('/').lower()}" for path in paths}
 
 
-async def lock_event(event_id: str, db: AsyncSession) -> EventAndBracket | None:
+async def lock_event(
+    event_id: str, db: AsyncSession, *, by_listed_bracket: bool = True
+) -> EventAndBracket | None:
     """
     Locks one event, listed or hosted, with its bracket, for the rest of the transaction. None if
     there's no such event; listed platforms and league parents aren't events.
 
     ::param event_id its own id, or its bracket's public id
+    ::param by_listed_bracket whether a listed LAN is also found by its bracket's public id
     """
 
     try:
@@ -262,6 +265,8 @@ async def lock_event(event_id: str, db: AsyncSession) -> EventAndBracket | None:
     except ValueError:
         bracket_event = select(BracketEvents.event_id).where(BracketEvents.public_id == event_id)
         is_event = Events.id == bracket_event.scalar_subquery()
+        if not by_listed_bracket:
+            is_event = and_(is_event, Events.hosting == "hosted")
     found = await lock_whole_events(is_event, db)
     return found[0] if found else None
 

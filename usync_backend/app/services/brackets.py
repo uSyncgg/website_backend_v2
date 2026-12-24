@@ -1086,11 +1086,7 @@ async def discover_events(
             Events.game_id == game.id,
             Events.event_type == event_type,
             # Not a listed LAN's bracket: the game page lists the listed LAN itself.
-            Events.hosting == "hosted",
-            # Every hosted event still in the listings has none. Postgres only uses
-            # ix_events_discover if the query says so.
-            Events.cancel_reason.is_(None),
-            lifecycle.in_listings_clause(),
+            lifecycle.hosted_in_listings_clause(),
             or_(
                 lifecycle.bracket_published_clause(),
                 Events.starts_at >= clock.now() - DISCOVER_GRACE,
@@ -1521,12 +1517,12 @@ async def _log_if_staff(
 
 
 async def cancel_event(
-    user_id: str, public_id: str, db: AsyncSession, after: AfterCommit
+    user_id: str, public_id: str, db: AsyncSession, after_commit: AfterCommit
 ) -> HostedEventView:
     """event_cancelling.cancel_as_owner, by a bracket's public id, for the event's page."""
 
     event = await access.event_by_public_id(public_id, db)
-    await event_cancelling.cancel_as_owner(user_id, public_id, db, after)
+    await event_cancelling.cancel_as_owner(user_id, public_id, db, after_commit)
     return await _event_out(event, user_id, db)
 
 
@@ -1537,7 +1533,10 @@ async def delay_start(
     Moves the start time and tells everyone entered.
     """
 
-    event = (await permissions.event_for_action(user_id, public_id, "delay", db, lock=True)).event
+    acting = await permissions.event_for_action(
+        user_id, public_id, permissions.delaying, db, lock=True
+    )
+    event = acting.event
     event.delays = [
         *(event.delays or []),
         {
@@ -2273,11 +2272,11 @@ async def _drop_short_entries(
 
 
 async def _throw_away_bracket(
-    event: BracketEvents, bracket: Brackets | None, db: AsyncSession
+    event: BracketEvents, bracket: Brackets | None, db: AsyncSession, *, staff: LoginClaims | None
 ) -> None:
     if bracket:
         await db.execute(delete(EventIssues).where(EventIssues.event_id == event.id))
-        await lifecycle.throw_away_bracket(bracket, db)
+        await lifecycle.throw_away_bracket(event, bracket, db, staff=staff)
     await _refresh_and_notify(event, await entries_of(event.id, db), db)
     await db.commit()
 
@@ -2289,7 +2288,7 @@ async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> Hoste
     """
 
     acting = await permissions.event_for_action(user_id, public_id, "reset_draft", db, lock=True)
-    await _throw_away_bracket(acting.event, acting.bracket, db)
+    await _throw_away_bracket(acting.event, acting.bracket, db, staff=None)
     return await _event_out(acting.event, user_id, db)
 
 
@@ -2323,14 +2322,7 @@ async def admin_reset_bracket(staff: LoginClaims, public_id: str, db: AsyncSessi
             status_code=409,
             detail="A match in this bracket already has a result, so it can't be reset.",
         )
-    if lifecycle.bracket_published(bracket):
-        log_staff_action(
-            db,
-            staff,
-            lifecycle.PUBLISHED_BRACKET_RESET,
-            {"event_id": event.public_id, "event_name": facts_of(event).name},
-        )
-    await _throw_away_bracket(event, bracket, db)
+    await _throw_away_bracket(event, bracket, db, staff=staff)
 
 
 # ---- admins ----------------------------------------------------------------------------

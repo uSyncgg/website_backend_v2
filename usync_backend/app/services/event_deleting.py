@@ -36,22 +36,22 @@ UNRELEASED_ORDER = (
 
 
 async def delete_event(
-    account: LoginClaims, event_id: str, db: AsyncSession, after: AfterCommit
+    account: LoginClaims, event_id: str, db: AsyncSession, after_commit: AfterCommit
 ) -> None:
     """
     The event's owner deletes it, or uSync staff do. A staff delete is audit logged, and everyone in
     the event is told.
 
-    ::param event_id the event's own id, or its bracket's public id
+    ::param event_id the event's own id, or a hosted event's public id. Not the public id of a listed
+        LAN's bracket: deleting by that only deletes the bracket (delete_by_bracket)
     """
 
-    acting = await permissions.whole_event_for_action(
-        account["sub"], event_id, permissions.deleting, db
+    target, actor = await permissions.locked_whole_event(
+        account["sub"], event_id, db, by_listed_bracket=False
     )
-    target = acting.target
-    await pass_holds.lock_orders(target.event.id, db)
-    await _require_no_money(target, db)
-    if permissions.can(acting.actor, "delete_any_event"):
+    action = permissions.deleting(actor)
+    await _require_deletable(actor, target, action, db, lock=True)
+    if action == "delete_any_event":
         log_staff_action(
             db,
             account,
@@ -66,17 +66,17 @@ async def delete_event(
         )
     await event_identity.delete_events([target.event.id], db)
     await db.commit()
-    after.listing_caches.clear()
+    after_commit.listing_caches.clear()
 
 
 async def delete_by_bracket(
-    account: LoginClaims, public_id: str, db: AsyncSession, after: AfterCommit
+    account: LoginClaims, public_id: str, db: AsyncSession, after_commit: AfterCommit
 ) -> None:
     """delete_event by a hosted event's public id. Of a listed LAN, only the bracket goes."""
 
     event = await access.event_by_public_id(public_id, db)
     if not access.is_listed_lan_bracket(event):
-        await delete_event(account, public_id, db, after)
+        await delete_event(account, public_id, db, after_commit)
         return
     acting = await permissions.event_for_action(
         account["sub"], public_id, "delete_listed_bracket", db, lock=True
@@ -97,8 +97,9 @@ async def can_delete(actor: permissions.Actor, event: BracketEvents, db: AsyncSe
 
     try:
         if access.is_listed_lan_bracket(event):
-            permissions.require(actor, "delete_listed_bracket")
-            await lifecycle.require("delete_listed_bracket", event, db, lock=False)
+            await permissions.require_on_bracket(
+                actor, event, "delete_listed_bracket", db, lock=False
+            )
             await _require_no_bracket_money(event, db)
         else:
             target = EventAndBracket(event.event, event)
@@ -116,15 +117,17 @@ async def _require_deletable(
     *,
     lock: bool,
 ) -> None:
-    """delete_event's checks, for an event and actor already loaded."""
+    """
+    The one rule for deleting a whole event: who may, when, and only if it never held money and
+    isn't about to (a pass order is still open).
+
+    ::param lock row-lock its bracket and pass orders, as the caller has the event, so it's still
+        true when the event is deleted
+    """
 
     await permissions.require_on_whole(actor, target, action, db, lock=lock)
-    await _require_no_money(target, db)
-
-
-async def _require_no_money(target: EventAndBracket, db: AsyncSession) -> None:
-    """Refuses an event that ever held money, or may be about to: a pass order is still open."""
-
+    if lock:
+        await pass_holds.lock_orders(target.event.id, db)
     if await money.held_money([target.event.id], db):
         raise Conflict(HELD_MONEY)
     if await pass_holds.has_unreleased_order(target.event.id, db):
@@ -195,6 +198,8 @@ async def delete_or_disown(
 
     going: set[uuid.UUID] = set()
     for target in leaving:
+        # Even of those that stay: deleting the account changes their pass tiers, and releasing an
+        # order locks the order before its tier.
         await pass_holds.lock_orders(target.event.id, db)
         if await _goes_with_owner(user_id, target, db):
             going.add(target.event.id)
@@ -203,9 +208,6 @@ async def delete_or_disown(
 
 
 async def _goes_with_owner(user_id: str, target: EventAndBracket, db: AsyncSession) -> bool:
-    # The results in a listed LAN's bracket are uSync staff's, so its owner leaving can't erase them.
-    if target.bracket is not None and access.is_listed_lan_bracket(target.bracket):
-        return False
     actor = await permissions.actor_on_whole(user_id, target, db)
     try:
         # As its owner even if they're staff, who could delete finished events too.

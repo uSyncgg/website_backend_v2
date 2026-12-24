@@ -8,12 +8,11 @@ import pytest
 from sqlalchemy import select
 
 from app.core import clock
-from app.core.db import AsyncSessionLocal
-from app.models.admin import AdminAuditLog
 from app.models.host_data import Events
 from app.services.pass_holds import expire_stale_holds
 from main import app
 from tests.support.accounts import Account, create_account, create_staff
+from tests.support.audit_log import staff_actions_logged
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_records import is_stored, stored_event
 from tests.support.fake_stripe import FakeStripe
@@ -61,6 +60,9 @@ from tests.support.whole_events import (
 
 CANT_DELETE_STARTED = "This event has started, so only uSync can delete it. Contact uSync support."
 WENT_LIVE = "This event went live, so only uSync can delete it. Contact uSync support."
+STAFF_BUILT = (
+    "uSync staff built this event's bracket, so only uSync can delete it. Contact uSync support."
+)
 UNRELEASED = (
     "Someone may still be paying for a pass to this event, so it can't be deleted yet. "
     "Try again in a while."
@@ -96,7 +98,7 @@ async def test_deleting_a_lan_removes_its_bracket_passes_and_unpaid_orders(
     unpaid = await order_up_to_payment(client, fake_stripe, team_pass, team_name="Bravo")
     json_object(await cancel(client, lan.event_id, owner))
 
-    deleted = await delete(client, lan.event_id, owner)
+    deleted = await delete(client, lan.event_id, staff)
 
     assert deleted.status_code == 204, deleted.text
     gone = [
@@ -194,6 +196,36 @@ async def test_an_owner_cant_delete_a_lan_staff_cancelled_after_it_started(
     assert await lan_stage(client, lan) == "cancelled"
 
     assert (await delete(client, lan.event_id, staff)).status_code == 204
+
+
+async def test_an_owner_cant_delete_a_lan_with_a_staff_built_bracket(client: httpx.AsyncClient):
+    owner, staff = await create_account("host"), await create_staff(can_manage_money=False)
+    lan = await lan_starting(DAY, owner=owner, days=3)
+    await add_tier(lan, requires_team=True, team_size=4)
+    starts_at = (clock.now() + DAY).isoformat()
+    created = await create_bracket(client, staff, lan, starts_at=starts_at)
+    public_id = json_object(created, 201)["public_id"]
+    json_object(await cancel(client, lan.event_id, owner))
+
+    assert refusal(await delete(client, lan.event_id, owner)) == (409, STAFF_BUILT)
+    assert await is_stored(lan.event_id, public_id) == (True, True)
+
+    assert (await delete(client, lan.event_id, staff)).status_code == 204
+    assert await is_stored(lan.event_id, public_id) == (False, False)
+
+
+async def test_a_listed_lans_bracket_id_doesnt_delete_the_lan(client: httpx.AsyncClient):
+    owner, staff = await create_account("host"), await create_staff()
+    lan = await lan_starting(DAY, owner=owner, days=3)
+    await add_tier(lan, requires_team=True, team_size=4)
+    starts_at = (clock.now() + DAY).isoformat()
+    created = await create_bracket(client, staff, lan, starts_at=starts_at)
+    public_id = json_object(created, 201)["public_id"]
+
+    for account in (owner, staff):
+        assert refusal(await delete(client, public_id, account)) == (404, "Event not found.")
+
+    assert await is_stored(lan.event_id, public_id) == (True, True)
 
 
 async def draft_event(client: httpx.AsyncClient) -> HostedEvent:
@@ -307,12 +339,6 @@ async def test_a_pass_ordered_as_its_event_is_deleted(client: httpx.AsyncClient,
 # ---- staff -------------------------------------------------------------------------------
 
 
-async def deletes_logged() -> list[tuple[str, object]]:
-    async with AsyncSessionLocal() as db:
-        rows = await db.scalars(select(AdminAuditLog).where(AdminAuditLog.action == "event_delete"))
-        return [(row.admin_email, row.details) for row in rows]
-
-
 async def test_a_staff_delete_is_logged_and_everyone_in_the_event_is_told(
     client: httpx.AsyncClient,
 ):
@@ -327,7 +353,7 @@ async def test_a_staff_delete_is_logged_and_everyone_in_the_event_is_told(
     assert deleted.status_code == 204, deleted.text
     assert await is_stored(event_id, event.public_id) == (False, False)
     about = about_event(event)
-    assert await deletes_logged() == [(staff.email, about)]
+    assert await staff_actions_logged("event_delete") == [(staff.email, about)]
     for account in (*entry.team.players, admin):
         assert (await notifications(client, account))["event_deleted"] == about
     # The owner was also told that the admin joined.
@@ -342,7 +368,7 @@ async def test_a_listed_events_owner_is_told_when_staff_delete_it(client: httpx.
 
     about = {"event_id": str(lan.event_id), "event_name": "Frag Fest"}
     assert await notifications(client, owner) == {"event_deleted": about}
-    assert await deletes_logged() == [(staff.email, about)]
+    assert await staff_actions_logged("event_delete") == [(staff.email, about)]
 
 
 async def test_an_owners_own_delete_isnt_logged_or_announced(client: httpx.AsyncClient):
@@ -352,7 +378,7 @@ async def test_an_owners_own_delete_isnt_logged_or_announced(client: httpx.Async
 
     assert (await delete(client, event.public_id, event.host)).status_code == 204
 
-    assert await deletes_logged() == []
+    assert await staff_actions_logged("event_delete") == []
     assert set(await notifications(client, entry.team.captain)) == {"event_cancelled"}
 
 

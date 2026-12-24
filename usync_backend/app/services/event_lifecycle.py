@@ -20,8 +20,8 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
+from app.core.dependencies import LoginClaims
 from app.core.errors import Conflict, NotFound
-from app.models.admin import AdminAuditLog
 from app.models.brackets import (
     BracketEvents,
     Brackets,
@@ -29,33 +29,37 @@ from app.models.brackets import (
     EventIssues,
 )
 from app.models.host_data import CancelReason, Events
+from app.services import bracket_resets
 from app.services.bracket_access import bracket_of, is_listed_lan_bracket
 from app.services.entries import notify_sign_ups_closed
 from app.services.event_actions import Action
 from app.services.event_dates import is_after_last_day
 from app.services.event_identity import EventAndBracket
+from app.services.listed_stage import ListedStage
 
 # When an event allows each named action (ADR backend-0008); who may do it is event_permissions'
-# (ADR backend-0007). An event's Event Stage, listed or hosted, is worked out from its columns here
-# and never stored, and every write that moves it between stages is here too. A listed LAN's own
-# stage is a listed one, which decides what happens to the whole LAN; its staff-built bracket has a
-# hosted one, for actions on the bracket itself. The two share one cancellation. The hosted stage
-# table keeps the status codes and messages each action has always had, including where today's
-# rules differ from spec #28's table (marked "Today:"): only the spec's listed behaviour changes
-# may change a row.
+# (ADR backend-0007). An event's Event Stage, listed or hosted, is worked out from its columns
+# here and never stored, and every write that moves it between stages is here too. A listed LAN's
+# own stage is a listed one, which decides what happens to the whole LAN; its staff-built bracket
+# has a hosted one, for the other actions on the bracket itself. The two share one cancellation.
+# The hosted stage table keeps the status codes and messages each action has always had, including
+# where today's rules differ from spec #28's table (marked "Today:"): only the spec's listed
+# behaviour changes may change a row.
 #
 # This module never imports money code: money modules move the money, then ask this one.
 
 Stage = Literal["registration", "seeding", "live", "complete", "paid_out", "cancelled"]
 STAGES: tuple[Stage, ...] = get_args(Stage)
-ListedStage = Literal["upcoming", "underway", "complete", "cancelled"]
 
 # The bracket statuses past the draft, which decide Live and Completed.
 _STAGE_OF_BRACKET: dict[BracketStatus, Stage] = {"published": "live", "complete": "complete"}
 
 
-def is_cancelled(event: BracketEvents) -> bool:
-    return event.event.cancelled_at is not None
+def is_cancelled(event: Events | BracketEvents) -> bool:
+    """::param event the event's own row, or its bracket's"""
+
+    own = event.event if isinstance(event, BracketEvents) else event
+    return own.cancelled_at is not None
 
 
 def cancelled_clause() -> ColumnElement[bool]:
@@ -97,7 +101,7 @@ def listed_stage_of(event: Events) -> ListedStage:
     """
 
     now = clock.now()
-    if event.cancelled_at is not None:
+    if is_cancelled(event):
         return "cancelled"
     if event.starts_at is None or event.starts_at > now:
         return "upcoming"
@@ -111,6 +115,12 @@ def listed_stage_of(event: Events) -> ListedStage:
 # ---- Past Events and listings ----------------------------------------------------------
 # For queries on Events, listed and hosted. Not for listed platforms or league parents: they aren't
 # events, so they have no stage.
+
+
+def is_past_listed_event(event: Events) -> bool:
+    """past_event_clause, for a listed event already loaded."""
+
+    return listed_stage_of(event) == "complete"
 
 
 def past_event_clause() -> ColumnElement[bool]:
@@ -146,6 +156,18 @@ def in_listings_clause() -> ColumnElement[bool]:
     """What players are shown in listings."""
 
     return unfinished_clause()
+
+
+def hosted_in_listings_clause() -> ColumnElement[bool]:
+    """in_listings_clause, for hosted events only, not a listed LAN with a staff-built bracket."""
+
+    return and_(
+        Events.hosting == "hosted",
+        # in_listings_clause already leaves cancelled events out, and every one of them has a
+        # reason if it's hosted. But Postgres only uses ix_events_discover if the query says so.
+        Events.cancel_reason.is_(None),
+        in_listings_clause(),
+    )
 
 
 def _listed_complete_clause() -> ColumnElement[bool]:
@@ -306,8 +328,10 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "edit_best_of": _read_only(),
     # Live and Completed drop the frozen fields and refuse reopening: allowed_edits.
     "edit_details": _read_only(),
-    # Once underway, a "start time moved" notice would mislead everyone entered.
+    # Once underway, a "start time moved" notice would mislead everyone entered. A listed LAN's own
+    # stage decides instead (LISTED_STAGE_RULES), and staff only delay those.
     "delay": _until_live("The bracket is live, so the start can't be delayed."),
+    "delay_any_lan": _every_stage(),
     "remove_entrant": _until_live("The bracket is live, so the entrant list is locked."),
     "save_draft": _until_live("The bracket is already live. Reset it to reseed."),
     # Needs a draft: bracket_for. Today: allowed with sign-ups open, and a no-op once Live.
@@ -388,15 +412,17 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "reset_playoff": _once_live(PLAYOFF_NOT_READY),
 }
 
-# A listed LAN's bracket, where its rule differs from a hosted event's.
-LISTED_LAN_BRACKET_RULES: dict[Action, StageRule[Stage]] = {
-    # Spec #28 refuses a delay once Live for hosted events only.
-    "delay": _read_only(),
-}
-
 # Actions on a whole event, listed or hosted, rather than on its bracket.
-WholeEventAction = Literal["cancel_event", "cancel_any_event", "delete_event", "delete_any_event"]
-ListedEventAction = WholeEventAction | Literal["create_listed_bracket"]
+WholeEventAction = Literal[
+    "cancel_event",
+    "cancel_any_event",
+    "delete_event",
+    "delete_any_event",
+    # Only on a listed LAN, while it has no bracket to act on.
+    "create_listed_bracket",
+]
+
+_STARTED_CANT_DELAY = "This event has started, so only uSync can delay it. Contact uSync support."
 
 _STARTED_CONTACT_USYNC = (
     "This event has started, so only uSync can cancel it. Contact uSync support."
@@ -404,7 +430,17 @@ _STARTED_CONTACT_USYNC = (
 _STARTED_CANT_DELETE = "This event has started, so only uSync can delete it. Contact uSync support."
 
 # When a listed event allows an action, by its own stage. A listed LAN's bracket has no say.
-LISTED_STAGE_RULES: dict[ListedEventAction, StageRule[ListedStage]] = {
+LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
+    # Once it has started, a later start would make it Upcoming again, when its owner can cancel
+    # and delete it and team passes are on sale.
+    "delay": StageRule(
+        {
+            "underway": _STARTED_CANT_DELAY,
+            "complete": _STARTED_CANT_DELAY,
+            "cancelled": CANCELLED,
+        }
+    ),
+    "delay_any_lan": StageRule({"cancelled": CANCELLED}),
     "cancel_event": StageRule(
         {"underway": _STARTED_CONTACT_USYNC, "complete": _STARTED_CONTACT_USYNC},
         frozenset({"cancelled"}),
@@ -443,34 +479,23 @@ class Allowed:
     no_op: bool
 
 
-def require_in(action: Action, stage: Stage, *, listed_lan_bracket: bool = False) -> bool:
+def _apply[InStage: str](rule: StageRule[InStage], stage: InStage) -> bool:
     """
     Raises the stage's refusal (Conflict) unless it allows the action. True when the action changes
     nothing in this stage.
     """
 
-    rule = (listed_lan_bracket and LISTED_LAN_BRACKET_RULES.get(action)) or STAGE_RULES[action]
-    return _apply(rule, stage)
-
-
-def _apply[InStage: str](rule: StageRule[InStage], stage: InStage) -> bool:
     refusal = rule.refused.get(stage)
     if refusal is not None:
         raise Conflict(refusal)
     return stage in rule.no_op
 
 
-def require_on_listed(action: ListedEventAction, event: Events) -> bool:
-    """require_in for a listed event, by its own stage."""
-
-    return _apply(LISTED_STAGE_RULES[action], listed_stage_of(event))
-
-
 async def require_on_whole(
     action: WholeEventAction, target: EventAndBracket, db: AsyncSession, *, lock: bool
 ) -> bool:
     """
-    require_in for a listed or hosted event. Its owner also can't delete one that was cancelled only
+    _apply for a listed or hosted event. Its owner also can't delete one that was cancelled only
     after it had begun, whoever cancelled it.
 
     ::param lock row-lock the bracket, as the caller has the event
@@ -478,7 +503,7 @@ async def require_on_whole(
 
     event = target.event
     if event.hosting == "listed":
-        no_op = require_on_listed(action, event)
+        no_op = _apply(LISTED_STAGE_RULES[action], listed_stage_of(event))
         if action == "delete_event" and _cancelled_after_start(event):
             raise Conflict(_STARTED_CANT_DELETE)
         return no_op
@@ -498,41 +523,29 @@ def _cancelled_after_start(event: Events) -> bool:
     )
 
 
-# The staff audit log's name for throwing a published bracket away, which must always be logged:
-# _went_live reads it back.
-PUBLISHED_BRACKET_RESET = "event_bracket_reset"
-
-
 async def _went_live(event: BracketEvents, bracket: Brackets | None, db: AsyncSession) -> bool:
     """
     Whether the event was ever Live. A published bracket still says so once the event is cancelled,
-    but staff can throw one away first, and then only their audit log does.
+    but staff can throw one away first (throw_away_bracket).
     """
 
-    if bracket_published(bracket):
-        return True
-    reset = await db.scalar(
-        select(AdminAuditLog.id)
-        .where(AdminAuditLog.action == PUBLISHED_BRACKET_RESET)
-        .where(AdminAuditLog.details["event_id"].astext == event.public_id)
-        .limit(1)
-    )
-    return reset is not None
+    return bracket_published(bracket) or await bracket_resets.had_published_reset(event, db)
 
 
 async def require(action: Action, event: BracketEvents, db: AsyncSession, *, lock: bool) -> Allowed:
     """
     Loads the event's bracket (row-locked when lock = True, as the event should be) and raises the
-    stage's refusal unless it allows the action.
+    stage's refusal unless it allows the action. On a listed LAN's bracket, the LAN's own stage
+    decides the actions it has a rule for.
     """
 
     bracket = await bracket_of(event.id, db, lock=lock)
     stage = stage_of(event, bracket)
-    return Allowed(
-        bracket,
-        stage,
-        require_in(action, stage, listed_lan_bracket=is_listed_lan_bracket(event)),
-    )
+    if is_listed_lan_bracket(event) and action in LISTED_STAGE_RULES:
+        no_op = _apply(LISTED_STAGE_RULES[action], listed_stage_of(event.event))
+    else:
+        no_op = _apply(STAGE_RULES[action], stage)
+    return Allowed(bracket, stage, no_op)
 
 
 # Actions that need the bracket itself, and what they say when there's none yet. Where the stage
@@ -757,9 +770,21 @@ def publish(event: BracketEvents, bracket: Brackets) -> None:
     event.registration_open = False
 
 
-async def throw_away_bracket(bracket: Brackets, db: AsyncSession) -> None:
-    """Back to before seeding: the bracket goes, with its matches. Sign-ups stay as they are."""
+async def throw_away_bracket(
+    event: BracketEvents, bracket: Brackets, db: AsyncSession, *, staff: LoginClaims | None
+) -> None:
+    """
+    Back to before seeding: the bracket goes, with its matches. Sign-ups stay as they are. A
+    published bracket's reset is audit logged, as that's then all that says the event was Live.
 
+    ::param staff the uSync staff doing it, or None for whoever runs the event, who can only throw a
+        draft away
+    """
+
+    if bracket_published(bracket):
+        if staff is None:
+            raise ValueError(f"Only staff can reset event {event.public_id}'s published bracket")
+        bracket_resets.record_published_reset(staff, event, db)
     await db.delete(bracket)
     await db.flush()
 
