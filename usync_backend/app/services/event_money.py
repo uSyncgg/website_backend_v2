@@ -28,7 +28,6 @@ from app.schemas.brackets import MoneySettings
 from app.services import PLATFORM_FEE_PERCENT, event_identity, ledger, pass_holds
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
-from app.services.bracket_access import is_listed_lan_bracket
 from app.services.event_identity import EventAndBracket
 from app.services.naming import joined_names
 from app.services.notifications import notify
@@ -832,83 +831,7 @@ async def entry_payments_out(
 
 
 # ---- deleting profiles and accounts ---------------------------------------------------------
-
-
-async def check_hosts_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
-    """
-    A host profile can't be deleted while any event it hosts hasn't finished or been cancelled.
-    """
-
-    names = (
-        (
-            await db.execute(
-                select(NotNullable(Events.name))
-                .join(BracketEvents, BracketEvents.event_id == Events.id)
-                .where(Events.host_profile_id.in_(profile_ids))
-                .where(lifecycle.unfinished_clause())
-                .limit(5)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if names:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"You're hosting events that haven't finished: {joined_names(list(names))}. Finish or cancel them first."
-            ),
-        )
-
-
-async def lock_account_events(
-    user_id: str, profile_ids: Collection[uuid.UUID], db: AsyncSession
-) -> None:
-    """
-    Before an account is deleted: locks every event, listed or hosted, that it owns or its profiles
-    host. Deleting the account takes it off the events it owns, so Postgres would lock its users row
-    before them, and deadlock with a change to one of them that notifies the account.
-    """
-
-    theirs = or_(Events.user_id == uuid.UUID(user_id), Events.host_profile_id.in_(profile_ids))
-    await event_identity.lock_events_where(theirs, db)
-    await event_identity.lock_events(
-        select(BracketEvents).join(BracketEvents.event).where(theirs), db
-    )
-
-
-async def delete_free_hosted_events(
-    user_id: str, profile_ids: Collection[uuid.UUID], db: AsyncSession
-) -> None:
-    """
-    Events the profiles host that never held money go with them (as they always have); events
-    that held money stay, hostless, so their money history stays whole. So do hosted events with
-    passes, sold or not, and events another account owns.
-
-    Deleting a profile then takes it off the events that stay, so all of them are locked here
-    first: Postgres would lock each one's bracket before its event.
-    """
-
-    hosted = await event_identity.lock_events(
-        select(BracketEvents)
-        .join(BracketEvents.event)
-        .where(Events.host_profile_id.in_(profile_ids)),
-        db,
-    )
-    kept = await held_money([event.event_id for event in hosted], db)
-    kept |= await event_identity.hosted_with_passes(hosted, db)
-    free = [
-        event
-        for event in hosted
-        if permissions.owns_event(user_id, event.event) and event.event_id not in kept
-    ]
-    await event_identity.delete_events(
-        [event.event_id for event in free if not is_listed_lan_bracket(event)], db
-    )
-    # Of a listed LAN, only the bracket goes: the listing stays.
-    await event_identity.delete_brackets(
-        [event.id for event in free if is_listed_lan_bracket(event)], db
-    )
+# What becomes of the events the account owns is event_deleting's.
 
 
 async def check_players_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
@@ -944,9 +867,9 @@ async def check_players_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSess
 
 async def check_account_can_go(user_id: str, db: AsyncSession) -> None:
     """
-    Before an account is deleted: nothing it hosts is unfinished, none of its profiles plays in a
-    live event with money, and it has no entry fee paid into an event that hasn't finished or been
-    cancelled (withdraw from it first; the refund then has to be spent or withdrawn too).
+    Before an account is deleted: none of its profiles plays in a live event with money, and it has
+    no entry fee paid into an event that hasn't finished or been cancelled (withdraw from it first;
+    the refund then has to be spent or withdrawn too).
     """
 
     profile_ids = set(
@@ -955,7 +878,6 @@ async def check_account_can_go(user_id: str, db: AsyncSession) -> None:
         .all()
     )
     if profile_ids:
-        await check_hosts_can_go(profile_ids, db)
         await check_players_can_go(profile_ids, db)
     names = (
         (

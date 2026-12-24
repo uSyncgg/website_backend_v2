@@ -183,7 +183,8 @@ async def test_staff_cancel_a_lan_while_its_owner_deletes_their_account(
 ):
     outside_services.allow("supabase.invalid", FakeSupabase())
     owner, staff = await create_account("host"), await create_staff()
-    lan = await lan_starting(DAY, owner=owner)
+    # Underway, so the cancelled LAN stays once its owner is gone.
+    lan = await lan_starting(-DAY, days=3, owner=owner)
 
     # The cancel gets the event first, then tells the owner, whose account is being deleted.
     async with rows_held(select(Events).where(Events.id == lan.event_id)):

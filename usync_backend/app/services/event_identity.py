@@ -262,29 +262,41 @@ async def lock_event(event_id: str, db: AsyncSession) -> EventAndBracket | None:
     except ValueError:
         bracket_event = select(BracketEvents.event_id).where(BracketEvents.public_id == event_id)
         is_event = Events.id == bracket_event.scalar_subquery()
-    event = await db.scalar(
-        select(Events)
-        .where(is_event, Events.hosting.is_not(None))
-        .with_for_update(key_share=True)
-        .execution_options(populate_existing=True)
+    found = await lock_whole_events(is_event, db)
+    return found[0] if found else None
+
+
+async def lock_whole_events(
+    condition: ColumnElement[bool], db: AsyncSession
+) -> list[EventAndBracket]:
+    """
+    Locks every matching row of `events`, each with its bracket if it has one, in lock_events'
+    order, for the rest of the transaction. Listed platforms and league parents are locked too, but
+    aren't events, so they're not returned.
+    """
+
+    rows = list(
+        await db.scalars(
+            select(Events)
+            .where(condition)
+            .order_by(Events.id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
     )
-    if event is None:
-        return None
-    bracket = await db.scalar(
+    brackets = await db.scalars(
         select(BracketEvents)
-        .where(BracketEvents.event_id == event.id)
+        .where(BracketEvents.event_id.in_([event.id for event in rows]))
+        .order_by(BracketEvents.event_id)
         .with_for_update(of=BracketEvents)
         .execution_options(populate_existing=True)
     )
-    return EventAndBracket(event, bracket)
-
-
-async def lock_events_where(condition: ColumnElement[bool], db: AsyncSession) -> None:
-    """Locks every matching row of `events`, with or without a bracket, in lock_events' order."""
-
-    await db.execute(
-        select(Events.id).where(condition).order_by(Events.id).with_for_update(key_share=True)
-    )
+    bracket_of_event = {bracket.event_id: bracket for bracket in brackets}
+    return [
+        EventAndBracket(event, bracket_of_event.get(event.id))
+        for event in rows
+        if event.hosting is not None
+    ]
 
 
 async def lock_events(
@@ -351,21 +363,6 @@ async def change_facts(
         event.venue = facts["venue"]
 
 
-async def hosted_with_passes(events: Collection[BracketEvents], db: AsyncSession) -> set[uuid.UUID]:
-    """
-    The event_ids of the hosted events that have passes, sold or not, which stay when their host's
-    profile or account goes.
-    """
-
-    with_passes = await db.scalars(
-        select(EventPassTiers.event_id)
-        .join(Events, Events.id == EventPassTiers.event_id)
-        .where(Events.id.in_([event.event_id for event in events]))
-        .where(Events.hosting == "hosted")
-    )
-    return set(with_passes)
-
-
 async def delete_events(event_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
     """
     Deletes events, listed or hosted, with everything in them: their brackets, pass tiers, shared
@@ -377,6 +374,12 @@ async def delete_events(event_ids: Collection[uuid.UUID], db: AsyncSession) -> N
     for table in (PassOrders, EventPassTiers, PassPools, LanEvents, LeagueEvents):
         await db.execute(delete(table).where(table.event_id.in_(event_ids)))
     await db.execute(delete(Events).where(Events.id.in_(event_ids)))
+
+
+async def remove_owner(event_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
+    """Leaves events up with nobody owning them. The caller has locked them."""
+
+    await db.execute(update(Events).where(Events.id.in_(event_ids)).values(user_id=None))
 
 
 async def delete_brackets(bracket_ids: Collection[uuid.UUID], db: AsyncSession) -> None:

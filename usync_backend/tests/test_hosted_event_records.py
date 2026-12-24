@@ -394,7 +394,8 @@ async def test_deleting_a_host_profile_deletes_its_free_events_and_keeps_the_res
     free_lan = await posted(client, host, name="Free", eventType="lan")
     listed_lan, staff_built = await create_staff_built_bracket(client, host)
     free_id = (await stored_event(free_lan)).id
-    await add_hosted_tier((await stored_event(with_passes)).id)
+    with_passes_id = (await stored_event(with_passes)).id
+    await add_hosted_tier(with_passes_id)
     for public_id in (paid, with_passes, free_lan, staff_built):
         cancelled = await client.post(f"/brackets/{public_id}/cancel", headers=host.headers)
         assert cancelled.status_code == 200, cancelled.text
@@ -403,10 +404,11 @@ async def test_deleting_a_host_profile_deletes_its_free_events_and_keeps_the_res
 
     assert deleted.status_code == 200, deleted.text
     assert await is_stored(free_id, free_lan) == (False, False)
-    assert await is_stored(listed_lan.event_id, staff_built) == (True, False)
-    for public_id in (paid, with_passes):
-        kept = await stored_event(public_id)
-        assert (kept.host_profile_id, kept.user_id) == (None, host.id)
+    # Its passes never sold.
+    assert await is_stored(with_passes_id, with_passes) == (False, False)
+    assert await is_stored(listed_lan.event_id, staff_built) == (True, True)
+    kept = await stored_event(paid)
+    assert (kept.host_profile_id, kept.user_id) == (None, None)
 
 
 async def test_staff_cancelling_an_event_as_it_first_takes_money_need_money_access(

@@ -478,14 +478,19 @@ async def whole_event_for_action(
     target = await lock_event(event_id, db)
     if target is None:
         _raise(EVENT_NOT_FOUND)
-    if target.bracket is not None:
-        actor = await actor_for(user_id, target.bracket, db)
-    else:
-        staff_roles, money_access = await _staff(user_id, db)
-        roles = staff_roles | _owner_roles(user_id, target.event)
-        actor = Actor(user_id, roles, money_access, on_listed_lan_bracket=False)
+    actor = await actor_on_whole(user_id, target, db)
     chosen = action(actor) if callable(action) else action
     return await require_on_whole(actor, target, chosen, db, lock=True)
+
+
+async def actor_on_whole(user_id: str, target: EventAndBracket, db: AsyncSession) -> Actor:
+    """actor_for, for an event with or without a bracket."""
+
+    if target.bracket is not None:
+        return await actor_for(user_id, target.bracket, db)
+    staff_roles, money_access = await _staff(user_id, db)
+    roles = staff_roles | _owner_roles(user_id, target.event)
+    return Actor(user_id, roles, money_access, on_listed_lan_bracket=False)
 
 
 async def require_on_whole(
