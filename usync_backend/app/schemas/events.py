@@ -6,7 +6,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from app.models.host_data import PrizeBasis, Region
 from app.schemas.users import ProfileSummary
-from app.services.event_lifecycle import ListedStage
+from app.services.listed_stage import ListedStage
 
 
 class LeaguesOut(BaseModel):

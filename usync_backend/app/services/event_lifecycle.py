@@ -20,8 +20,8 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
+from app.core.dependencies import LoginClaims
 from app.core.errors import Conflict, NotFound
-from app.models.admin import AdminAuditLog
 from app.models.brackets import (
     BracketEvents,
     Brackets,
@@ -29,26 +29,27 @@ from app.models.brackets import (
     EventIssues,
 )
 from app.models.host_data import CancelReason, Events
+from app.services import bracket_resets
 from app.services.bracket_access import bracket_of, is_listed_lan_bracket
 from app.services.entries import notify_sign_ups_closed
 from app.services.event_actions import Action
 from app.services.event_dates import is_after_last_day
 from app.services.event_identity import EventAndBracket
+from app.services.listed_stage import ListedStage
 
 # When an event allows each named action (ADR backend-0008); who may do it is event_permissions'
-# (ADR backend-0007). An event's Event Stage, listed or hosted, is worked out from its columns here
-# and never stored, and every write that moves it between stages is here too. A listed LAN's own
-# stage is a listed one, which decides what happens to the whole LAN; its staff-built bracket has a
-# hosted one, for actions on the bracket itself. The two share one cancellation. The hosted stage
-# table keeps the status codes and messages each action has always had, including where today's
-# rules differ from spec #28's table (marked "Today:"): only the spec's listed behaviour changes
-# may change a row.
+# (ADR backend-0007). An event's Event Stage, listed or hosted, is worked out from its columns
+# here and never stored, and every write that moves it between stages is here too. A listed LAN's
+# own stage is a listed one, which decides what happens to the whole LAN; its staff-built bracket
+# has a hosted one, for the other actions on the bracket itself. The two share one cancellation.
+# The hosted stage table keeps the status codes and messages each action has always had, including
+# where today's rules differ from spec #28's table (marked "Today:"): only the spec's listed
+# behaviour changes may change a row.
 #
 # This module never imports money code: money modules move the money, then ask this one.
 
 Stage = Literal["registration", "seeding", "live", "complete", "paid_out", "cancelled"]
 STAGES: tuple[Stage, ...] = get_args(Stage)
-ListedStage = Literal["upcoming", "underway", "complete", "cancelled"]
 
 # The bracket statuses past the draft, which decide Live and Completed.
 _STAGE_OF_BRACKET: dict[BracketStatus, Stage] = {"published": "live", "complete": "complete"}
@@ -522,26 +523,13 @@ def _cancelled_after_start(event: Events) -> bool:
     )
 
 
-# The staff audit log's name for throwing a published bracket away, which must always be logged:
-# _went_live reads it back.
-PUBLISHED_BRACKET_RESET = "event_bracket_reset"
-
-
 async def _went_live(event: BracketEvents, bracket: Brackets | None, db: AsyncSession) -> bool:
     """
     Whether the event was ever Live. A published bracket still says so once the event is cancelled,
-    but staff can throw one away first, and then only their audit log does.
+    but staff can throw one away first (throw_away_bracket).
     """
 
-    if bracket_published(bracket):
-        return True
-    reset = await db.scalar(
-        select(AdminAuditLog.id)
-        .where(AdminAuditLog.action == PUBLISHED_BRACKET_RESET)
-        .where(AdminAuditLog.details["event_id"].astext == event.public_id)
-        .limit(1)
-    )
-    return reset is not None
+    return bracket_published(bracket) or await bracket_resets.had_published_reset(event, db)
 
 
 async def require(action: Action, event: BracketEvents, db: AsyncSession, *, lock: bool) -> Allowed:
@@ -782,9 +770,21 @@ def publish(event: BracketEvents, bracket: Brackets) -> None:
     event.registration_open = False
 
 
-async def throw_away_bracket(bracket: Brackets, db: AsyncSession) -> None:
-    """Back to before seeding: the bracket goes, with its matches. Sign-ups stay as they are."""
+async def throw_away_bracket(
+    event: BracketEvents, bracket: Brackets, db: AsyncSession, *, staff: LoginClaims | None
+) -> None:
+    """
+    Back to before seeding: the bracket goes, with its matches. Sign-ups stay as they are. A
+    published bracket's reset is audit logged, as that's then all that says the event was Live.
 
+    ::param staff the uSync staff doing it, or None for whoever runs the event, who can only throw a
+        draft away
+    """
+
+    if bracket_published(bracket):
+        if staff is None:
+            raise ValueError(f"Only staff can reset event {event.public_id}'s published bracket")
+        bracket_resets.record_published_reset(staff, event, db)
     await db.delete(bracket)
     await db.flush()
 

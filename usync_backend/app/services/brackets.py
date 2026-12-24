@@ -2272,11 +2272,11 @@ async def _drop_short_entries(
 
 
 async def _throw_away_bracket(
-    event: BracketEvents, bracket: Brackets | None, db: AsyncSession
+    event: BracketEvents, bracket: Brackets | None, db: AsyncSession, *, staff: LoginClaims | None
 ) -> None:
     if bracket:
         await db.execute(delete(EventIssues).where(EventIssues.event_id == event.id))
-        await lifecycle.throw_away_bracket(bracket, db)
+        await lifecycle.throw_away_bracket(event, bracket, db, staff=staff)
     await _refresh_and_notify(event, await entries_of(event.id, db), db)
     await db.commit()
 
@@ -2288,7 +2288,7 @@ async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> Hoste
     """
 
     acting = await permissions.event_for_action(user_id, public_id, "reset_draft", db, lock=True)
-    await _throw_away_bracket(acting.event, acting.bracket, db)
+    await _throw_away_bracket(acting.event, acting.bracket, db, staff=None)
     return await _event_out(acting.event, user_id, db)
 
 
@@ -2322,14 +2322,7 @@ async def admin_reset_bracket(staff: LoginClaims, public_id: str, db: AsyncSessi
             status_code=409,
             detail="A match in this bracket already has a result, so it can't be reset.",
         )
-    if lifecycle.bracket_published(bracket):
-        log_staff_action(
-            db,
-            staff,
-            lifecycle.PUBLISHED_BRACKET_RESET,
-            {"event_id": event.public_id, "event_name": facts_of(event).name},
-        )
-    await _throw_away_bracket(event, bracket, db)
+    await _throw_away_bracket(event, bracket, db, staff=staff)
 
 
 # ---- admins ----------------------------------------------------------------------------
