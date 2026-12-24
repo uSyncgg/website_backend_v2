@@ -27,6 +27,7 @@ from app.schemas.pass_orders import (
 from app.services import PLATFORM_FEE_PERCENT, STRIPE_CURRENCY, STRIPE_PAYMENT_METHOD_TYPES
 from app.services import event_lifecycle as lifecycle
 from app.services.email import send_host_confirmation, send_receipt_email
+from app.services.event_lifecycle import PassSales
 from app.services.listed_lans import listed_lan, listed_lan_at
 from app.services.pass_holds import RELEASED_STATUSES, UNPAID_HOLD_STATUSES, hold_expired
 
@@ -256,7 +257,9 @@ async def _existing_payment_intent(
     return await stripeClient.v1.payment_intents.retrieve_async(pass_order.stripe_payment_intent_id)
 
 
-def _refuse_if_not_payable(pass_order: PassOrders, existing: PaymentIntent | None) -> None:
+def _refuse_if_not_payable(
+    pass_order: PassOrders, existing: PaymentIntent | None, sales: PassSales, needs_team: bool
+) -> None:
     if pass_order.payment_status == "paid":
         raise HTTPException(status_code=409, detail="Pass order already paid")
 
@@ -266,6 +269,10 @@ def _refuse_if_not_payable(pass_order: PassOrders, existing: PaymentIntent | Non
             status_code=409,
             detail="We're already processing your payment. Your receipt will be emailed to you.",
         )
+
+    # After those, so a buyer whose payment is going through hears that, not that sales are over. Before
+    # the hold, as there's no ordering again once sales are over.
+    sales.require_on_sale(needs_team=needs_team)
 
     canceled = existing is not None and existing.status == "canceled"
     if canceled or hold_expired(pass_order):
@@ -332,11 +339,9 @@ async def get_or_create_payment_intent(
         raise HTTPException(status_code=404, detail="Pass order not found")
 
     existing = await _existing_payment_intent(pass_order, stripeClient)
-    _refuse_if_not_payable(pass_order, existing)
-    # After those, so a buyer whose payment is going through hears that, not that sales are over.
     tier = await db.get_one(EventPassTiers, pass_order.pass_tier_id)
     sales = await lifecycle.pass_sales(pass_order.event_id, db)
-    sales.require_on_sale(needs_team=tier.requires_team)
+    _refuse_if_not_payable(pass_order, existing, sales, tier.requires_team)
 
     if existing is not None:
         return _payment_intent_out(existing, pass_order)
@@ -348,7 +353,7 @@ async def get_or_create_payment_intent(
     sales.require_on_sale(needs_team=tier.requires_team)
     if not await _save_payment_intent(pass_order, intent, db):
         await db.refresh(pass_order)
-        _refuse_if_not_payable(pass_order, None)
+        _refuse_if_not_payable(pass_order, None, sales, tier.requires_team)
         raise RuntimeError(f"Couldn't save PaymentIntent {intent.id} on {pass_order.id}")
 
     return _payment_intent_out(intent, pass_order)

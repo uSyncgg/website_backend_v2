@@ -180,6 +180,11 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED),
         "listed": row(NOT_FOUND, event_owner=ALLOWED),
     },
+    # The whole event, listed or hosted, through /events rather than its bracket.
+    "cancel_event_by_event_id": {
+        "hosted": row(NOT_FOUND, event_owner=ALLOWED),
+        "listed": row(NOT_FOUND, event_owner=ALLOWED),
+    },
     # Accepting the pending admin's invite.
     "accept_admin_invite": {
         "hosted": row(INVITE_NOT_FOUND, pending_event_admin=ALLOWED),
@@ -328,6 +333,10 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "hosted": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
         "listed": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
     },
+    "staff_cancel_event_by_event_id": {
+        "hosted": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+        "listed": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
     # Entry fees paid into the hosted event, or a pass sold for the listed LAN.
     "staff_cancel_event_that_held_money": {
         "hosted": row(STAFF_ONLY, usync_staff=MONEY_STAFF_ONLY, money_staff=ALLOWED),
@@ -390,7 +399,8 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "check_playoff": ("staff_check_playoff",),
     "build_playoff": ("staff_build_playoff",),
     "reset_playoff": ("staff_reset_playoff",),
-    "cancel_any_event": ("staff_cancel_event",),
+    "cancel_event": ("cancel_event", "cancel_event_by_event_id"),
+    "cancel_any_event": ("staff_cancel_event", "staff_cancel_event_by_event_id"),
     "cancel_event_that_held_money": ("staff_cancel_event_that_held_money",),
 }
 

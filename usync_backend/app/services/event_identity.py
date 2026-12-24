@@ -4,14 +4,13 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from typing import Literal, NamedTuple, TypedDict, Unpack
 
-from sqlalchemy import Select, delete, select, update
+from sqlalchemy import ColumnElement, Select, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.brackets import BracketEvents
 from app.models.games import Games
 from app.models.host_data import (
-    CancelReason,
     Events,
     EventType,
     LanEvents,
@@ -30,8 +29,7 @@ from app.services.event_paths import candidate_paths
 # columns for the shared facts. The models leave those out, as nothing reads or writes them.
 #
 # A bracket uSync staff build for a listed LAN has the LAN's own event, which stays when the bracket
-# is deleted. The LAN may also be cancelled on its own, so only an event with a cancel_reason says
-# its bracket is cancelled.
+# is deleted.
 #
 # Lock order, everywhere: events, then bracket_events, then anything else (wallets last).
 
@@ -84,9 +82,31 @@ class SharedFacts(TypedDict, total=False):
     name: str
     description: str
     starts_at: datetime
-    cancelled_at: datetime
-    cancel_reason: CancelReason
     venue: str
+
+
+@dataclass(frozen=True)
+class EventAndBracket:
+    """
+    A whole event, listed or hosted.
+
+    ::param bracket None for a listed event, unless it's a LAN uSync staff built a bracket for
+    """
+
+    event: Events
+    bracket: BracketEvents | None
+
+    @property
+    def public_id(self) -> str:
+        """The id its API responses and notifications give: its bracket's, or else its own."""
+
+        return str(self.event.id) if self.bracket is None else self.bracket.public_id
+
+    @property
+    def name(self) -> str:
+        if self.event.name is None:
+            raise ValueError(f"Event {self.event.id} has no name")
+        return self.event.name
 
 
 class BracketFacts(NamedTuple):
@@ -226,6 +246,44 @@ async def _league_parent_paths(facts: NewEventFacts, db: AsyncSession) -> set[st
         .where(Games.id == facts.game_id)
     )
     return {f"/{path.strip('/').lower()}" for path in paths}
+
+
+async def lock_event(event_id: str, db: AsyncSession) -> EventAndBracket | None:
+    """
+    Locks one event, listed or hosted, with its bracket, for the rest of the transaction. None if
+    there's no such event; listed platforms and league parents aren't events.
+
+    ::param event_id its own id, or its bracket's public id
+    """
+
+    try:
+        is_event = Events.id == uuid.UUID(event_id)
+    except ValueError:
+        bracket_event = select(BracketEvents.event_id).where(BracketEvents.public_id == event_id)
+        is_event = Events.id == bracket_event.scalar_subquery()
+    event = await db.scalar(
+        select(Events)
+        .where(is_event, Events.hosting.is_not(None))
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if event is None:
+        return None
+    bracket = await db.scalar(
+        select(BracketEvents)
+        .where(BracketEvents.event_id == event.id)
+        .with_for_update(of=BracketEvents)
+        .execution_options(populate_existing=True)
+    )
+    return EventAndBracket(event, bracket)
+
+
+async def lock_events_where(condition: ColumnElement[bool], db: AsyncSession) -> None:
+    """Locks every matching row of `events`, with or without a bracket, in lock_events' order."""
+
+    await db.execute(
+        select(Events.id).where(condition).order_by(Events.id).with_for_update(key_share=True)
+    )
 
 
 async def lock_events(

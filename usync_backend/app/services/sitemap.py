@@ -12,6 +12,7 @@ from app.models.host_data import (
     WagerEvents,
     XpEvents,
 )
+from app.services import BASE_URL
 from app.services import event_lifecycle as lifecycle
 from app.services.listed_lans import lan_page, listed_lans
 from app.services.listed_leagues import league_page, listed_leagues
@@ -21,8 +22,6 @@ EVENT_TYPE_LOOKUP: dict[str, type[ListedEvent]] = {
     "head-to-head": XpEvents,
     "league-parents": LeagueParentEvents,
 }
-
-BASE_URL = "https://www.usync.gg"
 
 
 class ListedPage(TypedDict):
@@ -79,7 +78,7 @@ async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[ListedPag
     """
 
     if event == "lans":
-        lans = (await db.scalars(listed_lans().where(~lifecycle.event_cancelled_clause()))).all()
+        lans = (await db.scalars(listed_lans().where(~lifecycle.cancelled_clause()))).all()
         return [
             {
                 "path": (page := lan_page(lan)).path,
@@ -90,9 +89,7 @@ async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[ListedPag
         ]
 
     if event == "leagues":
-        leagues = (
-            await db.scalars(listed_leagues().where(~lifecycle.event_cancelled_clause()))
-        ).all()
+        leagues = (await db.scalars(listed_leagues().where(~lifecycle.cancelled_clause()))).all()
         return [
             {
                 "path": (league_out := league_page(league)).path,

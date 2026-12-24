@@ -9,7 +9,7 @@ that passes the permission check, and reports what happened as an Outcome.
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any, Literal, get_args
 
 import httpx
@@ -18,8 +18,9 @@ from sqlalchemy import update
 from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketEvents, EventIssues
+from app.models.host_data import Events
 from app.services.sweeper import sweep_once
-from tests.support.accounts import Account, create_account
+from tests.support.accounts import Account, create_account, create_staff
 from tests.support.event_issues import let_no_shows_be_reported
 from tests.support.event_permissions import ACTIONS as PERMISSION_ACTIONS
 from tests.support.event_permissions import (
@@ -42,6 +43,8 @@ from tests.support.hosted_events import (
     rule,
     save_draft_bracket,
 )
+from tests.support.listed_brackets import create_bracket
+from tests.support.passes import Lan, add_tier, create_lan
 from tests.support.responses import json_object
 
 # The stages, as the event page's `stage` shows them.
@@ -283,6 +286,83 @@ ACTIONS: dict[str, Action] = {
     "reset_published_bracket": _named("staff_reset_bracket", role="usync_staff"),
     "cancel_any_event": _named("staff_cancel_event", role="money_staff"),
 }
+
+
+# ---- listed events -----------------------------------------------------------------
+
+# The stages, as a listed event's page shows them.
+ListedStage = Literal["upcoming", "underway", "complete", "cancelled"]
+LISTED_STAGES: tuple[ListedStage, ...] = get_args(ListedStage)
+
+
+async def reach_listed(client: httpx.AsyncClient, lan: Lan, stage: ListedStage) -> None:
+    """Moves a LAN from years away into the stage, by its dates or by staff cancelling it."""
+
+    today = clock.now().date()
+    days = {"underway": (-1, 1), "complete": (-3, -2)}
+    if stage in days:
+        first, last = (today + timedelta(days=offset) for offset in days[stage])
+        async with AsyncSessionLocal.begin() as db:
+            await db.execute(
+                update(Events)
+                .where(Events.id == lan.event_id)
+                .values(
+                    starts_at=datetime.combine(first, time(), UTC), end_date=last, timezone="UTC"
+                )
+            )
+    elif stage == "cancelled":
+        cancelled = await client.post(
+            f"/admin/events/{lan.event_id}/cancel",
+            json={"reason": "The venue closed"},
+            headers=(await create_staff()).headers,
+        )
+        assert cancelled.status_code == 200, cancelled.text
+    page = json_object(await client.get(f"/events/lans/{lan.slug}/information"))
+    assert page["stage"] == stage
+
+
+@dataclass(frozen=True)
+class ListedAction:
+    """An action of the event permissions table on a listed LAN, with its bracket if it needs one."""
+
+    name: str
+    role: Role
+
+
+LISTED_ACTIONS: dict[str, ListedAction] = {
+    "cancel_event": ListedAction("cancel_event_by_event_id", "event_owner"),
+    "cancel_event_through_its_bracket": ListedAction("cancel_event", "event_owner"),
+    "cancel_any_event": ListedAction("staff_cancel_event_by_event_id", "usync_staff"),
+    "see_listed_bracket_entrants": ListedAction("staff_list_entrants", "usync_staff"),
+    "add_listed_bracket_entrant": ListedAction("staff_add_entrant", "usync_staff"),
+    "change_listed_bracket_entrant": ListedAction("staff_change_entrant", "usync_staff"),
+    "remove_listed_bracket_entrant": ListedAction("staff_remove_entrant", "usync_staff"),
+}
+
+
+async def act_on_listed(client: httpx.AsyncClient, name: str, stage: ListedStage) -> Outcome:
+    """Moves a listed LAN with a draft bracket into the stage, then has the action's role do it."""
+
+    action = LISTED_ACTIONS[name]
+    world = await build_world(client, "listed", "open", entered=False)
+    if world.lan is None:
+        raise ValueError("A listed world has a LAN.")
+    await reach_listed(client, world.lan, stage)
+    actor = await account_for(world, action.role)
+    return await PERMISSION_ACTIONS[action.name].perform(client, world, actor)
+
+
+async def build_bracket_in(client: httpx.AsyncClient, stage: ListedStage) -> Outcome:
+    """Staff build a listed LAN's bracket, starting on its last day."""
+
+    lan = await create_lan()
+    await add_tier(lan, requires_team=True, team_size=2)
+    await reach_listed(client, lan, stage)
+    async with AsyncSessionLocal() as db:
+        last_day = (await db.get_one(Events, lan.event_id)).end_date
+    starts_at = f"{last_day}T18:00:00Z"
+    staff = await create_staff(can_manage_money=False)
+    return outcome_of(await create_bracket(client, staff, lan, starts_at=starts_at))
 
 
 async def act(

@@ -29,6 +29,7 @@ from app.models.users import Profiles, ProfileType
 from tests.support.accounts import Account, add_profile, create_account, create_staff
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_issues import let_no_shows_be_reported
+from tests.support.event_records import stored_event
 from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import (
     EventWithBracket,
@@ -787,6 +788,28 @@ _cancel_as_staff = _request(
 )
 
 
+async def _whole_event_id(world: World) -> uuid.UUID:
+    return (await stored_event(world.public_id)).id
+
+
+async def _cancel_by_event_id(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(
+        await client.post(f"/events/{await _whole_event_id(world)}/cancel", headers=actor.headers)
+    )
+
+
+async def _cancel_as_staff_by_event_id(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    return outcome_of(
+        await client.post(
+            f"/admin/events/{await _whole_event_id(world)}/cancel",
+            json={"reason": "The host disappeared"},
+            headers=actor.headers,
+        )
+    )
+
+
 async def _cancel_as_staff_once_it_held_money(
     client: httpx.AsyncClient, world: World, actor: Account
 ) -> Outcome:
@@ -896,6 +919,7 @@ ACTIONS: dict[str, Action] = {
         _request("DELETE", lambda world: f"{world.url}/admins/{world.accepted_admin_row}")
     ),
     "cancel_event": Action(_request("POST", lambda world: f"{world.url}/cancel")),
+    "cancel_event_by_event_id": Action(_cancel_by_event_id),
     "accept_admin_invite": Action(
         _request(
             "POST",
@@ -985,6 +1009,7 @@ ACTIONS: dict[str, Action] = {
         _request("DELETE", lambda world: f"/admin/events/{world.public_id}/bracket"), stage="live"
     ),
     "staff_cancel_event": Action(_cancel_as_staff),
+    "staff_cancel_event_by_event_id": Action(_cancel_as_staff_by_event_id),
     "staff_cancel_event_that_held_money": Action(
         _cancel_as_staff_once_it_held_money, entry_fee_cents=500
     ),

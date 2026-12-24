@@ -1,6 +1,8 @@
 import os
 from typing import Literal, get_args
 
+BASE_URL = "https://www.usync.gg"
+
 STRIPE_PAYMENT_METHOD_TYPES = ["card", "link", "cashapp"]
 STRIPE_CURRENCY = "usd"
 

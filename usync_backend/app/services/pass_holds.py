@@ -4,13 +4,15 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import stripe
-from sqlalchemy import ColumnElement, and_, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
 
 from app.core.db import AsyncSessionLocal
+from app.models.host_data import Events
 from app.models.pass_orders import EventPassTiers, PassOrders, PassPools
 from app.services import HOLD_SWEEP_INTERVAL_SECONDS, PASS_HOLD_MINUTES
+from app.services import event_lifecycle as lifecycle
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +20,7 @@ logger = logging.getLogger(__name__)
 # lets the buyer retry on the same PaymentIntent, so a failed attempt is not final on its own.
 UNPAID_HOLD_STATUSES = ("pending", "payment_failed")
 SLOT_HOLDING_STATUSES = (*UNPAID_HOLD_STATUSES, "paid")
-# Statuses whose slot was given back because the buyer didn't pay in time.
+# Statuses whose slot was given back because the buyer didn't pay in time, or the event was cancelled.
 RELEASED_UNPAID_STATUSES = ("expired", "canceled")
 # Statuses whose slot has been given back. Must match the unique indexes on event_registrations.
 RELEASED_STATUSES = (*RELEASED_UNPAID_STATUSES, "refunded")
@@ -179,28 +181,52 @@ async def cancel_payment_intent(payment_intent_id: str, stripeClient: StripeClie
 
 async def expire_stale_holds(stripeClient: StripeClient) -> int:
     """
-    Asynchronous function to release every unpaid pass order whose hold has run out.
+    Asynchronous function to release every unpaid pass order whose hold has run out, or whose event
+    is cancelled: those are what release_cancelled_event couldn't.
 
     ::param stripeClient the StripeClient to interface with Stripe
 
     ::return the number of pass orders released
     """
 
+    stale = or_(PassOrders.created_at < pass_hold_start(), lifecycle.cancelled_clause())
+    return await _release_unpaid(stale, stripeClient, limit=SWEEP_BATCH_SIZE)
+
+
+async def release_cancelled_event(event_id: uuid.UUID, stripeClient: StripeClient) -> int:
+    """
+    Asynchronous function to release every unpaid pass order of an event whose cancel has committed.
+    Any it can't, because Stripe is down or a payment is processing, the sweeper retries.
+
+    ::param event_id the cancelled event
+    ::param stripeClient the StripeClient to interface with Stripe
+
+    ::return the number of pass orders released
+    """
+
+    return await _release_unpaid(PassOrders.event_id == event_id, stripeClient)
+
+
+async def _release_unpaid(
+    condition: ColumnElement[bool], stripeClient: StripeClient, *, limit: int | None = None
+) -> int:
     async with AsyncSessionLocal() as db:
-        stale_stmt = (
-            select(PassOrders.id, PassOrders.stripe_payment_intent_id)
-            .where(
-                PassOrders.payment_status.in_(UNPAID_HOLD_STATUSES),
-                PassOrders.created_at < pass_hold_start(),
+        unpaid_stmt = (
+            select(
+                PassOrders.id,
+                PassOrders.stripe_payment_intent_id,
+                case((lifecycle.cancelled_clause(), "canceled"), else_="expired"),
             )
+            .join(Events, Events.id == PassOrders.event_id)
+            .where(PassOrders.payment_status.in_(UNPAID_HOLD_STATUSES), condition)
             .order_by(PassOrders.created_at)
-            .limit(SWEEP_BATCH_SIZE)
+            .limit(limit)
         )
-        stale = (await db.execute(stale_stmt)).all()
+        unpaid = (await db.execute(unpaid_stmt)).tuples().all()
         await db.rollback()
 
         released = 0
-        for pass_order_id, payment_intent_id in stale:
+        for pass_order_id, payment_intent_id, new_status in unpaid:
             try:
                 # Cancel at Stripe first. If the buyer is mid-payment, Stripe refuses and we leave
                 # the slot alone; the succeeded webhook will mark it paid, or the next sweep retries.
@@ -211,7 +237,7 @@ async def expire_stale_holds(stripeClient: StripeClient) -> int:
 
                 if await release_pass_order(
                     pass_order_id,
-                    "expired",
+                    new_status,
                     db,
                     expected_payment_intent_id=payment_intent_id,
                     check_payment_intent=True,
@@ -219,7 +245,7 @@ async def expire_stale_holds(stripeClient: StripeClient) -> int:
                     released += 1
             except Exception:
                 await db.rollback()
-                logger.exception("Failed to expire pass order %s", pass_order_id)
+                logger.exception("Failed to release pass order %s", pass_order_id)
 
         return released
 

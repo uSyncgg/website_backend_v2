@@ -5,7 +5,17 @@ import pytest
 
 from app.services import event_permissions
 from tests.support.event_permissions import ALLOWED, DROPPED, Outcome, Refused, matches
-from tests.support.event_stages import ACTIONS, STAGES, Stage, act
+from tests.support.event_stages import (
+    ACTIONS,
+    LISTED_ACTIONS,
+    LISTED_STAGES,
+    STAGES,
+    ListedStage,
+    Stage,
+    act,
+    act_on_listed,
+    build_bracket_in,
+)
 from tests.support.fake_stripe import FakeStripe
 
 # When a hosted event allows each stage-gated action today (#255, spec #28): every action, in
@@ -135,6 +145,35 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "cancel_any_event": read_only(cancelled=ALLOWED),
 }
 
+# A listed event's own stage decides these, by the same rules of the table above, except that its
+# bracket's entrants go by the bracket's progress and are only locked by the LAN's cancellation.
+CONTACT_USYNC = Refused(
+    409, "This event has started, so only uSync can cancel it. Contact uSync support."
+)
+
+
+def listed_stages(default: Outcome, **by_stage: Outcome) -> dict[ListedStage, Outcome]:
+    unknown = set(by_stage) - set(LISTED_STAGES)
+    assert not unknown, f"Not stages: {unknown}"
+    return {stage: by_stage.get(stage, default) for stage in LISTED_STAGES}
+
+
+LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
+    # Cancelling a cancelled event is a 2xx that changes nothing.
+    "cancel_event": listed_stages(ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC),
+    "cancel_event_through_its_bracket": listed_stages(
+        ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC
+    ),
+    "cancel_any_event": listed_stages(ALLOWED),
+    "see_listed_bracket_entrants": listed_stages(ALLOWED),
+    "add_listed_bracket_entrant": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "change_listed_bracket_entrant": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "remove_listed_bracket_entrant": listed_stages(ALLOWED, cancelled=CANCELLED),
+}
+CREATE_LISTED_BRACKET = listed_stages(
+    ALLOWED, cancelled=Refused(409, "This LAN was cancelled, so it can't have a bracket.")
+)
+
 CASES = [
     pytest.param(action, stage, id=f"{action}-{stage}")
     for action in STAGE_TABLE
@@ -170,13 +209,8 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
         # Before there's an event.
         "post_listed_event",
         "post_hosted_event",
-        # Only on a listed LAN's bracket, whose stages are #170's.
+        # Only on a listed LAN's bracket, in any stage of either.
         "reconcile_listed_bracket_entrants",
-        "create_listed_bracket",
-        "see_listed_bracket_entrants",
-        "add_listed_bracket_entrant",
-        "change_listed_bracket_entrant",
-        "remove_listed_bracket_entrant",
         "preview_playoff",
         "check_playoff",
         "build_playoff",
@@ -189,7 +223,8 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
 def test_every_named_action_in_the_permissions_module_has_a_row(action: str):
     if action in NOT_STAGE_GATED:
         return
-    assert set(ROWS_OF_ACTION.get(action, (action,))) <= set(STAGE_TABLE)
+    walked = {*STAGE_TABLE, *LISTED_STAGE_TABLE, "create_listed_bracket"}
+    assert set(ROWS_OF_ACTION.get(action, (action,))) <= walked
 
 
 def test_every_action_has_a_row_for_every_stage():
@@ -197,6 +232,7 @@ def test_every_action_has_a_row_for_every_stage():
     assert set(STAGE_TABLE) == set(ACTIONS)
     for action, outcomes in STAGE_TABLE.items():
         assert set(outcomes) == set(STAGES), action
+    assert set(LISTED_STAGE_TABLE) == set(LISTED_ACTIONS)
 
 
 @pytest.mark.parametrize(("action", "stage"), CASES)
@@ -210,5 +246,28 @@ async def test_when_an_event_allows_an_action(
     expected = STAGE_TABLE[action][stage]
 
     observed = await act(client, fake_stripe, action, stage)
+
+    assert matches(expected, observed), f"expected {expected}, got {observed}"
+
+
+@pytest.mark.parametrize("stage", LISTED_STAGES)
+@pytest.mark.parametrize("action", LISTED_STAGE_TABLE)
+async def test_when_a_listed_event_allows_an_action(
+    client: httpx.AsyncClient, action: str, stage: ListedStage
+):
+    expected = LISTED_STAGE_TABLE[action][stage]
+
+    observed = await act_on_listed(client, action, stage)
+
+    assert matches(expected, observed), f"expected {expected}, got {observed}"
+
+
+@pytest.mark.parametrize("stage", LISTED_STAGES)
+async def test_when_a_listed_lan_can_be_given_a_bracket(
+    client: httpx.AsyncClient, stage: ListedStage
+):
+    expected = CREATE_LISTED_BRACKET[stage]
+
+    observed = await build_bracket_in(client, stage)
 
     assert matches(expected, observed), f"expected {expected}, got {observed}"

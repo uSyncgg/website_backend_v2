@@ -273,7 +273,9 @@ async def test_staffs_events_tab_drops_past_events_and_shows_cancelled_ones(
     }
 
 
-async def test_staffs_passes_tab_drops_past_events(client: httpx.AsyncClient):
+async def test_staffs_passes_tab_drops_past_events_and_cancelled_ones_owing_no_refund(
+    client: httpx.AsyncClient,
+):
     staff = await create_staff(can_manage_money=False)
     for lan in (
         await list_lan(DAY, name="upcoming", archived=True),
@@ -284,7 +286,7 @@ async def test_staffs_passes_tab_drops_past_events(client: httpx.AsyncClient):
 
     tab = json_object(await client.get("/admin/passes/events", headers=staff.headers))
 
-    assert [event["name"] for event in tab["events"]] == ["cancelled", "upcoming"]
+    assert [event["name"] for event in tab["events"]] == ["upcoming"]
 
 
 # ---- hosted events -------------------------------------------------------------------

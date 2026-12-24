@@ -7,6 +7,7 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pass_orders import PassOrders
+from app.services import event_lifecycle as lifecycle
 from app.services import wallet
 from app.services.money_alerts import format_money, send_money_alert
 from app.services.pass_holds import (
@@ -85,8 +86,20 @@ async def handle_stripe_webhook(
             except Exception:
                 logger.exception(f"PASS ORDER: {pass_order}")
                 logger.exception(f"Failed to send host confirmation email {event_pass.id}")
+
+            # Read after the payment is committed, and a cancel counts paid passes after its own
+            # commit, so whichever comes second tells staff.
+            if await lifecycle.event_cancelled(pass_order.event_id, db):
+                await _ask_staff_to_refund(
+                    pass_order, event_name, payment_intent_id, "the event was cancelled"
+                )
         elif pass_order.payment_status in RELEASED_UNPAID_STATUSES:
-            await _ask_staff_to_refund(pass_order, event_name, payment_intent_id)
+            await _ask_staff_to_refund(
+                pass_order,
+                event_name,
+                payment_intent_id,
+                f"the order is {pass_order.payment_status}, so they have no pass",
+            )
 
     elif event["type"] == "payment_intent.payment_failed":
         await _record_payment_result(pass_order, "payment_failed", db)
@@ -153,22 +166,19 @@ async def _record_payment_result(
 
 
 async def _ask_staff_to_refund(
-    pass_order: PassOrders, event_name: str | None, payment_intent_id: str
+    pass_order: PassOrders, event_name: str | None, payment_intent_id: str, problem: str
 ) -> None:
     """
-    Asynchronous function to ask staff to refund a payment that arrived after its pass order was released.
-    The slot may have been resold, so the buyer can't have it back.
+    Asynchronous function to ask staff to refund a payment that arrived after its pass order was released
+    (the slot may have been resold, so the buyer can't have it back) or its event was cancelled.
 
-    ::param pass_order the released pass order that was paid for
+    ::param pass_order the pass order that was paid for
     ::param event_name the name of the event the pass is for
     ::param payment_intent_id the Stripe PaymentIntent to refund
+    ::param problem why the payment has to go back
     """
 
-    logger.error(
-        "Pass order %s paid while %s; staff must refund it",
-        pass_order.id,
-        pass_order.payment_status,
-    )
+    logger.error("Pass order %s paid, but %s; staff must refund it", pass_order.id, problem)
     alerted = await send_money_alert(
         "Refund a pass payment in Stripe",
         {
@@ -177,7 +187,7 @@ async def _ask_staff_to_refund(
             "buyer": pass_order.contact_email,
             "amount": format_money(pass_order.total_snapshot_cents),
             "PaymentIntent": payment_intent_id,
-            "what happened": f"the buyer paid, but the order is {pass_order.payment_status}, so they have no pass",
+            "what happened": f"the buyer paid, but {problem}",
             "what to do": "refund the payment in Stripe, unless it already has been",
         },
     )

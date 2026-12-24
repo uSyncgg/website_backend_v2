@@ -18,14 +18,10 @@ LATE = "2030-01-04T06:00:00Z"  # 1 AM at the venue, the day after the LAN ends.
 LATE_REFUSAL = "This event ends on January 3, 2030, so it can't start after that."
 
 
-async def three_day_lan(
-    *, host: Account | None = None, cancelled_at: datetime | None = None
-) -> Lan:
+async def three_day_lan(*, host: Account | None = None) -> Lan:
     """Jan 1 to 3, 2030 in New York, with a pass for teams of 4."""
 
-    lan = await create_lan(
-        first_day=date(2030, 1, 1), last_day=date(2030, 1, 3), host=host, cancelled_at=cancelled_at
-    )
+    lan = await create_lan(first_day=date(2030, 1, 1), last_day=date(2030, 1, 3), host=host)
     await add_tier(lan, requires_team=True, team_size=4)
     return lan
 
@@ -145,7 +141,7 @@ async def test_a_cancelled_bracket_stays_its_lans_only_one(client: httpx.AsyncCl
     assert await shown_dates(client, lan) == "January 1 - 3, 2030"
 
 
-async def test_a_bracket_built_after_a_cancelled_one_is_gone_isnt_cancelled(
+async def test_a_cancelled_lan_cant_have_another_bracket_once_its_first_is_gone(
     client: httpx.AsyncClient,
 ):
     staff, host = await create_staff(can_manage_money=False), await create_account("host")
@@ -159,27 +155,27 @@ async def test_a_bracket_built_after_a_cancelled_one_is_gone_isnt_cancelled(
     assert deleted.status_code == 200, deleted.text
     assert await is_stored(lan.event_id, first) == (True, False)
 
-    second = await build(client, staff, lan)
+    second = await create_bracket(client, staff, lan)
 
-    event = await stored_event(second)
-    assert (event.cancelled_at, event.cancel_reason) == (None, None)
-    assert (await delay(client, staff, second, "2030-01-01T19:00:00Z")).status_code == 200
+    assert second.status_code == 409, second.text
+    page = await client.get(f"/events/lans/{lan.slug}/information")
+    assert page.json()["stage"] == "cancelled"
 
 
-async def test_a_lan_cancelled_on_its_own_stays_so_and_its_bracket_still_runs(
-    client: httpx.AsyncClient,
-):
+async def test_a_lan_cancelled_with_no_reason_has_a_cancelled_bracket(client: httpx.AsyncClient):
     staff = await create_staff(can_manage_money=False)
-    cancelled_at = datetime(2029, 12, 1, tzinfo=UTC)
-    lan = await three_day_lan(cancelled_at=cancelled_at)
-
+    lan = await three_day_lan()
     public_id = await build(client, staff, lan)
+    # As LANs were before hosts could cancel them.
+    cancelled_at = datetime(2029, 12, 1, tzinfo=UTC)
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(Events, lan.event_id)).cancelled_at = cancelled_at
 
-    assert (await event_page(client, public_id))["money"]["cancelledAt"] is None
-    assert (await delay(client, staff, public_id, "2030-01-01T19:00:00Z")).status_code == 200
-    async with AsyncSessionLocal() as db:
-        event = await db.get_one(Events, lan.event_id)
-    assert (event.cancelled_at, event.cancel_reason) == (cancelled_at, None)
+    page = await event_page(client, public_id)
+    assert page["stage"] == "cancelled"
+    assert datetime.fromisoformat(page["money"]["cancelledAt"]) == cancelled_at
+    refused = await delay(client, staff, public_id, "2030-01-01T19:00:00Z")
+    assert (refused.status_code, refused.json()["detail"]) == (409, "This event was cancelled.")
 
 
 # ---- only a listed LAN's bracket ---------------------------------------------------

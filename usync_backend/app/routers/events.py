@@ -1,16 +1,20 @@
 from collections.abc import Sequence
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import (
+    AfterCommit,
+    LoginClaims,
     VerifiedEvents,
     VerifiedEventsCache,
+    get_after_commit,
     get_db,
     get_verified_cache,
     verify_sitemap_token,
+    verify_supabase_jwt,
 )
-from app.core.limiter import limiter
+from app.core.limiter import MODERATE, limiter
 from app.models.host_data import WagerEvents, XpEvents
 from app.schemas.events import (
     LanBracketOut,
@@ -21,6 +25,7 @@ from app.schemas.events import (
     WagersOut,
     XpsOut,
 )
+from app.services.event_cancelling import CancelledEvent, cancel_as_owner
 from app.services.events import (
     EventUnion,
     get_all_lans,
@@ -256,6 +261,26 @@ async def verified_events_type(
     """
 
     return await get_verified_events_type(event_type, db, cache)
+
+
+@router.post("/{event_id}/cancel", response_model=CancelledEvent)
+@limiter.limit(MODERATE)
+async def cancel_event(
+    request: Request,
+    response: Response,
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    after: AfterCommit = Depends(get_after_commit),
+) -> CancelledEvent:
+    """
+    The event's owner cancels it, listed or hosted, with everything in it. Every entry fee and the
+    guaranteed prize are refunded. Final. A listed event can only be cancelled before it starts.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await cancel_as_owner(claims["sub"], event_id, db, after)
 
 
 ### NOTE: Need to modify verify sitemap token to be a general verify token function - will do when we setup the full invalidation for events.
