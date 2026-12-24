@@ -396,7 +396,7 @@ async def adminCancelEvent(
     body: EventCancelIn,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-    after: AfterCommit = Depends(get_after_commit),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> CancelledEvent:
     """
     Cancels a listed or hosted event (by its id, or its bracket's public id) with everything in it,
@@ -404,7 +404,7 @@ async def adminCancelEvent(
     allowed to manage money. Audit logged.
     """
 
-    return await cancel_as_staff(claims, event_id, body.reason, db, after)
+    return await cancel_as_staff(claims, event_id, body.reason, db, after_commit)
 
 
 @router.get("/wallets/summary", response_model=AdminWalletSummaryOut)

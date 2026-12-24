@@ -240,7 +240,7 @@ async def _release_unpaid(
     condition: ColumnElement[bool], stripeClient: StripeClient, *, limit: int | None = None
 ) -> int:
     async with AsyncSessionLocal() as db:
-        unpaid_stmt = (
+        unpaid_orders_query = (
             select(
                 PassOrders.id,
                 PassOrders.stripe_payment_intent_id,
@@ -251,11 +251,11 @@ async def _release_unpaid(
             .order_by(PassOrders.created_at)
             .limit(limit)
         )
-        unpaid = (await db.execute(unpaid_stmt)).tuples().all()
+        unpaid_orders = (await db.execute(unpaid_orders_query)).tuples().all()
         await db.rollback()
 
         released = 0
-        for pass_order_id, payment_intent_id, new_status in unpaid:
+        for pass_order_id, payment_intent_id, new_status in unpaid_orders:
             try:
                 # Cancel at Stripe first. If the buyer is mid-payment, Stripe refuses and we leave
                 # the slot alone; the succeeded webhook will mark it paid, or the next sweep retries.

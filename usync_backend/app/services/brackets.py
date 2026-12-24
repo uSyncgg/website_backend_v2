@@ -1517,12 +1517,12 @@ async def _log_if_staff(
 
 
 async def cancel_event(
-    user_id: str, public_id: str, db: AsyncSession, after: AfterCommit
+    user_id: str, public_id: str, db: AsyncSession, after_commit: AfterCommit
 ) -> HostedEventView:
     """event_cancelling.cancel_as_owner, by a bracket's public id, for the event's page."""
 
     event = await access.event_by_public_id(public_id, db)
-    await event_cancelling.cancel_as_owner(user_id, public_id, db, after)
+    await event_cancelling.cancel_as_owner(user_id, public_id, db, after_commit)
     return await _event_out(event, user_id, db)
 
 

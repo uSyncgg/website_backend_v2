@@ -168,14 +168,14 @@ async def deleteEvent(
     event_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-    after: AfterCommit = Depends(get_after_commit),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> None:
     """
     DELETE /events/{id} by a hosted event's public id. For a listed LAN's bracket, it deletes only
     the bracket, and only for staff allowed to manage money.
     """
 
-    await delete_by_bracket(claims, event_id, db, after)
+    await delete_by_bracket(claims, event_id, db, after_commit)
 
 
 @router.post("/{event_id}/cancel", response_model=EventOut)
@@ -186,14 +186,14 @@ async def cancelEvent(
     event_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-    after: AfterCommit = Depends(get_after_commit),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> svc.HostedEventView:
     """
     POST /events/{id}/cancel by a bracket's public id, returning the event. For a listed LAN's
     bracket, it cancels the whole LAN.
     """
 
-    return await svc.cancel_event(claims["sub"], event_id, db, after)
+    return await svc.cancel_event(claims["sub"], event_id, db, after_commit)
 
 
 @router.post("/{event_id}/delays", response_model=EventOut)

@@ -36,7 +36,7 @@ UNRELEASED_ORDER = (
 
 
 async def delete_event(
-    account: LoginClaims, event_id: str, db: AsyncSession, after: AfterCommit
+    account: LoginClaims, event_id: str, db: AsyncSession, after_commit: AfterCommit
 ) -> None:
     """
     The event's owner deletes it, or uSync staff do. A staff delete is audit logged, and everyone in
@@ -66,17 +66,17 @@ async def delete_event(
         )
     await event_identity.delete_events([target.event.id], db)
     await db.commit()
-    after.listing_caches.clear()
+    after_commit.listing_caches.clear()
 
 
 async def delete_by_bracket(
-    account: LoginClaims, public_id: str, db: AsyncSession, after: AfterCommit
+    account: LoginClaims, public_id: str, db: AsyncSession, after_commit: AfterCommit
 ) -> None:
     """delete_event by a hosted event's public id. Of a listed LAN, only the bracket goes."""
 
     event = await access.event_by_public_id(public_id, db)
     if not access.is_listed_lan_bracket(event):
-        await delete_event(account, public_id, db, after)
+        await delete_event(account, public_id, db, after_commit)
         return
     acting = await permissions.event_for_action(
         account["sub"], public_id, "delete_listed_bracket", db, lock=True

@@ -272,7 +272,7 @@ async def cancel_event(
     event_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-    after: AfterCommit = Depends(get_after_commit),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> CancelledEvent:
     """
     The event's owner cancels it, listed or hosted, with everything in it. Every entry fee and the
@@ -281,7 +281,7 @@ async def cancel_event(
     ::param event_id the event's own id, or its bracket's public id
     """
 
-    return await cancel_as_owner(claims["sub"], event_id, db, after)
+    return await cancel_as_owner(claims["sub"], event_id, db, after_commit)
 
 
 @router.delete("/{event_id}", status_code=204)
@@ -289,7 +289,7 @@ async def delete_event(
     event_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-    after: AfterCommit = Depends(get_after_commit),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> None:
     """
     Deletes an event that never held money, listed or hosted, with everything in it. Its owner has
@@ -300,7 +300,7 @@ async def delete_event(
         LAN's bracket is Not Found here: DELETE /brackets/{event_id} deletes only that bracket
     """
 
-    await delete_whole_event(claims, event_id, db, after)
+    await delete_whole_event(claims, event_id, db, after_commit)
 
 
 ### NOTE: Need to modify verify sitemap token to be a general verify token function - will do when we setup the full invalidation for events.
