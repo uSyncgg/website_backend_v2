@@ -482,28 +482,34 @@ def deleting(actor: Actor) -> lifecycle.WholeEventAction:
 
 
 async def whole_event_for_action(
-    user_id: str,
-    event_id: str,
-    action: lifecycle.WholeEventAction | Callable[[Actor], lifecycle.WholeEventAction],
-    db: AsyncSession,
-    *,
-    by_listed_bracket: bool = True,
+    user_id: str, event_id: str, action: lifecycle.WholeEventAction, db: AsyncSession
 ) -> ActingOnWhole:
     """
     event_for_action, always row-locked, for an action on a whole event. A listed event's own stage
     decides when, even if it has a staff-built bracket.
 
     ::param event_id the event's own id, or its bracket's public id
-    ::param action the action, or how to pick it from the actor (deleting)
+    """
+
+    target, actor = await locked_whole_event(user_id, event_id, db)
+    return await require_on_whole(actor, target, action, db, lock=True)
+
+
+async def locked_whole_event(
+    user_id: str, event_id: str, db: AsyncSession, *, by_listed_bracket: bool = True
+) -> tuple[EventAndBracket, Actor]:
+    """
+    The whole event, row-locked, and the signed in account acting on it. Not Found for an unknown
+    event. The caller still has to require an action (require_on_whole).
+
+    ::param event_id the event's own id, or its bracket's public id
     ::param by_listed_bracket whether a listed LAN is also found by its bracket's public id
     """
 
     target = await lock_event(event_id, db, by_listed_bracket=by_listed_bracket)
     if target is None:
         _raise(EVENT_NOT_FOUND)
-    actor = await actor_on_whole(user_id, target, db)
-    chosen = action(actor) if callable(action) else action
-    return await require_on_whole(actor, target, chosen, db, lock=True)
+    return target, await actor_on_whole(user_id, target, db)
 
 
 async def actor_on_whole(user_id: str, target: EventAndBracket, db: AsyncSession) -> Actor:

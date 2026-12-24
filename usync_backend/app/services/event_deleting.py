@@ -46,13 +46,12 @@ async def delete_event(
         LAN's bracket: deleting by that only deletes the bracket (delete_by_bracket)
     """
 
-    acting = await permissions.whole_event_for_action(
-        account["sub"], event_id, permissions.deleting, db, by_listed_bracket=False
+    target, actor = await permissions.locked_whole_event(
+        account["sub"], event_id, db, by_listed_bracket=False
     )
-    target = acting.target
-    await pass_holds.lock_orders(target.event.id, db)
-    await _require_no_money(target, db)
-    if permissions.can(acting.actor, "delete_any_event"):
+    action = permissions.deleting(actor)
+    await _require_deletable(actor, target, action, db, lock=True)
+    if action == "delete_any_event":
         log_staff_action(
             db,
             account,
@@ -117,15 +116,17 @@ async def _require_deletable(
     *,
     lock: bool,
 ) -> None:
-    """delete_event's checks, for an event and actor already loaded."""
+    """
+    The one rule for deleting a whole event: who may, when, and only if it never held money and
+    isn't about to (a pass order is still open).
+
+    ::param lock row-lock its bracket and pass orders, as the caller has the event, so it's still
+        true when the event is deleted
+    """
 
     await permissions.require_on_whole(actor, target, action, db, lock=lock)
-    await _require_no_money(target, db)
-
-
-async def _require_no_money(target: EventAndBracket, db: AsyncSession) -> None:
-    """Refuses an event that ever held money, or may be about to: a pass order is still open."""
-
+    if lock:
+        await pass_holds.lock_orders(target.event.id, db)
     if await money.held_money([target.event.id], db):
         raise Conflict(HELD_MONEY)
     if await pass_holds.has_unreleased_order(target.event.id, db):
@@ -196,6 +197,8 @@ async def delete_or_disown(
 
     going: set[uuid.UUID] = set()
     for target in leaving:
+        # Even of those that stay: deleting the account changes their pass tiers, and releasing an
+        # order locks the order before its tier.
         await pass_holds.lock_orders(target.event.id, db)
         if await _goes_with_owner(user_id, target, db):
             going.add(target.event.id)
