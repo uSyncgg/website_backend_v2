@@ -296,7 +296,8 @@ async def delete_event(
     to cancel it first, before it starts or goes Live. uSync staff can delete it at any stage,
     audit logged.
 
-    ::param event_id the event's own id, or its bracket's public id
+    ::param event_id the event's own id, or a hosted event's public id. The public id of a listed
+        LAN's bracket is Not Found here: DELETE /brackets/{event_id} deletes only that bracket
     """
 
     await delete_whole_event(claims, event_id, db, after)

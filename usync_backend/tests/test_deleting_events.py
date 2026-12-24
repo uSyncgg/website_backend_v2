@@ -215,6 +215,20 @@ async def test_an_owner_cant_delete_a_lan_with_a_staff_built_bracket(client: htt
     assert await is_stored(lan.event_id, public_id) == (False, False)
 
 
+async def test_a_listed_lans_bracket_id_doesnt_delete_the_lan(client: httpx.AsyncClient):
+    owner, staff = await create_account("host"), await create_staff()
+    lan = await lan_starting(DAY, owner=owner, days=3)
+    await add_tier(lan, requires_team=True, team_size=4)
+    starts_at = (clock.now() + DAY).isoformat()
+    created = await create_bracket(client, staff, lan, starts_at=starts_at)
+    public_id = json_object(created, 201)["public_id"]
+
+    for account in (owner, staff):
+        assert refusal(await delete(client, public_id, account)) == (404, "Event not found.")
+
+    assert await is_stored(lan.event_id, public_id) == (True, True)
+
+
 async def draft_event(client: httpx.AsyncClient) -> HostedEvent:
     """A free hosted event of 4 teams with a draft bracket."""
 

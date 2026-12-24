@@ -42,11 +42,12 @@ async def delete_event(
     The event's owner deletes it, or uSync staff do. A staff delete is audit logged, and everyone in
     the event is told.
 
-    ::param event_id the event's own id, or its bracket's public id
+    ::param event_id the event's own id, or a hosted event's public id. Not the public id of a listed
+        LAN's bracket: deleting by that only deletes the bracket (delete_by_bracket)
     """
 
     acting = await permissions.whole_event_for_action(
-        account["sub"], event_id, permissions.deleting, db
+        account["sub"], event_id, permissions.deleting, db, by_listed_bracket=False
     )
     target = acting.target
     await pass_holds.lock_orders(target.event.id, db)

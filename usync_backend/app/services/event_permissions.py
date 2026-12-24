@@ -486,6 +486,8 @@ async def whole_event_for_action(
     event_id: str,
     action: lifecycle.WholeEventAction | Callable[[Actor], lifecycle.WholeEventAction],
     db: AsyncSession,
+    *,
+    by_listed_bracket: bool = True,
 ) -> ActingOnWhole:
     """
     event_for_action, always row-locked, for an action on a whole event. A listed event's own stage
@@ -493,9 +495,10 @@ async def whole_event_for_action(
 
     ::param event_id the event's own id, or its bracket's public id
     ::param action the action, or how to pick it from the actor (deleting)
+    ::param by_listed_bracket whether a listed LAN is also found by its bracket's public id
     """
 
-    target = await lock_event(event_id, db)
+    target = await lock_event(event_id, db, by_listed_bracket=by_listed_bracket)
     if target is None:
         _raise(EVENT_NOT_FOUND)
     actor = await actor_on_whole(user_id, target, db)
