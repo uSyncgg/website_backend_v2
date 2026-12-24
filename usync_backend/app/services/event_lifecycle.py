@@ -148,6 +148,18 @@ def in_listings_clause() -> ColumnElement[bool]:
     return unfinished_clause()
 
 
+def hosted_in_listings_clause() -> ColumnElement[bool]:
+    """in_listings_clause, for hosted events only, not a listed LAN with a staff-built bracket."""
+
+    return and_(
+        Events.hosting == "hosted",
+        # in_listings_clause already leaves cancelled events out, and every one of them has a
+        # reason if it's hosted. But Postgres only uses ix_events_discover if the query says so.
+        Events.cancel_reason.is_(None),
+        in_listings_clause(),
+    )
+
+
 def _listed_complete_clause() -> ColumnElement[bool]:
     """listed_stage_of's Completed as a SQL condition, for an event that isn't cancelled."""
 

@@ -1086,11 +1086,7 @@ async def discover_events(
             Events.game_id == game.id,
             Events.event_type == event_type,
             # Not a listed LAN's bracket: the game page lists the listed LAN itself.
-            Events.hosting == "hosted",
-            # Every hosted event still in the listings has none. Postgres only uses
-            # ix_events_discover if the query says so.
-            Events.cancel_reason.is_(None),
-            lifecycle.in_listings_clause(),
+            lifecycle.hosted_in_listings_clause(),
             or_(
                 lifecycle.bracket_published_clause(),
                 Events.starts_at >= clock.now() - DISCOVER_GRACE,
