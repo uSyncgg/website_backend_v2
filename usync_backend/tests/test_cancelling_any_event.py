@@ -9,13 +9,12 @@ import pytest
 from sqlalchemy import select
 
 from app.core import clock
-from app.core.db import AsyncSessionLocal
-from app.models.admin import AdminAuditLog
 from app.models.host_data import Events
 from app.models.users import UsersParent
 from app.services.pass_holds import expire_stale_holds
 from main import app
 from tests.support.accounts import Account, create_account, create_staff
+from tests.support.audit_log import staff_actions_logged
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_records import stored_event
 from tests.support.fake_resend import FakeResend
@@ -117,12 +116,6 @@ async def test_only_staff_can_cancel_a_listed_event_that_has_started(
     assert await lan_stage(client, lan) == "cancelled"
 
 
-async def audit_log() -> list[tuple[str, object]]:
-    async with AsyncSessionLocal() as db:
-        rows = await db.scalars(select(AdminAuditLog).where(AdminAuditLog.action == "event_cancel"))
-        return [(row.admin_email, row.details) for row in rows]
-
-
 async def test_nobody_but_its_owner_can_cancel_a_listed_event(client: httpx.AsyncClient):
     lan = await lan_starting(DAY, owner=await create_account("host"))
     unowned = await lan_starting(DAY)
@@ -166,7 +159,9 @@ async def test_a_listed_events_owner_is_told_when_staff_cancel_it(client: httpx.
 
     about = {"event_id": str(lan.event_id), "event_name": "Frag Fest"}
     assert await notifications(client, owner) == {"event_cancelled": about | {"reason": "admin"}}
-    assert await audit_log() == [(staff.email, about | {"reason": "The venue closed"})]
+    assert await staff_actions_logged("event_cancel") == [
+        (staff.email, about | {"reason": "The venue closed"})
+    ]
 
 
 async def test_a_listed_events_owner_isnt_told_of_their_own_cancel(client: httpx.AsyncClient):
@@ -252,7 +247,7 @@ async def test_cancelling_again_changes_and_sends_nothing(
     first = json_object(await staff_cancel(client, lan.event_id, await create_staff()))
     told, logged, emailed = (
         await client.get("/notifications", headers=owner.headers),
-        await audit_log(),
+        await staff_actions_logged("event_cancel"),
         list(fake_resend.emails),
     )
 
@@ -262,7 +257,7 @@ async def test_cancelling_again_changes_and_sends_nothing(
     assert json_object(await cancel(client, lan.event_id, owner)) == first
 
     assert (await client.get("/notifications", headers=owner.headers)).json() == told.json()
-    assert await audit_log() == logged
+    assert await staff_actions_logged("event_cancel") == logged
     assert fake_resend.emails == emailed
 
 

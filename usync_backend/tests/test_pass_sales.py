@@ -30,6 +30,7 @@ from tests.support.passes import (
     stripe_confirms_payment,
 )
 from tests.support.responses import json_list
+from tests.support.whole_events import HONOLULU, KIRITIMATI
 
 # Passes stop selling by themselves: tiers that need a team at the event's start time, the others
 # once it's Completed, and all of them once it's cancelled. Time passes by dating events around the
@@ -38,9 +39,6 @@ from tests.support.responses import json_list
 Moment = Literal["before the start", "on the last day", "after the last day", "cancelled"]
 
 HOUR, DAY = timedelta(hours=1), timedelta(days=1)
-
-# Exactly 24 hours apart, so Honolulu's today is always Kiritimati's yesterday.
-HONOLULU, KIRITIMATI = "Pacific/Honolulu", "Pacific/Kiritimati"
 
 STARTED = "This event has started, so its team passes are no longer on sale."
 OVER = "This event is over, so its passes are no longer on sale."

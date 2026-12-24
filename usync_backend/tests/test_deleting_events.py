@@ -8,12 +8,11 @@ import pytest
 from sqlalchemy import select
 
 from app.core import clock
-from app.core.db import AsyncSessionLocal
-from app.models.admin import AdminAuditLog
 from app.models.host_data import Events
 from app.services.pass_holds import expire_stale_holds
 from main import app
 from tests.support.accounts import Account, create_account, create_staff
+from tests.support.audit_log import staff_actions_logged
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_records import is_stored, stored_event
 from tests.support.fake_stripe import FakeStripe
@@ -340,12 +339,6 @@ async def test_a_pass_ordered_as_its_event_is_deleted(client: httpx.AsyncClient,
 # ---- staff -------------------------------------------------------------------------------
 
 
-async def deletes_logged() -> list[tuple[str, object]]:
-    async with AsyncSessionLocal() as db:
-        rows = await db.scalars(select(AdminAuditLog).where(AdminAuditLog.action == "event_delete"))
-        return [(row.admin_email, row.details) for row in rows]
-
-
 async def test_a_staff_delete_is_logged_and_everyone_in_the_event_is_told(
     client: httpx.AsyncClient,
 ):
@@ -360,7 +353,7 @@ async def test_a_staff_delete_is_logged_and_everyone_in_the_event_is_told(
     assert deleted.status_code == 204, deleted.text
     assert await is_stored(event_id, event.public_id) == (False, False)
     about = about_event(event)
-    assert await deletes_logged() == [(staff.email, about)]
+    assert await staff_actions_logged("event_delete") == [(staff.email, about)]
     for account in (*entry.team.players, admin):
         assert (await notifications(client, account))["event_deleted"] == about
     # The owner was also told that the admin joined.
@@ -375,7 +368,7 @@ async def test_a_listed_events_owner_is_told_when_staff_delete_it(client: httpx.
 
     about = {"event_id": str(lan.event_id), "event_name": "Frag Fest"}
     assert await notifications(client, owner) == {"event_deleted": about}
-    assert await deletes_logged() == [(staff.email, about)]
+    assert await staff_actions_logged("event_delete") == [(staff.email, about)]
 
 
 async def test_an_owners_own_delete_isnt_logged_or_announced(client: httpx.AsyncClient):
@@ -385,7 +378,7 @@ async def test_an_owners_own_delete_isnt_logged_or_announced(client: httpx.Async
 
     assert (await delete(client, event.public_id, event.host)).status_code == 204
 
-    assert await deletes_logged() == []
+    assert await staff_actions_logged("event_delete") == []
     assert set(await notifications(client, entry.team.captain)) == {"event_cancelled"}
 
 

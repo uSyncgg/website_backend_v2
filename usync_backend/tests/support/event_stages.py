@@ -46,6 +46,7 @@ from tests.support.hosted_events import (
 from tests.support.listed_brackets import create_bracket
 from tests.support.passes import Lan, add_tier, create_lan
 from tests.support.responses import json_object
+from tests.support.whole_events import staff_cancel
 
 # The stages, as the event page's `stage` shows them.
 # Seeding has two worlds: seeding_no_draft (sign-ups closed, no draft) and seeding (a draft).
@@ -314,12 +315,7 @@ async def reach_listed(client: httpx.AsyncClient, lan: Lan, stage: ListedStage) 
                 )
             )
     elif stage == "cancelled":
-        cancelled = await client.post(
-            f"/admin/events/{lan.event_id}/cancel",
-            json={"reason": "The venue closed"},
-            headers=(await create_staff()).headers,
-        )
-        assert cancelled.status_code == 200, cancelled.text
+        json_object(await staff_cancel(client, lan.event_id, await create_staff()))
     page = json_object(await client.get(f"/events/lans/{lan.slug}/information"))
     assert page["stage"] == stage
 

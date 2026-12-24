@@ -14,6 +14,9 @@ from tests.support.responses import json_object
 
 DAY = timedelta(days=1)
 
+# Exactly 24 hours apart, so whenever a test runs, Honolulu's today is Kiritimati's yesterday.
+HONOLULU, KIRITIMATI = "Pacific/Honolulu", "Pacific/Kiritimati"
+
 
 async def lan_starting(starts_in: timedelta, *, days: int = 1, **fields: Any) -> Lan:
     """A listed Halo LAN in UTC, lasting this many days."""
@@ -33,11 +36,11 @@ async def cancel(client: httpx.AsyncClient, event_id: object, account: Account) 
 
 
 async def staff_cancel(
-    client: httpx.AsyncClient, event_id: object, staff: Account
+    client: httpx.AsyncClient, event_id: object, staff: Account, *, reason: str = "The venue closed"
 ) -> httpx.Response:
     return await client.post(
         f"/admin/events/{event_id}/cancel",
-        json={"reason": "The venue closed"},
+        json={"reason": reason},
         headers=staff.headers,
     )
 

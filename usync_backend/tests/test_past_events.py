@@ -28,13 +28,10 @@ from tests.support.hosted_events import (
 from tests.support.listings import create_league, create_league_parent
 from tests.support.passes import Lan, add_tier, create_lan
 from tests.support.responses import json_list, json_object
+from tests.support.whole_events import HONOLULU, KIRITIMATI
 
 # Listed events move through their stages by themselves, and Past and Cancelled Events leave the
 # listings. Time passes by dating events around the real now (ADR backend-0006).
-
-# Exactly 24 hours apart, so whenever this runs it's one day in Honolulu and the next in Kiritimati.
-HONOLULU = "Pacific/Honolulu"
-KIRITIMATI = "Pacific/Kiritimati"
 
 HOUR, DAY = timedelta(hours=1), timedelta(days=1)
 

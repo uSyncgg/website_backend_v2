@@ -57,7 +57,7 @@ from tests.support.listed_brackets import (
 )
 from tests.support.passes import Lan, add_tier, buy_pass, create_lan
 from tests.support.responses import json_object
-from tests.support.whole_events import start_lan
+from tests.support.whole_events import staff_cancel, start_lan
 
 EventKind = Literal["hosted", "listed"]
 EVENT_KINDS: tuple[EventKind, ...] = get_args(EventKind)
@@ -783,11 +783,8 @@ def _roster(world: World) -> dict[str, Any]:
     return {"players": [player.profile_public_id for player in world.roster]}
 
 
-_cancel_as_staff = _request(
-    "POST",
-    lambda world: f"/admin/events/{world.public_id}/cancel",
-    lambda world: {"reason": "The host disappeared"},
-)
+async def _cancel_as_staff(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await staff_cancel(client, world.public_id, actor))
 
 
 async def _whole_event_id(world: World) -> uuid.UUID:
@@ -847,13 +844,7 @@ def _once_cancelled(perform: Perform) -> Perform:
 async def _cancel_as_staff_by_event_id(
     client: httpx.AsyncClient, world: World, actor: Account
 ) -> Outcome:
-    return outcome_of(
-        await client.post(
-            f"/admin/events/{await _whole_event_id(world)}/cancel",
-            json={"reason": "The host disappeared"},
-            headers=actor.headers,
-        )
-    )
+    return outcome_of(await staff_cancel(client, await _whole_event_id(world), actor))
 
 
 async def _cancel_as_staff_once_it_held_money(
