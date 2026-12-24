@@ -22,7 +22,7 @@ from app.models.teams import TeamMembers, Teams
 from app.models.users import Profiles, ProfileType
 from app.services import event_lifecycle as lifecycle
 from app.services.bracket_access import event_by_public_id, is_listed_lan_bracket
-from app.services.entries import entries_of, my_team_roles, player_accounts
+from app.services.entries import entries_of, entry_accounts, my_team_roles, player_accounts
 from app.services.event_actions import Action
 from app.services.event_identity import EventAndBracket, facts_of, lock_event, lock_events
 from app.services.naming import account_profile_ids
@@ -245,8 +245,12 @@ RULES: dict[Action, Rule] = {
     "dismiss_issue": _managing(),
     # Not staff: a listed LAN's bracket has no match chats, and staff don't run hosted events.
     "join_match_chat": Rule(MANAGERS, EVENT_NOT_FOUND),
+    # The whole event. Staff delete through the same route as owners (deleting).
+    "delete_event": Rule(OWNER, EVENT_NOT_FOUND),
+    "delete_any_event": Rule(STAFF, EVENT_NOT_FOUND),
+    # Not the LAN's owner: staff built the bracket and entered its results.
+    "delete_listed_bracket": Rule(frozenset(), EVENT_NOT_FOUND, MONEY_STAFF),
     # Money staff on a listed LAN's bracket too: staff built it, and it may have no owner.
-    "delete_event": Rule(OWNER, EVENT_NOT_FOUND, MONEY_STAFF),
     "invite_event_admin": Rule(OWNER, EVENT_NOT_FOUND, MONEY_STAFF),
     "remove_event_admin": Rule(OWNER, ADMIN_NOT_FOUND, MONEY_STAFF),
     "step_down_as_event_admin": Rule(INVITEE, ADMIN_NOT_FOUND),
@@ -451,14 +455,24 @@ class ActingOnWhole:
     no_op: bool
 
 
+def deleting(actor: Actor) -> lifecycle.WholeEventAction:
+    """Which action an account deletes an event by. Staff who own the event act as staff."""
+
+    return "delete_any_event" if can(actor, "delete_any_event") else "delete_event"
+
+
 async def whole_event_for_action(
-    user_id: str, event_id: str, action: lifecycle.WholeEventAction, db: AsyncSession
+    user_id: str,
+    event_id: str,
+    action: lifecycle.WholeEventAction | Callable[[Actor], lifecycle.WholeEventAction],
+    db: AsyncSession,
 ) -> ActingOnWhole:
     """
     event_for_action, always row-locked, for an action on a whole event. A listed event's own stage
     decides when, even if it has a staff-built bracket.
 
     ::param event_id the event's own id, or its bracket's public id
+    ::param action the action, or how to pick it from the actor (deleting)
     """
 
     target = await lock_event(event_id, db)
@@ -470,8 +484,23 @@ async def whole_event_for_action(
         staff_roles, money_access = await _staff(user_id, db)
         roles = staff_roles | _owner_roles(user_id, target.event)
         actor = Actor(user_id, roles, money_access, on_listed_lan_bracket=False)
+    chosen = action(actor) if callable(action) else action
+    return await require_on_whole(actor, target, chosen, db, lock=True)
+
+
+async def require_on_whole(
+    actor: Actor,
+    target: EventAndBracket,
+    action: lifecycle.WholeEventAction,
+    db: AsyncSession,
+    *,
+    lock: bool,
+) -> ActingOnWhole:
+    """whole_event_for_action, for an event and actor already loaded: who, then when."""
+
     require(actor, action)
-    return ActingOnWhole(target, actor, await lifecycle.require_on_whole(action, target, db))
+    no_op = await lifecycle.require_on_whole(action, target, db, lock=lock)
+    return ActingOnWhole(target, actor, no_op)
 
 
 async def event_for_entrant_action(
@@ -680,6 +709,19 @@ async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
         for account_id, roles in (await _running_roles(event, db)).items()
         if roles & MANAGERS
     ]
+
+
+async def everyone_in(target: EventAndBracket, db: AsyncSession) -> set[str]:
+    """
+    The accounts entered in and running the whole event, its owner included: who hears that it's
+    cancelled or deleted.
+    """
+
+    owner = {str(target.event.user_id)} if target.event.user_id else set()
+    if target.bracket is None:
+        return owner
+    entries = await entry_accounts(await entries_of(target.bracket.id, db), db)
+    return owner.union(await manager_accounts(target.bracket, db), *entries.values())
 
 
 async def _accounts_roles(

@@ -153,6 +153,7 @@ async def test_an_owner_can_delete_their_event_once_its_host_profile_is_gone(
 ):
     event = await event_without_its_host_profile()
     event_id = (await stored_event(event.public_id)).id
+    assert (await cancel(client, event.public_id, event.host)).status_code == 200
 
     assert (await delete(client, event.public_id, event.host)).status_code == 204
 
@@ -180,9 +181,11 @@ async def test_an_account_that_isnt_the_owner_cant_run_the_event(
         await invite(client, public_id, account, admin),
         await remove_admin(client, public_id, account, admin_id),
         await cancel(client, public_id, account),
-        await delete(client, public_id, account),
     ]
-    assert [response.status_code for response in refused] == [404] * 6
+    # Staff can delete any event that never held money.
+    if who != "staff":
+        refused.append(await delete(client, public_id, account))
+    assert {response.status_code for response in refused} == {404}
     page = await event_page(client, public_id, owner)
     assert (page["bestOf"], page["stage"]) == (3, "registration")
     assert [admin["id"] for admin in page["admins"]] == [admin_id]
@@ -267,8 +270,9 @@ async def test_a_listed_lans_owner_runs_its_staff_built_bracket(
         response.text for response in ran
     ]
 
-    assert (await delete(client, public_id, owner)).status_code == 204
-    assert await is_stored(lan.event_id, public_id) == (True, False)
+    # Staff built it, so only they can delete it.
+    assert (await delete(client, public_id, owner)).status_code == 404
+    assert await is_stored(lan.event_id, public_id) == (True, True)
 
 
 async def test_a_listed_lans_owner_can_cancel_its_staff_built_bracket(client: httpx.AsyncClient):
@@ -383,9 +387,13 @@ async def test_only_staff_acting_as_staff_are_logged(client: httpx.AsyncClient):
     await remove_admin(client, public_id, admin, stepped_down.json()["admins"][0]["id"])
     removed = await invite(client, public_id, staff, admin)
     await remove_admin(client, public_id, staff, removed.json()["admins"][0]["id"])
+    assert await staff_changes_logged() == []
+
+    # Owning the LAN doesn't let anyone delete its bracket, so this is always done as staff.
     assert (await delete(client, public_id, staff)).status_code == 204
 
-    assert await staff_changes_logged() == []
+    event = {"event_id": public_id, "event_name": "Test LAN"}
+    assert await staff_changes_logged() == [(staff.email, "event_delete", event)]
 
 
 async def test_staff_with_money_access_cancel_a_staff_built_bracket_their_own_way(

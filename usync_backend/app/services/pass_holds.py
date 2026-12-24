@@ -75,6 +75,35 @@ def ever_paid() -> ColumnElement[bool]:
     return or_(PassOrders.paid_at.is_not(None), PassOrders.payment_status.in_(("paid", "refunded")))
 
 
+async def lock_orders(event_id: uuid.UUID, db: AsyncSession) -> None:
+    """
+    Locks the event's pass orders until the transaction ends, so none is paid or released meanwhile.
+    Lock the event first, so none is added either.
+    """
+
+    await db.execute(
+        select(PassOrders.id)
+        .where(PassOrders.event_id == event_id)
+        .order_by(PassOrders.id)
+        .with_for_update()
+    )
+
+
+async def has_unreleased_order(event_id: uuid.UUID, db: AsyncSession) -> bool:
+    """
+    Whether an unpaid pass order of the event still has its hold. Not by its age: an old one's
+    Stripe payment can still go through until it's released.
+    """
+
+    found = await db.scalar(
+        select(PassOrders.id)
+        .where(PassOrders.event_id == event_id)
+        .where(PassOrders.payment_status.in_(UNPAID_HOLD_STATUSES))
+        .limit(1)
+    )
+    return found is not None
+
+
 async def release_pass_order(
     pass_order_id: uuid.UUID,
     new_status: str,

@@ -26,6 +26,7 @@ from app.schemas.events import (
     XpsOut,
 )
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
+from app.services.event_deleting import delete_event as delete_whole_event
 from app.services.events import (
     EventUnion,
     get_all_lans,
@@ -281,6 +282,24 @@ async def cancel_event(
     """
 
     return await cancel_as_owner(claims["sub"], event_id, db, after)
+
+
+@router.delete("/{event_id}", status_code=204)
+async def delete_event(
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    after: AfterCommit = Depends(get_after_commit),
+) -> None:
+    """
+    Deletes an event that never held money, listed or hosted, with everything in it. Its owner has
+    to cancel it first, before it starts or goes Live. uSync staff can delete it at any stage,
+    audit logged.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    await delete_whole_event(claims, event_id, db, after)
 
 
 ### NOTE: Need to modify verify sitemap token to be a general verify token function - will do when we setup the full invalidation for events.

@@ -329,6 +329,8 @@ async def test_deleting_a_hosted_event_deletes_all_of_it(
     host = await create_account("host")
     public_id = await posted(client, host, eventType=event_type)
     event_id = (await stored_event(public_id)).id
+    cancelled = await client.post(f"/brackets/{public_id}/cancel", headers=host.headers)
+    assert cancelled.status_code == 200, cancelled.text
 
     deleted = await client.delete(f"/brackets/{public_id}", headers=host.headers)
 
@@ -341,6 +343,7 @@ async def test_an_event_with_ledger_entries_cant_be_deleted(client: httpx.AsyncC
     event = await create_event(entry_fee_cents=500)
     await add_entry(event, await create_team())
     event_id = (await stored_event(event.public_id)).id
+    assert (await cancel_as_host(client, event)).status_code == 200
 
     refused = await client.delete(f"/brackets/{event.public_id}", headers=event.host.headers)
 
@@ -361,15 +364,16 @@ async def add_hosted_tier(event_id: uuid.UUID) -> None:
         )
 
 
-async def test_an_event_with_passes_cant_be_deleted(client: httpx.AsyncClient):
+async def test_passes_that_never_sold_dont_stop_an_event_being_deleted(client: httpx.AsyncClient):
     event = await create_event()
     event_id = (await stored_event(event.public_id)).id
     await add_hosted_tier(event_id)
+    assert (await cancel_as_host(client, event)).status_code == 200
 
-    refused = await client.delete(f"/brackets/{event.public_id}", headers=event.host.headers)
+    deleted = await client.delete(f"/brackets/{event.public_id}", headers=event.host.headers)
 
-    assert refused.status_code == 409, refused.text
-    assert await is_stored(event_id, event.public_id) == (True, True)
+    assert deleted.status_code == 204, deleted.text
+    assert await is_stored(event_id, event.public_id) == (False, False)
 
 
 async def test_deleting_a_host_profile_deletes_its_free_events_and_keeps_the_rest(
@@ -453,7 +457,7 @@ async def test_deleting_a_staff_built_bracket_keeps_the_listed_lan(client: httpx
     host = await create_account("host")
     lan, public_id = await create_staff_built_bracket(client, host)
 
-    deleted = await client.delete(f"/brackets/{public_id}", headers=host.headers)
+    deleted = await client.delete(f"/brackets/{public_id}", headers=(await create_staff()).headers)
 
     assert deleted.status_code == 204, deleted.text
     assert await stored_lan(lan.event_id) is not None

@@ -116,7 +116,7 @@ async def test_another_bracket_can_be_built_once_the_first_is_deleted(client: ht
     staff, host = await create_staff(can_manage_money=False), await create_account("host")
     lan = await three_day_lan(host=host)
     first = await build(client, staff, lan)
-    deleted = await client.delete(f"/brackets/{first}", headers=host.headers)
+    deleted = await client.delete(f"/brackets/{first}", headers=(await create_staff()).headers)
     assert deleted.status_code == 204, deleted.text
 
     second = await build(client, staff, lan, "2030-01-02T18:00:00Z")

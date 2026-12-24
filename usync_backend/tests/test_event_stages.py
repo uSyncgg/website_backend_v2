@@ -47,6 +47,8 @@ HAS_RESULT = Refused(409, "A match in this bracket already has a result, so it c
 ROSTER_LOCKED = Refused(409, "The event has started, so its roster is locked.")
 CANT_UNREGISTER = Refused(409, "The bracket is live - you can't unregister now.")
 FINISHED = Refused(409, "The event is finished, so it can't be cancelled.")
+CANCEL_FIRST = Refused(409, "Cancel this event first, then delete it.")
+WENT_LIVE = Refused(409, "This event went live, so only uSync can delete it.")
 HAS_MONEY = Refused(409, "Money has been paid into this event, so it can't be deleted.")
 NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
 
@@ -106,8 +108,10 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "claim_issue": stages(ALLOWED),
     "dismiss_issue": stages(ALLOWED),
     "join_match_chat": stages(ALLOWED, **{stage: NO_MATCH for stage in BEFORE_LIVE}),
-    # The world's prize money (so it can pay out) refuses it before Paid-Out or Cancelled can.
-    "delete_event": read_only(HAS_MONEY),
+    # The cancelled world was Live first.
+    "delete_event": read_only(
+        CANCEL_FIRST, live=WENT_LIVE, complete=WENT_LIVE, cancelled=WENT_LIVE
+    ),
     "invite_event_admin": read_only(),
     "remove_event_admin": read_only(),
     "step_down_as_event_admin": read_only(),
@@ -143,12 +147,17 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
         registration=NO_BRACKET, seeding_no_draft=NO_BRACKET, complete=HAS_RESULT
     ),
     "cancel_any_event": read_only(cancelled=ALLOWED),
+    # Only the money refuses it: an event can't be Paid-Out without having held some.
+    "delete_any_event": stages(ALLOWED, paid_out=HAS_MONEY),
 }
 
 # A listed event's own stage decides these, by the same rules of the table above, except that its
 # bracket's entrants go by the bracket's progress and are only locked by the LAN's cancellation.
 CONTACT_USYNC = Refused(
     409, "This event has started, so only uSync can cancel it. Contact uSync support."
+)
+CANT_DELETE_STARTED = Refused(
+    409, "This event has started, so only uSync can delete it. Contact uSync support."
 )
 
 
@@ -165,6 +174,15 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
         ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC
     ),
     "cancel_any_event": listed_stages(ALLOWED),
+    # The cancelled world was cancelled long before its start.
+    "delete_event": listed_stages(
+        CANCEL_FIRST,
+        underway=CANT_DELETE_STARTED,
+        complete=CANT_DELETE_STARTED,
+        cancelled=ALLOWED,
+    ),
+    "delete_any_event": listed_stages(ALLOWED),
+    "delete_listed_bracket": listed_stages(ALLOWED, cancelled=CANCELLED),
     "see_listed_bracket_entrants": listed_stages(ALLOWED),
     "add_listed_bracket_entrant": listed_stages(ALLOWED, cancelled=CANCELLED),
     "change_listed_bracket_entrant": listed_stages(ALLOWED, cancelled=CANCELLED),

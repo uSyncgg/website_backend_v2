@@ -28,7 +28,7 @@ from app.schemas.brackets import MoneySettings
 from app.services import PLATFORM_FEE_PERCENT, event_identity, ledger, pass_holds
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
-from app.services.entries import entries_of, entry_accounts
+from app.services.bracket_access import is_listed_lan_bracket
 from app.services.event_identity import EventAndBracket
 from app.services.naming import joined_names
 from app.services.notifications import notify
@@ -746,16 +746,11 @@ async def _refund_everyone(event: BracketEvents, db: AsyncSession) -> None:
 async def _told_of_cancel(
     target: EventAndBracket, reason: CancelReason, db: AsyncSession
 ) -> set[str]:
-    """Everyone entered in and running the event."""
-
-    event, bracket = target.event, target.bracket
-    owner = {str(event.user_id)} if event.user_id else set()
-    told = set(owner)
-    if bracket is not None:
-        entries = await entry_accounts(await entries_of(bracket.id, db), db)
-        told.update(await permissions.manager_accounts(bracket, db), *entries.values())
+    told = await permissions.everyone_in(target, db)
     # A hosted event's owner also hears of their own cancel, as it refunds the guarantee.
-    return told - owner if event.hosting == "listed" and reason == "host" else told
+    if target.event.hosting == "listed" and reason == "host":
+        return told - {str(target.event.user_id)}
+    return told
 
 
 async def auto_cancel_due(db: AsyncSession) -> int:
@@ -907,7 +902,13 @@ async def delete_free_hosted_events(
         for event in hosted
         if permissions.owns_event(user_id, event.event) and event.event_id not in kept
     ]
-    await event_identity.delete_events(free, db)
+    await event_identity.delete_events(
+        [event.event_id for event in free if not is_listed_lan_bracket(event)], db
+    )
+    # Of a listed LAN, only the bracket goes: the listing stays.
+    await event_identity.delete_brackets(
+        [event.id for event in free if is_listed_lan_bracket(event)], db
+    )
 
 
 async def check_players_can_go(profile_ids: Collection[uuid.UUID], db: AsyncSession) -> None:

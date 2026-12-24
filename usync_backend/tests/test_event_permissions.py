@@ -51,6 +51,7 @@ NOT_REGISTERED = Refused(404, "You're not registered.")
 NOT_IN_MATCH = Refused(403, "Only a player in this match can do that.")
 NOT_IN_CHAT = Refused(403, "You're not in this chat.")
 NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
+CANCEL_FIRST = Refused(409, "Cancel this event first, then delete it.")
 STAFF_ONLY = Refused(403, "Admins only")
 MONEY_STAFF_ONLY = Refused(403, "Only admins allowed to manage money can do this.")
 NOT_A_LISTED_BRACKET = Refused(404, "No listed LAN bracket has this id.")
@@ -149,10 +150,24 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "post_listed_event_with_bracket_hosting_off": {
         "hosted": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
     },
+    # Once its owner has cancelled it, before it began.
     "delete_event": {
-        "hosted": row(NOT_FOUND, event_owner=ALLOWED),
-        "listed": row(NOT_FOUND, event_owner=ALLOWED, money_staff=ALLOWED),
+        "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
     },
+    "delete_event_by_event_id": {
+        "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
+        "listed": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
+    "delete_event_before_cancelling_it": {
+        "hosted": row(
+            NOT_FOUND, event_owner=CANCEL_FIRST, usync_staff=ALLOWED, money_staff=ALLOWED
+        ),
+        "listed": row(
+            NOT_FOUND, event_owner=CANCEL_FIRST, usync_staff=ALLOWED, money_staff=ALLOWED
+        ),
+    },
+    # Of a listed LAN, DELETE /brackets/{id} only deletes the bracket.
+    "delete_listed_bracket": {"listed": row(NOT_FOUND, money_staff=ALLOWED)},
     "invite_event_admin": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED),
         "listed": row(NOT_FOUND, event_owner=ALLOWED, money_staff=ALLOWED),
@@ -399,6 +414,8 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "check_playoff": ("staff_check_playoff",),
     "build_playoff": ("staff_build_playoff",),
     "reset_playoff": ("staff_reset_playoff",),
+    "delete_event": ("delete_event", "delete_event_by_event_id"),
+    "delete_any_event": ("delete_event_before_cancelling_it",),
     "cancel_event": ("cancel_event", "cancel_event_by_event_id"),
     "cancel_any_event": ("staff_cancel_event", "staff_cancel_event_by_event_id"),
     "cancel_event_that_held_money": ("staff_cancel_event_that_held_money",),
