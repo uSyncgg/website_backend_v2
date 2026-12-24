@@ -330,13 +330,17 @@ class ListedAction:
 
     name: str
     role: Role
+    with_bracket: bool = True
 
 
 LISTED_ACTIONS: dict[str, ListedAction] = {
     "cancel_event": ListedAction("cancel_event_by_event_id", "event_owner"),
     "cancel_event_through_its_bracket": ListedAction("cancel_event", "event_owner"),
     "cancel_any_event": ListedAction("staff_cancel_event_by_event_id", "usync_staff"),
-    "delete_event": ListedAction("delete_event_before_cancelling_it", "event_owner"),
+    "delete_event": ListedAction(
+        "delete_event_before_cancelling_it", "event_owner", with_bracket=False
+    ),
+    "delete_event_with_a_bracket": ListedAction("delete_event_before_cancelling_it", "event_owner"),
     "delete_any_event": ListedAction("delete_event_before_cancelling_it", "usync_staff"),
     "delay": ListedAction("delay", "event_owner"),
     "delay_any_lan": ListedAction("delay", "usync_staff"),
@@ -349,12 +353,19 @@ LISTED_ACTIONS: dict[str, ListedAction] = {
 
 
 async def act_on_listed(client: httpx.AsyncClient, name: str, stage: ListedStage) -> Outcome:
-    """Moves a listed LAN with a draft bracket into the stage, then has the action's role do it."""
+    """
+    Moves a listed LAN into the stage, with a draft bracket if the action needs one, then has the
+    action's role do it.
+    """
 
     action = LISTED_ACTIONS[name]
     world = await build_world(client, "listed", "open", entered=False)
     if world.lan is None:
         raise ValueError("A listed world has a LAN.")
+    if not action.with_bracket:
+        money_staff = await account_for(world, "money_staff")
+        removed = await client.delete(world.url, headers=money_staff.headers)
+        assert removed.status_code == 204, removed.text
     await reach_listed(client, world.lan, stage)
     actor = await account_for(world, action.role)
     return await PERMISSION_ACTIONS[action.name].perform(client, world, actor)

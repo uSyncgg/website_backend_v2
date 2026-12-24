@@ -159,6 +159,7 @@ CONTACT_USYNC = Refused(
 CANT_DELETE_STARTED = Refused(
     409, "This event has started, so only uSync can delete it. Contact uSync support."
 )
+STAFF_BUILT = Refused(409, "uSync staff built this event's bracket, so only uSync can delete it.")
 CANT_DELAY_STARTED = Refused(
     409, "This event has started, so only uSync can delay it. Contact uSync support."
 )
@@ -177,13 +178,14 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
         ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC
     ),
     "cancel_any_event": listed_stages(ALLOWED),
-    # The cancelled world was cancelled long before its start.
+    # A LAN without a bracket. The cancelled world was cancelled long before its start.
     "delete_event": listed_stages(
         CANCEL_FIRST,
         underway=CANT_DELETE_STARTED,
         complete=CANT_DELETE_STARTED,
         cancelled=ALLOWED,
     ),
+    "delete_event_with_a_bracket": listed_stages(STAFF_BUILT),
     "delete_any_event": listed_stages(ALLOWED),
     # Its owner can't make a LAN that has started Upcoming again.
     "delay": listed_stages(

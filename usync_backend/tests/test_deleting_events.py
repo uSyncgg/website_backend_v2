@@ -61,6 +61,9 @@ from tests.support.whole_events import (
 
 CANT_DELETE_STARTED = "This event has started, so only uSync can delete it. Contact uSync support."
 WENT_LIVE = "This event went live, so only uSync can delete it. Contact uSync support."
+STAFF_BUILT = (
+    "uSync staff built this event's bracket, so only uSync can delete it. Contact uSync support."
+)
 UNRELEASED = (
     "Someone may still be paying for a pass to this event, so it can't be deleted yet. "
     "Try again in a while."
@@ -96,7 +99,7 @@ async def test_deleting_a_lan_removes_its_bracket_passes_and_unpaid_orders(
     unpaid = await order_up_to_payment(client, fake_stripe, team_pass, team_name="Bravo")
     json_object(await cancel(client, lan.event_id, owner))
 
-    deleted = await delete(client, lan.event_id, owner)
+    deleted = await delete(client, lan.event_id, staff)
 
     assert deleted.status_code == 204, deleted.text
     gone = [
@@ -194,6 +197,22 @@ async def test_an_owner_cant_delete_a_lan_staff_cancelled_after_it_started(
     assert await lan_stage(client, lan) == "cancelled"
 
     assert (await delete(client, lan.event_id, staff)).status_code == 204
+
+
+async def test_an_owner_cant_delete_a_lan_with_a_staff_built_bracket(client: httpx.AsyncClient):
+    owner, staff = await create_account("host"), await create_staff(can_manage_money=False)
+    lan = await lan_starting(DAY, owner=owner, days=3)
+    await add_tier(lan, requires_team=True, team_size=4)
+    starts_at = (clock.now() + DAY).isoformat()
+    created = await create_bracket(client, staff, lan, starts_at=starts_at)
+    public_id = json_object(created, 201)["public_id"]
+    json_object(await cancel(client, lan.event_id, owner))
+
+    assert refusal(await delete(client, lan.event_id, owner)) == (409, STAFF_BUILT)
+    assert await is_stored(lan.event_id, public_id) == (True, True)
+
+    assert (await delete(client, lan.event_id, staff)).status_code == 204
+    assert await is_stored(lan.event_id, public_id) == (False, False)
 
 
 async def draft_event(client: httpx.AsyncClient) -> HostedEvent:

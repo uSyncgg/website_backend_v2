@@ -85,8 +85,8 @@ class Rule:
     ::param who may do it on any event
     ::param refusal raised for everyone else
     ::param also_on_listed may also do it on a listed LAN's bracket
-    ::param listed_refusal the action doesn't apply to a listed LAN's bracket: raised there even
-        for those `who` allows (others still get `refusal`)
+    ::param listed_refusal the action doesn't apply to a listed LAN's bracket, or to a listed LAN
+        that has one: raised there even for those `who` allows (others still get `refusal`)
     ::param untied_refusal raised instead of `refusal` for those holding none of `tied`
     ::param tied who gets `refusal` rather than `untied_refusal` (those `who` allows aside)
     ::param barred refused even if `who` allows them
@@ -248,7 +248,16 @@ RULES: dict[Action, Rule] = {
     # Not staff: a listed LAN's bracket has no match chats, and staff don't run hosted events.
     "join_match_chat": Rule(MANAGERS, EVENT_NOT_FOUND),
     # The whole event. Staff delete through the same route as owners (deleting).
-    "delete_event": Rule(OWNER, EVENT_NOT_FOUND),
+    "delete_event": Rule(
+        OWNER,
+        EVENT_NOT_FOUND,
+        # Staff entered its results, so its owner can't erase them by deleting the whole LAN.
+        listed_refusal=Refusal(
+            Conflict,
+            "uSync staff built this event's bracket, so only uSync can delete it. Contact uSync "
+            "support.",
+        ),
+    ),
     "delete_any_event": Rule(STAFF, EVENT_NOT_FOUND),
     # Not the LAN's owner: staff built the bracket and entered its results.
     "delete_listed_bracket": Rule(frozenset(), EVENT_NOT_FOUND, MONEY_STAFF),

@@ -791,6 +791,8 @@ _cancel_as_staff = _request(
 
 
 async def _whole_event_id(world: World) -> uuid.UUID:
+    if world.lan is not None:
+        return world.lan.event_id
     return (await stored_event(world.public_id)).id
 
 

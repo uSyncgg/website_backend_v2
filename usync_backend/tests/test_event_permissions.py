@@ -53,6 +53,7 @@ NOT_IN_CHAT = Refused(403, "You're not in this chat.")
 NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
 LAN_STARTED = Refused(409, "This event has started, so only uSync can delay it.")
 CANCEL_FIRST = Refused(409, "Cancel this event first, then delete it.")
+STAFF_BUILT = Refused(409, "uSync staff built this event's bracket, so only uSync can delete it.")
 STAFF_ONLY = Refused(403, "Admins only")
 MONEY_STAFF_ONLY = Refused(403, "Only admins allowed to manage money can do this.")
 NOT_A_LISTED_BRACKET = Refused(404, "No listed LAN bracket has this id.")
@@ -167,15 +168,13 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     },
     "delete_event_by_event_id": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
-        "listed": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
+        "listed": row(NOT_FOUND, event_owner=STAFF_BUILT, usync_staff=ALLOWED, money_staff=ALLOWED),
     },
     "delete_event_before_cancelling_it": {
         "hosted": row(
             NOT_FOUND, event_owner=CANCEL_FIRST, usync_staff=ALLOWED, money_staff=ALLOWED
         ),
-        "listed": row(
-            NOT_FOUND, event_owner=CANCEL_FIRST, usync_staff=ALLOWED, money_staff=ALLOWED
-        ),
+        "listed": row(NOT_FOUND, event_owner=STAFF_BUILT, usync_staff=ALLOWED, money_staff=ALLOWED),
     },
     # Of a listed LAN, DELETE /brackets/{id} only deletes the bracket.
     "delete_listed_bracket": {"listed": row(NOT_FOUND, money_staff=ALLOWED)},

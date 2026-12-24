@@ -203,9 +203,6 @@ async def delete_or_disown(
 
 
 async def _goes_with_owner(user_id: str, target: EventAndBracket, db: AsyncSession) -> bool:
-    # The results in a listed LAN's bracket are uSync staff's, so its owner leaving can't erase them.
-    if target.bracket is not None and access.is_listed_lan_bracket(target.bracket):
-        return False
     actor = await permissions.actor_on_whole(user_id, target, db)
     try:
         # As its owner even if they're staff, who could delete finished events too.
