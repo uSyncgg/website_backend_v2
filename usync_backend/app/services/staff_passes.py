@@ -313,8 +313,8 @@ async def get_pass_orders(
     event_id: uuid.UUID, status: PassOrderStatus, db: AsyncSession
 ) -> list[StaffPassOrder]:
     """
-    The listed LAN's pass orders with this status, newest paid first. Only paid and refunded
-    pass orders have a paid_at; the rest come after, newest placed first.
+    The listed LAN's pass orders with this status, newest paid first. Pass orders
+    with no paid_at come after, newest placed first.
 
     ::param event_id the listed LAN's event id
     ::param status the pass order status to list (a chargeback is "refunded")

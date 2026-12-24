@@ -293,7 +293,8 @@ RULES: dict[Action, Rule] = {
     "check_playoff": Rule(STAFF, STAFF_ONLY),
     "build_playoff": Rule(STAFF, STAFF_ONLY),
     "reset_playoff": Rule(STAFF, STAFF_ONLY),
-    "cancel_any_event": Rule(
+    "cancel_any_event": Rule(STAFF, STAFF_ONLY),
+    "cancel_event_that_held_money": Rule(
         MONEY_STAFF, Refusal(NotAllowed, "Only admins allowed to manage money can do this.")
     ),
 }

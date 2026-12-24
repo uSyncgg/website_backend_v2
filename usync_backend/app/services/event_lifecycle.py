@@ -262,6 +262,8 @@ STAGE_RULES: dict[Action, StageRule] = {
         frozenset({"cancelled"}),
     ),
     "cancel_any_event": StageRule({"paid_out": PAID_OUT}, frozenset({"cancelled"})),
+    # Checked inside cancelling any event, whose row decides when.
+    "cancel_event_that_held_money": _every_stage(),
     # Checked before every side action; the side's own action has the stage rule.
     "side_action": _every_stage(),
     # Reopening sign-ups keeps the draft, and publishing rechecks the field.

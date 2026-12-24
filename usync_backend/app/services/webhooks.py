@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Literal, TypedDict
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pass_orders import PassOrders
@@ -124,23 +124,28 @@ async def _record_payment_result(
     pass_order: PassOrders, result: Literal["paid", "payment_failed"], db: AsyncSession
 ) -> None:
     """
-    Asynchronous function to record how a payment went, unless the pass order is already paid or released.
+    Asynchronous function to record how a payment went. A paid or refunded pass order stays as it
+    is. A released one keeps its status, but a payment on it still records when it was paid, or
+    the event would look like it never held money.
 
     ::param pass_order the pass order the payment is for, reloaded with the status it ends up with
     ::param result how the payment went
     ::param db the Asynchronous database Session
     """
 
-    stmt = (
-        update(PassOrders)
-        .where(
-            PassOrders.id == pass_order.id,
-            PassOrders.payment_status.in_(UNPAID_HOLD_STATUSES),
-        )
-        .values(payment_status=result)
-    )
+    unpaid = PassOrders.payment_status.in_(UNPAID_HOLD_STATUSES)
+    stmt = update(PassOrders).where(PassOrders.id == pass_order.id)
     if result == "paid":
-        stmt = stmt.values(paid_at=datetime.now(UTC))
+        # One statement, so an order released while this waits for its row is still seen. Stripe
+        # can send the payment again, so the first date stays.
+        stmt = stmt.where(
+            PassOrders.payment_status.in_((*UNPAID_HOLD_STATUSES, *RELEASED_UNPAID_STATUSES))
+        ).values(
+            payment_status=case((unpaid, "paid"), else_=PassOrders.payment_status),
+            paid_at=func.coalesce(PassOrders.paid_at, datetime.now(UTC)),
+        )
+    else:
+        stmt = stmt.where(unpaid).values(payment_status=result)
 
     await db.execute(stmt)
     await db.commit()

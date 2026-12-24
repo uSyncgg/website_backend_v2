@@ -391,11 +391,12 @@ async def adminCancelEvent(
     response: Response,
     event_id: str,
     body: EventCancelIn,
-    claims: LoginClaims = Depends(require_money_admin),
+    claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> wallet_svc.CancelledEvent:
     """
-    Cancels an event and refunds every entry fee and the guaranteed prize. Audit logged.
+    Cancels an event and refunds every entry fee and the guaranteed prize. One that held money
+    needs an admin allowed to manage money. Audit logged.
     """
 
     return await wallet_svc.admin_cancel_event(claims, event_id, body.reason, db)

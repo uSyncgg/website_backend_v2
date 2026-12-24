@@ -71,4 +71,6 @@ Action = Literal[
     "build_playoff",
     "reset_playoff",
     "cancel_any_event",
+    # Checked inside cancel_any_event once the event is locked: its money decides which staff may.
+    "cancel_event_that_held_money",
 ]

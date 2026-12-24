@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import stripe
-from sqlalchemy import ColumnElement, and_, func, select, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
 
@@ -62,6 +62,15 @@ def inside_pass_hold() -> ColumnElement[bool]:
         PassOrders.payment_status.in_(UNPAID_HOLD_STATUSES),
         PassOrders.created_at >= pass_hold_start(),
     )
+
+
+def ever_paid() -> ColumnElement[bool]:
+    """
+    SQL for a pass order that was ever paid, even if refunded since. The status counts as well as
+    the date, because a refund's webhook can arrive before the payment's and leave no date.
+    """
+
+    return or_(PassOrders.paid_at.is_not(None), PassOrders.payment_status.in_(("paid", "refunded")))
 
 
 async def release_pass_order(
