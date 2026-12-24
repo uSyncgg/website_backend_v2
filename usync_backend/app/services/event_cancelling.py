@@ -99,7 +99,7 @@ async def _ask_staff_to_refund_passes(event_id: uuid.UUID, name: str, db: AsyncS
             await db.execute(
                 select(
                     func.count(), func.coalesce(func.sum(PassOrders.total_snapshot_cents), 0)
-                ).where(PassOrders.event_id == event_id, PassOrders.payment_status == "paid")
+                ).where(PassOrders.event_id == event_id, pass_holds.owed_a_refund())
             )
         )
         .tuples()

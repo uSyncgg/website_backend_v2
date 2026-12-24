@@ -75,6 +75,16 @@ def ever_paid() -> ColumnElement[bool]:
     return or_(PassOrders.paid_at.is_not(None), PassOrders.payment_status.in_(("paid", "refunded")))
 
 
+def owed_a_refund() -> ColumnElement[bool]:
+    """
+    SQL for a pass order that staff have to refund once its event is cancelled: paid, and not
+    refunded or charged back since. A late payment on a released order isn't one: staff are emailed
+    about it when it lands.
+    """
+
+    return PassOrders.payment_status == "paid"
+
+
 async def lock_orders(event_id: uuid.UUID, db: AsyncSession) -> None:
     """
     Locks the event's pass orders until the transaction ends, so none is paid or released meanwhile.
