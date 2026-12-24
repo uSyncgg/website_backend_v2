@@ -2447,7 +2447,7 @@
           "Admin"
         ],
         "summary": "Admincancelevent",
-        "description": "Cancels an event and refunds every entry fee and the guaranteed prize. Audit logged.",
+        "description": "Cancels an event and refunds every entry fee and the guaranteed prize. One that held money\nneeds an admin allowed to manage money. Audit logged.",
         "operationId": "adminCancelEvent_admin_events__event_id__cancel_post",
         "security": [
           {
@@ -14687,7 +14687,7 @@
               }
             ],
             "title": "Paid At",
-            "description": "Null until paid. Refunded pass orders keep theirs."
+            "description": "Null until paid. Refunded pass orders keep theirs. An expired or canceled one has one if its payment landed after its slot was released."
           },
           "price_cents": {
             "type": "integer",

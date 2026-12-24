@@ -780,6 +780,25 @@ def _roster(world: World) -> dict[str, Any]:
     return {"players": [player.profile_public_id for player in world.roster]}
 
 
+_cancel_as_staff = _request(
+    "POST",
+    lambda world: f"/admin/events/{world.public_id}/cancel",
+    lambda world: {"reason": "The host disappeared"},
+)
+
+
+async def _cancel_as_staff_once_it_held_money(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    """A hosted world's rivals have paid its entry fee; a listed one's LAN sells a team pass."""
+
+    if world.kind == "listed":
+        await buy_pass(
+            client, world.extra["fake_stripe"], world.extra["team_pass"], team_name="Paid"
+        )
+    return await _cancel_as_staff(client, world, actor)
+
+
 ACTIONS: dict[str, Action] = {
     # ---- managing the event ----
     "edit_best_of": Action(_request("PATCH", lambda world: world.url, lambda world: {"bestOf": 5})),
@@ -965,12 +984,9 @@ ACTIONS: dict[str, Action] = {
     "staff_reset_bracket": Action(
         _request("DELETE", lambda world: f"/admin/events/{world.public_id}/bracket"), stage="live"
     ),
-    "staff_cancel_event": Action(
-        _request(
-            "POST",
-            lambda world: f"/admin/events/{world.public_id}/cancel",
-            lambda world: {"reason": "The host disappeared"},
-        )
+    "staff_cancel_event": Action(_cancel_as_staff),
+    "staff_cancel_event_that_held_money": Action(
+        _cancel_as_staff_once_it_held_money, entry_fee_cents=500
     ),
     "staff_preview_playoff": Action(_playoff_preview, stage="groups_finished"),
     "staff_check_playoff": Action(_playoff_check, stage="groups_finished"),

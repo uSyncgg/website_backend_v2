@@ -158,6 +158,8 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "be_published_playing": ("publish",),
     "be_invited_as_event_admin": ("invite_event_admin",),
     "be_invited_while_signed_up": ("invite_event_admin",),
+    # The stage worlds hold prize money.
+    "cancel_event_that_held_money": ("cancel_any_event",),
 }
 
 NOT_STAGE_GATED: frozenset[str] = frozenset(

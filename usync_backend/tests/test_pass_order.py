@@ -671,7 +671,7 @@ async def test_late_successful_payment_on_a_released_order_asks_staff_to_refund_
     await stripe_confirms_payment(client, order)
 
     assert await order_status(client, order.id) == status
-    assert await order_paid_at(order.id) is None
+    assert await order_paid_at(order.id) is not None
     assert await order_status(client, reordered_id) == "pending"
     assert await slots_taken(client, lan_pass) == SlotsTaken(tier=1, shared=1)
     [alert] = fake_resend.emails
@@ -692,12 +692,15 @@ async def test_stripe_resends_a_late_successful_payment_until_staff_are_emailed(
     # Stripe resends a webhook that gets an error.
     assert webhook.status_code == 500
     assert await order_status(client, order.id) == "expired"
+    first_paid_at = await order_paid_at(order.id)
+    assert first_paid_at is not None
 
     fake_resend.down = False
     await stripe_confirms_payment(client, order)
 
     [alert] = fake_resend.emails
     assert alert["to"] == ["money-alerts@example.com"]
+    assert await order_paid_at(order.id) == first_paid_at
 
 
 async def take_money_back(client: httpx.AsyncClient, order: Order, how: str) -> None:
