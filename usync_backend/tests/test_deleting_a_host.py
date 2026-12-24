@@ -10,9 +10,10 @@ from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.models.admin import Admins
 from app.models.host_data import Events
+from app.models.users import UsersParent
 from tests.support.accounts import Account, add_player_profile, create_account, create_staff
 from tests.support.completed_events import complete_event
-from tests.support.event_drafts import LISTED_LAN, draft_ids, start_draft
+from tests.support.event_drafts import LISTED_LAN, draft_ids, publish_draft, start_draft
 from tests.support.fake_stripe import FakeStripe
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import (
@@ -29,7 +30,7 @@ from tests.support.listings import create_league
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.outside_services import OutsideServices
 from tests.support.passes import Lan, add_tier, create_lan, order_up_to_payment, order_with_status
-from tests.support.responses import json_object
+from tests.support.responses import json_list, json_object
 from tests.support.whole_events import (
     DAY,
     cancel,
@@ -295,6 +296,14 @@ async def test_events_the_owner_could_delete_go_with_them(
     assert [await status_of(client, gone) for gone in (event, lan)] == [404, 404]
 
 
+async def test_deleting_an_account_again_finishes_it(client: httpx.AsyncClient):
+    # The first try can stop after the account's data is gone but before its login is.
+    host = await create_host()
+    await left(client, host, "account")
+
+    await left(client, host, "account")
+
+
 async def test_draft_events_go_with_the_account(client: httpx.AsyncClient):
     host = await create_host()
     await start_draft(client, host, **LISTED_LAN)
@@ -304,7 +313,39 @@ async def test_draft_events_go_with_the_account(client: httpx.AsyncClient):
     assert await draft_ids(client, host) == []
 
 
-# ---- at the same time as a cancel --------------------------------------------------------
+# ---- at the same time as a cancel or a publish -------------------------------------------
+
+
+@either_way
+@pytest.mark.parametrize("first", ["publish", "leave"])
+async def test_a_listed_event_published_as_its_host_leaves_never_stays_up_without_an_owner(
+    client: httpx.AsyncClient, leaving: Leaving, first: str
+):
+    host = await create_host()
+    draft_id = await start_draft(client, host, **LISTED_LAN, hostProfile=host.profile_public_id)
+
+    async def start(what: str) -> asyncio.Task[httpx.Response]:
+        request = (
+            publish_draft(client, host, draft_id)
+            if what == "publish"
+            else leave(client, host, leaving)
+        )
+        return asyncio.create_task(request)
+
+    async with rows_held(select(UsersParent).where(UsersParent.id == host.id)):
+        started = await start(first)
+        await requests_waiting(1)
+        then = await start("leave" if first == "publish" else "publish")
+        await requests_waiting(2)
+    outcomes = [await started, await then]
+
+    assert outcomes[0].is_success, outcomes[0].text
+    if first == "publish":
+        assert outcomes[1].status_code == 409, outcomes[1].text
+        assert await has_owner(client, draft_id) is True
+    else:
+        assert outcomes[1].is_error, outcomes[1].text
+        assert json_list(await client.get("/events/all_lans")) == []
 
 
 @either_way
