@@ -298,10 +298,10 @@ async def adminResetBracket(
 ) -> None:
     """
     Support: throws a published bracket away so the host can reseed it, until any match has a
-    result. Hosts can only reset a draft.
+    result. Hosts can only reset a draft. Audit logged.
     """
 
-    await admin_reset_bracket(claims["sub"], event_id, db)
+    await admin_reset_bracket(claims, event_id, db)
 
 
 @router.get("/events/{event_id}/bracket/playoff", response_model=StaffPlayoffPreviewOut)

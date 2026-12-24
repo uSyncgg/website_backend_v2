@@ -20,7 +20,8 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
-from app.core.errors import Conflict
+from app.core.errors import Conflict, NotFound
+from app.models.admin import AdminAuditLog
 from app.models.brackets import (
     BracketEvents,
     Brackets,
@@ -202,7 +203,7 @@ async def pass_sales(event_id: uuid.UUID, db: AsyncSession, *, lock: bool = Fals
         locking pass tiers or orders
     """
 
-    event = await db.get_one(
+    event = await db.get(
         Events,
         event_id,
         # Shared, so buyers don't wait for each other. The lock an insert's foreign key check
@@ -210,6 +211,9 @@ async def pass_sales(event_id: uuid.UUID, db: AsyncSession, *, lock: bool = Fals
         with_for_update={"read": True} if lock else None,
         populate_existing=lock,
     )
+    if event is None:
+        # Deleted since the caller found the pass, while this waited for its lock.
+        raise NotFound("This event was deleted, so its passes are no longer on sale.")
     closed = None
     match await _any_stage_of(event, db):
         case "cancelled":
@@ -249,6 +253,12 @@ CANCELLED = "This event was cancelled."
 PAID_OUT = "This event has paid out its prizes, so it can't be changed."
 NOT_LIVE = "The bracket isn't live yet."
 BRACKET_LIVE_NO_PULL_OUT = "The bracket is live - you can't unregister now."
+CANCEL_BEFORE_DELETING = (
+    "Cancel this event first, then delete it. An event that ever took money can't be deleted."
+)
+WENT_LIVE_CONTACT_USYNC = (
+    "This event went live, so only uSync can delete it. Contact uSync support."
+)
 PLAYOFF_NOT_READY = "Publish the bracket and play the group stage first."
 
 BEFORE_LIVE: tuple[Stage, ...] = ("registration", "seeding")
@@ -305,7 +315,16 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "claim_issue": _every_stage(),
     "dismiss_issue": _every_stage(),
     "join_match_chat": _every_stage(),
-    "delete_event": _read_only(),
+    # Once cancelled, it also can't have been Live before that: require_on_whole.
+    "delete_event": StageRule(
+        {
+            **dict.fromkeys(BEFORE_LIVE, CANCEL_BEFORE_DELETING),
+            **dict.fromkeys(LIVE_OR_COMPLETE, WENT_LIVE_CONTACT_USYNC),
+            "paid_out": PAID_OUT,
+        }
+    ),
+    "delete_any_event": _every_stage(),
+    "delete_listed_bracket": _read_only(),
     "invite_event_admin": _read_only(),
     "remove_event_admin": _read_only(),
     "step_down_as_event_admin": _read_only(),
@@ -367,12 +386,13 @@ LISTED_LAN_BRACKET_RULES: dict[Action, StageRule[Stage]] = {
 }
 
 # Actions on a whole event, listed or hosted, rather than on its bracket.
-WholeEventAction = Literal["cancel_event", "cancel_any_event"]
+WholeEventAction = Literal["cancel_event", "cancel_any_event", "delete_event", "delete_any_event"]
 ListedEventAction = WholeEventAction | Literal["create_listed_bracket"]
 
 _STARTED_CONTACT_USYNC = (
     "This event has started, so only uSync can cancel it. Contact uSync support."
 )
+_STARTED_CANT_DELETE = "This event has started, so only uSync can delete it. Contact uSync support."
 
 # When a listed event allows an action, by its own stage. A listed LAN's bracket has no say.
 LISTED_STAGE_RULES: dict[ListedEventAction, StageRule[ListedStage]] = {
@@ -381,6 +401,15 @@ LISTED_STAGE_RULES: dict[ListedEventAction, StageRule[ListedStage]] = {
         frozenset({"cancelled"}),
     ),
     "cancel_any_event": StageRule({}, frozenset({"cancelled"})),
+    # Once cancelled, it also can't have started before that: require_on_whole.
+    "delete_event": StageRule(
+        {
+            "upcoming": CANCEL_BEFORE_DELETING,
+            "underway": _STARTED_CANT_DELETE,
+            "complete": _STARTED_CANT_DELETE,
+        }
+    ),
+    "delete_any_event": StageRule({}),
     "create_listed_bracket": StageRule(
         {"cancelled": "This LAN was cancelled, so it can't have a bracket."}
     ),
@@ -429,15 +458,57 @@ def require_on_listed(action: ListedEventAction, event: Events) -> bool:
 
 
 async def require_on_whole(
-    action: WholeEventAction, target: EventAndBracket, db: AsyncSession
+    action: WholeEventAction, target: EventAndBracket, db: AsyncSession, *, lock: bool
 ) -> bool:
-    """require_in for a listed or hosted event, which the caller has locked."""
+    """
+    require_in for a listed or hosted event. Its owner also can't delete one that was cancelled only
+    after it had begun, whoever cancelled it.
 
-    if target.event.hosting == "listed":
-        return require_on_listed(action, target.event)
+    ::param lock row-lock the bracket, as the caller has the event
+    """
+
+    event = target.event
+    if event.hosting == "listed":
+        no_op = require_on_listed(action, event)
+        if action == "delete_event" and _cancelled_after_start(event):
+            raise Conflict(_STARTED_CANT_DELETE)
+        return no_op
     if target.bracket is None:
-        raise ValueError(f"Hosted event {target.event.id} has no bracket_events row")
-    return (await require(action, target.bracket, db, lock=True)).no_op
+        raise ValueError(f"Hosted event {event.id} has no bracket_events row")
+    allowed = await require(action, target.bracket, db, lock=lock)
+    if action == "delete_event" and await _went_live(target.bracket, allowed.bracket, db):
+        raise Conflict(WENT_LIVE_CONTACT_USYNC)
+    return allowed.no_op
+
+
+def _cancelled_after_start(event: Events) -> bool:
+    return (
+        event.cancelled_at is not None
+        and event.starts_at is not None
+        and event.cancelled_at >= event.starts_at
+    )
+
+
+# The staff audit log's name for throwing a published bracket away, which must always be logged:
+# _went_live reads it back.
+PUBLISHED_BRACKET_RESET = "event_bracket_reset"
+
+
+async def _went_live(event: BracketEvents, bracket: Brackets | None, db: AsyncSession) -> bool:
+    """
+    Whether the event was ever Live. A published bracket still says so once the event is cancelled,
+    but staff can throw one away first, and then only their audit log does.
+    """
+
+    if bracket_published(bracket):
+        return True
+    reset = await db.scalar(
+        select(AdminAuditLog.id)
+        .where(AdminAuditLog.action == PUBLISHED_BRACKET_RESET)
+        .where(AdminAuditLog.details["event_id"].astext == event.public_id)
+        .limit(1)
+    )
+    return reset is not None
 
 
 async def require(action: Action, event: BracketEvents, db: AsyncSession, *, lock: bool) -> Allowed:

@@ -56,46 +56,20 @@ from tests.support.passes import (
 )
 from tests.support.responses import json_object
 from tests.support.wallets import WalletBalances, wallet_balances
+from tests.support.whole_events import (
+    DAY,
+    cached_listings_with,
+    cancel,
+    lan_stage,
+    lan_starting,
+    staff_cancel,
+    start_lan,
+)
 
 # One cancel covers everything in an event, listed or hosted, and can't be undone. Time passes by
 # dating events around the real now (ADR backend-0006).
 
-DAY = timedelta(days=1)
-
 CONTACT_USYNC = "This event has started, so only uSync can cancel it. Contact uSync support."
-
-
-async def lan_starting(starts_in: timedelta, *, days: int = 1, **fields: Any) -> Lan:
-    """A listed Halo LAN in UTC, lasting this many days."""
-
-    starts_at = clock.now() + starts_in
-    return await create_lan(
-        first_day=starts_at.date(),
-        last_day=starts_at.date() + (days - 1) * DAY,
-        start_time=starts_at.time(),
-        timezone="UTC",
-        **fields,
-    )
-
-
-async def cancel(client: httpx.AsyncClient, event_id: object, account: Account) -> httpx.Response:
-    return await client.post(f"/events/{event_id}/cancel", headers=account.headers)
-
-
-async def staff_cancel(
-    client: httpx.AsyncClient, event_id: object, staff: Account
-) -> httpx.Response:
-    return await client.post(
-        f"/admin/events/{event_id}/cancel",
-        json={"reason": "The venue closed"},
-        headers=staff.headers,
-    )
-
-
-async def lan_stage(client: httpx.AsyncClient, lan: Lan) -> str:
-    page = json_object(await client.get(f"/events/lans/{lan.slug}/information"))
-    stage: str = page["stage"]
-    return stage
 
 
 async def test_an_owner_cancels_their_upcoming_lan(client: httpx.AsyncClient):
@@ -372,12 +346,6 @@ async def test_a_lan_cannot_be_cancelled_through_its_bracket_once_it_has_started
     assert await lan_stage(client, lan) == "underway"
 
 
-async def start_lan(lan: Lan) -> None:
-    async with AsyncSessionLocal.begin() as db:
-        event = await db.get_one(Events, lan.event_id)
-        event.starts_at = clock.now() - DAY
-
-
 async def test_a_cancelled_lan_cant_have_a_bracket(client: httpx.AsyncClient):
     owner, staff = await create_account("host"), await create_staff()
     lan = await lan_starting(DAY, owner=owner)
@@ -606,18 +574,6 @@ async def test_a_cancelled_event_leaves_the_cached_listings_right_away(
         json_object(await staff_cancel(client, lan.event_id, staff))
 
     assert await cached_listings_with(client, lan) == set()
-
-
-async def cached_listings_with(client: httpx.AsyncClient, lan: Lan) -> set[str]:
-    by_game = json_object(await client.get("/events/Halo/verified"))["lan_events"]
-    by_type = json_object(await client.get("/events/lans/verified/event/type"))["lan_events"]
-    sitemap = (await client.get("/sitemap.xml")).text
-    shown = {
-        "game": str(lan.event_id) in {listed["event_id"] for listed in by_game},
-        "type": str(lan.event_id) in {listed["event_id"] for listed in by_type},
-        "sitemap": lan.slug in sitemap,
-    }
-    return {listing for listing, has_it in shown.items() if has_it}
 
 
 async def test_a_cancelled_listing_cant_be_claimed(client: httpx.AsyncClient):

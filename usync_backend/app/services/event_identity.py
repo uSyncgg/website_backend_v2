@@ -14,10 +14,11 @@ from app.models.host_data import (
     Events,
     EventType,
     LanEvents,
+    LeagueEvents,
     LeagueParentEvents,
     PrizeBasis,
 )
-from app.models.pass_orders import EventPassTiers
+from app.models.pass_orders import EventPassTiers, PassOrders, PassPools
 from app.services.event_dates import check_starts_by_end_date
 from app.services.event_paths import candidate_paths
 
@@ -351,7 +352,10 @@ async def change_facts(
 
 
 async def hosted_with_passes(events: Collection[BracketEvents], db: AsyncSession) -> set[uuid.UUID]:
-    """The event_ids of the hosted events that have passes, so can't be deleted."""
+    """
+    The event_ids of the hosted events that have passes, sold or not, which stay when their host's
+    profile or account goes.
+    """
 
     with_passes = await db.scalars(
         select(EventPassTiers.event_id)
@@ -362,22 +366,23 @@ async def hosted_with_passes(events: Collection[BracketEvents], db: AsyncSession
     return set(with_passes)
 
 
-async def delete_events(events: Collection[BracketEvents], db: AsyncSession) -> None:
+async def delete_events(event_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
     """
-    Deletes hosted events, brackets included. Of a listed LAN, only the bracket goes: the listing
-    stays. Postgres refuses to delete an event with ledger entries or passes, so check first
-    (hosted_with_passes). The caller has locked them.
+    Deletes events, listed or hosted, with everything in them: their brackets, pass tiers, shared
+    pass capacity and pass orders. Postgres refuses to delete one with ledger entries, but not one
+    whose passes were paid for, so check that first. The caller has locked them.
     """
 
-    hosted = (
-        select(Events.id)
-        .where(Events.id.in_([event.event_id for event in events]))
-        .where(Events.hosting == "hosted")
-        .scalar_subquery()
-    )
-    await db.execute(delete(LanEvents).where(LanEvents.event_id.in_(hosted)))
-    await db.execute(delete(Events).where(Events.id.in_(hosted)))
-    await db.execute(
-        delete(BracketEvents).where(BracketEvents.id.in_([event.id for event in events]))
-    )
-    await db.flush()
+    # Orders, tiers, then pools: the order releasing a pass order locks them in.
+    for table in (PassOrders, EventPassTiers, PassPools, LanEvents, LeagueEvents):
+        await db.execute(delete(table).where(table.event_id.in_(event_ids)))
+    await db.execute(delete(Events).where(Events.id.in_(event_ids)))
+
+
+async def delete_brackets(bracket_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
+    """
+    Deletes the brackets uSync staff built for listed LANs, whose listings stay. The caller has
+    locked them.
+    """
+
+    await db.execute(delete(BracketEvents).where(BracketEvents.id.in_(bracket_ids)))

@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core import clock
-from app.core.dependencies import AfterCommit
+from app.core.dependencies import AfterCommit, LoginClaims
 from app.core.errors import (
     DomainError,
     FieldProblems,
@@ -65,6 +65,7 @@ from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import (
     event_cancelling,
+    event_deleting,
     event_identity,
     event_posting,
     listed_brackets,
@@ -277,6 +278,7 @@ class HostedEventView(TypedDict):
     standings: list[StandingView]
     entrants: list[EntrantView]
     canManage: bool
+    canDelete: bool
     isEventOwner: bool
     admins: list[EventAdminView]
     openIssues: int
@@ -727,6 +729,7 @@ async def _event_out(
         ],
         "entrants": entrants,
         "canManage": can_manage,
+        "canDelete": await event_deleting.can_delete(actor, event, db),
         "isEventOwner": is_event_owner,
         "admins": [
             {
@@ -1501,7 +1504,7 @@ async def _log_if_staff(
     Writes a change only an event's owner or uSync staff can make to the admin audit log, unless
     its owner made it. The caller has checked access, and commits.
 
-    ::param action what they did, such as "event_delete"
+    ::param action what they did, such as "event_admin_invite"
     ::param player whose admin role or invite it changed
     """
 
@@ -1515,36 +1518,6 @@ async def _log_if_staff(
     if player is not None:
         details["player"] = player
     log_staff_action(db, {"sub": user_id, "email": email}, action, details)
-
-
-async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
-    """
-    Deletes an event that never held money. One that did is cancelled instead (cancel_event),
-    so its money history stays; Postgres refuses the delete anyway (RESTRICT). Audit logged when
-    uSync staff do it.
-    """
-
-    acting = await permissions.event_for_action(user_id, public_id, "delete_event", db, lock=True)
-    event = acting.event
-    # Of a listed LAN only the bracket goes. Its passes stay with the listing, so they don't count.
-    held_money = (
-        await money.bracket_held_money(event.id, db)
-        if access.is_listed_lan_bracket(event)
-        else bool(await money.held_money([event.event_id], db))
-    )
-    if held_money:
-        raise HTTPException(
-            status_code=409,
-            detail="Money has been paid into this event, so it can't be deleted. Cancel it instead: everyone is refunded.",
-        )
-    if await event_identity.hosted_with_passes([event], db):
-        raise HTTPException(
-            status_code=409,
-            detail="This event has passes, so it can't be deleted. Cancel it instead.",
-        )
-    await _log_if_staff(acting.actor, event, "event_delete", db)
-    await event_identity.delete_events([event], db)
-    await db.commit()
 
 
 async def cancel_event(
@@ -2320,7 +2293,7 @@ async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> Hoste
     return await _event_out(acting.event, user_id, db)
 
 
-async def admin_reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> None:
+async def admin_reset_bracket(staff: LoginClaims, public_id: str, db: AsyncSession) -> None:
     """
     uSync staff only (the route requires an admins row): throws a published bracket away, with its
     matches, reports and queue items, as long as no match has a result yet. Entries and rosters
@@ -2328,7 +2301,7 @@ async def admin_reset_bracket(user_id: str, public_id: str, db: AsyncSession) ->
     """
 
     acting = await permissions.event_for_action(
-        user_id, public_id, "reset_published_bracket", db, lock=True
+        staff["sub"], public_id, "reset_published_bracket", db, lock=True
     )
     event = acting.event
     bracket = lifecycle.bracket_for("reset_published_bracket", acting.bracket)
@@ -2349,6 +2322,13 @@ async def admin_reset_bracket(user_id: str, public_id: str, db: AsyncSession) ->
         raise HTTPException(
             status_code=409,
             detail="A match in this bracket already has a result, so it can't be reset.",
+        )
+    if lifecycle.bracket_published(bracket):
+        log_staff_action(
+            db,
+            staff,
+            lifecycle.PUBLISHED_BRACKET_RESET,
+            {"event_id": event.public_id, "event_name": facts_of(event).name},
         )
     await _throw_away_bracket(event, bracket, db)
 

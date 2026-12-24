@@ -43,6 +43,7 @@ from app.schemas.chats import ChatOut
 from app.services import brackets as svc
 from app.services import event_issues, match_chats
 from app.services.chats import ChatView
+from app.services.event_deleting import delete_by_bracket
 from app.services.lookups import BracketMeta, bracket_meta
 from app.services.notifications import NotificationView, list_notifications, mark_read
 
@@ -167,8 +168,14 @@ async def deleteEvent(
     event_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
+    after: AfterCommit = Depends(get_after_commit),
 ) -> None:
-    await svc.delete_event(claims["sub"], event_id, db)
+    """
+    DELETE /events/{id} by a hosted event's public id. For a listed LAN's bracket, it deletes only
+    the bracket, and only for staff allowed to manage money.
+    """
+
+    await delete_by_bracket(claims, event_id, db, after)
 
 
 @router.post("/{event_id}/cancel", response_model=EventOut)

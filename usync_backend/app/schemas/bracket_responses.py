@@ -134,6 +134,8 @@ class EventOut(Out):
     standings: list[StandingView] = Field(default_factory=list)
     entrants: list[EntrantOut]
     canManage: bool
+    # Whether DELETE /brackets/{id} would work now for the signed in account.
+    canDelete: bool
     isEventOwner: bool
     admins: list[AdminOut]
     openIssues: int

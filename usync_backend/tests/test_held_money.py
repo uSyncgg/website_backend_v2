@@ -17,6 +17,7 @@ from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import (
     HostedEvent,
     add_entry,
+    cancel_as_host,
     cancel_as_staff,
     create_event,
     create_team,
@@ -137,17 +138,21 @@ async def test_a_pass_order_that_was_never_paid_isnt_money_held(
     assert cancelled.status_code == 200, cancelled.text
 
 
+@pytest.mark.parametrize("order", EVER_PAID)
 async def test_an_event_whose_pass_was_paid_for_cant_be_deleted(
-    client: httpx.AsyncClient, fake_stripe: FakeStripe
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, order: str
 ):
-    event = await create_event()
-    await place(client, fake_stripe, await add_pass(event), "refunded")
+    event, staff = await create_event(), await create_staff()
+    await place(client, fake_stripe, await add_pass(event), order)
+    cancelled = await cancel_as_host(client, event)
+    assert cancelled.status_code == 200, cancelled.text
 
-    refused = await client.delete(f"/brackets/{event.public_id}", headers=event.host.headers)
+    for account in (event.host, staff):
+        refused = await client.delete(f"/brackets/{event.public_id}", headers=account.headers)
 
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"].startswith("Money has been paid into this event")
-    assert (await event_page(client, event))["stage"] == "registration"
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"].startswith("Money has been paid into this event")
+    assert (await event_page(client, event))["stage"] == "cancelled"
 
 
 @pytest.mark.parametrize("order", ["paid", "expired"])

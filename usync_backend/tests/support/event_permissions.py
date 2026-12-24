@@ -798,6 +798,28 @@ async def _cancel_by_event_id(client: httpx.AsyncClient, world: World, actor: Ac
     )
 
 
+_delete_by_bracket = _request("DELETE", lambda world: world.url)
+
+
+async def _delete_by_event_id(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(
+        await client.delete(f"/events/{await _whole_event_id(world)}", headers=actor.headers)
+    )
+
+
+def _once_cancelled(perform: Perform) -> Perform:
+    """The owner cancels the event first."""
+
+    async def cancel_then_perform(
+        client: httpx.AsyncClient, world: World, actor: Account
+    ) -> Outcome:
+        cancelled = await client.post(f"{world.url}/cancel", headers=world.owner.headers)
+        assert cancelled.status_code == 200, cancelled.text
+        return await perform(client, world, actor)
+
+    return cancel_then_perform
+
+
 async def _cancel_as_staff_by_event_id(
     client: httpx.AsyncClient, world: World, actor: Account
 ) -> Outcome:
@@ -904,7 +926,10 @@ ACTIONS: dict[str, Action] = {
     "post_listed_event_with_bracket_hosting_off": Action(
         _post_with_bracket_hosting_off(_post_listed)
     ),
-    "delete_event": Action(_request("DELETE", lambda world: world.url)),
+    "delete_event": Action(_once_cancelled(_delete_by_bracket)),
+    "delete_event_by_event_id": Action(_once_cancelled(_delete_by_event_id)),
+    "delete_event_before_cancelling_it": Action(_delete_by_event_id),
+    "delete_listed_bracket": Action(_delete_by_bracket),
     "invite_event_admin": Action(
         _request(
             "POST",

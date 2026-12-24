@@ -794,6 +794,47 @@
         }
       }
     },
+    "/events/{event_id}": {
+      "delete": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Delete Event",
+        "description": "Deletes an event that never held money, listed or hosted, with everything in it. Its owner has\nto cancel it first, before it starts or goes Live. uSync staff can delete it at any stage,\naudit logged.\n\n::param event_id the event's own id, or its bracket's public id",
+        "operationId": "delete_event_events__event_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/events/{game}/verified/invalidate": {
       "post": {
         "tags": [
@@ -2246,7 +2287,7 @@
           "Admin"
         ],
         "summary": "Adminresetbracket",
-        "description": "Support: throws a published bracket away so the host can reseed it, until any match has a\nresult. Hosts can only reset a draft.",
+        "description": "Support: throws a published bracket away so the host can reseed it, until any match has a\nresult. Hosts can only reset a draft. Audit logged.",
         "operationId": "adminResetBracket_admin_events__event_id__bracket_delete",
         "security": [
           {
@@ -4513,6 +4554,7 @@
           "Brackets"
         ],
         "summary": "Deleteevent",
+        "description": "DELETE /events/{id} by a hosted event's public id. For a listed LAN's bracket, it deletes only\nthe bracket, and only for staff allowed to manage money.",
         "operationId": "deleteEvent_brackets__event_id__delete",
         "security": [
           {
@@ -10380,6 +10422,10 @@
             "type": "boolean",
             "title": "Canmanage"
           },
+          "canDelete": {
+            "type": "boolean",
+            "title": "Candelete"
+          },
           "isEventOwner": {
             "type": "boolean",
             "title": "Iseventowner"
@@ -10477,6 +10523,7 @@
           "standings",
           "entrants",
           "canManage",
+          "canDelete",
           "isEventOwner",
           "admins",
           "openIssues",

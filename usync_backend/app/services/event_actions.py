@@ -27,6 +27,10 @@ Action = Literal[
     "dismiss_issue",
     "join_match_chat",
     "delete_event",
+    # Split from delete_event because staff can delete at any stage.
+    "delete_any_event",
+    # Only the bracket staff built for a listed LAN: the listing stays.
+    "delete_listed_bracket",
     "invite_event_admin",
     # Split from step_down_as_event_admin because removing someone else needs the owner's say.
     "remove_event_admin",

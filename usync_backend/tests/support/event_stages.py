@@ -230,6 +230,8 @@ class Action:
     entered: bool = True
     team_size: int = 2
     entry_fee_cents: int | None = None
+    # Holds no money, unless the stage needs some.
+    free: bool = False
 
 
 def _named(name: str, role: Role = "event_owner", **settings: Any) -> Action:
@@ -258,7 +260,7 @@ ACTIONS: dict[str, Action] = {
     "claim_issue": _named("claim_issue", then=_open_issue),
     "dismiss_issue": _named("dismiss_issue", then=_open_issue),
     "join_match_chat": _named("join_match_chat"),
-    "delete_event": _named("delete_event"),
+    "delete_event": _named("delete_event_before_cancelling_it", free=True),
     "invite_event_admin": _named("invite_event_admin"),
     "remove_event_admin": _named("remove_accepted_event_admin"),
     "step_down_as_event_admin": _named("remove_accepted_event_admin", role="accepted_event_admin"),
@@ -285,6 +287,7 @@ ACTIONS: dict[str, Action] = {
     # ---- uSync staff's admin routes ----
     "reset_published_bracket": _named("staff_reset_bracket", role="usync_staff"),
     "cancel_any_event": _named("staff_cancel_event", role="money_staff"),
+    "delete_any_event": _named("delete_event_before_cancelling_it", role="usync_staff", free=True),
 }
 
 
@@ -333,6 +336,9 @@ LISTED_ACTIONS: dict[str, ListedAction] = {
     "cancel_event": ListedAction("cancel_event_by_event_id", "event_owner"),
     "cancel_event_through_its_bracket": ListedAction("cancel_event", "event_owner"),
     "cancel_any_event": ListedAction("staff_cancel_event_by_event_id", "usync_staff"),
+    "delete_event": ListedAction("delete_event_before_cancelling_it", "event_owner"),
+    "delete_any_event": ListedAction("delete_event_before_cancelling_it", "usync_staff"),
+    "delete_listed_bracket": ListedAction("delete_listed_bracket", "money_staff"),
     "see_listed_bracket_entrants": ListedAction("staff_list_entrants", "usync_staff"),
     "add_listed_bracket_entrant": ListedAction("staff_add_entrant", "usync_staff"),
     "change_listed_bracket_entrant": ListedAction("staff_change_entrant", "usync_staff"),
@@ -378,7 +384,7 @@ async def act(
         entered=action.entered,
         team_size=action.team_size,
         entry_fee_cents=action.entry_fee_cents,
-        guarantee_cents=GUARANTEE_CENTS,
+        guarantee_cents=None if action.free and stage != "paid_out" else GUARANTEE_CENTS,
     )
     world.extra["invitee"] = await create_account()
     world.extra["fake_stripe"] = fake_stripe
