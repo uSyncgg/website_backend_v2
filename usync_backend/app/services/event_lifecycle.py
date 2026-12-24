@@ -133,10 +133,19 @@ def past_event_clause() -> ColumnElement[bool]:
     )
 
 
-def in_listings_clause() -> ColumnElement[bool]:
-    """What players are shown in listings: every event but Past and Cancelled ones."""
+def unfinished_clause() -> ColumnElement[bool]:
+    """
+    An event still to come or running: neither a Past Event nor Cancelled. So a hosted prize event
+    is unfinished until it's Paid-Out.
+    """
 
     return and_(~cancelled_clause(), ~past_event_clause())
+
+
+def in_listings_clause() -> ColumnElement[bool]:
+    """What players are shown in listings."""
+
+    return unfinished_clause()
 
 
 def _listed_complete_clause() -> ColumnElement[bool]:
@@ -637,15 +646,6 @@ def bracket_complete_clause() -> ColumnElement[bool]:
     """bracket_complete as a SQL condition."""
 
     return _has_bracket(Brackets.status == "complete")
-
-
-def unfinished_clause() -> ColumnElement[bool]:
-    """
-    Events still running: not Cancelled or Paid-Out, and not a free event that's Completed. For
-    queries that join Events.
-    """
-
-    return and_(~cancelled_clause(), ~_hosted_finished_clause())
 
 
 def auto_cancel_due(limit: int) -> Select[tuple[BracketEvents]]:

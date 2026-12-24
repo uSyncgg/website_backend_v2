@@ -5,7 +5,7 @@ import pytest
 
 from app.core.db import AsyncSessionLocal
 from app.models.host_data import Events
-from tests.support.accounts import Account, add_player_profile, create_account, create_staff
+from tests.support.accounts import Account, create_account, create_staff
 from tests.support.event_records import is_stored, stored_event
 from tests.support.hosted_events import create_event, event_page
 from tests.support.listed_brackets import create_bracket, list_entrants
@@ -147,13 +147,13 @@ async def test_a_cancelled_lan_cant_have_another_bracket_once_its_first_is_gone(
     staff, host = await create_staff(can_manage_money=False), await create_account("host")
     lan = await three_day_lan(host=host)
     first = await build(client, staff, lan)
-    cancelled = await client.post(f"/brackets/{first}/cancel", headers=host.headers)
-    assert cancelled.status_code == 200, cancelled.text
-    # A cancelled bracket is only ever deleted along with its host's profile.
-    await add_player_profile(host)
-    deleted = await client.delete("/users/me/profiles/host", headers=host.headers)
-    assert deleted.status_code == 200, deleted.text
+    # Deleted before the cancel: a cancelled LAN's bracket can't be deleted on its own.
+    money_staff = await create_staff()
+    deleted = await client.delete(f"/brackets/{first}", headers=money_staff.headers)
+    assert deleted.status_code == 204, deleted.text
     assert await is_stored(lan.event_id, first) == (True, False)
+    cancelled = await client.post(f"/events/{lan.event_id}/cancel", headers=host.headers)
+    assert cancelled.status_code == 200, cancelled.text
 
     second = await create_bracket(client, staff, lan)
 

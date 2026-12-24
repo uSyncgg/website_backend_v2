@@ -157,7 +157,7 @@ async def test_an_event_whose_pass_was_paid_for_cant_be_deleted(
 
 @pytest.mark.parametrize("order", ["paid", "expired"])
 @pytest.mark.parametrize("deleting", ["profile", "account"])
-async def test_deleting_a_host_keeps_the_bracket_of_a_lan_whose_pass_was_paid_for(
+async def test_deleting_a_host_keeps_the_bracket_of_a_lan_whether_or_not_a_pass_was_paid_for(
     client: httpx.AsyncClient,
     fake_stripe: FakeStripe,
     outside_services: OutsideServices,
@@ -180,7 +180,7 @@ async def test_deleting_a_host_keeps_the_bracket_of_a_lan_whose_pass_was_paid_fo
     else:
         await delete_own_account(client, outside_services, host)
 
-    assert await is_stored(lan.event_id, public_id) == (True, order == "paid")
+    assert await is_stored(lan.event_id, public_id) == (True, True)
 
 
 async def test_money_staff_can_delete_the_bracket_of_a_lan_whose_pass_was_paid_for(
