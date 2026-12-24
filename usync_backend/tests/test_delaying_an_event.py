@@ -18,8 +18,8 @@ from tests.support.listed_brackets import listed_bracket
 from tests.support.notifications import notifications
 
 # A host delays the start only before the bracket is Live (#260): once it's underway, a "start
-# time moved" notice would mislead everyone entered. A listed LAN's bracket keeps its delay in
-# every stage: its stages are #170's.
+# time moved" notice would mislead everyone entered. A listed LAN's bracket can still be delayed
+# then: only cancelling the LAN stops it.
 
 STARTS_AT = datetime(2030, 1, 1, 18, tzinfo=UTC)
 

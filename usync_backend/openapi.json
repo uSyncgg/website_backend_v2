@@ -746,6 +746,54 @@
         }
       }
     },
+    "/events/{event_id}/cancel": {
+      "post": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Cancel Event",
+        "description": "The event's owner cancels it, listed or hosted, with everything in it. Every entry fee and the\nguaranteed prize are refunded. Final. A listed event can only be cancelled before it starts.\n\n::param event_id the event's own id, or its bracket's public id",
+        "operationId": "cancel_event_events__event_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelledEvent"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/events/{game}/verified/invalidate": {
       "post": {
         "tags": [
@@ -2447,7 +2495,7 @@
           "Admin"
         ],
         "summary": "Admincancelevent",
-        "description": "Cancels an event and refunds every entry fee and the guaranteed prize. One that held money\nneeds an admin allowed to manage money. Audit logged.",
+        "description": "Cancels a listed or hosted event (by its id, or its bracket's public id) with everything in it,\nand refunds every entry fee and the guaranteed prize. Final. One that held money needs an admin\nallowed to manage money. Audit logged.",
         "operationId": "adminCancelEvent_admin_events__event_id__cancel_post",
         "security": [
           {
@@ -4551,7 +4599,7 @@
           "Brackets"
         ],
         "summary": "Cancelevent",
-        "description": "The host calls the event off: every entry fee and the guaranteed prize are refunded. Final.",
+        "description": "POST /events/{id}/cancel by a bracket's public id, returning the event. For a listed LAN's\nbracket, it cancels the whole LAN.",
         "operationId": "cancelEvent_brackets__event_id__cancel_post",
         "security": [
           {

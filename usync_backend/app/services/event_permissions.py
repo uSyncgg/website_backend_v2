@@ -24,7 +24,7 @@ from app.services import event_lifecycle as lifecycle
 from app.services.bracket_access import event_by_public_id, is_listed_lan_bracket
 from app.services.entries import entries_of, my_team_roles, player_accounts
 from app.services.event_actions import Action
-from app.services.event_identity import facts_of, lock_events
+from app.services.event_identity import EventAndBracket, facts_of, lock_event, lock_events
 from app.services.naming import account_profile_ids
 
 # Who may do what to an event lives only here (ADR backend-0007), so a rule is read, changed and
@@ -368,14 +368,19 @@ async def actors_for(
             admin_roles.setdefault(event_id, set()).add(_ADMIN_ROLES[status])
     actors: dict[uuid.UUID, Actor] = {}
     for event in events:
-        owner_roles: set[Role] = {"event_owner"} if owns_event(user_id, event) else set()
         actors[event.id] = Actor(
             account_id=user_id,
-            roles=frozenset(owner_roles | admin_roles.get(event.id, set()) | staff_roles),
+            roles=frozenset(
+                _owner_roles(user_id, event.event) | admin_roles.get(event.id, set()) | staff_roles
+            ),
             money_access=money_access,
             on_listed_lan_bracket=is_listed_lan_bracket(event),
         )
     return actors
+
+
+def _owner_roles(user_id: str | None, event: Events) -> frozenset[Role]:
+    return frozenset({"event_owner"} if owns_event(user_id, event) else ())
 
 
 _ADMIN_ROLES: dict[str, Role] = {"accepted": "event_admin", "pending": "pending_event_admin"}
@@ -431,6 +436,42 @@ async def event_for_action(
     event = await event_by_public_id(public_id, db, lock=lock)
     actor = await require_on(user_id, event, action, db)
     return await _acting_on(event, actor, when or action, db, lock=lock)
+
+
+@dataclass(frozen=True)
+class ActingOnWhole:
+    """
+    ActingOn for an action on a whole event, listed or hosted, rather than on its bracket.
+
+    ::param no_op the stage allows the action, but it changes nothing there
+    """
+
+    target: EventAndBracket
+    actor: Actor
+    no_op: bool
+
+
+async def whole_event_for_action(
+    user_id: str, event_id: str, action: lifecycle.WholeEventAction, db: AsyncSession
+) -> ActingOnWhole:
+    """
+    event_for_action, always row-locked, for an action on a whole event. A listed event's own stage
+    decides when, even if it has a staff-built bracket.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    target = await lock_event(event_id, db)
+    if target is None:
+        _raise(EVENT_NOT_FOUND)
+    if target.bracket is not None:
+        actor = await actor_for(user_id, target.bracket, db)
+    else:
+        staff_roles, money_access = await _staff(user_id, db)
+        roles = staff_roles | _owner_roles(user_id, target.event)
+        actor = Actor(user_id, roles, money_access, on_listed_lan_bracket=False)
+    require(actor, action)
+    return ActingOnWhole(target, actor, await lifecycle.require_on_whole(action, target, db))
 
 
 async def event_for_entrant_action(
@@ -520,13 +561,13 @@ def _profiles_of(account_id: str) -> Select[tuple[uuid.UUID]]:
     return select(Profiles.id).where(Profiles.account_id == uuid.UUID(account_id))
 
 
-def owns_event(user_id: str | None, event: BracketEvents) -> bool:
+def owns_event(user_id: str | None, event: Events) -> bool:
     """
     Whether the account owns the event. Every owner check goes through this or owned_by_clause,
     so ownership can't drift between a check and a query.
     """
 
-    return user_id is not None and event.event.user_id == uuid.UUID(user_id)
+    return user_id is not None and event.user_id == uuid.UUID(user_id)
 
 
 def owned_by_clause(user_id: str) -> ColumnElement[bool]:

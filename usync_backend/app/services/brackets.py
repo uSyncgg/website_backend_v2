@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core import clock
+from app.core.dependencies import AfterCommit
 from app.core.errors import (
     DomainError,
     FieldProblems,
@@ -63,6 +64,7 @@ from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import (
+    event_cancelling,
     event_identity,
     event_posting,
     listed_brackets,
@@ -1077,14 +1079,15 @@ async def discover_events(
     query = (
         _with_events(select(BracketEvents, Brackets.status))
         .outerjoin(Brackets, Brackets.event_id == BracketEvents.id)
-        # ix_events_discover only holds hosted events that aren't cancelled.
         .where(
             Events.game_id == game.id,
             Events.event_type == event_type,
-            ~lifecycle.cancelled_clause(),
             # Not a listed LAN's bracket: the game page lists the listed LAN itself.
             Events.hosting == "hosted",
-            ~lifecycle.past_event_clause(),
+            # Every hosted event still in the listings has none. Postgres only uses
+            # ix_events_discover if the query says so.
+            Events.cancel_reason.is_(None),
+            lifecycle.in_listings_clause(),
             or_(
                 lifecycle.bracket_published_clause(),
                 Events.starts_at >= clock.now() - DISCOVER_GRACE,
@@ -1544,35 +1547,14 @@ async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
     await db.commit()
 
 
-async def cancel_event(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
-    """
-    The owner calls the event off: every entry fee and the guarantee are refunded and the event is
-    kept, read-only. Not once the bracket is complete (the prizes are owed by then). Repeating it
-    does nothing.
-    """
+async def cancel_event(
+    user_id: str, public_id: str, db: AsyncSession, after: AfterCommit
+) -> HostedEventView:
+    """event_cancelling.cancel_as_owner, by a bracket's public id, for the event's page."""
 
-    acting = await permissions.event_for_action(user_id, public_id, "cancel_event", db, lock=True)
-    event = acting.event
-    if not acting.no_op:
-        await money.cancel(event, "host", db)
-        await db.commit()
+    event = await access.event_by_public_id(public_id, db)
+    await event_cancelling.cancel_as_owner(user_id, public_id, db, after)
     return await _event_out(event, user_id, db)
-
-
-async def admin_cancel_event(user_id: str, public_id: str, db: AsyncSession) -> BracketEvents:
-    """
-    uSync staff cancel and refund any event, finished or not (the route writes the audit log). One
-    that held money needs money access. The caller commits.
-    """
-
-    acting = await permissions.event_for_action(
-        user_id, public_id, "cancel_any_event", db, lock=True
-    )
-    if await money.held_money([acting.event.event_id], db):
-        permissions.require(acting.actor, "cancel_event_that_held_money")
-    if not acting.no_op:
-        await money.cancel(acting.event, "admin", db)
-    return acting.event
 
 
 async def delay_start(

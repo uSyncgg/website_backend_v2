@@ -30,9 +30,7 @@ from app.services import (
     STRIPE_PAYMENT_METHOD_TYPES,
     ledger,
 )
-from app.services import event_lifecycle as lifecycle
 from app.services.admin_audit import log_staff_action
-from app.services.event_identity import facts_of
 from app.services.money_alerts import format_money, send_money_alert
 from app.services.notifications import notify
 from app.services.stripe_events import StripeEventObject
@@ -106,11 +104,6 @@ class AdminWallet(WalletView):
 
 class NoWallet(TypedDict):
     """What refunding a deposit returns once its account is gone (a bug: home-repository#87)."""
-
-
-class CancelledEvent(TypedDict):
-    id: str
-    cancelledAt: str | None
 
 
 def deposit_fee(amount_cents: int) -> int:
@@ -584,33 +577,6 @@ async def admin_wallet(email: str, db: AsyncSession) -> AdminWallet:
             }
             for d in deposits
         ],
-    }
-
-
-async def admin_cancel_event(
-    admin: LoginClaims, public_id: str, reason: str, db: AsyncSession
-) -> CancelledEvent:
-    """
-    Staff cancel an event and refund everyone (finished or not, e.g. a broken event that can't
-    pay out). Repeating it does nothing more. Audit logged.
-    """
-
-    from app.services.brackets import (
-        admin_cancel_event as cancel,
-    )  # brackets doesn't import this module
-
-    event = await cancel(admin["sub"], public_id, db)
-    log_staff_action(
-        db,
-        admin,
-        "event_cancel",
-        {"event_id": public_id, "event_name": facts_of(event).name, "reason": reason},
-    )
-    await db.commit()
-    cancelled_at = lifecycle.cancelled_at(event)
-    return {
-        "id": event.public_id,
-        "cancelledAt": cancelled_at.isoformat() if cancelled_at else None,
     }
 
 

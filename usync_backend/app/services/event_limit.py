@@ -26,7 +26,7 @@ async def check_event_limit(owner_id: uuid.UUID, db: AsyncSession) -> None:
             .where(Events.user_id == owner_id)
             # League parents, wagers and head-to-heads have no hosting: they aren't events.
             .where(Events.hosting.is_not(None))
-            .where(~lifecycle.event_cancelled_clause())
+            .where(~lifecycle.cancelled_clause())
         )
     ).scalar_one()
     if published >= MAX_EVENTS_PER_ACCOUNT:

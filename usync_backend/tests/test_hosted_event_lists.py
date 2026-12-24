@@ -121,7 +121,7 @@ async def test_only_a_lans_venue_is_its_lans_location(client: httpx.AsyncClient)
 
 async def test_a_staff_built_brackets_page_shows_its_lans_facts(client: httpx.AsyncClient):
     host, staff = await create_account("host"), await create_staff()
-    lan = await create_lan(name="Basai", host=host, location="Testville", cancelled_at=SOON)
+    lan = await create_lan(name="Basai", host=host, location="Testville")
     await add_tier(lan, requires_team=True, team_size=4)
     created = await create_bracket(client, staff, lan, starts_at="2030-01-01T18:00:00Z")
     assert created.status_code == 201, created.text
@@ -132,7 +132,6 @@ async def test_a_staff_built_brackets_page_shows_its_lans_facts(client: httpx.As
     assert (page["teamSize"], page["venue"]) == ("4v4", "Testville")
     assert datetime.fromisoformat(page["startsAt"]) == SOON
     assert page["hostProfile"] == host.profile_public_id
-    # The LAN was cancelled on its own, so its bracket wasn't.
     assert (page["stage"], page["listedLan"]) == ("seeding", True)
 
 

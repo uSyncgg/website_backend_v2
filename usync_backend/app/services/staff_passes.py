@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import TypedDict
 
 from fastapi import HTTPException
-from sqlalchemy import Subquery, func, select
+from sqlalchemy import Subquery, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.host_data import Events, LanEvents
@@ -36,7 +36,8 @@ from app.services.pass_holds import inside_pass_hold
 
 async def get_pass_events(db: AsyncSession) -> StaffPassEventsOut:
     """
-    Every listed LAN with at least one pass tier that isn't a Past Event, by name.
+    Every listed LAN with at least one pass tier that isn't a Past Event, by name. A cancelled one
+    only stays while it has a paid pass, which staff still have to refund.
 
     ::param db the read-only database session
 
@@ -49,12 +50,21 @@ async def get_pass_events(db: AsyncSession) -> StaffPassEventsOut:
         .correlate(LanEvents)
         .scalar_subquery()
     )
+    owes_refunds = exists().where(
+        PassOrders.event_id == LanEvents.event_id, PassOrders.payment_status == "paid"
+    )
     lans_with_tier_counts = (
         (
             await db.execute(
                 listed_lans()
                 .add_columns(tier_count_query)
-                .where(~lifecycle.past_event_clause(), tier_count_query > 0)
+                .where(
+                    tier_count_query > 0,
+                    or_(
+                        lifecycle.in_listings_clause(),
+                        and_(lifecycle.cancelled_clause(), owes_refunds),
+                    ),
+                )
                 .order_by(Events.name, LanEvents.event_id)
             )
         )

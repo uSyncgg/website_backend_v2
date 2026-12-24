@@ -29,6 +29,7 @@ from app.services import PLATFORM_FEE_PERCENT, event_identity, ledger, pass_hold
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 from app.services.entries import entries_of, entry_accounts
+from app.services.event_identity import EventAndBracket
 from app.services.naming import joined_names
 from app.services.notifications import notify
 
@@ -713,13 +714,26 @@ async def refund_guarantee(event: BracketEvents, db: AsyncSession) -> int:
 # ---- cancelling ----------------------------------------------------------------------------
 
 
-async def cancel(event: BracketEvents, reason: CancelReason, db: AsyncSession) -> None:
+async def cancel(target: EventAndBracket, reason: CancelReason, db: AsyncSession) -> None:
     """
-    Calls the event off: every paid entry fee and the guarantee go back to whoever paid them,
-    sign-ups close, and everyone entered and running it is told. The event stays (cancelled). The
-    caller has locked the event, checked it isn't cancelled already, and commits.
+    Calls a listed or hosted event off, bracket included: every paid entry fee and the guarantee go
+    back to whoever paid them, sign-ups close, and those it concerns are told. The event stays
+    (cancelled). The caller has locked the event, checked it isn't cancelled already, and commits.
+    Passes aren't refunded here: see event_cancelling.
     """
 
+    if target.bracket is not None:
+        await _refund_everyone(target.bracket, db)
+    lifecycle.cancel(target, reason)
+    notify(
+        db,
+        await _told_of_cancel(target, reason, db),
+        "event_cancelled",
+        {"event_id": target.public_id, "event_name": target.name, "reason": reason},
+    )
+
+
+async def _refund_everyone(event: BracketEvents, db: AsyncSession) -> None:
     for payment_id in await _paid_ids(db, EntryPayments.event_id == event.id):
         await refund_payment(payment_id, event, db)
     await refund_guarantee(event, db)
@@ -727,19 +741,21 @@ async def cancel(event: BracketEvents, reason: CancelReason, db: AsyncSession) -
     if left:
         # Only possible if money moved outside this module: stop rather than strand it.
         raise RuntimeError(f"Event {event.id} still holds money after cancelling: {left}")
-    await lifecycle.cancel(event, reason, db)
-    entries = await entry_accounts(await entries_of(event.id, db), db)
-    people = set().union(*entries.values()) if entries else set()
-    notify(
-        db,
-        people | set(await permissions.manager_accounts(event, db)),
-        "event_cancelled",
-        {
-            "event_id": event.public_id,
-            "event_name": event_identity.facts_of(event).name,
-            "reason": reason,
-        },
-    )
+
+
+async def _told_of_cancel(
+    target: EventAndBracket, reason: CancelReason, db: AsyncSession
+) -> set[str]:
+    """Everyone entered in and running the event."""
+
+    event, bracket = target.event, target.bracket
+    owner = {str(event.user_id)} if event.user_id else set()
+    told = set(owner)
+    if bracket is not None:
+        entries = await entry_accounts(await entries_of(bracket.id, db), db)
+        told.update(await permissions.manager_accounts(bracket, db), *entries.values())
+    # A hosted event's owner also hears of their own cancel, as it refunds the guarantee.
+    return told - owner if event.hosting == "listed" and reason == "host" else told
 
 
 async def auto_cancel_due(db: AsyncSession) -> int:
@@ -764,7 +780,7 @@ async def auto_cancel_due(db: AsyncSession) -> int:
         if event.min_entrants is None:
             raise RuntimeError(f"Event {event.id} has no minimum, but was due to miss it.")
         if signed_up < event.min_entrants:
-            await cancel(event, "min_entrants", db)
+            await cancel(EventAndBracket(event.event, event), "min_entrants", db)
             cancelled += 1
     return cancelled
 
@@ -777,7 +793,7 @@ async def event_money_out(event: BracketEvents, db: AsyncSession) -> EventMoney:
     funded = bool(
         event.prize_funding == "guaranteed" and await _guarantee_txn(event, "guarantee_fund", db)
     )
-    cancelled_at = lifecycle.cancelled_at(event)
+    cancelled_at = event.event.cancelled_at
     return {
         "entryFeeCents": event.entry_fee_cents,
         "prizeFunding": event.prize_funding,
@@ -854,16 +870,15 @@ async def lock_account_events(
     user_id: str, profile_ids: Collection[uuid.UUID], db: AsyncSession
 ) -> None:
     """
-    Before an account is deleted: locks every event with a bracket that it owns or its profiles
+    Before an account is deleted: locks every event, listed or hosted, that it owns or its profiles
     host. Deleting the account takes it off the events it owns, so Postgres would lock its users row
     before them, and deadlock with a change to one of them that notifies the account.
     """
 
+    theirs = or_(Events.user_id == uuid.UUID(user_id), Events.host_profile_id.in_(profile_ids))
+    await event_identity.lock_events_where(theirs, db)
     await event_identity.lock_events(
-        select(BracketEvents)
-        .join(BracketEvents.event)
-        .where(or_(permissions.owned_by_clause(user_id), Events.host_profile_id.in_(profile_ids))),
-        db,
+        select(BracketEvents).join(BracketEvents.event).where(theirs), db
     )
 
 
@@ -890,7 +905,7 @@ async def delete_free_hosted_events(
     free = [
         event
         for event in hosted
-        if permissions.owns_event(user_id, event) and event.event_id not in kept
+        if permissions.owns_event(user_id, event.event) and event.event_id not in kept
     ]
     await event_identity.delete_events(free, db)
 
