@@ -150,6 +150,7 @@ async def test_everything_goes_back_after_the_app_created_and_changed_events(
         delay = {"startsAt": "2030-01-03T18:00:00Z"}
         await requested(client, host, "POST", "/brackets/evt-edited/delays", delay)
         await requested(client, host, "POST", f"/brackets/{new['tournament']}/cancel")
+        await requested(client, host, "POST", "/brackets/evt-deleted/cancel")
         await requested(client, host, "DELETE", "/brackets/evt-deleted")
 
         # Changed listings, and new ones that take their old paths.
