@@ -274,7 +274,7 @@
           "Events"
         ],
         "summary": "All Lans",
-        "description": "Calls functionality to return all non-archived lans.\n\n::param db the asynchronous db session\n\n::return the reponse model containing all non-archived lans",
+        "description": "Calls functionality to return all lans but Past and Cancelled Events.\n\n::param db the asynchronous db session\n\n::return the reponse model containing those lans",
         "operationId": "all_lans_events_all_lans_get",
         "responses": {
           "200": {
@@ -1732,7 +1732,7 @@
           "Admin"
         ],
         "summary": "Adminevents",
-        "description": "Every event listing, most recently updated first.",
+        "description": "Every event listing but Past Events, most recently updated first.",
         "operationId": "adminEvents_admin_events_get",
         "responses": {
           "200": {
@@ -1786,7 +1786,7 @@
           "Admin"
         ],
         "summary": "Staffpassevents",
-        "description": "Every published, non-archived listed LAN that has at least one pass tier.",
+        "description": "Every listed LAN that has at least one pass tier and isn't a Past Event.",
         "operationId": "staffPassEvents_admin_passes_events_get",
         "responses": {
           "200": {
@@ -11880,6 +11880,16 @@
             "type": "boolean",
             "title": "Verified"
           },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "upcoming",
+              "underway",
+              "complete",
+              "cancelled"
+            ],
+            "title": "Stage"
+          },
           "archived": {
             "type": "boolean",
             "title": "Archived"
@@ -11938,6 +11948,7 @@
           "header_img",
           "banner_img",
           "verified",
+          "stage",
           "archived",
           "path",
           "lat",
@@ -12103,6 +12114,16 @@
             "type": "boolean",
             "title": "Verified"
           },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "upcoming",
+              "underway",
+              "complete",
+              "cancelled"
+            ],
+            "title": "Stage"
+          },
           "path": {
             "type": "string",
             "title": "Path"
@@ -12165,6 +12186,7 @@
           "header_img",
           "banner_img",
           "verified",
+          "stage",
           "path",
           "group",
           "is_hs",
@@ -15634,6 +15656,16 @@
             "type": "boolean",
             "title": "Verified"
           },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "upcoming",
+              "underway",
+              "complete",
+              "cancelled"
+            ],
+            "title": "Stage"
+          },
           "path": {
             "type": "string",
             "title": "Path"
@@ -15661,6 +15693,7 @@
           "header_img",
           "banner_img",
           "verified",
+          "stage",
           "path"
         ],
         "title": "TournamentOut",

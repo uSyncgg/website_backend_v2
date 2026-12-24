@@ -39,6 +39,7 @@ from app.services.events import (
     invalidate_verified_events_cache,
     invalidate_verified_events_type_cache,
     league_nesting,
+    league_parent_page,
 )
 from app.services.listed_brackets import published_bracket
 from app.services.listed_tournaments import listed_tournament_page
@@ -83,7 +84,7 @@ async def league_information(
 
     if parent:
         events = await get_league_children(game, parent.name, db)
-        return league_nesting(events, [parent])[0]
+        return league_parent_page(parent, events)
 
     return await get_league_information(path, game, db)
 
@@ -124,11 +125,11 @@ async def lans(game: str, db: AsyncSession = Depends(get_db)) -> Sequence[LansOu
 @router.get("/all_lans", response_model=list[LansOut])
 async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LansOut]:
     """
-    Calls functionality to return all non-archived lans.
+    Calls functionality to return all lans but Past and Cancelled Events.
 
     ::param db the asynchronous db session
 
-    ::return the reponse model containing all non-archived lans
+    ::return the reponse model containing those lans
     """
 
     return await get_all_lans(db)

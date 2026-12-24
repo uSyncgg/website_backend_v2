@@ -18,6 +18,7 @@ from app.models.host_data import (
 )
 from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
 from app.services import GAMES
+from app.services import event_lifecycle as lifecycle
 from app.services.listed_lans import lan_page, listed_lan_or_404, listed_lans, listed_lans_of
 from app.services.listed_leagues import league_page, listed_leagues, listed_leagues_of
 
@@ -104,6 +105,26 @@ def withhold_details(
     return _redact_event(payload)
 
 
+def league_parent_page(
+    parent: LeagueParentEvents, divisions: Sequence[LeaguesOut]
+) -> LeagueParentsOut:
+    """What the API shows of a league parent, with these of its divisions."""
+
+    return LeagueParentsOut(
+        name=parent.name,
+        banner_img=parent.banner_img,
+        header_img=parent.header_img,
+        verified=parent.verified,
+        path=parent.path,
+        game=parent.game,
+        leagues=list(divisions),
+        is_hs=parent.is_hs,
+        is_college=parent.is_college,
+        seo_title=parent.seo_title,
+        seo_description=parent.seo_description,
+    )
+
+
 def league_nesting(
     leagues: Sequence[LeaguesOut], league_parents: Sequence[LeagueParentEvents]
 ) -> Sequence[LeaguesOut | LeagueParentsOut]:
@@ -125,19 +146,7 @@ def league_nesting(
             grouped[league.group].append(league)
 
     nested = [
-        LeagueParentsOut(
-            name=parent.name,
-            banner_img=parent.banner_img,
-            header_img=parent.header_img,
-            verified=parent.verified,
-            path=parent.path,
-            game=parent.game,
-            leagues=grouped[parent.name],
-            is_hs=parent.is_hs,
-            is_college=parent.is_college,
-            seo_title=parent.seo_title,
-            seo_description=parent.seo_description,
-        )
+        league_parent_page(parent, grouped[parent.name])
         for parent in league_parents
         if parent.name in grouped
     ]
@@ -262,15 +271,26 @@ async def get_league_children(game: str, parent: str, db: AsyncSession) -> Seque
     ::param parent the string containing the parent
     ::param db the Asynchronous database Session
 
-    ::return the league parent's divisions (404 if it has none)
+    ::return the league parent's divisions, without Past and Cancelled Events (404 if it never had
+    any)
     """
 
-    leagues = (await db.scalars(listed_leagues_of(game).where(LeagueEvents.group == parent))).all()
+    divisions = (
+        (
+            await db.execute(
+                listed_leagues_of(game)
+                .where(LeagueEvents.group == parent)
+                .add_columns(lifecycle.in_listings_clause())
+            )
+        )
+        .tuples()
+        .all()
+    )
 
-    if len(leagues) == 0:
+    if len(divisions) == 0:
         raise HTTPException(status_code=404, detail=f"Parent does not exist: {parent}")
 
-    return [league_page(league) for league in leagues]
+    return [league_page(league) for league, in_listings in divisions if in_listings]
 
 
 async def get_leagues(game: str, db: AsyncSession) -> Sequence[LeaguesOut]:
@@ -280,10 +300,14 @@ async def get_leagues(game: str, db: AsyncSession) -> Sequence[LeaguesOut]:
     ::param game the string containing the game
     ::param db the Asynchronous database Session
 
-    ::return the game's listed leagues, divisions included
+    ::return the game's listed leagues, divisions included, without Past and Cancelled Events
     """
 
-    leagues = await db.scalars(listed_leagues_of(game).order_by(Events.verified.desc()))
+    leagues = await db.scalars(
+        listed_leagues_of(game)
+        .where(lifecycle.in_listings_clause())
+        .order_by(Events.verified.desc())
+    )
     return [league_page(league) for league in leagues]
 
 
@@ -294,26 +318,28 @@ async def get_lans(game: str, db: AsyncSession) -> Sequence[LansOut]:
     ::param game the string containing the game
     ::param db the Asynchronous database Session
 
-    ::return the game's listed lans, or the conventions
+    ::return the game's listed lans, or the conventions, without Past and Cancelled Events
     """
 
     return await _current_lans(listed_lans_of(game), db)
 
 
 async def _current_lans(lans: Select[tuple[LanEvents]], db: AsyncSession) -> Sequence[LansOut]:
-    """The ones that aren't archived, verified first."""
+    """The ones that aren't Past or Cancelled Events, verified first."""
 
-    rows = await db.scalars(lans.where(Events.archived.is_(False)).order_by(Events.verified.desc()))
+    rows = await db.scalars(
+        lans.where(lifecycle.in_listings_clause()).order_by(Events.verified.desc())
+    )
     return [lan_page(lan) for lan in rows]
 
 
 async def get_all_lans(db: AsyncSession) -> Sequence[LansOut]:
     """
-    Asynchronous function to get all non-archived lans stored in the db.
+    Asynchronous function to get all lans in the listings.
 
     ::param db the Asynchronous database Session
 
-    ::return all listed lans, conventions included
+    ::return every listed lan but Past and Cancelled Events, conventions included
     """
 
     return await _current_lans(listed_lans(), db)
@@ -357,15 +383,18 @@ async def _verified_leagues(
     leagues: Select[tuple[LeagueEvents]], parent_names: set[str], db: AsyncSession
 ) -> Sequence[LeaguesOut]:
     """
-    The verified ones, without the divisions of a league parent that is already listed.
+    The verified ones that aren't Past or Cancelled Events, without the divisions of a league
+    parent that is already listed.
     """
 
-    rows = await db.scalars(leagues.where(Events.verified.is_(True)))
+    rows = await db.scalars(
+        leagues.where(Events.verified.is_(True), lifecycle.in_listings_clause())
+    )
     return [league_page(league) for league in rows if league.group not in parent_names]
 
 
 async def _verified_lans(lans: Select[tuple[LanEvents]], db: AsyncSession) -> Sequence[LansOut]:
-    rows = await db.scalars(lans.where(Events.verified.is_(True)))
+    rows = await db.scalars(lans.where(Events.verified.is_(True), lifecycle.in_listings_clause()))
     return [lan_page(lan) for lan in rows]
 
 

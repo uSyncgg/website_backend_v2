@@ -99,6 +99,7 @@ PLATFORM: dict[str, Any] = {
     "game": "Halo",
 }
 VERIFIED = {"verified": True, "name": "Verified Pick", "path": "/verified-pick"}
+LAST_YEAR = date(2025, 1, 1)
 OTHER_GAME = {"game": "Valorant", "name": "Other Game", "path": "/other-game"}
 
 
@@ -117,16 +118,24 @@ async def get(client: httpx.AsyncClient, url: str) -> Any:
     return response.json()
 
 
-async def list_lan(**fields: Any) -> dict[str, Any]:
-    """Lists a LAN, and returns how every page should show it."""
+async def list_lan(*, past: bool = False, **fields: Any) -> dict[str, Any]:
+    """Lists a LAN that's upcoming, or over, and returns how every page should show it."""
 
     lan = LAN | fields
-    return lan | {"event_id": str((await create_lan(**lan)).event_id), "date": ANY}
+    dates = {"first_day": LAST_YEAR} if past else {}
+    return lan | {
+        "event_id": str((await create_lan(**lan, **dates)).event_id),
+        "date": ANY,
+        "stage": "complete" if past else "upcoming",
+        "archived": past,
+    }
 
 
 async def list_league(**fields: Any) -> dict[str, Any]:
+    """Lists a league with no start time, and returns how every page should show it."""
+
     league = LEAGUE | fields
-    return league | {"event_id": str(await create_league(**league))}
+    return league | {"event_id": str(await create_league(**league)), "stage": "upcoming"}
 
 
 async def list_wager(**fields: Any) -> dict[str, Any]:
@@ -155,26 +164,26 @@ def with_divisions(parent: dict[str, Any], divisions: list[dict[str, Any]]) -> d
 # ---- LANs ------------------------------------------------------------------------
 
 
-async def test_a_games_lans_are_listed_verified_first_without_archived_ones(
+async def test_a_games_lans_are_listed_verified_first_without_past_ones(
     visitor: httpx.AsyncClient,
 ):
     lan = await list_lan()
     verified = await list_lan(**VERIFIED)
-    await list_lan(archived=True, path="/last-year")
+    await list_lan(past=True, path="/last-year")
     await list_lan(**OTHER_GAME)
     await list_lan(**CONVENTION)
 
     assert await get(visitor, "/events/lans/Halo") == [verified, lan]
 
 
-async def test_all_lans_lists_every_game_and_conventions_without_archived_ones(
+async def test_all_lans_lists_every_game_and_conventions_without_past_ones(
     visitor: httpx.AsyncClient,
 ):
     lan = await list_lan()
     other_game = await list_lan(**OTHER_GAME)
     convention = await list_lan(**CONVENTION)
     verified = await list_lan(**VERIFIED)
-    await list_lan(archived=True, path="/last-year")
+    await list_lan(past=True, path="/last-year")
 
     listed = await get(visitor, "/events/all_lans")
 
@@ -190,7 +199,7 @@ async def test_conventions_are_listed_under_their_own_name(visitor: httpx.AsyncC
 
 
 @pytest.mark.parametrize(
-    "fields", [{}, {"archived": True}, CONVENTION], ids=["LAN", "archived LAN", "convention"]
+    "fields", [{}, {"past": True}, CONVENTION], ids=["LAN", "past LAN", "convention"]
 )
 async def test_a_lan_has_its_own_page(visitor: httpx.AsyncClient, fields: dict[str, Any]):
     lan = await list_lan(**fields)
@@ -202,10 +211,10 @@ async def test_a_lan_has_its_own_page(visitor: httpx.AsyncClient, fields: dict[s
 @pytest.mark.parametrize(
     ("first_day", "last_day", "dates"),
     [
-        (date(2026, 8, 9), date(2026, 8, 9), "August 9, 2026"),
-        (date(2026, 9, 4), date(2026, 9, 6), "September 4 - 6, 2026"),
-        (date(2026, 10, 30), date(2026, 11, 1), "October 30 - November 1, 2026"),
-        (date(2026, 12, 31), date(2027, 1, 2), "December 31, 2026 - January 2, 2027"),
+        (date(2030, 8, 9), date(2030, 8, 9), "August 9, 2030"),
+        (date(2030, 9, 4), date(2030, 9, 6), "September 4 - 6, 2030"),
+        (date(2030, 10, 30), date(2030, 11, 1), "October 30 - November 1, 2030"),
+        (date(2030, 12, 31), date(2031, 1, 2), "December 31, 2030 - January 2, 2031"),
     ],
 )
 async def test_a_lans_dates_are_worded_the_same_everywhere(
@@ -249,13 +258,12 @@ async def test_a_lan_without_coordinates_is_shown_at_0_0(client: httpx.AsyncClie
     assert (page["lat"], page["long"]) == (0.0, 0.0)
 
 
-async def test_a_cancelled_lan_is_still_listed(client: httpx.AsyncClient):
+async def test_a_cancelled_lan_isnt_listed_but_keeps_its_page(client: httpx.AsyncClient):
     await create_lan(**LAN, cancelled_at=datetime(2026, 9, 1, tzinfo=UTC))
 
-    [listed] = await get(client, "/events/lans/Halo")
-
-    assert listed["name"] == "Frag Fest"
-    assert await get(client, "/events/lans/frag-fest/information") == listed
+    assert await get(client, "/events/lans/Halo") == []
+    page = await get(client, "/events/lans/frag-fest/information")
+    assert (page["name"], page["stage"]) == ("Frag Fest", "cancelled")
 
 
 async def test_a_listed_lan_can_be_claimed(client: httpx.AsyncClient):
@@ -445,7 +453,8 @@ async def test_a_games_verified_events_are_grouped_by_type(visitor: httpx.AsyncC
     league = await list_league(**VERIFIED)
     wager = await list_wager(**VERIFIED)
     head_to_head = await list_head_to_head(**VERIFIED)
-    archived_lan = await list_lan(**VERIFIED, archived=True)
+    lan = await list_lan(**VERIFIED)
+    await list_lan(verified=True, past=True, path="/last-year")
     for list_unverified in (list_league, list_wager, list_head_to_head, list_lan):
         await list_unverified()
         await list_unverified(**OTHER_GAME, verified=True)
@@ -455,7 +464,7 @@ async def test_a_games_verified_events_are_grouped_by_type(visitor: httpx.AsyncC
         "league_events": [league],
         "wager_events": [wager],
         "xp_events": [head_to_head],
-        "lan_events": [archived_lan],
+        "lan_events": [lan],
     }
 
 
@@ -567,7 +576,7 @@ async def test_the_staff_events_list_has_every_listing_latest_update_first(
         **LAN | {"verified": True}, owner=owner, updated_at=datetime(2026, 1, 5, 9)
     )
     convention = await create_lan(**CONVENTION, updated_at=datetime(2026, 1, 2, 9))
-    await create_lan(**LAN | {"path": "/last-year", "archived": True})
+    await create_lan(**LAN | {"path": "/last-year"}, first_day=LAST_YEAR)
 
     response = await client.get("/admin/events", headers=staff.headers)
 

@@ -6,6 +6,7 @@ from app.models.games import GameModes, Games, GameTitles
 from app.models.host_data import Events, TournamentEvents
 from app.models.users import Profiles
 from app.schemas.events import TournamentOut
+from app.services import event_lifecycle as lifecycle
 from app.services.event_identity import team_size_label
 from app.services.naming import profile_summary
 
@@ -54,6 +55,7 @@ async def listed_tournament_page(path: str, db: AsyncSession) -> TournamentOut:
             "header_img": event.header_img,
             "banner_img": event.banner_img,
             "verified": event.verified,
+            "stage": lifecycle.listed_stage_of(event),
             "path": event.path,
         }
     )

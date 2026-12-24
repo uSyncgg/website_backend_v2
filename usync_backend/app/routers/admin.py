@@ -106,7 +106,7 @@ async def adminEvents(
     db: AsyncSession = Depends(get_readonly_db),
 ) -> AdminEventsOut:
     """
-    Every event listing, most recently updated first.
+    Every event listing but Past Events, most recently updated first.
     """
 
     return await get_admin_events(db)
@@ -136,7 +136,7 @@ async def staffPassEvents(
     db: AsyncSession = Depends(get_readonly_db),
 ) -> StaffPassEventsOut:
     """
-    Every published, non-archived listed LAN that has at least one pass tier.
+    Every listed LAN that has at least one pass tier and isn't a Past Event.
     """
 
     return await get_pass_events(db)

@@ -4,7 +4,19 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, TypeGuard, get_args
 
-from sqlalchemy import ColumnElement, Select, and_, exists, select
+from sqlalchemy import (
+    ColumnElement,
+    Date,
+    DateTime,
+    Select,
+    and_,
+    cast,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
@@ -20,10 +32,12 @@ from app.services import event_identity
 from app.services.bracket_access import bracket_of, is_listed_lan_bracket
 from app.services.entries import notify_sign_ups_closed
 from app.services.event_actions import Action
+from app.services.event_dates import is_after_last_day
 
 # When a hosted event allows each named action (ADR backend-0008); who may do it is
-# event_permissions' (ADR backend-0007). An event's Event Stage is worked out from its columns
-# here and never stored, and every write that moves it between stages is here too. The stage
+# event_permissions' (ADR backend-0007). An event's Event Stage, listed or hosted, is worked out
+# from its columns here and never stored, and every write that moves it between stages is here
+# too. A listed LAN's own stage is a listed one; its staff-built bracket has a hosted one. The stage
 # table keeps the status codes and messages each action has always had, including where today's
 # rules differ from spec #28's table (marked "Today:"): only the spec's listed behaviour changes
 # may change a row.
@@ -32,6 +46,7 @@ from app.services.event_actions import Action
 
 Stage = Literal["registration", "seeding", "live", "complete", "paid_out", "cancelled"]
 STAGES: tuple[Stage, ...] = get_args(Stage)
+ListedStage = Literal["upcoming", "underway", "complete", "cancelled"]
 
 # The bracket statuses past the draft, which decide Live and Completed.
 _STAGE_OF_BRACKET: dict[BracketStatus, Stage] = {"published": "live", "complete": "complete"}
@@ -72,6 +87,87 @@ def stage_of_status(event: BracketEvents, bracket_status: BracketStatus | None) 
     if bracket_status is not None and bracket_status != "draft":
         return _STAGE_OF_BRACKET[bracket_status]
     return "registration" if event.registration_open else "seeding"
+
+
+def listed_stage_of(event: Events) -> ListedStage:
+    """
+    A listed event's stage. It completes once its last day is over in its own timezone, or at its
+    start if it has no last day. Without a start (some leagues), it stays Upcoming.
+    """
+
+    now = clock.now()
+    if event.cancelled_at is not None:
+        return "cancelled"
+    if event.starts_at is None or event.starts_at > now:
+        return "upcoming"
+    if event.end_date is None:
+        return "complete"
+    if event.timezone is None:
+        raise ValueError(f"Event {event.id} has a start and a last day but no timezone")
+    return "complete" if is_after_last_day(event.end_date, event.timezone, now) else "underway"
+
+
+# ---- Past Events and listings ----------------------------------------------------------
+# For queries on Events, listed and hosted. Not for listed platforms or league parents: they aren't
+# events, so they have no stage.
+
+
+def event_cancelled_clause() -> ColumnElement[bool]:
+    """
+    Whether the event itself is cancelled. Unlike cancelled_clause, this includes a listed LAN
+    cancelled with no cancel_reason.
+    """
+
+    return Events.cancelled_at.is_not(None)
+
+
+def past_event_clause() -> ColumnElement[bool]:
+    """
+    A Past Event: a listed or free hosted event that's Completed, or a prize event that's Paid-Out.
+    A Cancelled Event isn't one.
+    """
+
+    hosted_finished = exists(
+        select(BracketEvents.id)
+        .where(BracketEvents.event_id == Events.id, _hosted_finished_clause())
+        .correlate(Events)
+    )
+    return and_(
+        ~event_cancelled_clause(),
+        or_(
+            and_(Events.hosting == "listed", _listed_complete_clause()),
+            and_(Events.hosting == "hosted", hosted_finished),
+        ),
+    )
+
+
+def in_listings_clause() -> ColumnElement[bool]:
+    """What players are shown in listings: every event but Past and Cancelled ones."""
+
+    return and_(~event_cancelled_clause(), ~past_event_clause())
+
+
+def _listed_complete_clause() -> ColumnElement[bool]:
+    """listed_stage_of's Completed as a SQL condition, for an event that isn't cancelled."""
+
+    now = literal(clock.now(), DateTime(timezone=True))
+    day_at_event = cast(func.timezone(Events.timezone, now), Date)
+    return and_(
+        # Spelled out so the condition is false, not null, without a start: listings negate it.
+        Events.starts_at.is_not(None),
+        Events.starts_at <= now,
+        or_(Events.end_date.is_(None), day_at_event > Events.end_date),
+    )
+
+
+def _hosted_finished_clause() -> ColumnElement[bool]:
+    """
+    Paid-Out, or Completed with no prizes to pay (an event with money owes them until it pays
+    out). For a hosted event that isn't cancelled.
+    """
+
+    free_done = and_(BracketEvents.prize_funding.is_(None), bracket_complete_clause())
+    return or_(BracketEvents.paid_out_at.is_not(None), free_done)
 
 
 # ---- the stage table -------------------------------------------------------------------
@@ -188,7 +284,7 @@ STAGE_RULES: dict[Action, StageRule] = {
     "sign_up_to_play": _every_stage(),
     "be_picked_to_play": _every_stage(),
     "be_published_playing": _every_stage(),
-    # A listed LAN's bracket: its stages are #170's, and its entrant edits check the draft there.
+    # A listed LAN's bracket: its own progress decides, and its entrant edits check the draft there.
     "create_listed_bracket": _every_stage(),
     "see_listed_bracket_entrants": _every_stage(),
     "add_listed_bracket_entrant": _every_stage(),
@@ -204,7 +300,7 @@ STAGE_RULES: dict[Action, StageRule] = {
     "reset_playoff": _once_live(PLAYOFF_NOT_READY),
 }
 
-# A listed LAN's bracket, where its rule differs from a hosted event's: its stages are #170's.
+# A listed LAN's bracket, where its rule differs from a hosted event's.
 LISTED_LAN_BRACKET_RULES: dict[Action, StageRule] = {
     # Spec #28 refuses a delay once Live for hosted events only.
     "delay": _read_only(),
@@ -364,12 +460,6 @@ def bracket_published_clause() -> ColumnElement[bool]:
     return _has_bracket(Brackets.status != "draft")
 
 
-def bracket_in_play_clause() -> ColumnElement[bool]:
-    """A published bracket that isn't complete yet (Live, unless the event is cancelled)."""
-
-    return _has_bracket(Brackets.status == "published")
-
-
 def bracket_complete_clause() -> ColumnElement[bool]:
     """bracket_complete as a SQL condition."""
 
@@ -378,12 +468,11 @@ def bracket_complete_clause() -> ColumnElement[bool]:
 
 def unfinished_clause() -> ColumnElement[bool]:
     """
-    Events still running: not Cancelled or Paid-Out, and not a free event that's Completed (an
-    event with money owes its prizes until it pays out). For queries that join Events.
+    Events still running: not Cancelled or Paid-Out, and not a free event that's Completed. For
+    queries that join Events.
     """
 
-    free_done = and_(BracketEvents.prize_funding.is_(None), bracket_complete_clause())
-    return and_(~cancelled_clause(), BracketEvents.paid_out_at.is_(None), ~free_done)
+    return and_(~cancelled_clause(), ~_hosted_finished_clause())
 
 
 def auto_cancel_due(limit: int) -> Select[tuple[BracketEvents]]:
