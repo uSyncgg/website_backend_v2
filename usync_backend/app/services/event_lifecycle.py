@@ -170,6 +170,74 @@ def _hosted_finished_clause() -> ColumnElement[bool]:
     return or_(BracketEvents.paid_out_at.is_not(None), free_done)
 
 
+# ---- pass sales ------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PassSales:
+    """
+    Whether an event's passes are on sale, by whether their tier needs a team. That stands in for
+    competitor tiers until tiers have a type.
+
+    ::param _closed why no pass is on sale, if none is
+    ::param _started whether the event's start time has come
+    """
+
+    _closed: str | None
+    _started: bool
+
+    def on_sale(self, *, needs_team: bool) -> bool:
+        return self._refusal(needs_team) is None
+
+    def require_on_sale(self, *, needs_team: bool) -> None:
+        """Raises why the tier isn't on sale (Conflict), unless it is."""
+
+        refusal = self._refusal(needs_team)
+        if refusal is not None:
+            raise Conflict(refusal)
+
+    def _refusal(self, needs_team: bool) -> str | None:
+        if self._closed is None and needs_team and self._started:
+            return "This event has started, so its team passes are no longer on sale."
+        return self._closed
+
+
+async def pass_sales(event_id: uuid.UUID, db: AsyncSession, *, lock: bool = False) -> PassSales:
+    """
+    What a listed or hosted event sells now: tiers that need a team until its start time, the
+    others until it's Completed, and nothing once it's cancelled.
+
+    ::param lock keep the event from being cancelled until the transaction ends. Take it before
+        locking pass tiers or orders
+    """
+
+    event = await db.get_one(
+        Events,
+        event_id,
+        # Shared, so buyers don't wait for each other. The lock an insert's foreign key check
+        # takes isn't enough: it lets a cancel through.
+        with_for_update={"read": True} if lock else None,
+        populate_existing=lock,
+    )
+    closed = None
+    match await _any_stage_of(event, db):
+        case "cancelled":
+            closed = "This event was cancelled, so its passes are no longer on sale."
+        case "complete" | "paid_out":
+            closed = "This event is over, so its passes are no longer on sale."
+    started = event.starts_at is not None and event.starts_at <= clock.now()
+    return PassSales(closed, started)
+
+
+async def _any_stage_of(event: Events, db: AsyncSession) -> Stage | ListedStage:
+    if event.hosting == "listed":
+        return listed_stage_of(event)
+    hosted = (
+        await db.scalars(select(BracketEvents).where(BracketEvents.event_id == event.id))
+    ).one()
+    return stage_of(hosted, await bracket_of(hosted.id, db))
+
+
 # ---- the stage table -------------------------------------------------------------------
 
 

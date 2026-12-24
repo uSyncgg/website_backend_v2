@@ -246,7 +246,8 @@ async def lock_events(
     event_ids = {bracket_id: event_id for bracket_id, event_id in found}
     if not event_ids:
         return []
-    # key_share, so it doesn't hold up pass orders, whose foreign key check locks the event too.
+    # key_share, so it doesn't hold up new rows that point at the event, whose foreign key check
+    # locks it too. Placing a pass order does wait, so that it sees a cancel.
     # In id order, so two of these at once can't each hold an event the other is waiting for.
     locked = set(
         await db.scalars(
