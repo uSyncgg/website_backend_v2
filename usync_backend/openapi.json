@@ -780,6 +780,64 @@
         }
       }
     },
+    "/events/{event_id}/convert": {
+      "post": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Convert Event",
+        "description": "The owner of a listed event that hasn't started converts it to hosted, for good. It keeps its\nid, path, name, description, start time and game, and registration opens right away. A field\nleft out is never filled in from the listing. A 422 lists every problem in `errors`, each with\nthe field it's on, and leaves the event listed as it was.\n\n::param event_id the event's own id",
+        "operationId": "convert_event_events__event_id__convert_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversionForm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConvertedEventOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/events/{event_id}": {
       "delete": {
         "tags": [
@@ -8133,6 +8191,225 @@
           "ruled"
         ],
         "title": "CompleteMatchView"
+      },
+      "ConversionForm": {
+        "properties": {
+          "hostProfile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostprofile"
+          },
+          "teamSize": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([1-9]|10)v([1-9]|10)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teamsize"
+          },
+          "gameTitle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gametitle"
+          },
+          "gameMode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gamemode"
+          },
+          "ruleset": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ruleset"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "bestOf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bestof"
+          },
+          "finalBestOf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finalbestof"
+          },
+          "maxEntrants": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1024.0,
+                "minimum": 2.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxentrants"
+          },
+          "minEntrants": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1024.0,
+                "minimum": 2.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minentrants"
+          },
+          "restrictions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restrictions"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(pc_allowed|console_only)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "noShowMinutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 240.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noshowminutes"
+          },
+          "signupForm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignupForm"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ConversionForm",
+        "description": "What converting takes. A key it doesn't know is refused, so a client can't think it changed\nsomething the event keeps, such as its name."
+      },
+      "ConvertedEventOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "hosting": {
+            "type": "string",
+            "enum": [
+              "listed",
+              "hosted"
+            ],
+            "title": "Hosting"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "bracketPublicId": {
+            "type": "string",
+            "title": "Bracketpublicid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "hosting",
+          "path",
+          "bracketPublicId"
+        ],
+        "title": "ConvertedEventOut"
       },
       "DecisionResultView": {
         "properties": {

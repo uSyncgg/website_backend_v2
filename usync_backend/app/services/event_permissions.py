@@ -291,6 +291,8 @@ RULES: dict[Action, Rule] = {
     ),
     # Staff cancel through their own route, which refunds and audit logs as staff.
     "cancel_event": Rule(OWNER, EVENT_NOT_FOUND),
+    # Not staff: whether uSync runs an event is its host's choice.
+    "convert_event": Rule(OWNER, EVENT_NOT_FOUND),
     "post_listed_event": Rule(HOSTING_PROFILE_OWNER, HOST_PROFILE_ONLY),
     "post_hosted_event": Rule(
         HOSTING_PROFILE_OWNER,

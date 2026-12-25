@@ -17,6 +17,7 @@ from app.models.host_data import (
     LeagueEvents,
     LeagueParentEvents,
     PrizeBasis,
+    TournamentEvents,
 )
 from app.models.pass_orders import EventPassTiers, PassOrders, PassPools
 from app.services.event_dates import check_starts_by_end_date
@@ -24,7 +25,7 @@ from app.services.event_paths import candidate_paths
 
 # An event with a bracket is two rows: `events` is its identity and holds the facts every event
 # has, and `bracket_events` holds what running the bracket needs (ADR 0002). Creating, locking,
-# changing the shared facts of, and deleting the two together all go through here.
+# converting, changing the shared facts of, and deleting the two together all go through here.
 #
 # Until the next migration drops them, bracket_events and the listing tables also have their old
 # columns for the shared facts. The models leave those out, as nothing reads or writes them.
@@ -195,6 +196,38 @@ async def add_listed_event(facts: NewListedFacts, db: AsyncSession) -> Events:
 
     await _add_at_free_path({**asdict(facts), "hosting": "listed"}, facts, db)
     return await db.get_one(Events, facts.id)
+
+
+async def convert_to_hosted(
+    bracket: BracketEvents,
+    event: Events,
+    db: AsyncSession,
+    *,
+    host_profile_id: uuid.UUID,
+    team_size: int,
+) -> None:
+    """
+    Makes a listed event hosted, with this bracket. What only a listed event has goes, and the rest
+    stays: its id, path, name, description, dates, game, place, images and SEO text. Flushes; the
+    caller has locked the event, and commits.
+
+    ::param bracket the new row, without its event, not yet added to the session
+    """
+
+    # First, as Postgres refuses to make a tournament hosted while it has listed match settings.
+    await db.execute(delete(TournamentEvents).where(TournamentEvents.event_id == event.id))
+    event.hosting = "hosted"
+    event.host_profile_id = host_profile_id
+    event.team_size = team_size
+    event.external_url = None
+    event.entry_fee_cents = None
+    event.prize_cents = None
+    event.prize_basis = None
+    event.fee_details = []
+    bracket.event_id = event.id
+    bracket.event = event
+    db.add(bracket)
+    await db.flush()
 
 
 async def _add_at_free_path(

@@ -372,6 +372,8 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
         frozenset({"cancelled"}),
     ),
     "cancel_any_event": StageRule({"paid_out": PAID_OUT}, frozenset({"cancelled"})),
+    # Only a listed event converts (LISTED_STAGE_RULES).
+    "convert_event": StageRule(dict.fromkeys(STAGES, "This event is already hosted on uSync.")),
     # Checked inside cancelling any event, whose row decides when.
     "cancel_event_that_held_money": _every_stage(),
     # Checked before every side action; the side's own action has the stage rule.
@@ -415,6 +417,7 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
 WholeEventAction = Literal[
     "cancel_event",
     "cancel_any_event",
+    "convert_event",
     "delete_event",
     "delete_any_event",
     # Only on a listed LAN, while it has no bracket to act on.
@@ -445,6 +448,14 @@ LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
         frozenset({"cancelled"}),
     ),
     "cancel_any_event": StageRule({}, frozenset({"cancelled"})),
+    "convert_event": StageRule(
+        {
+            "underway": "This event has started, so it can't be converted to hosted.",
+            "complete": "This event is over, so it can't be converted to hosted.",
+            "cancelled": "This event was cancelled, so it can't be converted to hosted. "
+            "Post a new event instead.",
+        }
+    ),
     # Once cancelled, it also can't have started before that: require_on_whole.
     "delete_event": StageRule(
         {
