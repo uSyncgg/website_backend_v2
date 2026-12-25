@@ -64,6 +64,8 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
     page = json_object(await client.get("/events/tournaments/friday-cup/information"))
     assert page == {
         "event_id": draft_id,
+        "hosting": "listed",
+        "bracket_public_id": None,
         "name": "Friday Cup",
         "description": "Bring a pad.",
         "host": {
@@ -82,6 +84,8 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
         "skills": ["Amateur"],
         "starts_at": "2030-01-05T03:00:00Z",
         "entry_fee_cents": 60_000,
+        "entry_fee_text": None,
+        "prize_text": None,
         "prize_cents": 100_000,
         "prize_basis": "entrant_based",
         "url": "https://example.gg/friday-cup",
@@ -125,8 +129,8 @@ async def test_a_published_lan_is_listed_right_away(client: httpx.AsyncClient):
         },
     )
 
-    page = json_object(await client.get("/events/lans/friday-cup/information"))
-    assert page == {
+    [listed] = json_list(await client.get("/events/lans/Halo"))
+    assert listed == {
         "event_id": published["id"],
         "name": "Friday Cup",
         # As at the venue, where it's still the 4th when it starts.
@@ -148,7 +152,8 @@ async def test_a_published_lan_is_listed_right_away(client: httpx.AsyncClient):
         "seo_description": None,
         "usync_pass": False,
     }
-    assert json_list(await client.get("/events/lans/Halo")) == [page]
+    page = json_object(await client.get("/events/lans/friday-cup/information"))
+    assert page == listed | {"hosting": "listed", "bracket_public_id": None}
     assert "/lans/friday-cup" in (await client.get("/sitemap.xml")).text
 
 

@@ -126,7 +126,6 @@ async def test_hosted_events_arent_in_the_listings(client: httpx.AsyncClient):
             "/events/leagues/Call of Duty",
             "/events/Rocket League/verified",
             "/events/Call of Duty/verified",
-            "/sitemap.xml",
             "/admin/events",
         )
     ]
@@ -134,6 +133,9 @@ async def test_hosted_events_arent_in_the_listings(client: httpx.AsyncClient):
     assert all(response.status_code == 200 for response in everywhere)
     assert all("friday-cup" not in response.text.lower() for response in everywhere)
     assert all("Friday Cup" not in response.text for response in everywhere)
+    # Only the LAN has a page on the site.
+    sitemap = (await client.get("/sitemap.xml")).text
+    assert (sitemap.count("friday-cup"), sitemap.count("/lans/friday-cup")) == (1, 1)
 
 
 async def test_an_event_that_cant_be_created_leaves_nothing_behind(client: httpx.AsyncClient):

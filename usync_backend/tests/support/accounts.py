@@ -93,6 +93,13 @@ async def add_profile(account: Account, profile_type: ProfileType) -> Account:
     return profile
 
 
+async def turn_off_bracket_hosting(account: Account) -> None:
+    """So the account's profile can't host events on uSync, as uSync staff do."""
+
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(Profiles, account.profile_id)).bracket_hosting = False
+
+
 async def delete_own_account(
     client: httpx.AsyncClient, outside_services: OutsideServices, account: Account
 ) -> None:

@@ -7,6 +7,7 @@ from typing import Literal, NamedTuple, TypedDict, Unpack
 from sqlalchemy import ColumnElement, Select, and_, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import contains_eager
 
 from app.models.brackets import BracketEvents
 from app.models.games import Games
@@ -17,6 +18,7 @@ from app.models.host_data import (
     LeagueEvents,
     LeagueParentEvents,
     PrizeBasis,
+    TournamentEvents,
 )
 from app.models.pass_orders import EventPassTiers, PassOrders, PassPools
 from app.services.event_dates import check_starts_by_end_date
@@ -24,7 +26,7 @@ from app.services.event_paths import candidate_paths
 
 # An event with a bracket is two rows: `events` is its identity and holds the facts every event
 # has, and `bracket_events` holds what running the bracket needs (ADR 0002). Creating, locking,
-# changing the shared facts of, and deleting the two together all go through here.
+# converting, changing the shared facts of, and deleting the two together all go through here.
 #
 # Until the next migration drops them, bracket_events and the listing tables also have their old
 # columns for the shared facts. The models leave those out, as nothing reads or writes them.
@@ -136,6 +138,12 @@ def facts_of(bracket: BracketEvents) -> BracketFacts:
     return BracketFacts(event.name, event.game_id, event.starts_at, event.team_size)
 
 
+def path_of(event: Events) -> str:
+    if event.path is None:
+        raise ValueError(f"Event {event.id} has no path")
+    return event.path
+
+
 async def venues_of(brackets: Collection[BracketEvents], db: AsyncSession) -> dict[uuid.UUID, str]:
     """{ bracket id: venue }. A LAN's is its location; other events keep theirs on the bracket."""
 
@@ -189,6 +197,41 @@ async def add_listed_event(facts: NewListedFacts, db: AsyncSession) -> Events:
 
     await _add_at_free_path({**asdict(facts), "hosting": "listed"}, facts, db)
     return await db.get_one(Events, facts.id)
+
+
+async def convert_to_hosted(
+    bracket: BracketEvents,
+    event: Events,
+    db: AsyncSession,
+    *,
+    host_profile_id: uuid.UUID,
+    team_size: int,
+) -> None:
+    """
+    Makes a listed event hosted, with this bracket. What only a listed event has goes, and the rest
+    stays: its id, path, name, description, dates, game, place, images and SEO text. A blank
+    description becomes the listing's details, which a hosted event's page doesn't show. Flushes;
+    the caller has locked the event, and commits.
+
+    ::param bracket the new row, without its event, not yet added to the session
+    """
+
+    # First, as Postgres refuses to make a tournament hosted while it has listed match settings.
+    await db.execute(delete(TournamentEvents).where(TournamentEvents.event_id == event.id))
+    event.hosting = "hosted"
+    event.host_profile_id = host_profile_id
+    event.team_size = team_size
+    event.external_url = None
+    event.entry_fee_cents = None
+    event.prize_cents = None
+    event.prize_basis = None
+    event.fee_details = []
+    if not event.description.strip():
+        event.description = "\n".join(event.details)
+    bracket.event_id = event.id
+    bracket.event = event
+    db.add(bracket)
+    await db.flush()
 
 
 async def _add_at_free_path(
@@ -249,6 +292,35 @@ async def _league_parent_paths(facts: NewEventFacts, db: AsyncSession) -> set[st
     return {f"/{path.strip('/').lower()}" for path in paths}
 
 
+def _has_id(event_id: str, *, by_listed_bracket: bool = True) -> ColumnElement[bool]:
+    """
+    ::param event_id the event's own id, or its bracket's public id
+    ::param by_listed_bracket whether a listed LAN is also found by its bracket's public id
+    """
+
+    try:
+        return Events.id == uuid.UUID(event_id)
+    except ValueError:
+        bracket_event = select(BracketEvents.event_id).where(BracketEvents.public_id == event_id)
+        is_event = Events.id == bracket_event.scalar_subquery()
+        return is_event if by_listed_bracket else and_(is_event, Events.hosting == "hosted")
+
+
+async def find_event(event_id: str, db: AsyncSession) -> EventAndBracket | None:
+    """lock_event without locking it, for a read."""
+
+    found = (
+        await db.execute(
+            select(Events, BracketEvents)
+            .outerjoin(BracketEvents, BracketEvents.event_id == Events.id)
+            .where(_has_id(event_id), Events.hosting.is_not(None))
+            # A bracket's own join to its event would leave out events with no bracket.
+            .options(contains_eager(BracketEvents.event))
+        )
+    ).first()
+    return EventAndBracket(found[0], found[1]) if found else None
+
+
 async def lock_event(
     event_id: str, db: AsyncSession, *, by_listed_bracket: bool = True
 ) -> EventAndBracket | None:
@@ -260,14 +332,7 @@ async def lock_event(
     ::param by_listed_bracket whether a listed LAN is also found by its bracket's public id
     """
 
-    try:
-        is_event = Events.id == uuid.UUID(event_id)
-    except ValueError:
-        bracket_event = select(BracketEvents.event_id).where(BracketEvents.public_id == event_id)
-        is_event = Events.id == bracket_event.scalar_subquery()
-        if not by_listed_bracket:
-            is_event = and_(is_event, Events.hosting == "hosted")
-    found = await lock_whole_events(is_event, db)
+    found = await lock_whole_events(_has_id(event_id, by_listed_bracket=by_listed_bracket), db)
     return found[0] if found else None
 
 

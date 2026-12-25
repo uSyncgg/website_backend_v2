@@ -1,0 +1,150 @@
+import uuid
+from typing import Literal, TypedDict
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.dependencies import AfterCommit
+from app.core.errors import Conflict, FieldProblems
+from app.models.games import GameModes, Games, GameTitles
+from app.models.host_data import Events, PrizeBasis, TournamentEvents
+from app.models.users import Profiles
+from app.schemas.event_conversion import ConversionForm
+from app.schemas.event_drafts import HostedDraftFields
+from app.schemas.form_reading import ReadForm
+from app.services import brackets
+from app.services import event_permissions as permissions
+from app.services.account_lock import lock_account
+from app.services.bracket_access import is_listed_lan_bracket
+from app.services.event_identity import EventAndBracket, path_of, team_size_label
+from app.services.listed_lans import is_convention
+from app.services.pass_holds import has_passes
+
+# Convert to Hosted (GLOSSARY.md): an event owner turning their listed event into a hosted one
+# before it starts. Whether an event can convert at all is decided here, before looking at the form.
+# What a hosted event needs is checked by the same rules as publishing one (brackets).
+
+
+class ConvertedEventView(TypedDict):
+    id: uuid.UUID
+    hosting: Literal["hosted"]
+    path: str
+    bracketPublicId: str
+
+
+class ConversionStartView(TypedDict):
+    hostProfile: str | None
+    entryFeeCents: int | None
+    teamSize: str | None
+    gameTitle: str | None
+    gameMode: str | None
+    bestOf: int | None
+    platform: str | None
+    prizeCents: int | None
+    prizeBasis: PrizeBasis | None
+
+
+async def conversion_start(user_id: str, event_id: str, db: AsyncSession) -> ConversionStartView:
+    """What the form starts with, from the listing. Refused as converting the event would be."""
+
+    event = (await _event_to_convert(user_id, event_id, db, lock=False)).event
+    # Only a listed tournament has match settings.
+    match_settings = (
+        await db.execute(
+            select(TournamentEvents, GameTitles.key, GameModes.key)
+            .outerjoin(GameTitles, GameTitles.id == TournamentEvents.game_title_id)
+            .outerjoin(GameModes, GameModes.id == TournamentEvents.game_mode_id)
+            .where(TournamentEvents.event_id == event.id)
+        )
+    ).first()
+    listed, game_title, game_mode = match_settings or (None, None, None)
+    return {
+        "hostProfile": await _own_host_profile(user_id, event, db),
+        "entryFeeCents": event.entry_fee_cents,
+        "teamSize": team_size_label(event.team_size) if event.team_size else None,
+        "gameTitle": game_title,
+        "gameMode": game_mode,
+        "bestOf": listed.best_of if listed else None,
+        "platform": listed.platform if listed else None,
+        "prizeCents": event.prize_cents,
+        "prizeBasis": event.prize_basis,
+    }
+
+
+async def _own_host_profile(user_id: str, event: Events, db: AsyncSession) -> str | None:
+    """The listing's host profile, unless converting would refuse it as not one of the owner's."""
+
+    if event.host_profile_id is None:
+        return None
+    profile = await db.get_one(Profiles, event.host_profile_id)
+    return profile.public_id if permissions.is_own_host_profile(user_id, profile) else None
+
+
+async def convert_to_hosted(
+    user_id: str,
+    event_id: str,
+    sent: ReadForm[ConversionForm],
+    db: AsyncSession,
+    after_commit: AfterCommit,
+) -> ConvertedEventView:
+    """
+    The event's owner converts it, and registration opens. If anything is refused, the event stays
+    listed as it was.
+    """
+
+    # Before the event, as deleting the account or one of its profiles does. So the host profile
+    # can't be deleted meanwhile.
+    await lock_account(uuid.UUID(user_id), db)
+    event = (await _event_to_convert(user_id, event_id, db, lock=True)).event
+    problems = FieldProblems()
+    form = sent.fields_reporting(problems, "The {field} you entered can't be used. Enter it again.")
+    bracket = await brackets.host_listed_event(
+        user_id, event, await _hosted_form(form, event, db), db, problems=problems
+    )
+    converted: ConvertedEventView = {
+        "id": event.id,
+        "hosting": "hosted",
+        "path": path_of(event),
+        "bracketPublicId": bracket.public_id,
+    }
+    await db.commit()
+    after_commit.listing_caches.clear()
+    return converted
+
+
+async def _event_to_convert(
+    user_id: str, event_id: str, db: AsyncSession, *, lock: bool
+) -> EventAndBracket:
+    """The event, once the account may convert it and the event can be converted."""
+
+    acting = await permissions.whole_event_for_action(
+        user_id, event_id, "convert_event", db, lock=lock
+    )
+    await _require_convertible(acting.target, db)
+    return acting.target
+
+
+async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> None:
+    """Refuses (Conflict) the listed events uSync can't host, or can't convert yet."""
+
+    event = target.event
+    if event.event_type == "league":
+        raise Conflict("Leagues can't be converted to hosted yet.")
+    if is_convention(event):
+        raise Conflict("uSync can't host a convention, so it can't be converted to hosted.")
+    # Before passes, as staff only build a bracket for a LAN that has some.
+    if target.bracket is not None and is_listed_lan_bracket(target.bracket):
+        raise Conflict(
+            "uSync staff built this event's bracket, so it can't be converted to hosted. "
+            "Contact uSync support."
+        )
+    if await has_passes(event.id, db):
+        raise Conflict("LANs with passes on uSync can't be converted to hosted yet.")
+
+
+async def _hosted_form(form: ConversionForm, event: Events, db: AsyncSession) -> HostedDraftFields:
+    """The form as publishing takes it, with what the event already settles."""
+
+    game = (await db.scalars(select(Games.key).where(Games.id == event.game_id))).one()
+    settled = {"event_type": event.event_type, "game": game}
+    return HostedDraftFields.model_validate(form.model_dump(exclude_unset=True) | settled)

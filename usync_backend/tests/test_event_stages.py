@@ -120,6 +120,8 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "decline_admin_invite": stages(ALLOWED),
     # Cancelling a cancelled event is a 2xx that changes nothing.
     "cancel_event": read_only(complete=FINISHED, cancelled=ALLOWED),
+    # Only a listed event converts.
+    "convert_event": stages(Refused(409, "This event is already hosted on uSync.")),
     # ---- entering and playing ----
     # Flipped (#263): Seeding is refused with SIGNUPS_CLOSED.
     "register": read_only(SIGNUPS_CLOSED, registration=ALLOWED),
@@ -171,12 +173,23 @@ def listed_stages(default: Outcome, **by_stage: Outcome) -> dict[ListedStage, Ou
     return {stage: by_stage.get(stage, default) for stage in LISTED_STAGES}
 
 
+# The stage allows it while Upcoming, where only its passes refuse it: LANs without any converting
+# are in test_converting_to_hosted.py.
+CONVERTING = listed_stages(
+    Refused(409, "LANs with passes on uSync can't be converted to hosted yet."),
+    underway=Refused(409, "This event has started, so it can't be converted to hosted."),
+    complete=Refused(409, "This event is over, so it can't be converted to hosted."),
+    cancelled=Refused(409, "This event was cancelled, so it can't be converted to hosted."),
+)
+
 LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     # Cancelling a cancelled event is a 2xx that changes nothing.
     "cancel_event": listed_stages(ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC),
     "cancel_event_through_its_bracket": listed_stages(
         ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC
     ),
+    "convert_event": CONVERTING,
+    "see_conversion_form": CONVERTING,
     "cancel_any_event": listed_stages(ALLOWED),
     # A LAN without a bracket. The cancelled world was cancelled long before its start.
     "delete_event": listed_stages(
