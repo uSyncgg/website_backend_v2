@@ -834,7 +834,7 @@
           "Events"
         ],
         "summary": "Convert Event",
-        "description": "The owner of a listed event that hasn't started converts it to hosted, for good. It keeps its\nid, path, name, description, start time and game, and registration opens right away. A field\nleft out is never filled in from the listing. A 422 lists every problem in `errors`, each with\nthe field it's on, and leaves the event listed as it was.\n\n::param event_id the event's own id",
+        "description": "The owner of a listed event that hasn't started converts it to hosted, for good. It keeps its\nid, path, name, description, start time and game, and registration opens right away. A\nguaranteed prize is taken from the owner's wallet: a short or frozen one is a 409. A field left\nout is never filled in from the listing. A 422 lists every problem in `errors`, each with\nthe field it's on, and leaves the event listed as it was.\n\n::param event_id the event's own id",
         "operationId": "convert_event_events__event_id__convert_post",
         "security": [
           {
@@ -8242,6 +8242,76 @@
       },
       "ConversionForm": {
         "properties": {
+          "entryFeeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entryfeecents"
+          },
+          "prizeFunding": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "guaranteed",
+                  "entry_funded"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizefunding"
+          },
+          "guaranteeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guaranteecents"
+          },
+          "hostCutBps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 5000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostcutbps"
+          },
+          "payoutStructure": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array",
+                "maxItems": 16,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoutstructure"
+          },
           "hostProfile": {
             "anyOf": [
               {
@@ -8419,6 +8489,45 @@
                 "type": "null"
               }
             ]
+          },
+          "entryFee": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entryfee"
+          },
+          "prize": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prize"
+          },
+          "admins": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admins"
           }
         },
         "additionalProperties": false,

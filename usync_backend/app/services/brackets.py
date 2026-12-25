@@ -1376,17 +1376,27 @@ async def host_listed_event(
     await event_identity.convert_to_hosted(
         bracket, event, db, host_profile_id=host.id, team_size=settings.team_size
     )
-    await _start_hosting(bracket, settings, db)
+    await _start_hosting(bracket, settings, db, try_again="convert the event")
     return bracket
 
 
-async def _start_hosting(event: BracketEvents, settings: _HostedSettings, db: AsyncSession) -> None:
-    """Invites a new hosted event's admins, and takes its guarantee if registration is open."""
+async def _start_hosting(
+    event: BracketEvents,
+    settings: _HostedSettings,
+    db: AsyncSession,
+    *,
+    try_again: str = "open sign-ups",
+) -> None:
+    """
+    Invites a new hosted event's admins, and takes its guarantee if registration is open.
+
+    ::param try_again as fund_guarantee takes it
+    """
 
     for player in settings.admins:
         _add_admin_invite(event, player, db)
     if lifecycle.sign_ups_open(event):
-        await money.fund_guarantee(event, db)
+        await money.fund_guarantee(event, db, try_again=try_again)
 
 
 def _new_bracket_event(form: HostedEventForm, settings: _HostedSettings) -> BracketEvents:

@@ -23,13 +23,19 @@ from tests.support.converting import (
     listed_tournament,
     show_images,
 )
-from tests.support.event_drafts import LISTED_CONVENTION
+from tests.support.event_drafts import LISTED_CONVENTION, LISTED_LAN
 from tests.support.event_records import stored_bracket
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import (
+    ENTRY_FUNDED,
+    FROZEN,
+    GUARANTEED,
     HostedEvent,
+    admin_invites,
+    assert_holds_no_money,
     create_team,
+    entered_teams,
     event_page,
     register,
     seed_and_publish,
@@ -37,6 +43,7 @@ from tests.support.hosted_events import (
 from tests.support.listed_brackets import add_listed_entrant, create_bracket, list_entrants
 from tests.support.listings import create_league
 from tests.support.locks import requests_waiting, rows_held
+from tests.support.money import fund_wallet
 from tests.support.notifications import notifications
 from tests.support.passes import (
     add_tier,
@@ -47,6 +54,7 @@ from tests.support.passes import (
     place_order,
 )
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
+from tests.support.wallets import WalletBalances, freeze_wallet, wallet_balances
 from tests.support.whole_events import cached_listings_with, cancel
 
 # An event owner converting their listed event to hosted. Who may, and in which stages, is in
@@ -67,6 +75,21 @@ async def hosted_events(client: httpx.AsyncClient, host: Account) -> list[str]:
 
     page = json_object(await client.get("/brackets/hosting", headers=host.headers))
     return [event["id"] for event in page["events"]]
+
+
+async def hosted_event(
+    public_id: str, host: Account, *, entry_fee_cents: int | None = None
+) -> HostedEvent:
+    """A converted 2v2 tournament, as the hosted event helpers take it."""
+
+    return HostedEvent(
+        id=uuid.UUID((await stored_bracket(public_id))["id"]),
+        public_id=public_id,
+        name="Friday Cup",
+        host=host,
+        team_size=2,
+        entry_fee_cents=entry_fee_cents,
+    )
 
 
 async def test_a_converted_tournament_keeps_what_every_event_has_and_drops_what_was_listed(
@@ -129,6 +152,8 @@ async def test_the_form_sets_how_a_converted_event_is_run(client: httpx.AsyncCli
         "platform": "console_only",
         "noShowMinutes": 15,
         "signupForm": signup_form,
+        "entryFee": "$10 at the door",
+        "prize": "A trophy",
     }
 
     converted = json_object(
@@ -158,14 +183,7 @@ async def test_teams_find_enter_and_play_a_converted_tournament(client: httpx.As
     )
     assert [event["id"] for event in json_object(found)["events"]] == [public_id]
     assert await hosted_events(client, host) == [public_id]
-    event = HostedEvent(
-        id=uuid.UUID((await stored_bracket(public_id))["id"]),
-        public_id=public_id,
-        name="Friday Cup",
-        host=host,
-        team_size=2,
-        entry_fee_cents=None,
-    )
+    event = await hosted_event(public_id, host)
     for _ in range(2):
         entered = json_object(await register(client, event, await create_team()))
     seeds = [entrant["id"] for entrant in entered["entrants"]]
@@ -280,6 +298,160 @@ async def delay(
     )
 
 
+# ---- money and admins ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("settings", "fee_and_prize"),
+    [
+        (ENTRY_FUNDED, (500, None, "entrant_based")),
+        (GUARANTEED, (0, 10_000, "guaranteed")),
+        ({}, (0, None, None)),
+    ],
+    ids=["entry fee inside the limits", "another prize", "neither"],
+)
+async def test_a_converted_event_charges_and_pays_what_the_form_says_not_the_listing(
+    client: httpx.AsyncClient,
+    settings: dict[str, Any],
+    fee_and_prize: tuple[int, int | None, str | None],
+):
+    host = await create_account("host")
+    await fund_wallet(host, deposited_cents=10_000)
+    # More than a hosted event may charge.
+    event_id = await listed_tournament(
+        client, host, entryFeeCents=60_000, prizeCents=100_000, prizeBasis="guaranteed"
+    )
+
+    json_object(await convert(client, event_id, host, conversion_form(host, **settings)))
+
+    page = json_object(await client.get(TOURNAMENT_PAGE))
+    assert (page["entry_fee_cents"], page["prize_cents"], page["prize_basis"]) == fee_and_prize
+
+
+async def test_picked_admins_are_invited_only_once_the_event_has_converted(
+    client: httpx.AsyncClient,
+):
+    host, admin = await create_account("host"), await create_account()
+    event_id = await listed_tournament(client, host)
+    # Picked twice, but invited once.
+    form = conversion_form(host, admins=[admin.profile_public_id] * 2)
+
+    assert (await convert(client, event_id, host, form | {"bestOf": 2})).status_code == 422
+    assert await admin_invites(client, admin) == []
+    json_object(await convert(client, event_id, host, form))
+
+    [invite] = await admin_invites(client, admin)
+    assert invite["eventName"] == "Friday Cup"
+
+
+@pytest.mark.parametrize(
+    ("deposited_cents", "frozen", "reason"),
+    [
+        (
+            9_999,
+            False,
+            (
+                "Sign-ups open once your $100.00 guaranteed prize is paid in, and your wallet "
+                "doesn't have enough. Add funds, then convert the event."
+            ),
+        ),
+        (10_000, True, FROZEN),
+    ],
+    ids=["short", "frozen"],
+)
+async def test_a_wallet_that_cant_pay_the_guarantee_leaves_the_event_listed(
+    client: httpx.AsyncClient, deposited_cents: int, frozen: bool, reason: str
+):
+    host, admin = await create_account("host"), await create_account()
+    await fund_wallet(host, deposited_cents=deposited_cents)
+    if frozen:
+        await freeze_wallet(host)
+    event_id = await listed_tournament(
+        client, host, entryFeeCents=500, prizeCents=100_000, prizeBasis="guaranteed"
+    )
+    listed = json_object(await client.get(TOURNAMENT_PAGE))
+    form = conversion_form(host, admins=[admin.profile_public_id], **GUARANTEED)
+
+    refused = await convert(client, event_id, host, form)
+
+    assert_refused(refused, 409, reason)
+    assert json_object(await client.get(TOURNAMENT_PAGE)) == listed
+    assert await hosted_events(client, host) == []
+    assert await wallet_balances(client, host) == WalletBalances(deposited=deposited_cents)
+    assert await admin_invites(client, admin) == []
+
+
+async def test_a_host_who_adds_the_missing_funds_can_convert(client: httpx.AsyncClient):
+    host = await create_account("host")
+    await fund_wallet(host, deposited_cents=9_999)
+    event_id = await listed_tournament(client, host)
+    form = conversion_form(host, **GUARANTEED)
+    assert (await convert(client, event_id, host, form)).status_code == 409
+
+    await fund_wallet(host, deposited_cents=1)
+
+    json_object(await convert(client, event_id, host, form))
+    assert await wallet_balances(client, host) == WalletBalances()
+
+
+async def test_a_team_pays_to_enter_a_converted_event_and_cancelling_refunds_everyone(
+    client: httpx.AsyncClient,
+):
+    host, team = await create_account("host"), await create_team()
+    await fund_wallet(host, deposited_cents=10_000)
+    await fund_wallet(team.captain, deposited_cents=2_500)
+    event_id = await listed_tournament(
+        client,
+        host,
+        entryFeeCents=700,
+        prizeCents=100_000,
+        prizeBasis="guaranteed",
+        **CALL_OF_DUTY,
+    )
+    form = conversion_form(
+        host,
+        gameTitle="black_ops_7",
+        gameMode="hardpoint",
+        ruleset="cdl",
+        entryFeeCents=1_250,
+        **GUARANTEED,
+    )
+
+    public_id = json_object(await convert(client, event_id, host, form))["bracketPublicId"]
+    event = await hosted_event(public_id, host, entry_fee_cents=1_250)
+    json_object(await register(client, event, team, "team"))
+
+    assert await entered_teams(client, event) == [team.public_id]
+    assert await wallet_balances(client, team.captain) == WalletBalances()
+    assert await wallet_balances(client, host) == WalletBalances()
+
+    json_object(await cancel(client, event_id, host))
+
+    assert await wallet_balances(client, team.captain) == WalletBalances(deposited=2_500)
+    assert await wallet_balances(client, host) == WalletBalances(deposited=10_000)
+    await assert_holds_no_money(event)
+
+
+async def test_a_lan_converts_with_a_different_entry_fee_and_prize(client: httpx.AsyncClient):
+    host = await create_account("host")
+    await fund_wallet(host, deposited_cents=15_000)
+    lan_id = await listed_tournament(
+        client,
+        host,
+        **LISTED_LAN
+        | {"entryFeeCents": 60_000, "prizeCents": 100_000, "prizeBasis": "entrant_based"},
+    )
+    form = conversion_form(host, **HALO_FORM, **GUARANTEED, entryFeeCents=500)
+
+    json_object(await convert(client, lan_id, host, form))
+
+    assert json_object(await client.get(LAN_PAGE))["fee_details"] == [
+        "$5.00 per player",
+        "$100.00 prize pool, guaranteed",
+    ]
+    assert await wallet_balances(client, host) == WalletBalances(deposited=5_000)
+
+
 # ---- what can't convert ----------------------------------------------------------------
 
 
@@ -291,18 +463,8 @@ async def delay(
             LAN_PAGE,
             "uSync can't host a convention, so it can't be converted to hosted.",
         ),
-        (
-            {"entryFeeCents": 500},
-            TOURNAMENT_PAGE,
-            "Events with an entry fee or a prize can't be converted to hosted yet.",
-        ),
-        (
-            {"prizeCents": 100_000, "prizeBasis": "entrant_based"},
-            TOURNAMENT_PAGE,
-            "Events with an entry fee or a prize can't be converted to hosted yet.",
-        ),
     ],
-    ids=["convention", "entry fee", "prize"],
+    ids=["convention"],
 )
 async def test_an_event_that_cant_convert_yet_stays_listed(
     client: httpx.AsyncClient, form: dict[str, Any], page: str, reason: str
@@ -449,9 +611,8 @@ async def test_every_problem_with_the_form_is_reported_at_once(
         ("startsAt", "2030-02-01T18:00:00Z"),
         ("game", "halo"),
         ("eventType", "tournament"),
-        # Until converting takes money and admins, so nobody thinks they were set.
-        ("entryFeeCents", 500),
-        ("admins", []),
+        # What only a listing has.
+        ("prizeCents", 100_000),
         ("payments", {"enabled": True}),
         ("signupForm", {"playerFeilds": []}),
     ],
@@ -502,6 +663,45 @@ async def test_a_host_with_bracket_hosting_off_cant_convert(client: httpx.AsyncC
     assert json_object(await client.get(TOURNAMENT_PAGE)) == listed
 
 
+async def test_money_and_admin_problems_are_reported_with_the_rest(client: httpx.AsyncClient):
+    host, fine = await create_account("host"), await create_account()
+    own_player, other_host = await add_player_profile(host), await create_account("host")
+    picks = [profile.profile_public_id for profile in (own_player, fine, other_host)] + ["nobody"]
+    event_id = await listed_tournament(client, host, entryFeeCents=60_000)
+    # The listing's own fee, with a payout that doesn't add up.
+    money = {"prizeFunding": "entry_funded", "entryFeeCents": 60_000, "payoutStructure": [9_000]}
+
+    refused = await convert(
+        client, event_id, host, conversion_form(host, bestOf=2, admins=picks, **money)
+    )
+
+    assert_refused_for(
+        refused,
+        {
+            "bestOf": "Best of has to be odd.",
+            "entryFeeCents": "Entry fees are $1.00 to $500.00 per player.",
+            "payoutStructure": "The payout percentages have to add up to 100%.",
+            f"admins.{own_player.profile_public_id}": "You already run this event.",
+            f"admins.{other_host.profile_public_id}": "Player not found.",
+            "admins.nobody": "Player not found.",
+        },
+    )
+    assert await hosted_events(client, host) == []
+    assert await admin_invites(client, fine) == []
+
+
+async def test_a_form_takes_up_to_10_admins(client: httpx.AsyncClient):
+    host = await create_account("host")
+    event_id = await listed_tournament(client, host)
+    picks = [(await create_account()).profile_public_id for _ in range(11)]
+
+    refused = await convert(client, event_id, host, conversion_form(host, admins=picks))
+
+    [problem] = json_object(refused, 422)["detail"]
+    assert (problem["type"], problem["loc"]) == ("too_long", ["body", "admins"])
+    json_object(await convert(client, event_id, host, conversion_form(host, admins=picks[:10])))
+
+
 # ---- at the same time ------------------------------------------------------------------
 
 
@@ -517,6 +717,19 @@ async def test_converting_twice_at_once_makes_one_hosted_event(client: httpx.Asy
     public_id = json_object(first)["bracketPublicId"]
     assert_refused(second, 409, "This event is already hosted on uSync.")
     assert await hosted_events(client, host) == [public_id]
+
+
+async def test_converting_twice_at_once_takes_one_guarantee(client: httpx.AsyncClient):
+    host = await create_account("host")
+    # Enough for both.
+    await fund_wallet(host, deposited_cents=25_000)
+    event_id = await listed_tournament(client, host)
+    form = conversion_form(host, **GUARANTEED)
+
+    tabs = await asyncio.gather(*(convert(client, event_id, host, form) for _ in range(2)))
+
+    assert sorted(tab.status_code for tab in tabs) == [200, 409]
+    assert await wallet_balances(client, host) == WalletBalances(deposited=15_000)
 
 
 async def test_an_event_cancelled_as_its_owner_converts_it_is_never_half_converted(

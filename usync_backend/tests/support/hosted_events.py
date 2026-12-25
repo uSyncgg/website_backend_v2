@@ -36,6 +36,13 @@ PayMode = Literal["team", "each"]
 Side = Literal["a", "b"]
 
 REGION_QUESTION = {"label": "Region", "type": "select", "options": "NA, EU", "required": True}
+# Money settings as a host sends them.
+ENTRY_FUNDED = {"entryFeeCents": 500, "prizeFunding": "entry_funded", "payoutStructure": [10_000]}
+GUARANTEED = {"prizeFunding": "guaranteed", "guaranteeCents": 10_000, "payoutStructure": [10_000]}
+FROZEN = (
+    "Your wallet is frozen after a disputed deposit, so it can't pay guaranteed prizes. "
+    "Contact uSync support."
+)
 
 
 class EventWithBracket(Protocol):
@@ -521,6 +528,12 @@ async def invite_event_admin(
         json={"profile": invited.profile_public_id},
         headers=inviter.headers,
     )
+
+
+async def admin_invites(client: httpx.AsyncClient, player: Account) -> list[dict[str, Any]]:
+    """The invites to be an event admin the player hasn't answered."""
+
+    return json_list(await client.get("/brackets/admin-invites", headers=player.headers))
 
 
 async def add_event_admin(client: httpx.AsyncClient, event: HostedEvent) -> Account:

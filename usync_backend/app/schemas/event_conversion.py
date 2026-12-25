@@ -2,22 +2,25 @@ from pydantic import ConfigDict, model_validator
 
 from app.models.host_data import PrizeBasis
 from app.schemas.brackets import (
+    AdminPicks,
     BestOf,
     CamelModel,
     EntrantLimit,
-    EventFields,
+    EntryFeeText,
     FormatKey,
     GameDetailKey,
+    MoneySettings,
     NoShowMinutes,
     PlatformKey,
+    PrizeText,
     Restrictions,
     SignupForm,
     TeamSizeText,
 )
-from app.schemas.event_drafts import ProfilePublicId, PublishedEventOut
+from app.schemas.event_drafts import ListedCents, ProfilePublicId, PublishedEventOut
 
 
-class ConversionFields(EventFields):
+class ConversionFields(MoneySettings):
     """
     What a host fills in to convert a listed event to hosted, named as in HostedDraftFields, whose
     checks it goes through. Unset fields are missing, as when publishing.
@@ -37,6 +40,12 @@ class ConversionFields(EventFields):
     platform: PlatformKey | None = None
     no_show_minutes: NoShowMinutes | None = None
     signup_form: SignupForm | None = None
+    # Looser than what a hosted event may charge, as in HostedDraftFields: the host may start from
+    # what the listing charged, and hears of its limits along with the form's other problems.
+    entry_fee_cents: ListedCents | None = None
+    entry_fee: EntryFeeText | None = None
+    prize: PrizeText | None = None
+    admins: AdminPicks | None = None
 
 
 class ConversionForm(ConversionFields):
