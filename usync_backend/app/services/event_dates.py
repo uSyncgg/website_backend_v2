@@ -39,7 +39,7 @@ def is_after_last_day(end_date: date, timezone: str, at: datetime) -> bool:
 
 
 def check_starts_by_end_date(event: Events, starts_at: datetime) -> None:
-    """Refuses a start after the event's last day at the venue. Hosted events have no last day."""
+    """Refuses a start after the event's last day at the venue, if it has one."""
 
     if event.end_date is None or event.timezone is None:
         return
@@ -53,8 +53,8 @@ def _day(day: date) -> str:
 
 def lan_dates(event: Events) -> str:
     """
-    venue_dates for a LAN's event. Only a hosted one can have no last day or timezone: it shows the
-    day it starts.
+    venue_dates for a LAN's event. Only one posted as hosted can have no last day or timezone: it shows
+    the day it starts.
     """
 
     if event.starts_at is None:

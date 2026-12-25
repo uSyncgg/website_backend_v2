@@ -14,6 +14,7 @@ from app.services import brackets
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account
 from app.services.event_identity import EventAndBracket, path_of
+from app.services.pass_holds import has_passes
 
 # Convert to Hosted (GLOSSARY.md): an event owner turning their listed event into a hosted one
 # before it starts. Whether an event can convert at all is decided here, before looking at the form.
@@ -57,19 +58,26 @@ async def _event_to_convert(user_id: str, event_id: str, db: AsyncSession) -> Ev
     """The event, row-locked, once the account may convert it and the event can be converted."""
 
     acting = await permissions.whole_event_for_action(user_id, event_id, "convert_event", db)
-    _require_convertible(acting.target.event)
+    await _require_convertible(acting.target, db)
     return acting.target
 
 
-def _require_convertible(event: Events) -> None:
+async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> None:
     """Refuses (Conflict) the listed events uSync can't host, or can't convert yet."""
 
+    event = target.event
     if event.event_type == "league":
         raise Conflict("Leagues can't be converted to hosted yet.")
     if event.event_type == "lan" and event.game_id is None:
         raise Conflict("uSync can't host a convention, so it can't be converted to hosted.")
-    if event.event_type == "lan":
-        raise Conflict("LANs can't be converted to hosted yet.")
+    # Before passes, as staff only build a bracket for a LAN that has some.
+    if target.bracket is not None:
+        raise Conflict(
+            "uSync staff built this event's bracket, so it can't be converted to hosted. "
+            "Contact uSync support."
+        )
+    if await has_passes(event.id, db):
+        raise Conflict("LANs with passes on uSync can't be converted to hosted yet.")
 
 
 async def _hosted_form(form: ConversionForm, event: Events, db: AsyncSession) -> HostedDraftFields:

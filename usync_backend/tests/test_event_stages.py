@@ -179,10 +179,10 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     "cancel_event_through_its_bracket": listed_stages(
         ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC
     ),
-    # The stage allows it while Upcoming, where only its being a LAN refuses it: a tournament
-    # converting is in test_event_permissions.py.
+    # The stage allows it while Upcoming, where only its passes refuse it: LANs without any
+    # converting are in test_converting_to_hosted.py.
     "convert_event": listed_stages(
-        Refused(409, "LANs can't be converted to hosted yet."),
+        Refused(409, "LANs with passes on uSync can't be converted to hosted yet."),
         underway=Refused(409, "This event has started, so it can't be converted to hosted."),
         complete=Refused(409, "This event is over, so it can't be converted to hosted."),
         cancelled=Refused(409, "This event was cancelled, so it can't be converted to hosted."),
