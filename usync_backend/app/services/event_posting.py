@@ -14,6 +14,7 @@ from app.schemas.brackets import EventCreate
 from app.schemas.event_drafts import SharedDraftFields
 from app.services import event_permissions as permissions
 from app.services.event_limit import check_event_limit
+from app.services.event_occasions import POSTING, HostingOccasion
 from app.services.naming import name_refusal
 
 # What every new event needs, whether it's hosted or listed. What only one kind needs is checked
@@ -61,7 +62,7 @@ async def check_new_event[Details](
 
     owner_id = uuid.UUID(user_id)
     with problems.gathering():
-        host = await check_host(user_id, form, action, db)
+        host = await check_host(user_id, form, action, POSTING, db)
     await check_event_limit(owner_id, db)
     with problems.gathering():
         shared = _check_shared(form)
@@ -79,12 +80,13 @@ async def check_host(
     user_id: str,
     form: NewEventForm,
     action: Literal["post_listed_event", "post_hosted_event"],
+    occasion: HostingOccasion,
     db: AsyncSession,
 ) -> Profiles:
     """The profile the form shows as the event's host, refused if the account may not post as it."""
 
     return await permissions.require_posting_as(
-        user_id, _host_profile(form.host_profile), action, db
+        user_id, _host_profile(form.host_profile, occasion), action, occasion, db
     )
 
 
@@ -95,7 +97,7 @@ def refusal_without_hosting(form: SharedDraftFields, problems: FieldProblems) ->
     """
 
     with problems.gathering():
-        _host_profile(form.host_profile)
+        _host_profile(form.host_profile, POSTING)
     with problems.gathering():
         _check_shared(form)
     problems.add("hosting", "Pick whether uSync hosts this event or only lists it.")
@@ -159,7 +161,7 @@ def odd_best_of(best_of: int | None) -> int:
     return best_of
 
 
-def _host_profile(public_id: str | None) -> str:
+def _host_profile(public_id: str | None, occasion: HostingOccasion) -> str:
     """The public id of the profile shown as the host. Whether it may be is up to permissions."""
 
-    return required(public_id, "hostProfile", "Pick a host profile to post this event from.")
+    return required(public_id, "hostProfile", occasion.host_profile_missing)

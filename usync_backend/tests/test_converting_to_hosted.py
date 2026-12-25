@@ -55,7 +55,7 @@ from tests.support.passes import (
 )
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
 from tests.support.wallets import WalletBalances, freeze_wallet, wallet_balances
-from tests.support.whole_events import cached_listings_with, cancel
+from tests.support.whole_events import DAY, cached_listings_with, cancel, lan_starting
 
 # An event owner converting their listed event to hosted. Who may, and in which stages, is in
 # test_event_permissions.py and test_event_stages.py.
@@ -542,6 +542,34 @@ async def test_a_league_cant_convert(client: httpx.AsyncClient):
     assert json_object(await client.get(page)) == listed
 
 
+@pytest.mark.parametrize("why", ["underway", "complete", "cancelled", "another account", "staff"])
+async def test_an_event_refused_for_who_or_when_reads_as_it_did(
+    client: httpx.AsyncClient, why: str
+):
+    owner = await create_account("host")
+    match why:
+        case "underway":
+            lan = await lan_starting(-DAY, days=5, path="/friday-cup", host=owner)
+        case "complete":
+            lan = await lan_starting(-5 * DAY, path="/friday-cup", host=owner)
+        case _:
+            lan = await create_lan(path="/friday-cup", host=owner)
+    if why == "cancelled":
+        json_object(await cancel(client, lan.event_id, owner))
+    actor = owner
+    if why == "another account":
+        actor = await create_account("host")
+    elif why == "staff":
+        actor = await create_staff(can_manage_money=True)
+    listed = json_object(await client.get(LAN_PAGE))
+
+    refused = await convert(client, lan.event_id, actor, conversion_form(owner, **HALO_FORM))
+
+    assert refused.status_code == (404 if why in ("another account", "staff") else 409)
+    assert json_object(await client.get(LAN_PAGE)) == listed
+    assert await hosted_events(client, owner) == []
+
+
 # ---- what's wrong with the form --------------------------------------------------------
 
 
@@ -552,7 +580,7 @@ async def test_a_league_cant_convert(client: httpx.AsyncClient):
             CALL_OF_DUTY | {"gameMode": "hardpoint"},
             {},
             {
-                "hostProfile": "Pick a host profile to post this event from.",
+                "hostProfile": "Pick a host profile to convert this event with.",
                 "teamSize": "Pick a team size.",
                 "format": "Pick one of the bracket formats offered.",
                 "bestOf": "Pick a best of.",
@@ -574,7 +602,7 @@ async def test_a_league_cant_convert(client: httpx.AsyncClient):
                 "ruleset": "cdl",
             },
             {
-                "hostProfile": "Pick a host profile to post this event from.",
+                "hostProfile": "Pick a host profile to convert this event with.",
                 "teamSize": "Both sides need the same team size.",
                 "format": "Pick one of the bracket formats offered.",
                 "bestOf": "Best of has to be odd.",
@@ -640,7 +668,7 @@ async def test_a_value_out_of_range_is_reported_with_everything_missing(client: 
     assert_refused_for(
         refused,
         {
-            "hostProfile": "Pick a host profile to post this event from.",
+            "hostProfile": "Pick a host profile to convert this event with.",
             "teamSize": "Pick a team size.",
             "format": "Pick one of the bracket formats offered.",
             "bestOf": NOT_USABLE.format("best of"),
@@ -706,7 +734,7 @@ async def test_the_host_must_be_one_of_the_owners_host_profiles(
 
     refused = await convert(client, event_id, host, conversion_form(profile))
 
-    assert_refused(refused, 403, "Post events from a host profile.")
+    assert_refused(refused, 403, "Convert events with a host profile.")
     assert json_object(await client.get(TOURNAMENT_PAGE)) == listed
 
 
