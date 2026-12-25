@@ -78,9 +78,6 @@ async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> Non
         )
     if await has_passes(event.id, db):
         raise Conflict("LANs with passes on uSync can't be converted to hosted yet.")
-    # Or it would turn into a free event without its host saying so.
-    if event.entry_fee_cents or event.prize_cents:
-        raise Conflict("Events with an entry fee or a prize can't be converted to hosted yet.")
 
 
 async def _hosted_form(form: ConversionForm, event: Events, db: AsyncSession) -> HostedDraftFields:

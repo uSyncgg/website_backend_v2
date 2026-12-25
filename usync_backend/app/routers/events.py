@@ -299,8 +299,9 @@ async def convert_event(
 ) -> ConvertedEventView:
     """
     The owner of a listed event that hasn't started converts it to hosted, for good. It keeps its
-    id, path, name, description, start time and game, and registration opens right away. A field
-    left out is never filled in from the listing. A 422 lists every problem in `errors`, each with
+    id, path, name, description, start time and game, and registration opens right away. A
+    guaranteed prize is taken from the owner's wallet: a short or frozen one is a 409. A field left
+    out is never filled in from the listing. A 422 lists every problem in `errors`, each with
     the field it's on, and leaves the event listed as it was.
 
     ::param event_id the event's own id

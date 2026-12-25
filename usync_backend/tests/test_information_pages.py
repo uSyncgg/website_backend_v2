@@ -6,6 +6,8 @@ import pytest
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.completed_events import complete_event
 from tests.support.hosted_events import (
+    ENTRY_FUNDED,
+    GUARANTEED,
     add_entries,
     cancel_as_host,
     create_event,
@@ -24,8 +26,6 @@ from tests.support.whole_events import cancel
 
 LAN_PAGE = "/events/lans/friday-cup/information"
 TOURNAMENT_PAGE = "/events/tournaments/friday-cup/information"
-GUARANTEED = {"prizeFunding": "guaranteed", "guaranteeCents": 10_000, "payoutStructure": [10_000]}
-ENTRY_FUNDED = {"entryFeeCents": 500, "prizeFunding": "entry_funded", "payoutStructure": [10_000]}
 
 
 async def page_at(client: httpx.AsyncClient, url: str) -> dict[str, Any]:
