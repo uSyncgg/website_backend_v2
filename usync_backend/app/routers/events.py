@@ -1,16 +1,20 @@
 from collections.abc import Sequence
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import (
+    AfterCommit,
+    LoginClaims,
     VerifiedEvents,
     VerifiedEventsCache,
+    get_after_commit,
     get_db,
     get_verified_cache,
     verify_sitemap_token,
+    verify_supabase_jwt,
 )
-from app.core.limiter import limiter
+from app.core.limiter import MODERATE, limiter
 from app.models.host_data import WagerEvents, XpEvents
 from app.schemas.events import (
     LanBracketOut,
@@ -21,6 +25,8 @@ from app.schemas.events import (
     WagersOut,
     XpsOut,
 )
+from app.services.event_cancelling import CancelledEvent, cancel_as_owner
+from app.services.event_deleting import delete_event as delete_whole_event
 from app.services.events import (
     EventUnion,
     get_all_lans,
@@ -39,6 +45,7 @@ from app.services.events import (
     invalidate_verified_events_cache,
     invalidate_verified_events_type_cache,
     league_nesting,
+    league_parent_page,
 )
 from app.services.listed_brackets import published_bracket
 from app.services.listed_tournaments import listed_tournament_page
@@ -83,7 +90,7 @@ async def league_information(
 
     if parent:
         events = await get_league_children(game, parent.name, db)
-        return league_nesting(events, [parent])[0]
+        return league_parent_page(parent, events)
 
     return await get_league_information(path, game, db)
 
@@ -124,11 +131,11 @@ async def lans(game: str, db: AsyncSession = Depends(get_db)) -> Sequence[LansOu
 @router.get("/all_lans", response_model=list[LansOut])
 async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LansOut]:
     """
-    Calls functionality to return all non-archived lans.
+    Calls functionality to return all lans but Past and Cancelled Events.
 
     ::param db the asynchronous db session
 
-    ::return the reponse model containing all non-archived lans
+    ::return the reponse model containing those lans
     """
 
     return await get_all_lans(db)
@@ -255,6 +262,45 @@ async def verified_events_type(
     """
 
     return await get_verified_events_type(event_type, db, cache)
+
+
+@router.post("/{event_id}/cancel", response_model=CancelledEvent)
+@limiter.limit(MODERATE)
+async def cancel_event(
+    request: Request,
+    response: Response,
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> CancelledEvent:
+    """
+    The event's owner cancels it, listed or hosted, with everything in it. Every entry fee and the
+    guaranteed prize are refunded. Final. A listed event can only be cancelled before it starts.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await cancel_as_owner(claims["sub"], event_id, db, after_commit)
+
+
+@router.delete("/{event_id}", status_code=204)
+async def delete_event(
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> None:
+    """
+    Deletes an event that never held money, listed or hosted, with everything in it. Its owner has
+    to cancel it first, before it starts or goes Live. uSync staff can delete it at any stage,
+    audit logged.
+
+    ::param event_id the event's own id, or a hosted event's public id. The public id of a listed
+        LAN's bracket is Not Found here: DELETE /brackets/{event_id} deletes only that bracket
+    """
+
+    await delete_whole_event(claims, event_id, db, after_commit)
 
 
 ### NOTE: Need to modify verify sitemap token to be a general verify token function - will do when we setup the full invalidation for events.

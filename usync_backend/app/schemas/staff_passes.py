@@ -99,7 +99,8 @@ class StaffPassOrder(BaseModel):
     )
     custom_field_answers: PassAnswers
     paid_at: datetime | None = Field(
-        description="Null until paid. Refunded pass orders keep theirs."
+        description="Null until paid. Refunded pass orders keep theirs. An expired or canceled one "
+        "has one if its payment landed after its slot was released."
     )
     price_cents: int
     platform_fee_cents: int

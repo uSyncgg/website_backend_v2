@@ -28,9 +28,13 @@ class FakeStripe:
         self.creates_to_refuse = 0
         # Runs once, after the next PaymentIntent is created but before the app hears back.
         self.during_next_create: Callable[[], Awaitable[None]] | None = None
+        # Answers every call with a server error, as in an outage.
+        self.down = False
         self._created_by_key: dict[str, dict[str, Any]] = {}
 
     def respond(self, request: OutsideRequest) -> OutsideResponse | None:
+        if self.down:
+            return _refused(500, "outage", "api_error")
         if (request.method, request.path) == ("POST", "/v1/payment_intents"):
             return self._create(request)
         if match := re.fullmatch(r"/v1/payment_intents/(\w+)(/cancel)?", request.path):

@@ -30,7 +30,12 @@ from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 from app.services import lookups
 from app.services.event_actions import Action
-from app.services.event_identity import add_listed_lan_bracket, facts_of, lock_events
+from app.services.event_identity import (
+    EventAndBracket,
+    add_listed_lan_bracket,
+    facts_of,
+    lock_events,
+)
 from app.services.listed_lans import CONVENTIONS, listed_lan_or_404, listed_lans
 from app.services.naming import new_public_id
 
@@ -116,12 +121,12 @@ async def create_listed_bracket(
     ::param db the database session
 
     ::return the new bracket, or 404 for an unknown LAN or one without pass tiers, 409 if it
-    already has a bracket or can't have one, 422 for bad settings or a start after the LAN's end
+    already has a bracket, was cancelled or can't have one, 422 for bad settings or a start after the LAN's end
     """
 
     has_tiers = select(EventPassTiers.id).where(EventPassTiers.event_id == LanEvents.event_id)
     # The lock makes a second, concurrent create wait and then see the first bracket. key_share, so
-    # it doesn't hold up pass orders, whose foreign key check locks the event too.
+    # it doesn't hold up new rows that point at the event, whose foreign key check locks it too.
     lan = await db.scalar(
         listed_lans()
         .where(LanEvents.event_id == lan_id, has_tiers.exists())
@@ -131,7 +136,9 @@ async def create_listed_bracket(
         raise HTTPException(status_code=404, detail="No listed LAN with pass tiers has this id.")
     if await linked_bracket(lan_id, db) is not None:
         raise HTTPException(status_code=409, detail="This listed LAN already has a bracket.")
-    await permissions.require_as_staff(user_id, "create_listed_bracket", db)
+    target = EventAndBracket(lan.event, None)
+    actor = await permissions.actor_on_whole(user_id, target, db)
+    await permissions.require_on_whole(actor, target, "create_listed_bracket", db, lock=True)
 
     team_size = await _competitor_team_size(lan_id, db)
     game = _game_of(lan)
@@ -156,7 +163,6 @@ async def create_listed_bracket(
     )
     # Its entrants come from the listed LAN's passes, never from sign-ups.
     lifecycle.start_sign_ups(bracket, False)
-    lifecycle.uncancel_listed_lan(lan.event)
     await add_listed_lan_bracket(bracket, lan, db, starts_at=body.starts_at, team_size=team_size)
     await db.commit()
     return StaffPassBracket(public_id=bracket.public_id, status="draft")
@@ -366,14 +372,15 @@ async def _reconciled_event(
 ) -> BracketEvents:
     """
     The listed LAN's bracket event, row-locked and reconciled (uncommitted). 404 if none; the
-    action's refusal unless the account may do it.
+    action's refusal unless the account may do it, or if the LAN was cancelled.
     """
 
     locked = await lock_events(select(BracketEvents).where(_is_bracket_of(lan_id)), db)
     if not locked:
         raise HTTPException(status_code=404, detail="This listed LAN has no bracket.")
     [event] = locked
-    await permissions.require_on(user_id, event, action, db)
+    actor = await permissions.actor_for(user_id, event, db)
+    await permissions.require_on_bracket(actor, event, action, db, lock=False)
     await reconcile_entrants(event, db)
     return event
 

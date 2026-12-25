@@ -26,6 +26,7 @@ from tests.support.hosted_events import (
 )
 from tests.support.listed_brackets import create_bracket
 from tests.support.listings import create_league_parent
+from tests.support.locks import requests_waiting, rows_held
 from tests.support.passes import Lan, add_tier, create_lan
 
 # Every hosted event is one event in `events`, next to its bracket. Nothing in the API shows its
@@ -328,6 +329,8 @@ async def test_deleting_a_hosted_event_deletes_all_of_it(
     host = await create_account("host")
     public_id = await posted(client, host, eventType=event_type)
     event_id = (await stored_event(public_id)).id
+    cancelled = await client.post(f"/brackets/{public_id}/cancel", headers=host.headers)
+    assert cancelled.status_code == 200, cancelled.text
 
     deleted = await client.delete(f"/brackets/{public_id}", headers=host.headers)
 
@@ -340,6 +343,7 @@ async def test_an_event_with_ledger_entries_cant_be_deleted(client: httpx.AsyncC
     event = await create_event(entry_fee_cents=500)
     await add_entry(event, await create_team())
     event_id = (await stored_event(event.public_id)).id
+    assert (await cancel_as_host(client, event)).status_code == 200
 
     refused = await client.delete(f"/brackets/{event.public_id}", headers=event.host.headers)
 
@@ -360,15 +364,16 @@ async def add_hosted_tier(event_id: uuid.UUID) -> None:
         )
 
 
-async def test_an_event_with_passes_cant_be_deleted(client: httpx.AsyncClient):
+async def test_passes_that_never_sold_dont_stop_an_event_being_deleted(client: httpx.AsyncClient):
     event = await create_event()
     event_id = (await stored_event(event.public_id)).id
     await add_hosted_tier(event_id)
+    assert (await cancel_as_host(client, event)).status_code == 200
 
-    refused = await client.delete(f"/brackets/{event.public_id}", headers=event.host.headers)
+    deleted = await client.delete(f"/brackets/{event.public_id}", headers=event.host.headers)
 
-    assert refused.status_code == 409, refused.text
-    assert await is_stored(event_id, event.public_id) == (True, True)
+    assert deleted.status_code == 204, deleted.text
+    assert await is_stored(event_id, event.public_id) == (False, False)
 
 
 async def test_deleting_a_host_profile_deletes_its_free_events_and_keeps_the_rest(
@@ -389,7 +394,8 @@ async def test_deleting_a_host_profile_deletes_its_free_events_and_keeps_the_res
     free_lan = await posted(client, host, name="Free", eventType="lan")
     listed_lan, staff_built = await create_staff_built_bracket(client, host)
     free_id = (await stored_event(free_lan)).id
-    await add_hosted_tier((await stored_event(with_passes)).id)
+    with_passes_id = (await stored_event(with_passes)).id
+    await add_hosted_tier(with_passes_id)
     for public_id in (paid, with_passes, free_lan, staff_built):
         cancelled = await client.post(f"/brackets/{public_id}/cancel", headers=host.headers)
         assert cancelled.status_code == 200, cancelled.text
@@ -398,10 +404,29 @@ async def test_deleting_a_host_profile_deletes_its_free_events_and_keeps_the_res
 
     assert deleted.status_code == 200, deleted.text
     assert await is_stored(free_id, free_lan) == (False, False)
-    assert await is_stored(listed_lan.event_id, staff_built) == (True, False)
-    for public_id in (paid, with_passes):
-        kept = await stored_event(public_id)
-        assert (kept.host_profile_id, kept.user_id) == (None, host.id)
+    # Its passes never sold.
+    assert await is_stored(with_passes_id, with_passes) == (False, False)
+    assert await is_stored(listed_lan.event_id, staff_built) == (True, True)
+    kept = await stored_event(paid)
+    assert (kept.host_profile_id, kept.user_id) == (None, None)
+
+
+async def test_staff_cancelling_an_event_as_it_first_takes_money_need_money_access(
+    client: httpx.AsyncClient,
+):
+    event = await create_event()
+    event_id = (await stored_event(event.public_id)).id
+    staff = await create_staff(can_manage_money=False)
+
+    # The payment has the event locked, so the cancel can't judge its money until it's in.
+    async with rows_held(select(Events).where(Events.id == event_id)):
+        cancelling = asyncio.create_task(cancel_as_staff(client, event, staff))
+        await requests_waiting(1)
+        await open_event_pool(event.public_id)
+    refused = await cancelling
+
+    assert refused.status_code == 403, refused.text
+    assert (await stored_event(event.public_id)).cancelled_at is None
 
 
 async def test_an_admin_invite_still_shows_once_its_event_has_no_host(client: httpx.AsyncClient):
@@ -434,7 +459,7 @@ async def test_deleting_a_staff_built_bracket_keeps_the_listed_lan(client: httpx
     host = await create_account("host")
     lan, public_id = await create_staff_built_bracket(client, host)
 
-    deleted = await client.delete(f"/brackets/{public_id}", headers=host.headers)
+    deleted = await client.delete(f"/brackets/{public_id}", headers=(await create_staff()).headers)
 
     assert deleted.status_code == 204, deleted.text
     assert await stored_lan(lan.event_id) is not None

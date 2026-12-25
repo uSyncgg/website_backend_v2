@@ -22,9 +22,9 @@ from app.models.teams import TeamMembers, Teams
 from app.models.users import Profiles, ProfileType
 from app.services import event_lifecycle as lifecycle
 from app.services.bracket_access import event_by_public_id, is_listed_lan_bracket
-from app.services.entries import entries_of, my_team_roles, player_accounts
+from app.services.entries import entries_of, entry_accounts, my_team_roles, player_accounts
 from app.services.event_actions import Action
-from app.services.event_identity import facts_of, lock_events
+from app.services.event_identity import EventAndBracket, facts_of, lock_event, lock_events
 from app.services.naming import account_profile_ids
 
 # Who may do what to an event lives only here (ADR backend-0007), so a rule is read, changed and
@@ -85,8 +85,8 @@ class Rule:
     ::param who may do it on any event
     ::param refusal raised for everyone else
     ::param also_on_listed may also do it on a listed LAN's bracket
-    ::param listed_refusal the action doesn't apply to a listed LAN's bracket: raised there even
-        for those `who` allows (others still get `refusal`)
+    ::param listed_refusal the action doesn't apply to a listed LAN's bracket, or to a listed LAN
+        that has one: raised there even for those `who` allows (others still get `refusal`)
     ::param untied_refusal raised instead of `refusal` for those holding none of `tied`
     ::param tied who gets `refusal` rather than `untied_refusal` (those `who` allows aside)
     ::param barred refused even if `who` allows them
@@ -231,6 +231,8 @@ RULES: dict[Action, Rule] = {
         )
     ),
     "delay": _managing(),
+    # Staff only run listed LANs' brackets.
+    "delay_any_lan": Rule(frozenset(), EVENT_NOT_FOUND, STAFF),
     "remove_entrant": _managing(
         Refusal(Conflict, "Change a listed LAN bracket's entrants from its staff pass page.")
     ),
@@ -245,8 +247,21 @@ RULES: dict[Action, Rule] = {
     "dismiss_issue": _managing(),
     # Not staff: a listed LAN's bracket has no match chats, and staff don't run hosted events.
     "join_match_chat": Rule(MANAGERS, EVENT_NOT_FOUND),
+    # The whole event. Staff delete through the same route as owners (deleting).
+    "delete_event": Rule(
+        OWNER,
+        EVENT_NOT_FOUND,
+        # Staff entered its results, so its owner can't erase them by deleting the whole LAN.
+        listed_refusal=Refusal(
+            Conflict,
+            "uSync staff built this event's bracket, so only uSync can delete it. Contact uSync "
+            "support.",
+        ),
+    ),
+    "delete_any_event": Rule(STAFF, EVENT_NOT_FOUND),
+    # Not the LAN's owner: staff built the bracket and entered its results.
+    "delete_listed_bracket": Rule(frozenset(), EVENT_NOT_FOUND, MONEY_STAFF),
     # Money staff on a listed LAN's bracket too: staff built it, and it may have no owner.
-    "delete_event": Rule(OWNER, EVENT_NOT_FOUND, MONEY_STAFF),
     "invite_event_admin": Rule(OWNER, EVENT_NOT_FOUND, MONEY_STAFF),
     "remove_event_admin": Rule(OWNER, ADMIN_NOT_FOUND, MONEY_STAFF),
     "step_down_as_event_admin": Rule(INVITEE, ADMIN_NOT_FOUND),
@@ -293,7 +308,8 @@ RULES: dict[Action, Rule] = {
     "check_playoff": Rule(STAFF, STAFF_ONLY),
     "build_playoff": Rule(STAFF, STAFF_ONLY),
     "reset_playoff": Rule(STAFF, STAFF_ONLY),
-    "cancel_any_event": Rule(
+    "cancel_any_event": Rule(STAFF, STAFF_ONLY),
+    "cancel_event_that_held_money": Rule(
         MONEY_STAFF, Refusal(NotAllowed, "Only admins allowed to manage money can do this.")
     ),
 }
@@ -367,14 +383,19 @@ async def actors_for(
             admin_roles.setdefault(event_id, set()).add(_ADMIN_ROLES[status])
     actors: dict[uuid.UUID, Actor] = {}
     for event in events:
-        owner_roles: set[Role] = {"event_owner"} if owns_event(user_id, event) else set()
         actors[event.id] = Actor(
             account_id=user_id,
-            roles=frozenset(owner_roles | admin_roles.get(event.id, set()) | staff_roles),
+            roles=frozenset(
+                _owner_roles(user_id, event.event) | admin_roles.get(event.id, set()) | staff_roles
+            ),
             money_access=money_access,
             on_listed_lan_bracket=is_listed_lan_bracket(event),
         )
     return actors
+
+
+def _owner_roles(user_id: str | None, event: Events) -> frozenset[Role]:
+    return frozenset({"event_owner"} if owns_event(user_id, event) else ())
 
 
 _ADMIN_ROLES: dict[str, Role] = {"accepted": "event_admin", "pending": "pending_event_admin"}
@@ -410,10 +431,16 @@ class ActingOn:
     no_op: bool
 
 
+def delaying(actor: Actor) -> Action:
+    """Which action an account delays an event by. Staff who also run the event act as staff."""
+
+    return "delay_any_lan" if can(actor, "delay_any_lan") else "delay"
+
+
 async def event_for_action(
     user_id: str | None,
     public_id: str,
-    action: Action,
+    action: Action | Callable[[Actor], Action],
     db: AsyncSession,
     *,
     lock: bool = False,
@@ -423,13 +450,109 @@ async def event_for_action(
     The event, its bracket (both row-locked when lock = True) and the signed in account acting on
     it, once it may do the action: who, then when. An unknown event is refused first.
 
+    ::param action the action, or how to pick it from the actor (delaying)
     ::param when the action whose stage rule applies, if not `action`: a side action names the
         side's own action
     """
 
     event = await event_by_public_id(public_id, db, lock=lock)
-    actor = await require_on(user_id, event, action, db)
+    actor = await actor_for(user_id, event, db)
+    chosen = action(actor) if callable(action) else action
+    return await require_on_bracket(actor, event, chosen, db, lock=lock, when=when)
+
+
+async def require_on_bracket(
+    actor: Actor,
+    event: BracketEvents,
+    action: Action,
+    db: AsyncSession,
+    *,
+    lock: bool,
+    when: Action | None = None,
+) -> ActingOn:
+    """
+    event_for_action, for an event and actor already loaded: who, then when.
+
+    ::param lock row-lock the bracket, as the caller has the event
+    """
+
+    require(actor, action)
     return await _acting_on(event, actor, when or action, db, lock=lock)
+
+
+@dataclass(frozen=True)
+class ActingOnWhole:
+    """
+    ActingOn for an action on a whole event, listed or hosted, rather than on its bracket.
+
+    ::param no_op the stage allows the action, but it changes nothing there
+    """
+
+    target: EventAndBracket
+    actor: Actor
+    no_op: bool
+
+
+def deleting(actor: Actor) -> lifecycle.WholeEventAction:
+    """Which action an account deletes an event by. Staff who own the event act as staff."""
+
+    return "delete_any_event" if can(actor, "delete_any_event") else "delete_event"
+
+
+async def whole_event_for_action(
+    user_id: str, event_id: str, action: lifecycle.WholeEventAction, db: AsyncSession
+) -> ActingOnWhole:
+    """
+    event_for_action, always row-locked, for an action on a whole event. A listed event's own stage
+    decides when, even if it has a staff-built bracket.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    target, actor = await locked_whole_event(user_id, event_id, db)
+    return await require_on_whole(actor, target, action, db, lock=True)
+
+
+async def locked_whole_event(
+    user_id: str, event_id: str, db: AsyncSession, *, by_listed_bracket: bool = True
+) -> tuple[EventAndBracket, Actor]:
+    """
+    The whole event, row-locked, and the signed in account acting on it. Not Found for an unknown
+    event. The caller still has to require an action (require_on_whole).
+
+    ::param event_id the event's own id, or its bracket's public id
+    ::param by_listed_bracket whether a listed LAN is also found by its bracket's public id
+    """
+
+    target = await lock_event(event_id, db, by_listed_bracket=by_listed_bracket)
+    if target is None:
+        _raise(EVENT_NOT_FOUND)
+    return target, await actor_on_whole(user_id, target, db)
+
+
+async def actor_on_whole(user_id: str, target: EventAndBracket, db: AsyncSession) -> Actor:
+    """actor_for, for an event with or without a bracket."""
+
+    if target.bracket is not None:
+        return await actor_for(user_id, target.bracket, db)
+    staff_roles, money_access = await _staff(user_id, db)
+    roles = staff_roles | _owner_roles(user_id, target.event)
+    return Actor(user_id, roles, money_access, on_listed_lan_bracket=False)
+
+
+async def require_on_whole(
+    actor: Actor,
+    target: EventAndBracket,
+    action: lifecycle.WholeEventAction,
+    db: AsyncSession,
+    *,
+    lock: bool,
+) -> ActingOnWhole:
+    """whole_event_for_action, for an event and actor already loaded: who, then when."""
+
+    require(actor, action)
+    no_op = await lifecycle.require_on_whole(action, target, db, lock=lock)
+    return ActingOnWhole(target, actor, no_op)
 
 
 async def event_for_entrant_action(
@@ -477,9 +600,8 @@ async def require_posting_as(
     db: AsyncSession,
 ) -> Profiles:
     """
-    The host profile the signed in account posts an event as, once it may. Like staff creating a
-    listed LAN's bracket, this comes before there's an event, so the profile is the only thing the
-    account can hold a role on.
+    The host profile the signed in account posts an event as, once it may. This comes before
+    there's an event, so the profile is the only thing the account can hold a role on.
     """
 
     profile = await db.scalar(select(Profiles).where(Profiles.public_id == profile_public_id))
@@ -505,27 +627,17 @@ def require_on_new_event(owner_id: uuid.UUID, account_id: uuid.UUID, action: Act
     require(Actor(str(account_id), roles, money_access=False, on_listed_lan_bracket=False), action)
 
 
-async def require_as_staff(user_id: str, action: Action, db: AsyncSession) -> None:
-    """
-    For staff actions before there's an event to act on (creating a listed LAN's bracket), so
-    the account holds no role but staff.
-    """
-
-    staff_roles, money_access = await _staff(user_id, db)
-    require(Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=True), action)
-
-
 def _profiles_of(account_id: str) -> Select[tuple[uuid.UUID]]:
     return select(Profiles.id).where(Profiles.account_id == uuid.UUID(account_id))
 
 
-def owns_event(user_id: str | None, event: BracketEvents) -> bool:
+def owns_event(user_id: str | None, event: Events) -> bool:
     """
     Whether the account owns the event. Every owner check goes through this or owned_by_clause,
     so ownership can't drift between a check and a query.
     """
 
-    return user_id is not None and event.event.user_id == uuid.UUID(user_id)
+    return user_id is not None and event.user_id == uuid.UUID(user_id)
 
 
 def owned_by_clause(user_id: str) -> ColumnElement[bool]:
@@ -638,6 +750,19 @@ async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
         for account_id, roles in (await _running_roles(event, db)).items()
         if roles & MANAGERS
     ]
+
+
+async def everyone_in(target: EventAndBracket, db: AsyncSession) -> set[str]:
+    """
+    The accounts entered in and running the whole event, its owner included: who hears that it's
+    cancelled or deleted.
+    """
+
+    owner = {str(target.event.user_id)} if target.event.user_id else set()
+    if target.bracket is None:
+        return owner
+    entries = await entry_accounts(await entries_of(target.bracket.id, db), db)
+    return owner.union(await manager_accounts(target.bracket, db), *entries.values())
 
 
 async def _accounts_roles(

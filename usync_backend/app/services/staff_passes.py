@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import TypedDict
 
 from fastapi import HTTPException
-from sqlalchemy import Subquery, func, select
+from sqlalchemy import Subquery, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.host_data import Events, LanEvents
@@ -25,9 +25,10 @@ from app.schemas.staff_passes import (
     StaffSharedPassCapacity,
 )
 from app.services import PassOrderStatus
+from app.services import event_lifecycle as lifecycle
 from app.services.listed_brackets import linked_bracket
 from app.services.listed_lans import lan_page, listed_lans
-from app.services.pass_holds import inside_pass_hold
+from app.services.pass_holds import inside_pass_hold, owed_a_refund
 
 # Read-only queries behind the Staff Pass View. Pass tiers only ever belong to listed LANs, so
 # "events that sell passes" means listed LANs with at least one pass tier.
@@ -35,7 +36,8 @@ from app.services.pass_holds import inside_pass_hold
 
 async def get_pass_events(db: AsyncSession) -> StaffPassEventsOut:
     """
-    Every non-archived listed LAN with at least one pass tier, by name.
+    Every listed LAN with at least one pass tier that isn't a Past Event, by name. A cancelled one
+    only stays while it has a paid pass, which staff still have to refund.
 
     ::param db the read-only database session
 
@@ -48,12 +50,19 @@ async def get_pass_events(db: AsyncSession) -> StaffPassEventsOut:
         .correlate(LanEvents)
         .scalar_subquery()
     )
+    owes_refunds = exists().where(PassOrders.event_id == LanEvents.event_id, owed_a_refund())
     lans_with_tier_counts = (
         (
             await db.execute(
                 listed_lans()
                 .add_columns(tier_count_query)
-                .where(Events.archived.is_(False), tier_count_query > 0)
+                .where(
+                    tier_count_query > 0,
+                    or_(
+                        lifecycle.in_listings_clause(),
+                        and_(lifecycle.cancelled_clause(), owes_refunds),
+                    ),
+                )
                 .order_by(Events.name, LanEvents.event_id)
             )
         )
@@ -80,7 +89,7 @@ async def get_pass_event(
     event_id: uuid.UUID, status: PassOrderStatus, db: AsyncSession
 ) -> StaffPassEventOut:
     """
-    One listed LAN's pass page. Unlike the Passes tab, archived LANs are shown, so a link to
+    One listed LAN's pass page. Unlike the Passes tab, Past Events are shown, so a link to
     one keeps working.
 
     ::param event_id the listed LAN's event id
@@ -312,8 +321,8 @@ async def get_pass_orders(
     event_id: uuid.UUID, status: PassOrderStatus, db: AsyncSession
 ) -> list[StaffPassOrder]:
     """
-    The listed LAN's pass orders with this status, newest paid first. Only paid and refunded
-    pass orders have a paid_at; the rest come after, newest placed first.
+    The listed LAN's pass orders with this status, newest paid first. Pass orders
+    with no paid_at come after, newest placed first.
 
     ::param event_id the listed LAN's event id
     ::param status the pass order status to list (a chargeback is "refunded")

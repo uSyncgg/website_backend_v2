@@ -15,6 +15,7 @@ Action = Literal[
     # Split from edit_best_of because a listed LAN's bracket only lets its best of change.
     "edit_details",
     "delay",
+    "delay_any_lan",
     "remove_entrant",
     "save_draft",
     "publish",
@@ -27,6 +28,10 @@ Action = Literal[
     "dismiss_issue",
     "join_match_chat",
     "delete_event",
+    # Split from delete_event because staff can delete at any stage.
+    "delete_any_event",
+    # Only the bracket staff built for a listed LAN: the listing stays.
+    "delete_listed_bracket",
     "invite_event_admin",
     # Split from step_down_as_event_admin because removing someone else needs the owner's say.
     "remove_event_admin",
@@ -71,4 +76,6 @@ Action = Literal[
     "build_playoff",
     "reset_playoff",
     "cancel_any_event",
+    # Checked inside cancel_any_event once the event is locked: its money decides which staff may.
+    "cancel_event_that_held_money",
 ]

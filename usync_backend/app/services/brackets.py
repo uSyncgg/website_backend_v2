@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core import clock
+from app.core.dependencies import AfterCommit, LoginClaims
 from app.core.errors import (
     DomainError,
     FieldProblems,
@@ -63,6 +64,8 @@ from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import (
+    event_cancelling,
+    event_deleting,
     event_identity,
     event_posting,
     listed_brackets,
@@ -275,6 +278,7 @@ class HostedEventView(TypedDict):
     standings: list[StandingView]
     entrants: list[EntrantView]
     canManage: bool
+    canDelete: bool
     isEventOwner: bool
     admins: list[EventAdminView]
     openIssues: int
@@ -725,6 +729,7 @@ async def _event_out(
         ],
         "entrants": entrants,
         "canManage": can_manage,
+        "canDelete": await event_deleting.can_delete(actor, event, db),
         "isEventOwner": is_event_owner,
         "admins": [
             {
@@ -1068,8 +1073,8 @@ async def discover_events(
 ) -> HostedEventCardListView:
     """
     The Hosted Events a game's Leagues / LANs / Tournaments page lists, soonest first: every one of
-    that game and type that isn't cancelled or complete. One whose start is more than
-    DISCOVER_GRACE past without a published bracket is left out.
+    that game and type but Past and Cancelled Events. One whose start is more than DISCOVER_GRACE
+    past without a published bracket is left out.
     """
 
     game = await lookups.game_by_key(game_key, db)
@@ -1077,22 +1082,15 @@ async def discover_events(
     query = (
         _with_events(select(BracketEvents, Brackets.status))
         .outerjoin(Brackets, Brackets.event_id == BracketEvents.id)
-        # ix_events_discover only holds hosted events that aren't cancelled.
         .where(
             Events.game_id == game.id,
             Events.event_type == event_type,
-            ~lifecycle.cancelled_clause(),
             # Not a listed LAN's bracket: the game page lists the listed LAN itself.
-            Events.hosting == "hosted",
-        )
-        .where(
+            lifecycle.hosted_in_listings_clause(),
             or_(
-                lifecycle.bracket_in_play_clause(),
-                and_(
-                    ~lifecycle.bracket_published_clause(),
-                    Events.starts_at >= clock.now() - DISCOVER_GRACE,
-                ),
-            )
+                lifecycle.bracket_published_clause(),
+                Events.starts_at >= clock.now() - DISCOVER_GRACE,
+            ),
         )
     )
     after = _after_soonest(cursor)
@@ -1502,7 +1500,7 @@ async def _log_if_staff(
     Writes a change only an event's owner or uSync staff can make to the admin audit log, unless
     its owner made it. The caller has checked access, and commits.
 
-    ::param action what they did, such as "event_delete"
+    ::param action what they did, such as "event_admin_invite"
     ::param player whose admin role or invite it changed
     """
 
@@ -1518,57 +1516,14 @@ async def _log_if_staff(
     log_staff_action(db, {"sub": user_id, "email": email}, action, details)
 
 
-async def delete_event(user_id: str, public_id: str, db: AsyncSession) -> None:
-    """
-    Deletes an event that never held money. One that did is cancelled instead (cancel_event),
-    so its ledger history stays; Postgres refuses the delete anyway (RESTRICT). Audit logged when
-    uSync staff do it.
-    """
+async def cancel_event(
+    user_id: str, public_id: str, db: AsyncSession, after_commit: AfterCommit
+) -> HostedEventView:
+    """event_cancelling.cancel_as_owner, by a bracket's public id, for the event's page."""
 
-    acting = await permissions.event_for_action(user_id, public_id, "delete_event", db, lock=True)
-    event = acting.event
-    if await money.has_money(event.id, db):
-        raise HTTPException(
-            status_code=409,
-            detail="Money has been paid into this event, so it can't be deleted. Cancel it instead: everyone is refunded.",
-        )
-    if await event_identity.hosted_with_passes([event], db):
-        raise HTTPException(
-            status_code=409,
-            detail="This event has passes, so it can't be deleted. Cancel it instead.",
-        )
-    await _log_if_staff(acting.actor, event, "event_delete", db)
-    await event_identity.delete_events([event], db)
-    await db.commit()
-
-
-async def cancel_event(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
-    """
-    The owner calls the event off: every entry fee and the guarantee are refunded and the event is
-    kept, read-only. Not once the bracket is complete (the prizes are owed by then). Repeating it
-    does nothing.
-    """
-
-    acting = await permissions.event_for_action(user_id, public_id, "cancel_event", db, lock=True)
-    event = acting.event
-    if not acting.no_op:
-        await money.cancel(event, "host", db)
-        await db.commit()
+    event = await access.event_by_public_id(public_id, db)
+    await event_cancelling.cancel_as_owner(user_id, public_id, db, after_commit)
     return await _event_out(event, user_id, db)
-
-
-async def admin_cancel_event(user_id: str, public_id: str, db: AsyncSession) -> BracketEvents:
-    """
-    uSync staff with money access: cancel and refund any event, finished or not (the route
-    writes the audit log). The caller commits.
-    """
-
-    acting = await permissions.event_for_action(
-        user_id, public_id, "cancel_any_event", db, lock=True
-    )
-    if not acting.no_op:
-        await money.cancel(acting.event, "admin", db)
-    return acting.event
 
 
 async def delay_start(
@@ -1578,7 +1533,10 @@ async def delay_start(
     Moves the start time and tells everyone entered.
     """
 
-    event = (await permissions.event_for_action(user_id, public_id, "delay", db, lock=True)).event
+    acting = await permissions.event_for_action(
+        user_id, public_id, permissions.delaying, db, lock=True
+    )
+    event = acting.event
     event.delays = [
         *(event.delays or []),
         {
@@ -2314,11 +2272,11 @@ async def _drop_short_entries(
 
 
 async def _throw_away_bracket(
-    event: BracketEvents, bracket: Brackets | None, db: AsyncSession
+    event: BracketEvents, bracket: Brackets | None, db: AsyncSession, *, staff: LoginClaims | None
 ) -> None:
     if bracket:
         await db.execute(delete(EventIssues).where(EventIssues.event_id == event.id))
-        await lifecycle.throw_away_bracket(bracket, db)
+        await lifecycle.throw_away_bracket(event, bracket, db, staff=staff)
     await _refresh_and_notify(event, await entries_of(event.id, db), db)
     await db.commit()
 
@@ -2330,11 +2288,11 @@ async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> Hoste
     """
 
     acting = await permissions.event_for_action(user_id, public_id, "reset_draft", db, lock=True)
-    await _throw_away_bracket(acting.event, acting.bracket, db)
+    await _throw_away_bracket(acting.event, acting.bracket, db, staff=None)
     return await _event_out(acting.event, user_id, db)
 
 
-async def admin_reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> None:
+async def admin_reset_bracket(staff: LoginClaims, public_id: str, db: AsyncSession) -> None:
     """
     uSync staff only (the route requires an admins row): throws a published bracket away, with its
     matches, reports and queue items, as long as no match has a result yet. Entries and rosters
@@ -2342,7 +2300,7 @@ async def admin_reset_bracket(user_id: str, public_id: str, db: AsyncSession) ->
     """
 
     acting = await permissions.event_for_action(
-        user_id, public_id, "reset_published_bracket", db, lock=True
+        staff["sub"], public_id, "reset_published_bracket", db, lock=True
     )
     event = acting.event
     bracket = lifecycle.bracket_for("reset_published_bracket", acting.bracket)
@@ -2364,7 +2322,7 @@ async def admin_reset_bracket(user_id: str, public_id: str, db: AsyncSession) ->
             status_code=409,
             detail="A match in this bracket already has a result, so it can't be reset.",
         )
-    await _throw_away_bracket(event, bracket, db)
+    await _throw_away_bracket(event, bracket, db, staff=staff)
 
 
 # ---- admins ----------------------------------------------------------------------------

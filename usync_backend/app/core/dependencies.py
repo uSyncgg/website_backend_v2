@@ -2,11 +2,12 @@ import logging
 import secrets
 import uuid
 from collections.abc import AsyncGenerator, Sequence
+from dataclasses import dataclass
 from typing import NotRequired, TypedDict
 
 import jwt
 from cachetools import TTLCache
-from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi import BackgroundTasks, Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from openai import AsyncOpenAI
 from sqlalchemy import select, text
@@ -42,6 +43,29 @@ type SitemapCache = TTLCache[str, bytes]
 type VerifiedEvents = dict[str, Sequence[ListedEvent | LansOut | LeaguesOut]]
 # By game or table name.
 type VerifiedEventsCache = TTLCache[str, VerifiedEvents]
+
+
+@dataclass(frozen=True)
+class ListingCaches:
+    """The caches of public pages that list events."""
+
+    sitemap: SitemapCache
+    verified: VerifiedEventsCache
+
+    def clear(self) -> None:
+        """So an event that's been cancelled or deleted leaves them now, not when they expire."""
+
+        self.sitemap.clear()
+        self.verified.clear()
+
+
+@dataclass(frozen=True)
+class AfterCommit:
+    """What a service needs for the follow-up work that can only start once its change commits."""
+
+    background_tasks: BackgroundTasks
+    stripe: StripeClient
+    listing_caches: ListingCaches
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
@@ -104,6 +128,15 @@ def get_verified_cache(request: Request) -> VerifiedEventsCache:
 
     cache: VerifiedEventsCache = request.app.state.verified_cache
     return cache
+
+
+def get_after_commit(
+    background_tasks: BackgroundTasks,
+    stripe: StripeClient = Depends(get_stripe_client),
+    sitemap: SitemapCache = Depends(get_sitemap_cache),
+    verified: VerifiedEventsCache = Depends(get_verified_cache),
+) -> AfterCommit:
+    return AfterCommit(background_tasks, stripe, ListingCaches(sitemap, verified))
 
 
 def verify_sitemap_token(x_sitemap_token: str = Header(...)) -> None:

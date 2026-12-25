@@ -47,7 +47,8 @@ from app.schemas.users import (
     VenueSettings,
     VenueUpdate,
 )
-from app.services import event_money
+from app.services import event_deleting, event_money
+from app.services.account_lock import lock_account_if_any
 from app.services.event_claims import PROOF_BUCKET
 from app.services.naming import (
     canonical_username,
@@ -1061,12 +1062,9 @@ async def delete_profile(
     becomes the default first, since the default_profile FK won't let it point at a deleted row.
     """
 
-    # Lock the account row so two deletes at once can't both pass the "not the last profile"
-    # check and leave the account with no profiles.
-    result = await db.execute(
-        select(UsersParent).where(UsersParent.id == user_id).with_for_update()
-    )
-    user = result.scalars().first()
+    # So two deletes at once can't both pass the "not the last profile" check and leave the account
+    # with no profiles, and no event is published from the profile meanwhile.
+    user = await lock_account_if_any(uuid.UUID(user_id), db)
 
     if not user:
         raise HTTPException(status_code=404, detail="Profile not found.")
@@ -1091,12 +1089,12 @@ async def delete_profile(
 
     pfp_path = storage_path(profile.profile_picture) if profile.profile_picture else None
 
-    # Events: not while it hosts an unfinished one or plays in a live one with prize money. Its
-    # free events go with it; events that held money stay, without a host. (Entry fees it paid as
-    # Each Pays Own in upcoming events are refunded to the account's wallet by sync_team.)
-    await event_money.check_hosts_can_go({profile.id}, db)
+    # Events: not while it hosts an unfinished one or plays in a live one with prize money. (Entry
+    # fees it paid as Each Pays Own in upcoming events are refunded to the account's wallet by
+    # sync_team.)
+    leaving = await event_deleting.lock_events_left_by(user_id, profile.id, db)
     await event_money.check_players_can_go({profile.id}, db)
-    await event_money.delete_free_hosted_events(user_id, {profile.id}, db)
+    await event_deleting.delete_or_disown(user_id, leaving, db)
 
     # Teams it owns pass to another player instead of being deleted with it.
     teams_losing_a_member = await before_profiles_deleted({profile.id}, db)
@@ -1120,10 +1118,17 @@ async def delete_account(user_id: str, db: AsyncSession, supabase: AsyncClient) 
     Every step is safe to retry: a missing users row just deletes nothing.
     """
 
+    # So no event is published meanwhile, to be left up without an owner. It's already gone when an
+    # earlier attempt stopped after the commit below.
+    await lock_account_if_any(uuid.UUID(user_id), db)
+
     # Money first: a wallet that isn't empty (or is frozen) blocks deletion, and so do unfinished
-    # hosted events, live events with prize money it plays in and entry fees it has paid.
+    # events it owns, live events with prize money it plays in and entry fees it has paid.
     await check_can_delete_account(user_id, db)
+    leaving = await event_deleting.lock_events_left_by(user_id, None, db)
     await event_money.check_account_can_go(user_id, db)
+
+    await event_deleting.delete_or_disown(user_id, leaving, db)
 
     # Teams the account owns pass to another player instead of being deleted with it.
     profile_ids = set(
@@ -1131,8 +1136,6 @@ async def delete_account(user_id: str, db: AsyncSession, supabase: AsyncClient) 
         .scalars()
         .all()
     )
-    await event_money.lock_account_events(user_id, profile_ids, db)
-    await event_money.delete_free_hosted_events(user_id, profile_ids, db)
     teams_losing_a_member = await before_profiles_deleted(profile_ids, db)
     await db.execute(delete(UsersParent).where(UsersParent.id == user_id))
     await after_profiles_deleted(teams_losing_a_member, db)

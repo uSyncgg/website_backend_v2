@@ -4,8 +4,10 @@ import httpx
 import pytest
 from sqlalchemy import select, update
 
+from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.models.brackets import BracketEvents, Brackets
+from tests.support.accounts import create_account, create_staff
 from tests.support.completed_events import complete_event
 from tests.support.hosted_events import (
     add_entries,
@@ -14,12 +16,15 @@ from tests.support.hosted_events import (
     go_live,
     seed_and_publish,
 )
-from tests.support.listed_brackets import listed_bracket
+from tests.support.listed_brackets import create_bracket, listed_bracket
 from tests.support.notifications import notifications
+from tests.support.passes import add_tier
+from tests.support.responses import json_object
+from tests.support.whole_events import DAY, lan_stage, lan_starting, start_lan
 
 # A host delays the start only before the bracket is Live (#260): once it's underway, a "start
-# time moved" notice would mislead everyone entered. A listed LAN's bracket keeps its delay in
-# every stage: its stages are #170's.
+# time moved" notice would mislead everyone entered. A listed LAN's bracket can still be delayed
+# then, but only by staff once the LAN itself has started.
 
 STARTS_AT = datetime(2030, 1, 1, 18, tzinfo=UTC)
 
@@ -95,6 +100,30 @@ async def test_staff_still_delay_a_listed_lan_bracket_once_it_is_live(
     assert datetime.fromisoformat(response.json()["startsAt"]) == datetime(
         2030, 1, 1, 19, tzinfo=UTC
     )
+
+
+async def test_a_claimed_lans_owner_cant_make_it_upcoming_again_by_delaying_it(
+    client: httpx.AsyncClient,
+):
+    owner, staff = await create_account("host"), await create_staff()
+    lan = await lan_starting(DAY, days=5, owner=owner)
+    await add_tier(lan, requires_team=True, team_size=2)
+    created = await create_bracket(client, staff, lan, starts_at=(clock.now() + DAY).isoformat())
+    delays = f"/brackets/{json_object(created, 201)['public_id']}/delays"
+    body = {"startsAt": (clock.now() + 2 * DAY).isoformat()}
+    await start_lan(lan)
+
+    refused = await client.post(delays, json=body, headers=owner.headers)
+
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409,
+        "This event has started, so only uSync can delay it. Contact uSync support.",
+    )
+    assert await lan_stage(client, lan) == "underway"
+
+    json_object(await client.post(delays, json=body, headers=staff.headers))
+
+    assert await lan_stage(client, lan) == "upcoming"
 
 
 async def test_an_event_cant_be_delayed_to_a_date_the_database_cant_hold(

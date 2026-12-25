@@ -1,9 +1,11 @@
 from datetime import UTC, datetime
 from typing import Literal, TypedDict
 
-from sqlalchemy import text
+from sqlalchemy import case, func, literal, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.games import Games
+from app.models.host_data import Events, LeagueParentEvents, WagerEvents, XpEvents
 from app.schemas.admin import (
     AdminAccount,
     AdminAccountsOut,
@@ -14,6 +16,8 @@ from app.schemas.admin import (
     RoleTotals,
     SignupDay,
 )
+from app.services import event_lifecycle as lifecycle
+from app.services.listed_lans import CONVENTIONS
 
 # Read-only queries behind the admin dashboard. Every function here only SELECTs and runs
 # on get_readonly_db, whose transaction Postgres keeps READ ONLY.
@@ -134,29 +138,6 @@ ACCOUNTS_SQL = text(f"""
     ORDER BY s.created_at DESC
 """)
 
-# Every listing across the event tables, most recently updated first.
-EVENTS_SQL = text("""
-    SELECT c.id, c.name, c.event_type, c.game, c.path, c.status, c.verified, c.updated_at,
-           (e.user_id IS NOT NULL) AS host_owned
-    FROM (
-        SELECT lan.event_id AS id, event.name, 'LAN' AS event_type, coalesce(games.name, 'Conventions') AS game, event.path, 'approved' AS status, event.verified, event.updated_at
-        FROM lan_events lan JOIN events event ON event.id = lan.event_id LEFT JOIN games ON games.id = event.game_id
-        WHERE event.hosting = 'listed' AND NOT event.archived
-        UNION ALL
-        SELECT id, name, 'LEAGUE_GROUP', game, path, 'approved', verified, updated_at FROM league_parent_events
-        UNION ALL
-        SELECT league.event_id, event.name, 'LEAGUE', games.name, event.path, 'approved', event.verified, event.updated_at
-        FROM league_events league JOIN events event ON event.id = league.event_id JOIN games ON games.id = event.game_id
-        WHERE event.hosting = 'listed'
-        UNION ALL
-        SELECT event_id, name, 'WAGER', game, path, 'approved', verified, updated_at FROM wager_events
-        UNION ALL
-        SELECT event_id, name, 'XP', game, path, 'approved', verified, updated_at FROM xp_events
-    ) c
-    LEFT JOIN events e ON e.id = c.id
-    ORDER BY c.updated_at DESC
-""")
-
 
 async def get_admin_analytics(db: AsyncSession) -> AdminAnalyticsOut:
     """
@@ -187,15 +168,53 @@ async def get_admin_analytics(db: AsyncSession) -> AdminAnalyticsOut:
 
 async def get_admin_events(db: AsyncSession) -> AdminEventsOut:
     """
-    Every event listing with when it was last updated.
+    Every event listing but Past Events, most recently updated first.
 
     ::param db the read-only database session
 
     ::return the events
     """
 
+    listed_events = (
+        select(
+            Events.id,
+            Events.name,
+            case((Events.event_type == "lan", "LAN"), else_="LEAGUE").label("event_type"),
+            func.coalesce(Games.name, CONVENTIONS).label("game"),
+            Events.path,
+            Events.verified,
+            Events.updated_at,
+            Events.user_id.is_not(None).label("host_owned"),
+        )
+        .outerjoin(Events.game)
+        .where(
+            Events.hosting == "listed",
+            Events.event_type.in_(("lan", "league")),
+            ~lifecycle.past_event_clause(),
+        )
+    )
+    # Not events, so they have no stage and are always shown.
+    others = [
+        select(
+            Events.id,
+            table.name,
+            literal(event_type),
+            table.game,
+            table.path,
+            table.verified,
+            table.updated_at,
+            Events.user_id.is_not(None),
+        ).join(Events, Events.id == table_id)
+        for table, table_id, event_type in (
+            (LeagueParentEvents, LeagueParentEvents.id, "LEAGUE_GROUP"),
+            (WagerEvents, WagerEvents.event_id, "WAGER"),
+            (XpEvents, XpEvents.event_id, "XP"),
+        )
+    ]
+    listings = union_all(listed_events, *others).subquery()
+    rows = await db.execute(select(listings).order_by(listings.c.updated_at.desc()))
     events = [
-        AdminEvent.model_validate(dict(row)) for row in (await db.execute(EVENTS_SQL)).mappings()
+        AdminEvent.model_validate(dict(row) | {"status": "approved"}) for row in rows.mappings()
     ]
 
     return AdminEventsOut(generated_at=datetime.now(UTC), events=events)

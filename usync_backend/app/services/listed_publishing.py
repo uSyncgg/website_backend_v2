@@ -11,7 +11,7 @@ from app.models.host_data import Events, LanEvents, PrizeBasis, Region, Tourname
 from app.schemas.brackets import DEFAULT_PLATFORM
 from app.schemas.event_drafts import ListedDraftFields
 from app.services import event_identity, event_posting, lookups
-from app.services.event_dates import starts_after
+from app.services.event_dates import is_after_last_day
 
 # Publishing a Draft Event as a listed event: a tournament, a LAN or a convention that's run
 # somewhere else. It's live as soon as it's published.
@@ -211,7 +211,7 @@ def _place(form: ListedDraftFields, starts_at: datetime | None) -> _Place:
         timezone = required(form.timezone, "timezone", "Pick the timezone the event is in.")
     with problems.gathering():
         end_date = required(form.end_date, "endDate", "Pick the event's last day.")
-        if starts_at and form.timezone and starts_after(end_date, form.timezone, starts_at):
+        if starts_at and form.timezone and is_after_last_day(end_date, form.timezone, starts_at):
             problems.add("endDate", "The event can't end before the day it starts.")
     problems.raise_if_any()
     return _Place(location, timezone, end_date)

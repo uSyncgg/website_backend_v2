@@ -29,6 +29,7 @@ from app.services.event_identity import NewEventFacts, add_hosted_event
 from tests.support.accounts import Account, create_account
 from tests.support.money import fund_wallet, write_to_ledger
 from tests.support.responses import json_list, json_object
+from tests.support.whole_events import staff_cancel
 
 EventAccount = Literal["event_pool", "event_guarantee"]
 PayMode = Literal["team", "each"]
@@ -589,11 +590,7 @@ async def cancel_as_host(client: httpx.AsyncClient, event: HostedEvent) -> httpx
 async def cancel_as_staff(
     client: httpx.AsyncClient, event: HostedEvent, account: Account
 ) -> httpx.Response:
-    return await client.post(
-        f"/admin/events/{event.public_id}/cancel",
-        json={"reason": "The host disappeared"},
-        headers=account.headers,
-    )
+    return await staff_cancel(client, event.public_id, account, reason="The host disappeared")
 
 
 async def post_event(client: httpx.AsyncClient, host: Account, **settings: Any) -> httpx.Response:

@@ -6,7 +6,9 @@ from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import (
+    AfterCommit,
     LoginClaims,
+    get_after_commit,
     get_db,
     get_openai,
     optional_supabase_jwt,
@@ -41,6 +43,7 @@ from app.schemas.chats import ChatOut
 from app.services import brackets as svc
 from app.services import event_issues, match_chats
 from app.services.chats import ChatView
+from app.services.event_deleting import delete_by_bracket
 from app.services.lookups import BracketMeta, bracket_meta
 from app.services.notifications import NotificationView, list_notifications, mark_read
 
@@ -165,8 +168,14 @@ async def deleteEvent(
     event_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> None:
-    await svc.delete_event(claims["sub"], event_id, db)
+    """
+    DELETE /events/{id} by a hosted event's public id. For a listed LAN's bracket, it deletes only
+    the bracket, and only for staff allowed to manage money.
+    """
+
+    await delete_by_bracket(claims, event_id, db, after_commit)
 
 
 @router.post("/{event_id}/cancel", response_model=EventOut)
@@ -177,12 +186,14 @@ async def cancelEvent(
     event_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> svc.HostedEventView:
     """
-    The host calls the event off: every entry fee and the guaranteed prize are refunded. Final.
+    POST /events/{id}/cancel by a bracket's public id, returning the event. For a listed LAN's
+    bracket, it cancels the whole LAN.
     """
 
-    return await svc.cancel_event(claims["sub"], event_id, db)
+    return await svc.cancel_event(claims["sub"], event_id, db, after_commit)
 
 
 @router.post("/{event_id}/delays", response_model=EventOut)

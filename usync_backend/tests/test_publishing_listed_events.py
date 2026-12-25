@@ -88,6 +88,7 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
         "header_img": "pending",
         "banner_img": "pending",
         "verified": False,
+        "stage": "upcoming",
         "path": "/friday-cup",
     }
 
@@ -137,6 +138,7 @@ async def test_a_published_lan_is_listed_right_away(client: httpx.AsyncClient):
         "header_img": "pending",
         "banner_img": "pending",
         "verified": False,
+        "stage": "upcoming",
         "archived": False,
         "path": "/friday-cup",
         "lat": 0,

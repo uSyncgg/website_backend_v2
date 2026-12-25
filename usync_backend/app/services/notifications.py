@@ -32,6 +32,7 @@ from app.models.brackets import NotificationData, Notifications
 #   entry_fee_paid    { event_id, event_name, team_name, amount_cents }  your Wallet paid Entry Fees: yours, or your team's
 #   entry_refunded    { event_id, event_name, amount_cents }             an Entry Fee you paid is back in your Wallet
 #   event_cancelled   { event_id, event_name, reason }                   reason: 'host', 'admin' or 'min_entrants' (too few entered)
+#   event_deleted     { event_id, event_name }                       uSync Staff deleted it, so there's no page to open
 #   wallet_deposit    { amount_cents }                                   your Deposit is in your Wallet
 #   wallet_frozen     { amount_cents }                                   a charged back Deposit left your Wallet below zero
 #   wallet_adjusted   { amount_cents, reason }                           uSync Staff added money, or took it (negative)

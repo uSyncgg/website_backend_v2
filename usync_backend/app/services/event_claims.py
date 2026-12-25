@@ -1,6 +1,6 @@
 import logging
 import uuid
-from typing import TypedDict, Unpack
+from typing import NamedTuple, TypedDict, Unpack
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile
 from sqlalchemy import literal, select, union_all
@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from storage3.utils import StorageException
 from supabase import AsyncClient
 
+from app.core.errors import Conflict
 from app.models.event_claims import EventClaims
 from app.models.host_data import (
     Events,
@@ -18,6 +19,7 @@ from app.models.host_data import (
 )
 from app.models.users import Profiles
 from app.schemas.event_claims import ClaimTargetOut, EventClaimIn
+from app.services import event_lifecycle as lifecycle
 from app.services.email import send_event_claim_notification
 from app.services.images import read_image_upload
 from app.services.listed_lans import lan_page, listed_lan
@@ -57,20 +59,32 @@ class ClaimNotification(TypedDict):
     proof_path: str
 
 
-async def _find_event(event_id: uuid.UUID, db: AsyncSession) -> tuple[str, str, uuid.UUID | None]:
-    """
-    Looks the event up across every listing table.
+class ClaimTarget(NamedTuple):
+    name: str
+    event_type: str
+    owner_id: uuid.UUID | None
+    cancelled: bool
 
-    ::return (name, event_type, owner account id or None). 404 if no listing has this id.
+
+async def _find_event(event_id: uuid.UUID, db: AsyncSession) -> ClaimTarget:
+    """
+    Looks the event up across every listing table. 404 if no listing has this id.
     """
 
     lan = await listed_lan(event_id, db)
     if lan is not None:
-        return lan_page(lan).name, "lan", lan.event.user_id
+        return ClaimTarget(
+            lan_page(lan).name, "lan", lan.event.user_id, lifecycle.is_cancelled(lan.event)
+        )
 
     league = await listed_league(event_id, db)
     if league is not None:
-        return league_page(league).name, "league", league.event.user_id
+        return ClaimTarget(
+            league_page(league).name,
+            "league",
+            league.event.user_id,
+            lifecycle.is_cancelled(league.event),
+        )
 
     listings = union_all(
         *(
@@ -93,7 +107,8 @@ async def _find_event(event_id: uuid.UUID, db: AsyncSession) -> tuple[str, str, 
     if row is None:
         raise HTTPException(status_code=404, detail="This event could not be found.")
 
-    return row.name, row.event_type, row.user_id
+    # Listed platforms and league parents aren't events, so they can't be cancelled.
+    return ClaimTarget(row.name, row.event_type, row.user_id, cancelled=False)
 
 
 async def _has_pending_claim(event_id: uuid.UUID, account_id: str, db: AsyncSession) -> bool:
@@ -128,13 +143,13 @@ async def get_claim_target(
     it can still be claimed by this account.
     """
 
-    name, event_type, owner_id = await _find_event(event_id, db)
+    target = await _find_event(event_id, db)
 
     return ClaimTargetOut(
         event_id=event_id,
-        name=name,
-        event_type=event_type,
-        owned=owner_id is not None,
+        name=target.name,
+        event_type=target.event_type,
+        owned=target.owner_id is not None,
         pending_claim=await _has_pending_claim(event_id, account_id, db),
     )
 
@@ -159,14 +174,17 @@ async def submit_event_claim(
     Files a pending claim. Order matters: every cheap check runs before the image is processed
     and uploaded, and the upload is removed again if the row can't be saved.
 
-    403 not a host · 404 unknown event · 409 already owned / already pending · 413/422 bad image
+    403 not a host · 404 unknown event · 409 cancelled / already owned / already pending · 413/422 bad image
     """
 
     await _require_host(account_id, db)
 
-    event_name, event_type, owner_id = await _find_event(claim.event_id, db)
+    target = await _find_event(claim.event_id, db)
 
-    if owner_id is not None:
+    if target.cancelled:
+        raise Conflict("This event was cancelled, so it can't be claimed.")
+
+    if target.owner_id is not None:
         raise HTTPException(status_code=409, detail="This event already has an owner on uSync.")
 
     if await _has_pending_claim(claim.event_id, account_id, db):
@@ -221,8 +239,8 @@ async def submit_event_claim(
         _notify_team,
         supabase,
         claim_id=row.id,
-        event_name=event_name,
-        event_type=event_type,
+        event_name=target.name,
+        event_type=target.event_type,
         event_id=row.event_id,
         claimant_email=account_email,
         role=row.role,

@@ -5,7 +5,7 @@ import pytest
 
 from app.core.db import AsyncSessionLocal
 from app.models.host_data import Events
-from tests.support.accounts import Account, add_player_profile, create_account, create_staff
+from tests.support.accounts import Account, create_account, create_staff
 from tests.support.event_records import is_stored, stored_event
 from tests.support.hosted_events import create_event, event_page
 from tests.support.listed_brackets import create_bracket, list_entrants
@@ -18,14 +18,10 @@ LATE = "2030-01-04T06:00:00Z"  # 1 AM at the venue, the day after the LAN ends.
 LATE_REFUSAL = "This event ends on January 3, 2030, so it can't start after that."
 
 
-async def three_day_lan(
-    *, host: Account | None = None, cancelled_at: datetime | None = None
-) -> Lan:
+async def three_day_lan(*, host: Account | None = None) -> Lan:
     """Jan 1 to 3, 2030 in New York, with a pass for teams of 4."""
 
-    lan = await create_lan(
-        first_day=date(2030, 1, 1), last_day=date(2030, 1, 3), host=host, cancelled_at=cancelled_at
-    )
+    lan = await create_lan(first_day=date(2030, 1, 1), last_day=date(2030, 1, 3), host=host)
     await add_tier(lan, requires_team=True, team_size=4)
     return lan
 
@@ -120,7 +116,7 @@ async def test_another_bracket_can_be_built_once_the_first_is_deleted(client: ht
     staff, host = await create_staff(can_manage_money=False), await create_account("host")
     lan = await three_day_lan(host=host)
     first = await build(client, staff, lan)
-    deleted = await client.delete(f"/brackets/{first}", headers=host.headers)
+    deleted = await client.delete(f"/brackets/{first}", headers=(await create_staff()).headers)
     assert deleted.status_code == 204, deleted.text
 
     second = await build(client, staff, lan, "2030-01-02T18:00:00Z")
@@ -145,41 +141,41 @@ async def test_a_cancelled_bracket_stays_its_lans_only_one(client: httpx.AsyncCl
     assert await shown_dates(client, lan) == "January 1 - 3, 2030"
 
 
-async def test_a_bracket_built_after_a_cancelled_one_is_gone_isnt_cancelled(
+async def test_a_cancelled_lan_cant_have_another_bracket_once_its_first_is_gone(
     client: httpx.AsyncClient,
 ):
     staff, host = await create_staff(can_manage_money=False), await create_account("host")
     lan = await three_day_lan(host=host)
     first = await build(client, staff, lan)
-    cancelled = await client.post(f"/brackets/{first}/cancel", headers=host.headers)
-    assert cancelled.status_code == 200, cancelled.text
-    # A cancelled bracket is only ever deleted along with its host's profile.
-    await add_player_profile(host)
-    deleted = await client.delete("/users/me/profiles/host", headers=host.headers)
-    assert deleted.status_code == 200, deleted.text
+    # Deleted before the cancel: a cancelled LAN's bracket can't be deleted on its own.
+    money_staff = await create_staff()
+    deleted = await client.delete(f"/brackets/{first}", headers=money_staff.headers)
+    assert deleted.status_code == 204, deleted.text
     assert await is_stored(lan.event_id, first) == (True, False)
+    cancelled = await client.post(f"/events/{lan.event_id}/cancel", headers=host.headers)
+    assert cancelled.status_code == 200, cancelled.text
 
-    second = await build(client, staff, lan)
+    second = await create_bracket(client, staff, lan)
 
-    event = await stored_event(second)
-    assert (event.cancelled_at, event.cancel_reason) == (None, None)
-    assert (await delay(client, staff, second, "2030-01-01T19:00:00Z")).status_code == 200
+    assert second.status_code == 409, second.text
+    page = await client.get(f"/events/lans/{lan.slug}/information")
+    assert page.json()["stage"] == "cancelled"
 
 
-async def test_a_lan_cancelled_on_its_own_stays_so_and_its_bracket_still_runs(
-    client: httpx.AsyncClient,
-):
+async def test_a_lan_cancelled_with_no_reason_has_a_cancelled_bracket(client: httpx.AsyncClient):
     staff = await create_staff(can_manage_money=False)
-    cancelled_at = datetime(2029, 12, 1, tzinfo=UTC)
-    lan = await three_day_lan(cancelled_at=cancelled_at)
-
+    lan = await three_day_lan()
     public_id = await build(client, staff, lan)
+    # As LANs were before hosts could cancel them.
+    cancelled_at = datetime(2029, 12, 1, tzinfo=UTC)
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(Events, lan.event_id)).cancelled_at = cancelled_at
 
-    assert (await event_page(client, public_id))["money"]["cancelledAt"] is None
-    assert (await delay(client, staff, public_id, "2030-01-01T19:00:00Z")).status_code == 200
-    async with AsyncSessionLocal() as db:
-        event = await db.get_one(Events, lan.event_id)
-    assert (event.cancelled_at, event.cancel_reason) == (cancelled_at, None)
+    page = await event_page(client, public_id)
+    assert page["stage"] == "cancelled"
+    assert datetime.fromisoformat(page["money"]["cancelledAt"]) == cancelled_at
+    refused = await delay(client, staff, public_id, "2030-01-01T19:00:00Z")
+    assert (refused.status_code, refused.json()["detail"]) == (409, "This event was cancelled.")
 
 
 # ---- only a listed LAN's bracket ---------------------------------------------------

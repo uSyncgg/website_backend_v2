@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict
 from app.models.host_data import Events
+from app.services import event_lifecycle as lifecycle
 from app.services.account_lock import lock_account
 
 # How many published events, listed and hosted together, one owner account can have.
@@ -25,8 +26,7 @@ async def check_event_limit(owner_id: uuid.UUID, db: AsyncSession) -> None:
             .where(Events.user_id == owner_id)
             # League parents, wagers and head-to-heads have no hosting: they aren't events.
             .where(Events.hosting.is_not(None))
-            # Not cancelled_clause: a listed LAN can be cancelled with no cancel_reason.
-            .where(Events.cancelled_at.is_(None))
+            .where(~lifecycle.cancelled_clause())
         )
     ).scalar_one()
     if published >= MAX_EVENTS_PER_ACCOUNT:

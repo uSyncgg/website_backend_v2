@@ -6,7 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import StripeClient
 
 from app.core.dependencies import (
+    AfterCommit,
     LoginClaims,
+    get_after_commit,
     get_db,
     get_readonly_db,
     get_stripe_client,
@@ -56,6 +58,7 @@ from app.services.brackets import (
     build_playoff,
     reset_playoff,
 )
+from app.services.event_cancelling import CancelledEvent, cancel_as_staff
 from app.services.listed_brackets import (
     add_entrant,
     change_entrant,
@@ -106,7 +109,7 @@ async def adminEvents(
     db: AsyncSession = Depends(get_readonly_db),
 ) -> AdminEventsOut:
     """
-    Every event listing, most recently updated first.
+    Every event listing but Past Events, most recently updated first.
     """
 
     return await get_admin_events(db)
@@ -136,7 +139,7 @@ async def staffPassEvents(
     db: AsyncSession = Depends(get_readonly_db),
 ) -> StaffPassEventsOut:
     """
-    Every published, non-archived listed LAN that has at least one pass tier.
+    Every listed LAN that has at least one pass tier and isn't a Past Event.
     """
 
     return await get_pass_events(db)
@@ -295,10 +298,10 @@ async def adminResetBracket(
 ) -> None:
     """
     Support: throws a published bracket away so the host can reseed it, until any match has a
-    result. Hosts can only reset a draft.
+    result. Hosts can only reset a draft. Audit logged.
     """
 
-    await admin_reset_bracket(claims["sub"], event_id, db)
+    await admin_reset_bracket(claims, event_id, db)
 
 
 @router.get("/events/{event_id}/bracket/playoff", response_model=StaffPlayoffPreviewOut)
@@ -384,21 +387,24 @@ async def staffResetListedBracketPlayoff(
 # ---- wallet tools (admins with can_manage_money) ----------------------------------------
 
 
-@router.post("/events/{event_id}/cancel", response_model=wallet_svc.CancelledEvent)
+@router.post("/events/{event_id}/cancel", response_model=CancelledEvent)
 @limiter.limit(MODERATE)
 async def adminCancelEvent(
     request: Request,
     response: Response,
     event_id: str,
     body: EventCancelIn,
-    claims: LoginClaims = Depends(require_money_admin),
+    claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-) -> wallet_svc.CancelledEvent:
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> CancelledEvent:
     """
-    Cancels an event and refunds every entry fee and the guaranteed prize. Audit logged.
+    Cancels a listed or hosted event (by its id, or its bracket's public id) with everything in it,
+    and refunds every entry fee and the guaranteed prize. Final. Only Money Staff can cancel one that
+    held money. Audit logged.
     """
 
-    return await wallet_svc.admin_cancel_event(claims, event_id, body.reason, db)
+    return await cancel_as_staff(claims, event_id, body.reason, db, after_commit)
 
 
 @router.get("/wallets/summary", response_model=AdminWalletSummaryOut)

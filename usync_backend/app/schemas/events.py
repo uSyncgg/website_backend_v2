@@ -6,6 +6,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from app.models.host_data import PrizeBasis, Region
 from app.schemas.users import ProfileSummary
+from app.services.listed_stage import ListedStage
 
 
 class LeaguesOut(BaseModel):
@@ -28,6 +29,7 @@ class LeaguesOut(BaseModel):
     header_img: str
     banner_img: str
     verified: bool
+    stage: ListedStage
     path: str
     group: str | None
     is_hs: bool
@@ -88,6 +90,8 @@ class LansOut(BaseModel):
     header_img: str
     banner_img: str
     verified: bool
+    stage: ListedStage
+    # Whether it's a Past Event.
     archived: bool
     path: str
     lat: float
@@ -123,6 +127,7 @@ class TournamentOut(BaseModel):
     header_img: str
     banner_img: str
     verified: bool
+    stage: ListedStage
     path: str
 
 

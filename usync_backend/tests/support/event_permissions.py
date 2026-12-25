@@ -10,6 +10,7 @@ makes its request as the role's account and reports what happened as an Outcome.
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Literal, get_args
 
 import httpx
@@ -29,6 +30,7 @@ from app.models.users import Profiles, ProfileType
 from tests.support.accounts import Account, add_profile, create_account, create_staff
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_issues import let_no_shows_be_reported
+from tests.support.event_records import stored_event
 from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import (
     EventWithBracket,
@@ -55,6 +57,7 @@ from tests.support.listed_brackets import (
 )
 from tests.support.passes import Lan, add_tier, buy_pass, create_lan
 from tests.support.responses import json_object
+from tests.support.whole_events import staff_cancel, start_lan
 
 EventKind = Literal["hosted", "listed"]
 EVENT_KINDS: tuple[EventKind, ...] = get_args(EventKind)
@@ -780,19 +783,90 @@ def _roster(world: World) -> dict[str, Any]:
     return {"players": [player.profile_public_id for player in world.roster]}
 
 
+async def _cancel_as_staff(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await staff_cancel(client, world.public_id, actor))
+
+
+async def _whole_event_id(world: World) -> uuid.UUID:
+    if world.lan is not None:
+        return world.lan.event_id
+    return (await stored_event(world.public_id)).id
+
+
+async def _delay(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """Later on the event's last day, if it has one: it can't start after that."""
+
+    last_day = (await stored_event(world.public_id)).end_date or date(2030, 1, 1)
+    return outcome_of(
+        await client.post(
+            f"{world.url}/delays", json={"startsAt": f"{last_day}T19:00:00Z"}, headers=actor.headers
+        )
+    )
+
+
+async def _delay_once_its_lan_started(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    if world.lan is None:
+        raise ValueError("Only a listed LAN bracket's world has a LAN to start.")
+    await start_lan(world.lan)
+    return await _delay(client, world, actor)
+
+
+async def _cancel_by_event_id(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(
+        await client.post(f"/events/{await _whole_event_id(world)}/cancel", headers=actor.headers)
+    )
+
+
+_delete_by_bracket = _request("DELETE", lambda world: world.url)
+
+
+async def _delete_by_event_id(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(
+        await client.delete(f"/events/{await _whole_event_id(world)}", headers=actor.headers)
+    )
+
+
+def _once_cancelled(perform: Perform) -> Perform:
+    """The owner cancels the event first."""
+
+    async def cancel_then_perform(
+        client: httpx.AsyncClient, world: World, actor: Account
+    ) -> Outcome:
+        cancelled = await client.post(f"{world.url}/cancel", headers=world.owner.headers)
+        assert cancelled.status_code == 200, cancelled.text
+        return await perform(client, world, actor)
+
+    return cancel_then_perform
+
+
+async def _cancel_as_staff_by_event_id(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    return outcome_of(await staff_cancel(client, await _whole_event_id(world), actor))
+
+
+async def _cancel_as_staff_once_it_held_money(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    """A hosted world's rivals have paid its entry fee; a listed one's LAN sells a team pass."""
+
+    if world.kind == "listed":
+        await buy_pass(
+            client, world.extra["fake_stripe"], world.extra["team_pass"], team_name="Paid"
+        )
+    return await _cancel_as_staff(client, world, actor)
+
+
 ACTIONS: dict[str, Action] = {
     # ---- managing the event ----
     "edit_best_of": Action(_request("PATCH", lambda world: world.url, lambda world: {"bestOf": 5})),
     "edit_other_details": Action(
         _request("PATCH", lambda world: world.url, lambda world: {"prize": "A trophy"})
     ),
-    "delay": Action(
-        _request(
-            "POST",
-            lambda world: f"{world.url}/delays",
-            lambda world: {"startsAt": "2030-01-01T19:00:00Z"},
-        )
-    ),
+    "delay": Action(_delay),
+    "delay_once_its_lan_started": Action(_delay_once_its_lan_started),
     "remove_entrant": Action(
         _request("DELETE", lambda world: f"{world.url}/entrants/{_rival(world)}")
     ),
@@ -862,7 +936,10 @@ ACTIONS: dict[str, Action] = {
     "post_listed_event_with_bracket_hosting_off": Action(
         _post_with_bracket_hosting_off(_post_listed)
     ),
-    "delete_event": Action(_request("DELETE", lambda world: world.url)),
+    "delete_event": Action(_once_cancelled(_delete_by_bracket)),
+    "delete_event_by_event_id": Action(_once_cancelled(_delete_by_event_id)),
+    "delete_event_before_cancelling_it": Action(_delete_by_event_id),
+    "delete_listed_bracket": Action(_delete_by_bracket),
     "invite_event_admin": Action(
         _request(
             "POST",
@@ -877,6 +954,7 @@ ACTIONS: dict[str, Action] = {
         _request("DELETE", lambda world: f"{world.url}/admins/{world.accepted_admin_row}")
     ),
     "cancel_event": Action(_request("POST", lambda world: f"{world.url}/cancel")),
+    "cancel_event_by_event_id": Action(_cancel_by_event_id),
     "accept_admin_invite": Action(
         _request(
             "POST",
@@ -965,12 +1043,10 @@ ACTIONS: dict[str, Action] = {
     "staff_reset_bracket": Action(
         _request("DELETE", lambda world: f"/admin/events/{world.public_id}/bracket"), stage="live"
     ),
-    "staff_cancel_event": Action(
-        _request(
-            "POST",
-            lambda world: f"/admin/events/{world.public_id}/cancel",
-            lambda world: {"reason": "The host disappeared"},
-        )
+    "staff_cancel_event": Action(_cancel_as_staff),
+    "staff_cancel_event_by_event_id": Action(_cancel_as_staff_by_event_id),
+    "staff_cancel_event_that_held_money": Action(
+        _cancel_as_staff_once_it_held_money, entry_fee_cents=500
     ),
     "staff_preview_playoff": Action(_playoff_preview, stage="groups_finished"),
     "staff_check_playoff": Action(_playoff_check, stage="groups_finished"),
