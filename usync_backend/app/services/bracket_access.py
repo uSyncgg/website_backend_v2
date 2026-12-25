@@ -29,6 +29,12 @@ async def event_by_public_id(public_id: str, db: AsyncSession, lock: bool = Fals
     return event
 
 
+async def bracket_event_of(event: Events, db: AsyncSession) -> BracketEvents:
+    """The hosting details of an event uSync hosts, which every hosted event has."""
+
+    return (await db.scalars(select(BracketEvents).where(BracketEvents.event_id == event.id))).one()
+
+
 async def bracket_of(event_id: uuid.UUID, db: AsyncSession, lock: bool = False) -> Brackets | None:
     """The event's bracket (row-locked when lock = True), or None before a seeding is saved."""
 

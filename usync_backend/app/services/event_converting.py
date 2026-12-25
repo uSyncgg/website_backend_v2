@@ -15,7 +15,9 @@ from app.schemas.form_reading import ReadForm
 from app.services import brackets
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account
+from app.services.bracket_access import is_listed_lan_bracket
 from app.services.event_identity import EventAndBracket, path_of, team_size_label
+from app.services.listed_lans import is_convention
 from app.services.pass_holds import has_passes
 
 # Convert to Hosted (GLOSSARY.md): an event owner turning their listed event into a hosted one
@@ -128,10 +130,10 @@ async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> Non
     event = target.event
     if event.event_type == "league":
         raise Conflict("Leagues can't be converted to hosted yet.")
-    if event.event_type == "lan" and event.game_id is None:
+    if is_convention(event):
         raise Conflict("uSync can't host a convention, so it can't be converted to hosted.")
     # Before passes, as staff only build a bracket for a LAN that has some.
-    if target.bracket is not None:
+    if target.bracket is not None and is_listed_lan_bracket(target.bracket):
         raise Conflict(
             "uSync staff built this event's bracket, so it can't be converted to hosted. "
             "Contact uSync support."
