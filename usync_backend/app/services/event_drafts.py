@@ -22,6 +22,7 @@ from app.schemas.event_drafts import (
 )
 from app.services import brackets, event_posting, listed_publishing
 from app.services.account_lock import lock_account
+from app.services.event_identity import path_of
 
 # Draft Events (GLOSSARY.md). Only the account that started a draft can see or change it, and
 # saving never checks more than each field on its own: the rest waits until it's published.
@@ -208,9 +209,9 @@ def _view(draft: EventDrafts) -> DraftEventView:
 
 
 def _published_view(event: Events) -> PublishedEventView:
-    if event.hosting is None or event.path is None:
-        raise ValueError(f"Event {event.id} was published with no hosting or path")
-    return {"id": event.id, "hosting": event.hosting, "path": event.path}
+    if event.hosting is None:
+        raise ValueError(f"Event {event.id} was published with no hosting")
+    return {"id": event.id, "hosting": event.hosting, "path": path_of(event)}
 
 
 def _readable(form: dict[str, object]) -> EventDraftFields:

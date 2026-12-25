@@ -19,7 +19,7 @@ from app.models.host_data import (
 from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
 from app.services import GAMES
 from app.services import event_lifecycle as lifecycle
-from app.services.listed_lans import lan_page, listed_lan_or_404, listed_lans, listed_lans_of
+from app.services.listed_lans import lan_or_404, lan_page, listed_lans, listed_lans_of
 from app.services.listed_leagues import league_page, listed_leagues, listed_leagues_of
 
 type EventUnion = LansOut | LeaguesOut | WagerEvents | XpEvents
@@ -194,19 +194,6 @@ async def get_league_information(path: str, game: str, db: AsyncSession) -> Leag
     return league_page(league)
 
 
-async def get_lan_information(path: str, db: AsyncSession) -> LansOut:
-    """
-    Asynchronous function to get lan information based on provided params.
-
-    ::param path the string containing the path of the lan
-    ::param db the Asynchronous database Session
-
-    ::return the listed lan (404 if there is none)
-    """
-
-    return lan_page(await listed_lan_or_404(listed_lans(), path, db))
-
-
 async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSession) -> EventUnion:
     """
     Asynchronous function to get an event by its path.
@@ -220,7 +207,7 @@ async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSess
     """
 
     if event_type == "lans":
-        return lan_page(await listed_lan_or_404(listed_lans_of(game), path, db))
+        return lan_page(await lan_or_404(listed_lans_of(game), path, db))
 
     if event_type == "leagues":
         return await get_league_information(path, game, db)

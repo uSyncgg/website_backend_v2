@@ -6,10 +6,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.models.games import Games
-from app.models.host_data import Events, LanEvents
+from app.models.host_data import Events, LanEvents, PrizeBasis
 from app.schemas.events import LansOut
 from app.services import event_lifecycle as lifecycle
-from app.services.event_dates import listed_lan_dates
+from app.services.event_dates import lan_dates
 from app.services.event_identity import team_size_label
 from app.services.event_money import money
 
@@ -17,20 +17,27 @@ from app.services.event_money import money
 CONVENTIONS = "Conventions"
 
 
-def listed_lans() -> Select[tuple[LanEvents]]:
+def listed_and_hosted_lans() -> Select[tuple[LanEvents]]:
     """
-    Every listed LAN, with its event and game loaded. Start every listed LAN query here: hosted
-    LANs are in lan_events too, and can't be shown, claimed or sold passes for as listings.
-    Past and Cancelled Events are included. Filter on LanEvents, Events or Games.
+    Every LAN, with its event and game loaded. Past and Cancelled Events are included. Filter on
+    LanEvents, Events or Games.
     """
 
     return (
         select(LanEvents)
         .join(LanEvents.event)
         .outerjoin(Events.game)
-        .where(Events.hosting == "listed")
         .options(contains_eager(LanEvents.event).contains_eager(Events.game))
     )
+
+
+def listed_lans() -> Select[tuple[LanEvents]]:
+    """
+    listed_and_hosted_lans, but only the listed ones. Start every listed LAN query here: hosted
+    LANs can't be listed, claimed or sold passes for as listings.
+    """
+
+    return listed_and_hosted_lans().where(Events.hosting == "listed")
 
 
 def listed_lans_of(game: str) -> Select[tuple[LanEvents]]:
@@ -51,13 +58,11 @@ async def listed_lan_at(path: str, db: AsyncSession) -> LanEvents | None:
     return (await db.scalars(listed_lans().where(Events.path == f"/{path}"))).first()
 
 
-async def listed_lan_or_404(
-    lans: Select[tuple[LanEvents]], path: str, db: AsyncSession
-) -> LanEvents:
+async def lan_or_404(lans: Select[tuple[LanEvents]], path: str, db: AsyncSession) -> LanEvents:
     """
-    The one of these listed LANs with this path, or a 404.
+    The one of these LANs with this path, or a 404.
 
-    ::param lans listed_lans(), or listed_lans_of() a game
+    ::param lans listed_and_hosted_lans(), listed_lans(), or listed_lans_of() a game
     ::param path the LAN's path, without its leading "/"
     """
 
@@ -82,6 +87,12 @@ def _is_host_posted(event: Events) -> bool:
 def _details(event: Events) -> list[str]:
     if not _is_host_posted(event):
         return event.details
+    return host_written_details(event)
+
+
+def host_written_details(event: Events) -> list[str]:
+    """An event's details, written from what its host filled in."""
+
     lines = [line.strip() for line in event.description.splitlines() if line.strip()]
     if event.team_size:
         lines.append(team_size_label(event.team_size))
@@ -91,16 +102,47 @@ def _details(event: Events) -> list[str]:
 def _fee_details(event: Events) -> list[str]:
     if not _is_host_posted(event):
         return event.fee_details
-    lines: list[str] = []
-    if event.entry_fee_cents:
-        payer = "player" if event.game_id else "person"
-        lines.append(f"{money(event.entry_fee_cents)} per {payer}")
-    else:
-        lines.append("Free entry")
+    lines = [entry_fee_line(event.entry_fee_cents, payer="player" if event.game_id else "person")]
     if event.prize_cents:
-        basis = "guaranteed" if event.prize_basis == "guaranteed" else "based on entrants"
-        lines.append(f"{money(event.prize_cents)} prize pool, {basis}")
+        lines.append(prize_line(event.prize_cents, event.prize_basis))
     return lines
+
+
+def entry_fee_line(cents: int | None, *, payer: str = "player") -> str:
+    return f"{money(cents)} per {payer}" if cents else "Free entry"
+
+
+def prize_line(cents: int | None, basis: PrizeBasis | None) -> str:
+    """::param cents None if the prize pool has no set amount, as when entry fees pay for it"""
+
+    pool = f"{money(cents)} prize pool," if cents else "Prize pool"
+    return f"{pool} {'guaranteed' if basis == 'guaranteed' else 'based on entrants'}"
+
+
+def lan_game(event: Events) -> str:
+    return event.game.name if event.game else CONVENTIONS
+
+
+def lan_facts(lan: LanEvents) -> dict[str, object]:
+    """The fields of LanFields that a listed and a hosted LAN show the same way."""
+
+    event = lan.event
+    return {
+        "event_id": lan.event_id,
+        "name": event.name,
+        "date": lan_dates(event),
+        "location": lan.location,
+        "header_img": event.header_img,
+        "banner_img": event.banner_img,
+        "verified": event.verified,
+        "path": event.path,
+        # The map leaves out a LAN at 0, 0.
+        "lat": lan.lat or 0.0,
+        "long": lan.long or 0.0,
+        "game": lan_game(event),
+        "seo_title": event.seo_title,
+        "seo_description": event.seo_description,
+    }
 
 
 def lan_page(lan: LanEvents) -> LansOut:
@@ -114,26 +156,13 @@ def lan_page(lan: LanEvents) -> LansOut:
 
     event = lan.event
     return LansOut.model_validate(
-        {
-            "event_id": lan.event_id,
-            "name": event.name,
-            "date": listed_lan_dates(event),
-            "location": lan.location,
+        lan_facts(lan)
+        | {
             "details": _details(event),
             "fee_details": _fee_details(event),
             "url": event.external_url,
-            "header_img": event.header_img,
-            "banner_img": event.banner_img,
-            "verified": event.verified,
             "stage": lifecycle.listed_stage_of(event),
             "archived": lifecycle.is_past_listed_event(event),
-            "path": event.path,
-            # The map leaves out a LAN at 0, 0.
-            "lat": lan.lat or 0.0,
-            "long": lan.long or 0.0,
-            "game": event.game.name if event.game else CONVENTIONS,
-            "seo_title": event.seo_title,
-            "seo_description": event.seo_description,
             "usync_pass": lan.usync_pass,
         }
     )
