@@ -120,6 +120,8 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "decline_admin_invite": stages(ALLOWED),
     # Cancelling a cancelled event is a 2xx that changes nothing.
     "cancel_event": read_only(complete=FINISHED, cancelled=ALLOWED),
+    # Only a listed event converts.
+    "convert_event": stages(Refused(409, "This event is already hosted on uSync.")),
     # ---- entering and playing ----
     # Flipped (#263): Seeding is refused with SIGNUPS_CLOSED.
     "register": read_only(SIGNUPS_CLOSED, registration=ALLOWED),
@@ -176,6 +178,14 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     "cancel_event": listed_stages(ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC),
     "cancel_event_through_its_bracket": listed_stages(
         ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC
+    ),
+    # The stage allows it while Upcoming, where only its being a LAN refuses it: a tournament
+    # converting is in test_event_permissions.py.
+    "convert_event": listed_stages(
+        Refused(409, "LANs can't be converted to hosted yet."),
+        underway=Refused(409, "This event has started, so it can't be converted to hosted."),
+        complete=Refused(409, "This event is over, so it can't be converted to hosted."),
+        cancelled=Refused(409, "This event was cancelled, so it can't be converted to hosted."),
     ),
     "cancel_any_event": listed_stages(ALLOWED),
     # A LAN without a bracket. The cancelled world was cancelled long before its start.

@@ -61,9 +61,7 @@ async def check_new_event[Details](
 
     owner_id = uuid.UUID(user_id)
     with problems.gathering():
-        host = await permissions.require_posting_as(
-            user_id, _host_profile(form.host_profile), action, db
-        )
+        host = await check_host(user_id, form, action, db)
     await check_event_limit(owner_id, db)
     with problems.gathering():
         shared = _check_shared(form)
@@ -75,6 +73,19 @@ async def check_new_event[Details](
     if refusal is not None:
         raise InvalidFields.one("name", refusal)
     return CheckedEvent(owner_id, host, shared, details)
+
+
+async def check_host(
+    user_id: str,
+    form: NewEventForm,
+    action: Literal["post_listed_event", "post_hosted_event"],
+    db: AsyncSession,
+) -> Profiles:
+    """The profile the form shows as the event's host, refused if the account may not post as it."""
+
+    return await permissions.require_posting_as(
+        user_id, _host_profile(form.host_profile), action, db
+    )
 
 
 def refusal_without_hosting(form: SharedDraftFields, problems: FieldProblems) -> InvalidFields:

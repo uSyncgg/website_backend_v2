@@ -53,7 +53,7 @@ class ListingCaches:
     verified: VerifiedEventsCache
 
     def clear(self) -> None:
-        """So an event that's been cancelled or deleted leaves them now, not when they expire."""
+        """So a cancelled, deleted or converted event changes in them now, not when they expire."""
 
         self.sitemap.clear()
         self.verified.clear()

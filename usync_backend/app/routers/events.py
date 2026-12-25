@@ -16,6 +16,7 @@ from app.core.dependencies import (
 )
 from app.core.limiter import MODERATE, limiter
 from app.models.host_data import WagerEvents, XpEvents
+from app.schemas.event_conversion import ConversionForm, ConvertedEventOut
 from app.schemas.events import (
     LanBracketOut,
     LanInformationOut,
@@ -27,6 +28,7 @@ from app.schemas.events import (
     XpsOut,
 )
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
+from app.services.event_converting import ConvertedEventView, convert_to_hosted
 from app.services.event_deleting import delete_event as delete_whole_event
 from app.services.event_pages import lan_information_page, tournament_information_page
 from app.services.events import (
@@ -282,6 +284,29 @@ async def cancel_event(
     """
 
     return await cancel_as_owner(claims["sub"], event_id, db, after_commit)
+
+
+@router.post("/{event_id}/convert", response_model=ConvertedEventOut)
+@limiter.limit(MODERATE)
+async def convert_event(
+    request: Request,
+    response: Response,
+    event_id: str,
+    body: ConversionForm,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> ConvertedEventView:
+    """
+    The owner of a listed event that hasn't started converts it to hosted, for good. It keeps its
+    id, path, name, description, start time and game, and registration opens right away. A field
+    left out is never filled in from the listing. A 422 lists every problem in `errors`, each with
+    the field it's on, and leaves the event listed as it was.
+
+    ::param event_id the event's own id
+    """
+
+    return await convert_to_hosted(claims["sub"], event_id, body, db, after_commit)
 
 
 @router.delete("/{event_id}", status_code=204)

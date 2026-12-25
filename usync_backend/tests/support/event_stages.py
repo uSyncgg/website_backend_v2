@@ -268,6 +268,7 @@ ACTIONS: dict[str, Action] = {
     "accept_admin_invite": _named("accept_admin_invite", role="pending_event_admin"),
     "decline_admin_invite": _named("decline_admin_invite", role="pending_event_admin"),
     "cancel_event": _named("cancel_event"),
+    "convert_event": _named("convert_event"),
     # ---- entering and playing ----
     # A team nobody in the world is on, entered by its owner.
     "register": _named("register_own_team", role="stranger"),
@@ -332,6 +333,7 @@ class ListedAction:
 LISTED_ACTIONS: dict[str, ListedAction] = {
     "cancel_event": ListedAction("cancel_event_by_event_id", "event_owner"),
     "cancel_event_through_its_bracket": ListedAction("cancel_event", "event_owner"),
+    "convert_event": ListedAction("convert_event", "event_owner", with_bracket=False),
     "cancel_any_event": ListedAction("staff_cancel_event_by_event_id", "usync_staff"),
     "delete_event": ListedAction(
         "delete_event_before_cancelling_it", "event_owner", with_bracket=False

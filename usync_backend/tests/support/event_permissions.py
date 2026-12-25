@@ -27,7 +27,14 @@ from app.models.brackets import (
 from app.models.games import Games
 from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.users import Profiles, ProfileType
-from tests.support.accounts import Account, add_profile, create_account, create_staff
+from tests.support.accounts import (
+    Account,
+    add_profile,
+    create_account,
+    create_staff,
+    turn_off_bracket_hosting,
+)
+from tests.support.converting import conversion_form, convert, listed_tournament
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_issues import let_no_shows_be_reported
 from tests.support.event_records import stored_event
@@ -731,9 +738,7 @@ def _post_with_bracket_hosting_off(post: Post) -> Perform:
     """The account posts from the event owner's host profile, whose bracket hosting is off."""
 
     async def perform(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
-        async with AsyncSessionLocal.begin() as db:
-            profile = await db.get_one(Profiles, world.owner.profile_id)
-            profile.bracket_hosting = False
+        await turn_off_bracket_hosting(world.owner)
         return outcome_of(await post(client, actor, world.owner.profile_public_id))
 
     return perform
@@ -817,6 +822,20 @@ async def _cancel_by_event_id(client: httpx.AsyncClient, world: World, actor: Ac
     return outcome_of(
         await client.post(f"/events/{await _whole_event_id(world)}/cancel", headers=actor.headers)
     )
+
+
+async def _convert(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    event_id = await _whole_event_id(world)
+    return outcome_of(await convert(client, event_id, actor, conversion_form(world.owner)))
+
+
+async def _convert_listed_tournament(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    """Converts a listed tournament of the world's owner's."""
+
+    event_id = await listed_tournament(client, world.owner)
+    return outcome_of(await convert(client, event_id, actor, conversion_form(world.owner)))
 
 
 _delete_by_bracket = _request("DELETE", lambda world: world.url)
@@ -955,6 +974,8 @@ ACTIONS: dict[str, Action] = {
     ),
     "cancel_event": Action(_request("POST", lambda world: f"{world.url}/cancel")),
     "cancel_event_by_event_id": Action(_cancel_by_event_id),
+    "convert_event": Action(_convert),
+    "convert_listed_tournament": Action(_convert_listed_tournament),
     "accept_admin_invite": Action(
         _request(
             "POST",

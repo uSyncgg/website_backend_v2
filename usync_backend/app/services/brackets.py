@@ -1246,15 +1246,22 @@ def fitting_fields(form: Mapping[str, object]) -> dict[str, object]:
 
 
 @dataclass(frozen=True)
-class _HostedDetails:
+class _HostedSettings:
+    """What running a hosted event needs, beyond the facts every event has."""
+
     format: BracketFormats
     picked: lookups.PickedGame
     team_size: int
     best_of: int
-    # Empty for an online event.
-    venue: str
     money_columns: money.MoneyColumns
     admins: list[Profiles]
+
+
+@dataclass(frozen=True)
+class _HostedDetails:
+    settings: _HostedSettings
+    # Empty for an online event.
+    venue: str
 
 
 HostedEventForm = EventCreate | HostedDraftFields
@@ -1266,6 +1273,18 @@ async def _check_hosted_details(
     problems = FieldProblems()
     if form.event_type == "convention":
         problems.add("eventType", "uSync can't host a convention. List it instead.")
+    with problems.gathering():
+        settings = await _check_hosted_settings(owner_id, form, db)
+    with problems.gathering():
+        venue = _venue(form)
+    problems.raise_if_any()
+    return _HostedDetails(settings, venue)
+
+
+async def _check_hosted_settings(
+    owner_id: uuid.UUID, form: HostedEventForm, db: AsyncSession
+) -> _HostedSettings:
+    problems = FieldProblems()
     with problems.gathering():
         team_size = event_posting.players_per_side(form.team_size)
     format_min = 0
@@ -1286,14 +1305,12 @@ async def _check_hosted_details(
             format_min=format_min,
         )
     with problems.gathering():
-        venue = _venue(form)
-    with problems.gathering():
         sells_passes = bool((form.payments or {}).get("enabled"))
         money_columns = money.money_settings(form, sells_passes=sells_passes)
     with problems.gathering():
         admins = await _check_new_admins(owner_id, form.admins or [], db)
     problems.raise_if_any()
-    return _HostedDetails(bracket_format, picked, team_size, best_of, venue, money_columns, admins)
+    return _HostedSettings(bracket_format, picked, team_size, best_of, money_columns, admins)
 
 
 def _venue(form: HostedEventForm) -> str:
@@ -1329,27 +1346,60 @@ async def publish_hosted_event(
         openai,
         problems=problems,
     )
-    event = _new_bracket_event(form, checked.details)
+    settings = checked.details.settings
+    event = _new_bracket_event(form, settings)
     lifecycle.start_sign_ups(event, registration_open)
     await event_identity.add_hosted_event(event, _new_event_facts(event_id, form, checked), db)
-    for player in checked.details.admins:
-        _add_admin_invite(event, player, db)
-    if lifecycle.sign_ups_open(event):
-        await money.fund_guarantee(event, db)
+    await _start_hosting(event, settings, db)
     return event
 
 
-def _new_bracket_event(form: HostedEventForm, details: _HostedDetails) -> BracketEvents:
-    picked = details.picked
+async def host_listed_event(
+    user_id: str, event: Events, form: HostedDraftFields, db: AsyncSession
+) -> BracketEvents:
+    """
+    publish_hosted_event for a listed event, which becomes hosted with registration open. The event
+    limit and name moderation don't run again: it already counts, and keeps its name. The caller
+    has locked the event and checked that it can convert, and commits.
+
+    ::param form the host's settings, with the event's own type and game
+    """
+
+    problems = FieldProblems()
+    with problems.gathering():
+        host = await event_posting.check_host(user_id, form, "post_hosted_event", db)
+    with problems.gathering():
+        settings = await _check_hosted_settings(uuid.UUID(user_id), form, db)
+    problems.raise_if_any()
+    bracket = _new_bracket_event(form, settings)
+    lifecycle.start_sign_ups(bracket, True)
+    await event_identity.convert_to_hosted(
+        bracket, event, db, host_profile_id=host.id, team_size=settings.team_size
+    )
+    await _start_hosting(bracket, settings, db)
+    return bracket
+
+
+async def _start_hosting(event: BracketEvents, settings: _HostedSettings, db: AsyncSession) -> None:
+    """Invites a new hosted event's admins, and takes its guarantee if registration is open."""
+
+    for player in settings.admins:
+        _add_admin_invite(event, player, db)
+    if lifecycle.sign_ups_open(event):
+        await money.fund_guarantee(event, db)
+
+
+def _new_bracket_event(form: HostedEventForm, settings: _HostedSettings) -> BracketEvents:
+    picked = settings.picked
     return BracketEvents(
         id=uuid.uuid4(),
         public_id=_new_public_id(),
         game_title_id=picked.title.id if picked.title else None,
         game_mode_id=picked.mode.id if picked.mode else None,
         ruleset_id=picked.ruleset.id if picked.ruleset else None,
-        format=details.format.key,
-        best_of=details.best_of,
-        final_best_of=form.final_best_of if details.format.has_final else None,
+        format=settings.format.key,
+        best_of=settings.best_of,
+        final_best_of=form.final_best_of if settings.format.has_final else None,
         max_entrants=form.max_entrants,
         min_entrants=form.min_entrants,
         platform=form.platform or DEFAULT_PLATFORM,
@@ -1362,7 +1412,7 @@ def _new_bracket_event(form: HostedEventForm, details: _HostedDetails) -> Bracke
         signup_form=(form.signup_form or SignupForm()).model_dump(by_alias=True),
         delays=[],
         platform_fee_bps=money.platform_fee_bps(),
-        **details.money_columns,
+        **settings.money_columns,
     )
 
 
@@ -1377,9 +1427,9 @@ def _new_event_facts(
         host_profile_id=checked.host.id,
         event_type=_event_type.validate_python(checked.shared.event_type),
         name=checked.shared.name,
-        game_id=checked.details.picked.game.id,
+        game_id=checked.details.settings.picked.game.id,
         starts_at=checked.shared.starts_at,
-        team_size=checked.details.team_size,
+        team_size=checked.details.settings.team_size,
         description=form.description or "",
         venue=checked.details.venue,
     )
