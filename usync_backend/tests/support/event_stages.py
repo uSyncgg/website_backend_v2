@@ -334,6 +334,7 @@ LISTED_ACTIONS: dict[str, ListedAction] = {
     "cancel_event": ListedAction("cancel_event_by_event_id", "event_owner"),
     "cancel_event_through_its_bracket": ListedAction("cancel_event", "event_owner"),
     "convert_event": ListedAction("convert_event", "event_owner", with_bracket=False),
+    "see_conversion_form": ListedAction("see_conversion_form", "event_owner", with_bracket=False),
     "cancel_any_event": ListedAction("staff_cancel_event_by_event_id", "usync_staff"),
     "delete_event": ListedAction(
         "delete_event_before_cancelling_it", "event_owner", with_bracket=False
