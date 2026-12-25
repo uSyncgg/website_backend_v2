@@ -1355,7 +1355,12 @@ async def publish_hosted_event(
 
 
 async def host_listed_event(
-    user_id: str, event: Events, form: HostedDraftFields, db: AsyncSession
+    user_id: str,
+    event: Events,
+    form: HostedDraftFields,
+    db: AsyncSession,
+    *,
+    problems: FieldProblems,
 ) -> BracketEvents:
     """
     publish_hosted_event for a listed event, which becomes hosted with registration open. The event
@@ -1363,9 +1368,9 @@ async def host_listed_event(
     has locked the event and checked that it can convert, and commits.
 
     ::param form the host's settings, with the event's own type and game
+    ::param problems what's already wrong with the form, reported along with the rest
     """
 
-    problems = FieldProblems()
     with problems.gathering():
         host = await event_posting.check_host(user_id, form, "post_hosted_event", db)
     with problems.gathering():

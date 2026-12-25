@@ -5,12 +5,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit
-from app.core.errors import Conflict
+from app.core.errors import Conflict, FieldProblems
 from app.models.games import GameModes, Games, GameTitles
 from app.models.host_data import Events, PrizeBasis, TournamentEvents
 from app.models.users import Profiles
 from app.schemas.event_conversion import ConversionForm
 from app.schemas.event_drafts import HostedDraftFields
+from app.schemas.form_reading import ReadForm
 from app.services import brackets
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account
@@ -78,7 +79,11 @@ async def _own_host_profile(user_id: str, event: Events, db: AsyncSession) -> st
 
 
 async def convert_to_hosted(
-    user_id: str, event_id: str, form: ConversionForm, db: AsyncSession, after_commit: AfterCommit
+    user_id: str,
+    event_id: str,
+    sent: ReadForm[ConversionForm],
+    db: AsyncSession,
+    after_commit: AfterCommit,
 ) -> ConvertedEventView:
     """
     The event's owner converts it, and registration opens. If anything is refused, the event stays
@@ -89,8 +94,10 @@ async def convert_to_hosted(
     # can't be deleted meanwhile.
     await lock_account(uuid.UUID(user_id), db)
     event = (await _event_to_convert(user_id, event_id, db, lock=True)).event
+    problems = FieldProblems()
+    form = sent.fields_reporting(problems, "The {field} you entered can't be used. Enter it again.")
     bracket = await brackets.host_listed_event(
-        user_id, event, await _hosted_form(form, event, db), db
+        user_id, event, await _hosted_form(form, event, db), db, problems=problems
     )
     converted: ConvertedEventView = {
         "id": event.id,

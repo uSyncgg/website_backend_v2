@@ -1,67 +1,35 @@
-from pydantic import ConfigDict, model_validator
+from typing import Annotated
+
+from fastapi import Body
+from pydantic import PlainValidator
 
 from app.models.host_data import PrizeBasis
-from app.schemas.brackets import (
-    AdminPicks,
-    BestOf,
-    CamelModel,
-    EntrantLimit,
-    EntryFeeText,
-    FormatKey,
-    GameDetailKey,
-    MoneySettings,
-    NoShowMinutes,
-    PlatformKey,
-    PrizeText,
-    Restrictions,
-    SignupForm,
-    TeamSizeText,
-)
-from app.schemas.event_drafts import ListedCents, ProfilePublicId, PublishedEventOut
+from app.schemas.brackets import CamelModel
+from app.schemas.event_drafts import HostedSetupFields, PublishedEventOut
+from app.schemas.form_reading import ReadForm, RefusesUnknownKeys, read_form
 
 
-class ConversionFields(MoneySettings):
+class ConversionForm(HostedSetupFields, RefusesUnknownKeys):
     """
-    What a host fills in to convert a listed event to hosted, named as in HostedDraftFields, whose
-    checks it goes through. Unset fields are missing, as when publishing.
+    What a host fills in to convert a listed event to hosted. Unset fields are missing, as when
+    publishing. A key it doesn't know is refused, so a client can't think it changed something the
+    event keeps, such as its name.
     """
 
-    host_profile: ProfilePublicId | None = None
-    team_size: TeamSizeText | None = None
-    game_title: GameDetailKey | None = None
-    game_mode: GameDetailKey | None = None
-    ruleset: GameDetailKey | None = None
-    format: FormatKey | None = None
-    best_of: BestOf | None = None
-    final_best_of: BestOf | None = None
-    max_entrants: EntrantLimit | None = None
-    min_entrants: EntrantLimit | None = None
-    restrictions: Restrictions | None = None
-    platform: PlatformKey | None = None
-    no_show_minutes: NoShowMinutes | None = None
-    signup_form: SignupForm | None = None
-    # Looser than what a hosted event may charge, as in HostedDraftFields: the host may start from
-    # what the listing charged, and hears of its limits along with the form's other problems.
-    entry_fee_cents: ListedCents | None = None
-    entry_fee: EntryFeeText | None = None
-    prize: PrizeText | None = None
-    admins: AdminPicks | None = None
+    known_fields = HostedSetupFields
 
 
-class ConversionForm(ConversionFields):
-    """
-    What converting takes. A key it doesn't know is refused, so a client can't think it changed
-    something the event keeps, such as its name.
-    """
+def _read_conversion_form(sent: dict[str, object]) -> ReadForm[ConversionForm]:
+    return read_form(ConversionForm, sent)
 
-    model_config = ConfigDict(extra="forbid")
 
-    @model_validator(mode="before")
-    @classmethod
-    def refuse_unknown_keys_at_any_depth(cls, sent: object) -> object:
-        # As in EventDraftForm: the config stops at the form's own keys.
-        ConversionFields.model_validate(sent, extra="forbid")
-        return sent
+# So a value outside its limits is reported with the form's other problems, and only once the
+# event is known to convert. The API description still shows the form and its limits.
+SentConversionForm = Annotated[
+    ReadForm[ConversionForm],
+    PlainValidator(_read_conversion_form, json_schema_input_type=ConversionForm),
+    Body(),
+]
 
 
 class ConversionStartOut(CamelModel):

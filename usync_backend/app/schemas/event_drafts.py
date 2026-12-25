@@ -7,10 +7,8 @@ from zoneinfo import available_timezones
 from pydantic import (
     AfterValidator,
     AwareDatetime,
-    ConfigDict,
     Field,
     StringConstraints,
-    model_validator,
 )
 
 from app.models.brackets import PaymentsData
@@ -37,6 +35,7 @@ from app.schemas.brackets import (
     Venue,
     within_supported_years,
 )
+from app.schemas.form_reading import RefusesUnknownKeys
 
 # A convention is published as a listed LAN, so this is the only place it has a type of its own.
 DraftEventType = Literal["league", "lan", "tournament", "convention"]
@@ -79,35 +78,22 @@ SkillLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=
 ImageReference = Annotated[str, Field(max_length=2048)]
 
 
-class SharedDraftFields(EventFields):
-    """
-    The fields of a Draft Event's form that both listed and hosted events use, each checked on its
-    own. Unset fields aren't filled in yet. Keys it doesn't have are ignored, so an old draft can
-    always be read.
-    """
+class EventSetupFields(EventFields):
+    """What every form that posts or converts an event has, each field checked on its own."""
 
-    hosting: Hosting | None = None
-    event_type: DraftEventType | None = None
     host_profile: ProfilePublicId | None = None
-    name: EventName | None = None
-    description: EventDescription | None = None
-    game: GameKey | None = None
     game_title: GameDetailKey | None = None
     game_mode: GameDetailKey | None = None
     platform: PlatformKey | None = None
     team_size: TeamSizeText | None = None
     best_of: BestOf | None = None
-    # Needs its UTC offset, or publishing couldn't tell whether it has passed.
-    starts_at: DraftStart | None = None
-    header_img: ImageReference | None = None
-    banner_img: ImageReference | None = None
 
 
-class HostedDraftFields(MoneySettings, SharedDraftFields):
-    """What publishing a hosted event reads from a draft."""
+class HostedSetupFields(MoneySettings, EventSetupFields):
+    """What a host settles for uSync to run their event, whether they publish or convert it."""
 
-    # Looser than what a hosted event may charge, which publishing checks: the draft may have been
-    # a listed one when this was saved.
+    # Looser than what a hosted event may charge, which publishing and converting check: the form
+    # may start from what a listed event charged.
     entry_fee_cents: ListedCents | None = None
     admins: AdminPicks | None = None
     format: FormatKey | None = None
@@ -116,12 +102,35 @@ class HostedDraftFields(MoneySettings, SharedDraftFields):
     max_entrants: EntrantLimit | None = None
     min_entrants: EntrantLimit | None = None
     restrictions: Restrictions | None = None
-    venue: Venue | None = None
     entry_fee: EntryFeeText | None = None
     prize: PrizeText | None = None
     no_show_minutes: NoShowMinutes | None = None
-    payments: PaymentsData | None = None
     signup_form: SignupForm | None = None
+
+
+class SharedDraftFields(EventSetupFields):
+    """
+    The fields of a Draft Event's form that both listed and hosted events use, each checked on its
+    own. Unset fields aren't filled in yet. Keys it doesn't have are ignored, so an old draft can
+    always be read.
+    """
+
+    hosting: Hosting | None = None
+    event_type: DraftEventType | None = None
+    name: EventName | None = None
+    description: EventDescription | None = None
+    game: GameKey | None = None
+    # Needs its UTC offset, or publishing couldn't tell whether it has passed.
+    starts_at: DraftStart | None = None
+    header_img: ImageReference | None = None
+    banner_img: ImageReference | None = None
+
+
+class HostedDraftFields(HostedSetupFields, SharedDraftFields):
+    """What publishing a hosted event reads from a draft."""
+
+    venue: Venue | None = None
+    payments: PaymentsData | None = None
 
 
 class ListedDraftFields(SharedDraftFields):
@@ -145,18 +154,10 @@ class EventDraftFields(ListedDraftFields, HostedDraftFields):
     """
 
 
-class EventDraftForm(EventDraftFields):
+class EventDraftForm(EventDraftFields, RefusesUnknownKeys):
     """What a host saves. A key it doesn't know is refused, so a typo doesn't lose their work."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    @model_validator(mode="before")
-    @classmethod
-    def refuse_unknown_keys_at_any_depth(cls, sent: object) -> object:
-        # The config stops at the form's own keys: the types inside it are shared with
-        # POST /brackets, which ignores unknown ones.
-        EventDraftFields.model_validate(sent, extra="forbid")
-        return sent
+    known_fields = EventDraftFields
 
 
 class EventDraftOut(CamelModel):
