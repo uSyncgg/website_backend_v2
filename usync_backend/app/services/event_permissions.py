@@ -24,7 +24,13 @@ from app.services import event_lifecycle as lifecycle
 from app.services.bracket_access import event_by_public_id, is_listed_lan_bracket
 from app.services.entries import entries_of, entry_accounts, my_team_roles, player_accounts
 from app.services.event_actions import Action
-from app.services.event_identity import EventAndBracket, facts_of, lock_event, lock_events
+from app.services.event_identity import (
+    EventAndBracket,
+    facts_of,
+    find_event,
+    lock_event,
+    lock_events,
+)
 from app.services.naming import account_profile_ids
 from app.services.stage_names import Stage
 
@@ -503,17 +509,29 @@ def deleting(actor: Actor) -> lifecycle.WholeEventAction:
 
 
 async def whole_event_for_action(
-    user_id: str, event_id: str, action: lifecycle.WholeEventAction, db: AsyncSession
+    user_id: str,
+    event_id: str,
+    action: lifecycle.WholeEventAction,
+    db: AsyncSession,
+    *,
+    lock: bool = True,
 ) -> ActingOnWhole:
     """
-    event_for_action, always row-locked, for an action on a whole event. A listed event's own stage
-    decides when, even if it has a staff-built bracket.
+    event_for_action for an action on a whole event. A listed event's own stage decides when, even
+    if it has a staff-built bracket.
 
     ::param event_id the event's own id, or its bracket's public id
+    ::param lock row-lock the event; only a request that changes nothing can go without
     """
 
-    target, actor = await locked_whole_event(user_id, event_id, db)
-    return await require_on_whole(actor, target, action, db, lock=True)
+    if lock:
+        target, actor = await locked_whole_event(user_id, event_id, db)
+    else:
+        found = await find_event(event_id, db)
+        if found is None:
+            _raise(EVENT_NOT_FOUND)
+        target, actor = found, await actor_on_whole(user_id, found, db)
+    return await require_on_whole(actor, target, action, db, lock=lock)
 
 
 async def locked_whole_event(
@@ -611,13 +629,19 @@ async def require_posting_as(
     if profile is None:
         _refuse_unrelated(None, action)
     roles: set[Role] = set()
-    if str(profile.account_id) == user_id and profile.type in HOSTING_PROFILE_TYPES:
+    if is_own_host_profile(user_id, profile):
         roles.add("hosting_profile_owner")
     if not profile.bracket_hosting:
         roles.add("without_bracket_hosting")
     actor = Actor(user_id, frozenset(roles), money_access=False, on_listed_lan_bracket=False)
     require(actor, action)
     return profile
+
+
+def is_own_host_profile(user_id: str, profile: Profiles) -> bool:
+    """Whether the profile is one the account can post events as, bracket hosting aside."""
+
+    return str(profile.account_id) == user_id and profile.type in HOSTING_PROFILE_TYPES
 
 
 def require_on_new_event(owner_id: uuid.UUID, account_id: uuid.UUID, action: Action) -> None:

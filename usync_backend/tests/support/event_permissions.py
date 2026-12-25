@@ -34,7 +34,7 @@ from tests.support.accounts import (
     create_staff,
     turn_off_bracket_hosting,
 )
-from tests.support.converting import conversion_form, convert, listed_tournament
+from tests.support.converting import conversion_form, convert, listed_tournament, starting_values
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_issues import let_no_shows_be_reported
 from tests.support.event_records import stored_event
@@ -838,6 +838,19 @@ async def _convert_listed_tournament(
     return outcome_of(await convert(client, event_id, actor, conversion_form(world.owner)))
 
 
+async def _see_conversion_form(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await starting_values(client, await _whole_event_id(world), actor))
+
+
+async def _see_conversion_form_of_listed_tournament(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    """As _convert_listed_tournament."""
+
+    event_id = await listed_tournament(client, world.owner)
+    return outcome_of(await starting_values(client, event_id, actor))
+
+
 _delete_by_bracket = _request("DELETE", lambda world: world.url)
 
 
@@ -976,6 +989,8 @@ ACTIONS: dict[str, Action] = {
     "cancel_event_by_event_id": Action(_cancel_by_event_id),
     "convert_event": Action(_convert),
     "convert_listed_tournament": Action(_convert_listed_tournament),
+    "see_conversion_form": Action(_see_conversion_form),
+    "see_conversion_form_of_listed_tournament": Action(_see_conversion_form_of_listed_tournament),
     "accept_admin_invite": Action(
         _request(
             "POST",

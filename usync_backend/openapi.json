@@ -780,6 +780,54 @@
         }
       }
     },
+    "/events/{event_id}/conversion": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Conversion Starting Values",
+        "description": "What the listing already says, for its owner's Convert to Hosted form to start with. Null where\nit doesn't say, or for a host profile that isn't one of the owner's. The prize is the one\nadvertised, for reference. Refused, with the same status and message, if the event can't\nconvert. Changes nothing.\n\n::param event_id the event's own id",
+        "operationId": "conversion_starting_values_events__event_id__conversion_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversionStartOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/events/{event_id}/convert": {
       "post": {
         "tags": [
@@ -8486,6 +8534,127 @@
         "type": "object",
         "title": "ConversionForm",
         "description": "What converting takes. A key it doesn't know is refused, so a client can't think it changed\nsomething the event keeps, such as its name."
+      },
+      "ConversionStartOut": {
+        "properties": {
+          "hostProfile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostprofile"
+          },
+          "entryFeeCents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entryfeecents"
+          },
+          "teamSize": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teamsize"
+          },
+          "gameTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gametitle"
+          },
+          "gameMode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gamemode"
+          },
+          "bestOf": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bestof"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "prizeCents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizecents"
+          },
+          "prizeBasis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "guaranteed",
+                  "entrant_based"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizebasis"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hostProfile",
+          "entryFeeCents",
+          "teamSize",
+          "gameTitle",
+          "gameMode",
+          "bestOf",
+          "platform",
+          "prizeCents",
+          "prizeBasis"
+        ],
+        "title": "ConversionStartOut",
+        "description": "What the listing already says, named as in ConversionForm. Null where it doesn't say. A listed\nevent's facts can be outside a hosted event's limits, which converting checks."
       },
       "ConvertedEventOut": {
         "properties": {

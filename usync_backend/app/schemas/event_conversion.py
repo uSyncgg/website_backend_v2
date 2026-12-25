@@ -1,8 +1,10 @@
 from pydantic import ConfigDict, model_validator
 
+from app.models.host_data import PrizeBasis
 from app.schemas.brackets import (
     AdminPicks,
     BestOf,
+    CamelModel,
     EntrantLimit,
     EntryFeeText,
     FormatKey,
@@ -60,6 +62,24 @@ class ConversionForm(ConversionFields):
         # As in EventDraftForm: the config stops at the form's own keys.
         ConversionFields.model_validate(sent, extra="forbid")
         return sent
+
+
+class ConversionStartOut(CamelModel):
+    """
+    What the listing already says, named as in ConversionForm. Null where it doesn't say. A listed
+    event's facts can be outside a hosted event's limits, which converting checks.
+    """
+
+    host_profile: str | None
+    entry_fee_cents: int | None
+    team_size: str | None
+    game_title: str | None
+    game_mode: str | None
+    best_of: int | None
+    platform: str | None
+    # The advertised prize, for reference. The form has its own prize settings.
+    prize_cents: int | None
+    prize_basis: PrizeBasis | None
 
 
 class ConvertedEventOut(PublishedEventOut):

@@ -222,6 +222,12 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     },
     # One that can convert, of the world's owner's.
     "convert_listed_tournament": {"hosted": row(NOT_FOUND, event_owner=ALLOWED)},
+    # What the form starts with, for the same events: refused as converting them is.
+    "see_conversion_form": {
+        "hosted": row(NOT_FOUND, event_owner=ALREADY_HOSTED),
+        "listed": row(NOT_FOUND, event_owner=STAFF_BUILT_CANT_CONVERT),
+    },
+    "see_conversion_form_of_listed_tournament": {"hosted": row(NOT_FOUND, event_owner=ALLOWED)},
     # Accepting the pending admin's invite.
     "accept_admin_invite": {
         "hosted": row(INVITE_NOT_FOUND, pending_event_admin=ALLOWED),
@@ -440,7 +446,12 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "delete_event": ("delete_event", "delete_event_by_event_id"),
     "delete_any_event": ("delete_event_before_cancelling_it",),
     "cancel_event": ("cancel_event", "cancel_event_by_event_id"),
-    "convert_event": ("convert_event", "convert_listed_tournament"),
+    "convert_event": (
+        "convert_event",
+        "convert_listed_tournament",
+        "see_conversion_form",
+        "see_conversion_form_of_listed_tournament",
+    ),
     "cancel_any_event": ("staff_cancel_event", "staff_cancel_event_by_event_id"),
     "cancel_event_that_held_money": ("staff_cancel_event_that_held_money",),
 }
