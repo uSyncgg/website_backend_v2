@@ -7,6 +7,7 @@ from typing import Literal, NamedTuple, TypedDict, Unpack
 from sqlalchemy import ColumnElement, Select, and_, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import contains_eager
 
 from app.models.brackets import BracketEvents
 from app.models.games import Games
@@ -291,6 +292,35 @@ async def _league_parent_paths(facts: NewEventFacts, db: AsyncSession) -> set[st
     return {f"/{path.strip('/').lower()}" for path in paths}
 
 
+def _has_id(event_id: str, *, by_listed_bracket: bool = True) -> ColumnElement[bool]:
+    """
+    ::param event_id the event's own id, or its bracket's public id
+    ::param by_listed_bracket whether a listed LAN is also found by its bracket's public id
+    """
+
+    try:
+        return Events.id == uuid.UUID(event_id)
+    except ValueError:
+        bracket_event = select(BracketEvents.event_id).where(BracketEvents.public_id == event_id)
+        is_event = Events.id == bracket_event.scalar_subquery()
+        return is_event if by_listed_bracket else and_(is_event, Events.hosting == "hosted")
+
+
+async def find_event(event_id: str, db: AsyncSession) -> EventAndBracket | None:
+    """lock_event without locking it, for a read."""
+
+    found = (
+        await db.execute(
+            select(Events, BracketEvents)
+            .outerjoin(BracketEvents, BracketEvents.event_id == Events.id)
+            .where(_has_id(event_id), Events.hosting.is_not(None))
+            # A bracket's own join to its event would leave out events with no bracket.
+            .options(contains_eager(BracketEvents.event))
+        )
+    ).first()
+    return EventAndBracket(found[0], found[1]) if found else None
+
+
 async def lock_event(
     event_id: str, db: AsyncSession, *, by_listed_bracket: bool = True
 ) -> EventAndBracket | None:
@@ -302,14 +332,7 @@ async def lock_event(
     ::param by_listed_bracket whether a listed LAN is also found by its bracket's public id
     """
 
-    try:
-        is_event = Events.id == uuid.UUID(event_id)
-    except ValueError:
-        bracket_event = select(BracketEvents.event_id).where(BracketEvents.public_id == event_id)
-        is_event = Events.id == bracket_event.scalar_subquery()
-        if not by_listed_bracket:
-            is_event = and_(is_event, Events.hosting == "hosted")
-    found = await lock_whole_events(is_event, db)
+    found = await lock_whole_events(_has_id(event_id, by_listed_bracket=by_listed_bracket), db)
     return found[0] if found else None
 
 

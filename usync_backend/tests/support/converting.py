@@ -45,3 +45,9 @@ async def show_images(event_id: str) -> None:
     async with AsyncSessionLocal.begin() as db:
         event = await db.get_one(Events, uuid.UUID(event_id))
         event.header_img, event.banner_img = "header.webp", "banner.webp"
+
+
+async def starting_values(
+    client: httpx.AsyncClient, event_id: object, account: Account
+) -> httpx.Response:
+    return await client.get(f"/events/{event_id}/conversion", headers=account.headers)

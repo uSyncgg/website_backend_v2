@@ -6,14 +6,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit
 from app.core.errors import Conflict
-from app.models.games import Games
-from app.models.host_data import Events
+from app.models.games import GameModes, Games, GameTitles
+from app.models.host_data import Events, PrizeBasis, TournamentEvents
+from app.models.users import Profiles
 from app.schemas.event_conversion import ConversionForm
 from app.schemas.event_drafts import HostedDraftFields
 from app.services import brackets
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account
-from app.services.event_identity import EventAndBracket, path_of
+from app.services.event_identity import EventAndBracket, path_of, team_size_label
 from app.services.pass_holds import has_passes
 
 # Convert to Hosted (GLOSSARY.md): an event owner turning their listed event into a hosted one
@@ -28,6 +29,54 @@ class ConvertedEventView(TypedDict):
     bracketPublicId: str
 
 
+class ConversionStartView(TypedDict):
+    hostProfile: str | None
+    entryFeeCents: int | None
+    teamSize: str | None
+    gameTitle: str | None
+    gameMode: str | None
+    bestOf: int | None
+    platform: str | None
+    prizeCents: int | None
+    prizeBasis: PrizeBasis | None
+
+
+async def conversion_start(user_id: str, event_id: str, db: AsyncSession) -> ConversionStartView:
+    """What the form starts with, from the listing. Refused as converting the event would be."""
+
+    event = (await _event_to_convert(user_id, event_id, db, lock=False)).event
+    # Only a listed tournament has match settings.
+    match_settings = (
+        await db.execute(
+            select(TournamentEvents, GameTitles.key, GameModes.key)
+            .outerjoin(GameTitles, GameTitles.id == TournamentEvents.game_title_id)
+            .outerjoin(GameModes, GameModes.id == TournamentEvents.game_mode_id)
+            .where(TournamentEvents.event_id == event.id)
+        )
+    ).first()
+    listed, game_title, game_mode = match_settings or (None, None, None)
+    return {
+        "hostProfile": await _own_host_profile(user_id, event, db),
+        "entryFeeCents": event.entry_fee_cents,
+        "teamSize": team_size_label(event.team_size) if event.team_size else None,
+        "gameTitle": game_title,
+        "gameMode": game_mode,
+        "bestOf": listed.best_of if listed else None,
+        "platform": listed.platform if listed else None,
+        "prizeCents": event.prize_cents,
+        "prizeBasis": event.prize_basis,
+    }
+
+
+async def _own_host_profile(user_id: str, event: Events, db: AsyncSession) -> str | None:
+    """The listing's host profile, unless converting would refuse it as not one of the owner's."""
+
+    if event.host_profile_id is None:
+        return None
+    profile = await db.get_one(Profiles, event.host_profile_id)
+    return profile.public_id if permissions.is_own_host_profile(user_id, profile) else None
+
+
 async def convert_to_hosted(
     user_id: str, event_id: str, form: ConversionForm, db: AsyncSession, after_commit: AfterCommit
 ) -> ConvertedEventView:
@@ -39,7 +88,7 @@ async def convert_to_hosted(
     # Before the event, as deleting the account or one of its profiles does. So the host profile
     # can't be deleted meanwhile.
     await lock_account(uuid.UUID(user_id), db)
-    event = (await _event_to_convert(user_id, event_id, db)).event
+    event = (await _event_to_convert(user_id, event_id, db, lock=True)).event
     bracket = await brackets.host_listed_event(
         user_id, event, await _hosted_form(form, event, db), db
     )
@@ -54,10 +103,14 @@ async def convert_to_hosted(
     return converted
 
 
-async def _event_to_convert(user_id: str, event_id: str, db: AsyncSession) -> EventAndBracket:
-    """The event, row-locked, once the account may convert it and the event can be converted."""
+async def _event_to_convert(
+    user_id: str, event_id: str, db: AsyncSession, *, lock: bool
+) -> EventAndBracket:
+    """The event, once the account may convert it and the event can be converted."""
 
-    acting = await permissions.whole_event_for_action(user_id, event_id, "convert_event", db)
+    acting = await permissions.whole_event_for_action(
+        user_id, event_id, "convert_event", db, lock=lock
+    )
     await _require_convertible(acting.target, db)
     return acting.target
 

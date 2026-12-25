@@ -16,7 +16,7 @@ from app.core.dependencies import (
 )
 from app.core.limiter import MODERATE, limiter
 from app.models.host_data import WagerEvents, XpEvents
-from app.schemas.event_conversion import ConversionForm, ConvertedEventOut
+from app.schemas.event_conversion import ConversionForm, ConversionStartOut, ConvertedEventOut
 from app.schemas.events import (
     LanBracketOut,
     LanInformationOut,
@@ -28,7 +28,12 @@ from app.schemas.events import (
     XpsOut,
 )
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
-from app.services.event_converting import ConvertedEventView, convert_to_hosted
+from app.services.event_converting import (
+    ConversionStartView,
+    ConvertedEventView,
+    conversion_start,
+    convert_to_hosted,
+)
 from app.services.event_deleting import delete_event as delete_whole_event
 from app.services.event_pages import lan_information_page, tournament_information_page
 from app.services.events import (
@@ -284,6 +289,24 @@ async def cancel_event(
     """
 
     return await cancel_as_owner(claims["sub"], event_id, db, after_commit)
+
+
+@router.get("/{event_id}/conversion", response_model=ConversionStartOut)
+async def conversion_starting_values(
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> ConversionStartView:
+    """
+    What the listing already says, for its owner's Convert to Hosted form to start with. Null where
+    it doesn't say, or for a host profile that isn't one of the owner's. The prize is the one
+    advertised, for reference. Refused, with the same status and message, if the event can't
+    convert. Changes nothing.
+
+    ::param event_id the event's own id
+    """
+
+    return await conversion_start(claims["sub"], event_id, db)
 
 
 @router.post("/{event_id}/convert", response_model=ConvertedEventOut)
