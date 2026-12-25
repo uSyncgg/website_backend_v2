@@ -63,7 +63,9 @@ SIGNED_UP_CANT_RUN_IT = Refused(
     409, "You're signed up to play in this event, so you can't be an admin of it."
 )
 ALREADY_HOSTED = Refused(409, "This event is already hosted on uSync.")
-LANS_CANT_CONVERT = Refused(409, "LANs can't be converted to hosted yet.")
+STAFF_BUILT_CANT_CONVERT = Refused(
+    409, "uSync staff built this event's bracket, so it can't be converted to hosted."
+)
 ALREADY_RUNS_IT = Refused(409, "You already run this event.")
 ALREADY_AN_ADMIN = Refused(409, "is already an admin.")
 ALREADY_INVITED = Refused(409, "is already invited.")
@@ -212,10 +214,11 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED),
         "listed": row(NOT_FOUND, event_owner=ALLOWED),
     },
-    # Converting the world's own event: the hosted one already is, and the listed one is a LAN.
+    # Converting the world's own event: the hosted one already is, and the listed one has a
+    # staff-built bracket.
     "convert_event": {
         "hosted": row(NOT_FOUND, event_owner=ALREADY_HOSTED),
-        "listed": row(NOT_FOUND, event_owner=LANS_CANT_CONVERT),
+        "listed": row(NOT_FOUND, event_owner=STAFF_BUILT_CANT_CONVERT),
     },
     # One that can convert, of the world's owner's.
     "convert_listed_tournament": {"hosted": row(NOT_FOUND, event_owner=ALLOWED)},
