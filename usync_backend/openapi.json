@@ -8242,6 +8242,80 @@
       },
       "ConversionForm": {
         "properties": {
+          "hostProfile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostprofile"
+          },
+          "gameTitle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gametitle"
+          },
+          "gameMode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gamemode"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(pc_allowed|console_only)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "teamSize": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([1-9]|10)v([1-9]|10)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teamsize"
+          },
+          "bestOf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bestof"
+          },
           "entryFeeCents": {
             "anyOf": [
               {
@@ -8312,66 +8386,20 @@
             ],
             "title": "Payoutstructure"
           },
-          "hostProfile": {
+          "admins": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 64,
-                "minLength": 1
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 10
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Hostprofile"
-          },
-          "teamSize": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^([1-9]|10)v([1-9]|10)$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Teamsize"
-          },
-          "gameTitle": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gametitle"
-          },
-          "gameMode": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gamemode"
-          },
-          "ruleset": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ruleset"
+            "title": "Admins"
           },
           "format": {
             "anyOf": [
@@ -8386,18 +8414,17 @@
             ],
             "title": "Format"
           },
-          "bestOf": {
+          "ruleset": {
             "anyOf": [
               {
-                "type": "integer",
-                "maximum": 9.0,
-                "minimum": 1.0
+                "type": "string",
+                "maxLength": 80
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Bestof"
+            "title": "Ruleset"
           },
           "finalBestOf": {
             "anyOf": [
@@ -8455,41 +8482,6 @@
             ],
             "title": "Restrictions"
           },
-          "platform": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^(pc_allowed|console_only)$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Platform"
-          },
-          "noShowMinutes": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 240.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Noshowminutes"
-          },
-          "signupForm": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SignupForm"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "entryFee": {
             "anyOf": [
               {
@@ -8514,26 +8506,34 @@
             ],
             "title": "Prize"
           },
-          "admins": {
+          "noShowMinutes": {
             "anyOf": [
               {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array",
-                "maxItems": 10
+                "type": "integer",
+                "maximum": 240.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Admins"
+            "title": "Noshowminutes"
+          },
+          "signupForm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignupForm"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "ConversionForm",
-        "description": "What converting takes. A key it doesn't know is refused, so a client can't think it changed\nsomething the event keeps, such as its name."
+        "description": "What a host fills in to convert a listed event to hosted. Unset fields are missing, as when\npublishing. A key it doesn't know is refused, so a client can't think it changed something the\nevent keeps, such as its name."
       },
       "ConversionStartOut": {
         "properties": {
@@ -9444,38 +9444,6 @@
       },
       "EventDraftFields": {
         "properties": {
-          "hosting": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "listed",
-                  "hosted"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hosting"
-          },
-          "eventType": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "league",
-                  "lan",
-                  "tournament",
-                  "convention"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Eventtype"
-          },
           "hostProfile": {
             "anyOf": [
               {
@@ -9488,44 +9456,6 @@
               }
             ],
             "title": "Hostprofile"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 5000
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "game": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 60,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Game"
           },
           "gameTitle": {
             "anyOf": [
@@ -9587,6 +9517,76 @@
               }
             ],
             "title": "Bestof"
+          },
+          "hosting": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "listed",
+                  "hosted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosting"
+          },
+          "eventType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "league",
+                  "lan",
+                  "tournament",
+                  "convention"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eventtype"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "game": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game"
           },
           "startsAt": {
             "anyOf": [
@@ -9790,18 +9790,6 @@
             ],
             "title": "Restrictions"
           },
-          "venue": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Venue"
-          },
           "entryFee": {
             "anyOf": [
               {
@@ -9839,20 +9827,32 @@
             ],
             "title": "Noshowminutes"
           },
-          "payments": {
+          "signupForm": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PaymentsData"
+                "$ref": "#/components/schemas/SignupForm"
               },
               {
                 "type": "null"
               }
             ]
           },
-          "signupForm": {
+          "venue": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/SignupForm"
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          },
+          "payments": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentsData"
               },
               {
                 "type": "null"
@@ -9984,38 +9984,6 @@
       },
       "EventDraftForm": {
         "properties": {
-          "hosting": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "listed",
-                  "hosted"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hosting"
-          },
-          "eventType": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "league",
-                  "lan",
-                  "tournament",
-                  "convention"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Eventtype"
-          },
           "hostProfile": {
             "anyOf": [
               {
@@ -10028,44 +9996,6 @@
               }
             ],
             "title": "Hostprofile"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 5000
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "game": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 60,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Game"
           },
           "gameTitle": {
             "anyOf": [
@@ -10127,6 +10057,76 @@
               }
             ],
             "title": "Bestof"
+          },
+          "hosting": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "listed",
+                  "hosted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosting"
+          },
+          "eventType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "league",
+                  "lan",
+                  "tournament",
+                  "convention"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eventtype"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "game": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game"
           },
           "startsAt": {
             "anyOf": [
@@ -10330,18 +10330,6 @@
             ],
             "title": "Restrictions"
           },
-          "venue": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Venue"
-          },
           "entryFee": {
             "anyOf": [
               {
@@ -10379,20 +10367,32 @@
             ],
             "title": "Noshowminutes"
           },
-          "payments": {
+          "signupForm": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PaymentsData"
+                "$ref": "#/components/schemas/SignupForm"
               },
               {
                 "type": "null"
               }
             ]
           },
-          "signupForm": {
+          "venue": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/SignupForm"
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          },
+          "payments": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentsData"
               },
               {
                 "type": "null"
@@ -14389,6 +14389,27 @@
         ],
         "title": "QueueOut"
       },
+      "ReadForm_ConversionForm_": {
+        "properties": {
+          "_fields": {
+            "$ref": "#/components/schemas/ConversionForm"
+          },
+          "_unusable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unusable",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "_fields"
+        ],
+        "title": "ReadForm",
+        "description": "::param _unusable the keys left out of the fields because their types refuse their values"
+      },
       "ReceiptOut": {
         "properties": {
           "payment_status": {
@@ -16495,6 +16516,30 @@
             ],
             "title": "Prize Basis"
           },
+          "entry_fee_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Fee Text",
+            "description": "What a hosted event's host says of its fee, such as one paid outside uSync. Null if they say nothing, and for a listed event."
+          },
+          "prize_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prize Text",
+            "description": "What a hosted event's host says of its prize. Null if they say nothing, and for a listed event."
+          },
           "url": {
             "type": "string",
             "title": "Url"
@@ -16537,6 +16582,8 @@
           "entry_fee_cents",
           "prize_cents",
           "prize_basis",
+          "entry_fee_text",
+          "prize_text",
           "url",
           "header_img",
           "banner_img",

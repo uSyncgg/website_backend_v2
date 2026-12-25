@@ -5,6 +5,7 @@ import pytest
 
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.completed_events import complete_event
+from tests.support.event_records import stored_bracket
 from tests.support.hosted_events import (
     ENTRY_FUNDED,
     GUARANTEED,
@@ -15,6 +16,7 @@ from tests.support.hosted_events import (
     posted,
     seed_and_publish,
 )
+from tests.support.information_pages import LAN_PAGE, TOURNAMENT_PAGE
 from tests.support.listed_brackets import create_bracket
 from tests.support.money import fund_wallet
 from tests.support.passes import add_tier, create_lan
@@ -23,9 +25,6 @@ from tests.support.whole_events import cancel
 
 # A LAN's or tournament's information page, found by its path however the event is hosted. What a
 # listed one shows is in test_listing_responses.py and test_publishing_listed_events.py.
-
-LAN_PAGE = "/events/lans/friday-cup/information"
-TOURNAMENT_PAGE = "/events/tournaments/friday-cup/information"
 
 
 async def page_at(client: httpx.AsyncClient, url: str) -> dict[str, Any]:
@@ -48,9 +47,8 @@ async def test_a_hosted_lan_has_an_information_page(client: httpx.AsyncClient):
 
     page = await page_at(client, LAN_PAGE)
 
-    event_id = page.pop("event_id")
-    assert event_id is not None
     assert page == {
+        "event_id": (await stored_bracket(public_id))["event_id"],
         "hosting": "hosted",
         "bracket_public_id": public_id,
         "name": "Friday Cup",
@@ -119,9 +117,8 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
 
     page = await page_at(client, TOURNAMENT_PAGE)
 
-    event_id = page.pop("event_id")
-    assert event_id is not None
     assert page == {
+        "event_id": (await stored_bracket(public_id))["event_id"],
         "hosting": "hosted",
         "bracket_public_id": public_id,
         "name": "Friday Cup",
@@ -142,6 +139,8 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
         "skills": [],
         "starts_at": "2030-01-01T18:00:00Z",
         "entry_fee_cents": 500,
+        "entry_fee_text": None,
+        "prize_text": None,
         "prize_cents": None,
         "prize_basis": "entrant_based",
         "url": f"https://www.usync.gg/brackets/{public_id}",
@@ -174,6 +173,18 @@ async def test_a_hosted_tournament_shows_what_it_costs_and_pays(
 
     page = await page_at(client, TOURNAMENT_PAGE)
     assert (page["entry_fee_cents"], page["prize_cents"], page["prize_basis"]) == money
+
+
+@pytest.mark.parametrize("wallet_money", [{}, ENTRY_FUNDED], ids=["free", "with an entry fee"])
+async def test_a_hosted_tournament_shows_what_its_host_says_of_its_fee_and_prize(
+    client: httpx.AsyncClient, wallet_money: dict[str, Any]
+):
+    host = await create_account("host")
+
+    await posted(client, host, entryFee="$10 at the door", prize="A trophy", **wallet_money)
+
+    page = await page_at(client, TOURNAMENT_PAGE)
+    assert (page["entry_fee_text"], page["prize_text"]) == ("$10 at the door", "A trophy")
 
 
 @pytest.mark.parametrize(

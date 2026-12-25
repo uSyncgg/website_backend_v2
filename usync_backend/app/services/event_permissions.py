@@ -31,6 +31,7 @@ from app.services.event_identity import (
     lock_event,
     lock_events,
 )
+from app.services.event_occasions import HostingOccasion
 from app.services.naming import account_profile_ids
 from app.services.stage_names import Stage
 
@@ -143,7 +144,8 @@ INVITEE: frozenset[Who] = frozenset({"invitee"})
 RUNS_THE_EVENT: frozenset[Who] = frozenset({"event_owner", "event_admin", "pending_event_admin"})
 SIGNED_UP: frozenset[Who] = frozenset({"signed_up"})
 HOSTING_PROFILE_OWNER: frozenset[Who] = frozenset({"hosting_profile_owner"})
-HOST_PROFILE_ONLY = Refusal(NotAllowed, "Post events from a host profile.")
+# Worded by what the account is doing (event_occasions).
+HOST_PROFILE_ONLY = Refusal(NotAllowed, "{host_profile_only}")
 
 
 TEAM_OWNER_OR_CAPTAIN: frozenset[Who] = frozenset({"team_owner", "team_captain"})
@@ -338,8 +340,9 @@ def _refusal(actor: Actor, action: Action) -> Refusal | None:
     return rule.listed_refusal if actor.on_listed_lan_bracket else None
 
 
-def _raise(refusal: Refusal, name: str = "") -> NoReturn:
-    raise refusal.error(refusal.message.format(name=name))
+def _raise(refusal: Refusal, name: str = "", host_profile_only: str = "") -> NoReturn:
+    message = refusal.message.format(name=name, host_profile_only=host_profile_only)
+    raise refusal.error(message)
 
 
 def can(actor: Actor, action: Action) -> bool:
@@ -618,6 +621,7 @@ async def require_posting_as(
     user_id: str,
     profile_public_id: str,
     action: Literal["post_listed_event", "post_hosted_event"],
+    occasion: HostingOccasion,
     db: AsyncSession,
 ) -> Profiles:
     """
@@ -627,14 +631,16 @@ async def require_posting_as(
 
     profile = await db.scalar(select(Profiles).where(Profiles.public_id == profile_public_id))
     if profile is None:
-        _refuse_unrelated(None, action)
+        _raise(RULES[action].refusal, host_profile_only=occasion.host_profile_only)
     roles: set[Role] = set()
     if is_own_host_profile(user_id, profile):
         roles.add("hosting_profile_owner")
     if not profile.bracket_hosting:
         roles.add("without_bracket_hosting")
     actor = Actor(user_id, frozenset(roles), money_access=False, on_listed_lan_bracket=False)
-    require(actor, action)
+    refusal = _refusal(actor, action)
+    if refusal is not None:
+        _raise(refusal, host_profile_only=occasion.host_profile_only)
     return profile
 
 

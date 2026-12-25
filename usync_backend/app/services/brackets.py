@@ -88,6 +88,7 @@ from app.services.entries import (
 )
 from app.services.event_actions import Action
 from app.services.event_identity import facts_of
+from app.services.event_occasions import CONVERTING, OPENING_SIGN_UPS, POSTING, HostingOccasion
 from app.services.naming import joined_names, moderate_name, new_public_id
 from app.services.notifications import notify
 
@@ -1350,12 +1351,17 @@ async def publish_hosted_event(
     event = _new_bracket_event(form, settings)
     lifecycle.start_sign_ups(event, registration_open)
     await event_identity.add_hosted_event(event, _new_event_facts(event_id, form, checked), db)
-    await _start_hosting(event, settings, db)
+    await _start_hosting(event, settings, POSTING, db)
     return event
 
 
 async def host_listed_event(
-    user_id: str, event: Events, form: HostedDraftFields, db: AsyncSession
+    user_id: str,
+    event: Events,
+    form: HostedDraftFields,
+    db: AsyncSession,
+    *,
+    problems: FieldProblems,
 ) -> BracketEvents:
     """
     publish_hosted_event for a listed event, which becomes hosted with registration open. The event
@@ -1363,11 +1369,11 @@ async def host_listed_event(
     has locked the event and checked that it can convert, and commits.
 
     ::param form the host's settings, with the event's own type and game
+    ::param problems what's already wrong with the form, reported along with the rest
     """
 
-    problems = FieldProblems()
     with problems.gathering():
-        host = await event_posting.check_host(user_id, form, "post_hosted_event", db)
+        host = await event_posting.check_host(user_id, form, "post_hosted_event", CONVERTING, db)
     with problems.gathering():
         settings = await _check_hosted_settings(uuid.UUID(user_id), form, db)
     problems.raise_if_any()
@@ -1376,27 +1382,22 @@ async def host_listed_event(
     await event_identity.convert_to_hosted(
         bracket, event, db, host_profile_id=host.id, team_size=settings.team_size
     )
-    await _start_hosting(bracket, settings, db, try_again="convert the event")
+    await _start_hosting(bracket, settings, CONVERTING, db)
     return bracket
 
 
 async def _start_hosting(
     event: BracketEvents,
     settings: _HostedSettings,
+    occasion: HostingOccasion,
     db: AsyncSession,
-    *,
-    try_again: str = "open sign-ups",
 ) -> None:
-    """
-    Invites a new hosted event's admins, and takes its guarantee if registration is open.
-
-    ::param try_again as fund_guarantee takes it
-    """
+    """Invites a new hosted event's admins, and takes its guarantee if registration is open."""
 
     for player in settings.admins:
         _add_admin_invite(event, player, db)
     if lifecycle.sign_ups_open(event):
-        await money.fund_guarantee(event, db, try_again=try_again)
+        await money.fund_guarantee(event, occasion, db)
 
 
 def _new_bracket_event(form: HostedEventForm, settings: _HostedSettings) -> BracketEvents:
@@ -1543,7 +1544,7 @@ async def update_event(
         setattr(event, key, value)
     await db.flush()
     if lifecycle.sign_ups_open(event):
-        await money.fund_guarantee(event, db)
+        await money.fund_guarantee(event, OPENING_SIGN_UPS, db)
     await _refresh_and_notify(event, entries, db)
     await db.commit()
     return await _event_out(event, user_id, db)

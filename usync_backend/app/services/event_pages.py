@@ -1,3 +1,5 @@
+from typing import Literal, TypedDict
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
@@ -5,13 +7,13 @@ from sqlalchemy.orm import contains_eager
 from app.core.errors import NotFound
 from app.models.brackets import BracketEvents
 from app.models.games import GameModes, Games, GameTitles
-from app.models.host_data import Events, LanEvents, PrizeBasis, TournamentEvents
+from app.models.host_data import Events, LanEvents, PrizeBasis, Region, TournamentEvents
 from app.models.users import Profiles
 from app.schemas.brackets import DEFAULT_ENTRY_FEE_TEXT
 from app.schemas.events import LanInformationOut, TournamentOut
 from app.services import BASE_URL
 from app.services import event_lifecycle as lifecycle
-from app.services.bracket_access import bracket_of
+from app.services.bracket_access import bracket_event_of
 from app.services.event_identity import team_size_label
 from app.services.listed_lans import (
     entry_fee_line,
@@ -23,10 +25,34 @@ from app.services.listed_lans import (
     prize_line,
 )
 from app.services.naming import profile_summary
+from app.services.stage_names import Stage
 
 # LANs' and tournaments' information pages, whose address stays the same when a listed event
 # converts to hosted. The live site shows `url` as "Join Now" for either kind, so a hosted event's
 # is its bracket's public page.
+
+
+class _HostedFacts(TypedDict):
+    """The fields of an InformationPage, and its `url`, for a hosted event."""
+
+    hosting: Literal["hosted"]
+    bracket_public_id: str
+    stage: Stage
+    url: str
+
+
+class _HostedTournamentFacts(TypedDict):
+    """The fields of TournamentOut that a hosted tournament's bracket decides."""
+
+    platform: str
+    best_of: int
+    regions: list[Region]
+    skills: list[str]
+    entry_fee_cents: int | None
+    prize_cents: int | None
+    prize_basis: PrizeBasis | None
+    entry_fee_text: str | None
+    prize_text: str | None
 
 
 async def lan_information_page(path: str, db: AsyncSession) -> LanInformationOut:
@@ -44,14 +70,12 @@ async def lan_information_page(path: str, db: AsyncSession) -> LanInformationOut
 
 async def _hosted_lan_page(lan: LanEvents, db: AsyncSession) -> LanInformationOut:
     event = lan.event
-    bracket = (
-        await db.scalars(select(BracketEvents).where(BracketEvents.event_id == event.id))
-    ).one()
+    bracket = await bracket_event_of(event, db)
     is_past = await db.scalars(select(lifecycle.past_event_clause()).where(Events.id == event.id))
     return LanInformationOut.model_validate(
-        lan_facts(lan)
-        | await _hosted_facts(bracket, db)
-        | {
+        {
+            **lan_facts(lan),
+            **await _hosted_facts(bracket, db),
             "details": host_written_details(event),
             "fee_details": _hosted_fee_details(bracket),
             "archived": is_past.one(),
@@ -134,38 +158,41 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
             "entry_fee_cents": event.entry_fee_cents,
             "prize_cents": event.prize_cents,
             "prize_basis": event.prize_basis,
+            "entry_fee_text": None,
+            "prize_text": None,
         }
     )
 
 
-def _hosted_tournament_facts(bracket: BracketEvents) -> dict[str, object]:
+def _hosted_tournament_facts(bracket: BracketEvents) -> _HostedTournamentFacts:
     return {
         "platform": bracket.platform,
         "best_of": bracket.best_of,
         "regions": [],
         "skills": [],
-        "entry_fee_cents": 0 if _is_free(bracket) else bracket.entry_fee_cents,
+        "entry_fee_cents": 0 if _has_no_entry_fee(bracket) else bracket.entry_fee_cents,
         "prize_cents": bracket.guarantee_cents,
         "prize_basis": _prize_basis(bracket),
+        "entry_fee_text": _entry_fee_text(bracket),
+        "prize_text": bracket.prize or None,
     }
 
 
-async def _hosted_facts(bracket: BracketEvents, db: AsyncSession) -> dict[str, object]:
-    """The fields of an InformationPage, and its `url`, for a hosted event."""
-
+async def _hosted_facts(bracket: BracketEvents, db: AsyncSession) -> _HostedFacts:
     return {
         "hosting": "hosted",
         "bracket_public_id": bracket.public_id,
-        "stage": lifecycle.stage_of(bracket, await bracket_of(bracket.id, db)),
+        "stage": await lifecycle.hosted_stage_of(bracket, db),
         "url": f"{BASE_URL}/brackets/{bracket.public_id}",
     }
 
 
 def _hosted_fee_details(bracket: BracketEvents) -> list[str]:
-    if bracket.entry_fee_cents or _is_free(bracket):
+    entry_fee_text = _entry_fee_text(bracket)
+    if bracket.entry_fee_cents or entry_fee_text is None:
         lines = [entry_fee_line(bracket.entry_fee_cents)]
     else:
-        lines = [bracket.entry_fee]
+        lines = [entry_fee_text]
     prize_basis = _prize_basis(bracket)
     if prize_basis:
         lines.append(prize_line(bracket.guarantee_cents, prize_basis))
@@ -174,10 +201,15 @@ def _hosted_fee_details(bracket: BracketEvents) -> list[str]:
     return lines
 
 
-def _is_free(bracket: BracketEvents) -> bool:
+def _has_no_entry_fee(bracket: BracketEvents) -> bool:
     # With no entry fee through the wallet, the host's own words can still name a price, such as
     # its passes'.
-    return not bracket.entry_fee_cents and bracket.entry_fee in ("", DEFAULT_ENTRY_FEE_TEXT)
+    return not bracket.entry_fee_cents and _entry_fee_text(bracket) is None
+
+
+def _entry_fee_text(bracket: BracketEvents) -> str | None:
+    # Every event is given the default, even one that charges a fee.
+    return None if bracket.entry_fee in ("", DEFAULT_ENTRY_FEE_TEXT) else bracket.entry_fee
 
 
 def _prize_basis(bracket: BracketEvents) -> PrizeBasis | None:

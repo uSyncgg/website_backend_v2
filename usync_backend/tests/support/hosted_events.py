@@ -28,7 +28,7 @@ from app.models.wallet import (
 from app.services.event_identity import NewEventFacts, add_hosted_event
 from tests.support.accounts import Account, create_account
 from tests.support.money import fund_wallet, write_to_ledger
-from tests.support.responses import json_list, json_object
+from tests.support.responses import as_object, json_list, json_object
 from tests.support.whole_events import staff_cancel
 
 EventAccount = Literal["event_pool", "event_guarantee"]
@@ -79,6 +79,13 @@ class HostedEvent:
 class Entry:
     id: uuid.UUID
     team: Team
+
+
+async def hosted_events(client: httpx.AsyncClient, account: Account) -> list[dict[str, Any]]:
+    """The hosted events the account runs, as its hosting list shows them."""
+
+    page = json_object(await client.get("/brackets/hosting", headers=account.headers))
+    return [as_object(event) for event in page["events"]]
 
 
 async def create_team(players: int = 2, *, captains: int = 1) -> Team:

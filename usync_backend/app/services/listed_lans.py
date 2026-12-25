@@ -1,7 +1,8 @@
 import uuid
+from typing import TypedDict
 
 from fastapi import HTTPException
-from sqlalchemy import Select, select
+from sqlalchemy import ColumnElement, Select, and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
@@ -15,6 +16,34 @@ from app.services.event_money import money
 
 # What the API calls the game of a LAN that has none.
 CONVENTIONS = "Conventions"
+
+
+class LanFacts(TypedDict):
+    """The fields of LanFields that a listed and a hosted LAN show the same way."""
+
+    event_id: uuid.UUID
+    name: str | None
+    date: str
+    location: str
+    header_img: str
+    banner_img: str
+    verified: bool
+    path: str | None
+    lat: float
+    long: float
+    game: str
+    seo_title: str | None
+    seo_description: str | None
+
+
+def is_convention(event: Events) -> bool:
+    return event.event_type == "lan" and event.game_id is None
+
+
+def convention_clause() -> ColumnElement[bool]:
+    """is_convention as a SQL condition on Events, for queries."""
+
+    return and_(Events.event_type == "lan", Events.game_id.is_(None))
 
 
 def listed_and_hosted_lans() -> Select[tuple[LanEvents]]:
@@ -44,7 +73,7 @@ def listed_lans_of(game: str) -> Select[tuple[LanEvents]]:
     """The listed LANs of one of uSync's games, by its name, or the conventions."""
 
     if game == CONVENTIONS:
-        return listed_lans().where(Events.game_id.is_(None))
+        return listed_lans().where(convention_clause())
     return listed_lans().where(Games.name == game)
 
 
@@ -102,7 +131,9 @@ def host_written_details(event: Events) -> list[str]:
 def _fee_details(event: Events) -> list[str]:
     if not _is_host_posted(event):
         return event.fee_details
-    lines = [entry_fee_line(event.entry_fee_cents, payer="player" if event.game_id else "person")]
+    lines = [
+        entry_fee_line(event.entry_fee_cents, payer="person" if is_convention(event) else "player")
+    ]
     if event.prize_cents:
         lines.append(prize_line(event.prize_cents, event.prize_basis))
     return lines
@@ -123,9 +154,7 @@ def lan_game(event: Events) -> str:
     return event.game.name if event.game else CONVENTIONS
 
 
-def lan_facts(lan: LanEvents) -> dict[str, object]:
-    """The fields of LanFields that a listed and a hosted LAN show the same way."""
-
+def lan_facts(lan: LanEvents) -> LanFacts:
     event = lan.event
     return {
         "event_id": lan.event_id,

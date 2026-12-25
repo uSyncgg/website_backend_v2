@@ -84,6 +84,8 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
         "skills": ["Amateur"],
         "starts_at": "2030-01-05T03:00:00Z",
         "entry_fee_cents": 60_000,
+        "entry_fee_text": None,
+        "prize_text": None,
         "prize_cents": 100_000,
         "prize_basis": "entrant_based",
         "url": "https://example.gg/friday-cup",

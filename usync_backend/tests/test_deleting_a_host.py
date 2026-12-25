@@ -26,7 +26,7 @@ from tests.support.hosted_events import (
     live_event,
 )
 from tests.support.listed_brackets import create_bracket
-from tests.support.listings import create_league
+from tests.support.listings import autumn_league
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.outside_services import OutsideServices
 from tests.support.passes import Lan, add_tier, create_lan, order_up_to_payment, order_with_status
@@ -104,16 +104,7 @@ async def test_every_unfinished_event_is_named_listed_or_hosted(client: httpx.As
     event = await create_event(name="Hosted Cup")
     await create_lan(host=event.host, name="Frag Fest")
     # Claimed, so it shows no host profile.
-    await create_league(
-        owner=event.host,
-        name="Autumn League",
-        path="/autumn-league",
-        game="Halo",
-        url="https://example.com",
-        team_size="4v4",
-        seasonality="Fall",
-        region="NA",
-    )
+    await autumn_league(owner=event.host)
 
     refused = await leave(client, event.host, "account")
 

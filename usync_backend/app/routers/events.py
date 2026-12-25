@@ -16,7 +16,7 @@ from app.core.dependencies import (
 )
 from app.core.limiter import MODERATE, limiter
 from app.models.host_data import WagerEvents, XpEvents
-from app.schemas.event_conversion import ConversionForm, ConversionStartOut, ConvertedEventOut
+from app.schemas.event_conversion import ConversionStartOut, ConvertedEventOut, SentConversionForm
 from app.schemas.events import (
     LanBracketOut,
     LanInformationOut,
@@ -315,7 +315,7 @@ async def convert_event(
     request: Request,
     response: Response,
     event_id: str,
-    body: ConversionForm,
+    body: SentConversionForm,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
     after_commit: AfterCommit = Depends(get_after_commit),

@@ -17,7 +17,6 @@ from tests.support.accounts import (
     turn_off_bracket_hosting,
 )
 from tests.support.converting import (
-    TOURNAMENT_PAGE,
     conversion_form,
     convert,
     listed_tournament,
@@ -37,11 +36,13 @@ from tests.support.hosted_events import (
     create_team,
     entered_teams,
     event_page,
+    hosted_events,
     register,
     seed_and_publish,
 )
+from tests.support.information_pages import LAN_PAGE, TOURNAMENT_PAGE
 from tests.support.listed_brackets import add_listed_entrant, create_bracket, list_entrants
-from tests.support.listings import create_league
+from tests.support.listings import AUTUMN_LEAGUE_PAGE, autumn_league
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.money import fund_wallet
 from tests.support.notifications import notifications
@@ -55,12 +56,11 @@ from tests.support.passes import (
 )
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
 from tests.support.wallets import WalletBalances, freeze_wallet, wallet_balances
-from tests.support.whole_events import cached_listings_with, cancel
+from tests.support.whole_events import DAY, cached_listings_with, cancel, lan_starting
 
 # An event owner converting their listed event to hosted. Who may, and in which stages, is in
 # test_event_permissions.py and test_event_stages.py.
 
-LAN_PAGE = "/events/lans/friday-cup/information"
 CALL_OF_DUTY = {"game": "call_of_duty", "gameTitle": "black_ops_7"}
 HALO_FORM = {"gameTitle": "halo_3", "teamSize": "4v4"}
 HAS_PASSES = "LANs with passes on uSync can't be converted to hosted yet."
@@ -68,13 +68,7 @@ STAFF_BUILT = (
     "uSync staff built this event's bracket, so it can't be converted to hosted. Contact uSync "
     "support."
 )
-
-
-async def hosted_events(client: httpx.AsyncClient, host: Account) -> list[str]:
-    """The public ids of the hosted events the account runs."""
-
-    page = json_object(await client.get("/brackets/hosting", headers=host.headers))
-    return [event["id"] for event in page["events"]]
+NOT_USABLE = "The {} you entered can't be used. Enter it again."
 
 
 async def hosted_event(
@@ -182,7 +176,7 @@ async def test_teams_find_enter_and_play_a_converted_tournament(client: httpx.As
         "/brackets/discover", params={"game": "call_of_duty", "type": "tournament"}
     )
     assert [event["id"] for event in json_object(found)["events"]] == [public_id]
-    assert await hosted_events(client, host) == [public_id]
+    assert [event["id"] for event in await hosted_events(client, host)] == [public_id]
     event = await hosted_event(public_id, host)
     for _ in range(2):
         entered = json_object(await register(client, event, await create_team()))
@@ -455,29 +449,18 @@ async def test_a_lan_converts_with_a_different_entry_fee_and_prize(client: httpx
 # ---- what can't convert ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("form", "page", "reason"),
-    [
-        (
-            LISTED_CONVENTION,
-            LAN_PAGE,
-            "uSync can't host a convention, so it can't be converted to hosted.",
-        ),
-    ],
-    ids=["convention"],
-)
-async def test_an_event_that_cant_convert_yet_stays_listed(
-    client: httpx.AsyncClient, form: dict[str, Any], page: str, reason: str
-):
+async def test_a_convention_cant_convert(client: httpx.AsyncClient):
     host = await create_account("host")
-    event_id = await listed_tournament(client, host, **form)
-    listed = json_object(await client.get(page))
+    event_id = await listed_tournament(client, host, **LISTED_CONVENTION)
+    listed = json_object(await client.get(LAN_PAGE))
 
     # Before anything about the form, so the host doesn't fix it for nothing.
     refused = await convert(client, event_id, host, {})
 
-    assert_refused(refused, 409, reason)
-    assert json_object(await client.get(page)) == listed
+    assert_refused(
+        refused, 409, "uSync can't host a convention, so it can't be converted to hosted."
+    )
+    assert json_object(await client.get(LAN_PAGE)) == listed
     assert await hosted_events(client, host) == []
 
 
@@ -522,23 +505,41 @@ async def test_a_lan_with_a_staff_built_bracket_stays_listed(client: httpx.Async
 
 async def test_a_league_cant_convert(client: httpx.AsyncClient):
     owner = await create_account("host")
-    league_id = await create_league(
-        owner=owner,
-        name="Autumn League",
-        path="/autumn-league",
-        game="Halo",
-        url="https://example.com",
-        team_size="4v4",
-        seasonality="Fall",
-        region="NA",
-    )
-    page = "/events/leagues/Halo/autumn-league/information"
-    listed = json_object(await client.get(page))
+    league_id = await autumn_league(owner=owner)
+    listed = json_object(await client.get(AUTUMN_LEAGUE_PAGE))
 
     refused = await convert(client, league_id, owner, conversion_form(owner))
 
     assert_refused(refused, 409, "Leagues can't be converted to hosted yet.")
-    assert json_object(await client.get(page)) == listed
+    assert json_object(await client.get(AUTUMN_LEAGUE_PAGE)) == listed
+
+
+@pytest.mark.parametrize("why", ["underway", "complete", "cancelled", "another account", "staff"])
+async def test_an_event_refused_for_who_or_when_reads_as_it_did(
+    client: httpx.AsyncClient, why: str
+):
+    owner = await create_account("host")
+    match why:
+        case "underway":
+            lan = await lan_starting(-DAY, days=5, path="/friday-cup", host=owner)
+        case "complete":
+            lan = await lan_starting(-5 * DAY, path="/friday-cup", host=owner)
+        case _:
+            lan = await create_lan(path="/friday-cup", host=owner)
+    if why == "cancelled":
+        json_object(await cancel(client, lan.event_id, owner))
+    actor = owner
+    if why == "another account":
+        actor = await create_account("host")
+    elif why == "staff":
+        actor = await create_staff(can_manage_money=True)
+    listed = json_object(await client.get(LAN_PAGE))
+
+    refused = await convert(client, lan.event_id, actor, conversion_form(owner, **HALO_FORM))
+
+    assert refused.status_code == (404 if why in ("another account", "staff") else 409)
+    assert json_object(await client.get(LAN_PAGE)) == listed
+    assert await hosted_events(client, owner) == []
 
 
 # ---- what's wrong with the form --------------------------------------------------------
@@ -551,7 +552,7 @@ async def test_a_league_cant_convert(client: httpx.AsyncClient):
             CALL_OF_DUTY | {"gameMode": "hardpoint"},
             {},
             {
-                "hostProfile": "Pick a host profile to post this event from.",
+                "hostProfile": "Pick a host profile to convert this event with.",
                 "teamSize": "Pick a team size.",
                 "format": "Pick one of the bracket formats offered.",
                 "bestOf": "Pick a best of.",
@@ -573,7 +574,7 @@ async def test_a_league_cant_convert(client: httpx.AsyncClient):
                 "ruleset": "cdl",
             },
             {
-                "hostProfile": "Pick a host profile to post this event from.",
+                "hostProfile": "Pick a host profile to convert this event with.",
                 "teamSize": "Both sides need the same team size.",
                 "format": "Pick one of the bracket formats offered.",
                 "bestOf": "Best of has to be odd.",
@@ -601,6 +602,64 @@ async def test_every_problem_with_the_form_is_reported_at_once(
     assert_refused_for(refused, problems)
     assert json_object(await client.get(TOURNAMENT_PAGE)) == listed
     assert await hosted_events(client, host) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "label"),
+    [
+        ("teamSize", "eleven", "team size"),
+        ("maxEntrants", 5_000, "max entrants"),
+        ("guaranteeCents", 0, "guarantee cents"),
+        ("payoutStructure", [], "payout structure"),
+        ("noShowMinutes", "soon", "no show minutes"),
+        ("signupForm", {"questions": [{"label": ""}, {"type": "number"}]}, "signup form"),
+        ("format", "single\0elim", "format"),
+    ],
+)
+async def test_a_value_no_hosted_event_could_have_is_a_problem_with_its_field(
+    client: httpx.AsyncClient, field: str, value: object, label: str
+):
+    host = await create_account("host")
+    event_id = await listed_tournament(client, host)
+    form = conversion_form(host, finalBestOf=2, **GUARANTEED) | {field: value}
+
+    refused = await convert(client, event_id, host, form)
+
+    assert_refused_for(
+        refused, {field: NOT_USABLE.format(label), "finalBestOf": "Finals need an odd best of."}
+    )
+    assert json_object(await client.get(TOURNAMENT_PAGE))["hosting"] == "listed"
+
+
+async def test_a_value_out_of_range_is_reported_with_everything_missing(client: httpx.AsyncClient):
+    host = await create_account("host")
+    event_id = await listed_tournament(client, host)
+
+    refused = await convert(client, event_id, host, {"bestOf": 99})
+
+    assert_refused_for(
+        refused,
+        {
+            "hostProfile": "Pick a host profile to convert this event with.",
+            "teamSize": "Pick a team size.",
+            "format": "Pick one of the bracket formats offered.",
+            "bestOf": NOT_USABLE.format("best of"),
+        },
+    )
+
+
+async def test_values_out_of_range_wait_until_the_event_can_convert_and_the_host_is_theirs(
+    client: httpx.AsyncClient,
+):
+    host, other = await create_account("host"), await create_account("host")
+    event_id = await listed_tournament(client, host)
+    lan = await create_lan(owner=host, game="Conventions")
+
+    hidden = await convert(client, event_id, other, {"bestOf": 99})
+    convention = await convert(client, lan.event_id, host, {"bestOf": 99})
+    not_theirs = await convert(client, event_id, host, conversion_form(other, bestOf=99))
+
+    assert (hidden.status_code, convention.status_code, not_theirs.status_code) == (404, 409, 403)
 
 
 @pytest.mark.parametrize(
@@ -647,7 +706,7 @@ async def test_the_host_must_be_one_of_the_owners_host_profiles(
 
     refused = await convert(client, event_id, host, conversion_form(profile))
 
-    assert_refused(refused, 403, "Post events from a host profile.")
+    assert_refused(refused, 403, "Convert events with a host profile.")
     assert json_object(await client.get(TOURNAMENT_PAGE)) == listed
 
 
@@ -697,8 +756,7 @@ async def test_a_form_takes_up_to_10_admins(client: httpx.AsyncClient):
 
     refused = await convert(client, event_id, host, conversion_form(host, admins=picks))
 
-    [problem] = json_object(refused, 422)["detail"]
-    assert (problem["type"], problem["loc"]) == ("too_long", ["body", "admins"])
+    assert_refused_for(refused, {"admins": NOT_USABLE.format("admins")})
     json_object(await convert(client, event_id, host, conversion_form(host, admins=picks[:10])))
 
 
@@ -716,7 +774,7 @@ async def test_converting_twice_at_once_makes_one_hosted_event(client: httpx.Asy
     first, second = sorted(tabs, key=lambda tab: tab.status_code)
     public_id = json_object(first)["bracketPublicId"]
     assert_refused(second, 409, "This event is already hosted on uSync.")
-    assert await hosted_events(client, host) == [public_id]
+    assert [event["id"] for event in await hosted_events(client, host)] == [public_id]
 
 
 async def test_converting_twice_at_once_takes_one_guarantee(client: httpx.AsyncClient):

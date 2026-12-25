@@ -148,6 +148,14 @@ class TournamentOut(InformationPage):
     # Null with a basis is a prize pool that entry fees pay for, so it has no set amount.
     prize_cents: int | None
     prize_basis: PrizeBasis | None
+    entry_fee_text: str | None = Field(
+        description="What a hosted event's host says of its fee, such as one paid outside uSync."
+        " Null if they say nothing, and for a listed event."
+    )
+    prize_text: str | None = Field(
+        description="What a hosted event's host says of its prize. Null if they say nothing, and"
+        " for a listed event."
+    )
     url: str
     header_img: str
     banner_img: str
