@@ -208,8 +208,9 @@ async def convert_to_hosted(
 ) -> None:
     """
     Makes a listed event hosted, with this bracket. What only a listed event has goes, and the rest
-    stays: its id, path, name, description, dates, game, place, images and SEO text. Flushes; the
-    caller has locked the event, and commits.
+    stays: its id, path, name, description, dates, game, place, images and SEO text. A blank
+    description becomes the listing's details, which a hosted event's page doesn't show. Flushes;
+    the caller has locked the event, and commits.
 
     ::param bracket the new row, without its event, not yet added to the session
     """
@@ -224,6 +225,8 @@ async def convert_to_hosted(
     event.prize_cents = None
     event.prize_basis = None
     event.fee_details = []
+    if not event.description.strip():
+        event.description = "\n".join(event.details)
     bracket.event_id = event.id
     bracket.event = event
     db.add(bracket)

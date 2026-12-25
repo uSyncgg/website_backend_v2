@@ -1,6 +1,7 @@
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 import httpx
@@ -12,6 +13,7 @@ from tests.support.accounts import (
     Account,
     add_player_profile,
     create_account,
+    create_staff,
     turn_off_bracket_hosting,
 )
 from tests.support.converting import (
@@ -21,9 +23,10 @@ from tests.support.converting import (
     listed_tournament,
     show_images,
 )
-from tests.support.event_drafts import LISTED_CONVENTION, LISTED_LAN
+from tests.support.event_drafts import LISTED_CONVENTION
 from tests.support.event_records import stored_bracket
 from tests.support.fake_openai import FakeOpenAI
+from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import (
     HostedEvent,
     create_team,
@@ -31,17 +34,32 @@ from tests.support.hosted_events import (
     register,
     seed_and_publish,
 )
+from tests.support.listed_brackets import add_listed_entrant, create_bracket, list_entrants
 from tests.support.listings import create_league
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.notifications import notifications
-from tests.support.responses import assert_refused, assert_refused_for, json_object
-from tests.support.whole_events import cancel
+from tests.support.passes import (
+    add_tier,
+    buy_pass,
+    create_lan,
+    deactivate_tier,
+    order_pass,
+    place_order,
+)
+from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
+from tests.support.whole_events import cached_listings_with, cancel
 
 # An event owner converting their listed event to hosted. Who may, and in which stages, is in
 # test_event_permissions.py and test_event_stages.py.
 
 LAN_PAGE = "/events/lans/friday-cup/information"
 CALL_OF_DUTY = {"game": "call_of_duty", "gameTitle": "black_ops_7"}
+HALO_FORM = {"gameTitle": "halo_3", "teamSize": "4v4"}
+HAS_PASSES = "LANs with passes on uSync can't be converted to hosted yet."
+STAFF_BUILT = (
+    "uSync staff built this event's bracket, so it can't be converted to hosted. Contact uSync "
+    "support."
+)
 
 
 async def hosted_events(client: httpx.AsyncClient, host: Account) -> list[str]:
@@ -155,13 +173,119 @@ async def test_teams_find_enter_and_play_a_converted_tournament(client: httpx.As
     assert (published["stage"], list(published["bracket"]["matches"])) == ("live", ["r0m0"])
 
 
+# ---- LANs ------------------------------------------------------------------------------
+
+
+async def test_a_converted_lan_keeps_its_place_dates_and_page(client: httpx.AsyncClient):
+    host = await create_account("host")
+    lan = await create_lan(
+        name="Friday Cup",
+        path="/friday-cup",
+        host=host,
+        first_day=date(2030, 1, 4),
+        last_day=date(2030, 1, 6),
+        start_time=time(22),
+        location="Honolulu, HI",
+        timezone="Pacific/Honolulu",
+        lat=21.3,
+        long=-157.9,
+        description="Bring a pad.",
+        details=["Written by uSync."],
+        team_size=2,
+        header_img="header.webp",
+        banner_img="banner.webp",
+        verified=True,
+        seo_title="Friday Cup LAN",
+        seo_description="A Halo LAN in Honolulu.",
+    )
+    listed = json_object(await client.get(LAN_PAGE))
+    assert await cached_listings_with(client, lan) == {"game", "type", "sitemap"}
+
+    converted = json_object(
+        await convert(client, lan.event_id, host, conversion_form(host, **HALO_FORM))
+    )
+
+    public_id = converted["bracketPublicId"]
+    assert converted == {
+        "id": str(lan.event_id),
+        "hosting": "hosted",
+        "path": "/friday-cup",
+        "bracketPublicId": public_id,
+    }
+    page = json_object(await client.get(LAN_PAGE))
+    assert page == listed | {
+        "hosting": "hosted",
+        "bracket_public_id": public_id,
+        "stage": "registration",
+        "url": f"https://www.usync.gg/brackets/{public_id}",
+        "details": ["Bring a pad.", "4v4"],
+        "fee_details": ["Free entry"],
+    }
+    assert (page["date"], page["lat"], page["long"]) == ("January 4 - 6, 2030", 21.3, -157.9)
+    bracket_page = await event_page(client, public_id)
+    assert (bracket_page["venue"], bracket_page["description"]) == ("Honolulu, HI", "Bring a pad.")
+    assert await cached_listings_with(client, lan) == {"sitemap"}
+    assert json_list(await client.get("/events/lans/Halo")) == []
+
+
+async def test_a_claimed_listing_converts_with_its_details_as_the_description(
+    client: httpx.AsyncClient,
+):
+    owner = await create_account("host")
+    lan = await create_lan(
+        path="/friday-cup",
+        owner=owner,
+        details=["Bring a pad.", "Doors open at 9."],
+        fee_details=["$100 per team"],
+    )
+
+    converted = json_object(
+        await convert(client, lan.event_id, owner, conversion_form(owner, **HALO_FORM))
+    )
+
+    page = await event_page(client, converted["bracketPublicId"], owner)
+    assert (page["description"], page["hostProfile"], page["teamSize"]) == (
+        "Bring a pad.\nDoors open at 9.",
+        owner.profile_public_id,
+        "4v4",
+    )
+    assert json_object(await client.get(LAN_PAGE))["fee_details"] == ["Free entry"]
+
+
+async def test_a_converted_lan_cant_be_delayed_past_its_last_day(client: httpx.AsyncClient):
+    owner = await create_account("host")
+    lan = await create_lan(owner=owner, first_day=date(2030, 1, 4), last_day=date(2030, 1, 6))
+    public_id = json_object(
+        await convert(client, lan.event_id, owner, conversion_form(owner, **HALO_FORM))
+    )["bracketPublicId"]
+
+    # The evening of the 6th at the venue, then the 7th.
+    on_the_last_day, after_it = "2030-01-07T03:00:00Z", "2030-01-07T17:00:00Z"
+    delayed = await delay(client, public_id, owner, on_the_last_day)
+    refused = await delay(client, public_id, owner, after_it)
+
+    json_object(delayed)
+    assert_refused(
+        refused, 422, "This event ends on January 6, 2030, so it can't start after that."
+    )
+    page = await event_page(client, public_id, owner)
+    assert datetime.fromisoformat(page["startsAt"]) == datetime(2030, 1, 7, 3, tzinfo=UTC)
+
+
+async def delay(
+    client: httpx.AsyncClient, public_id: str, account: Account, starts_at: str
+) -> httpx.Response:
+    return await client.post(
+        f"/brackets/{public_id}/delays", json={"startsAt": starts_at}, headers=account.headers
+    )
+
+
 # ---- what can't convert ----------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     ("form", "page", "reason"),
     [
-        (LISTED_LAN, LAN_PAGE, "LANs can't be converted to hosted yet."),
         (
             LISTED_CONVENTION,
             LAN_PAGE,
@@ -178,7 +302,7 @@ async def test_teams_find_enter_and_play_a_converted_tournament(client: httpx.As
             "Events with an entry fee or a prize can't be converted to hosted yet.",
         ),
     ],
-    ids=["LAN", "convention", "entry fee", "prize"],
+    ids=["convention", "entry fee", "prize"],
 )
 async def test_an_event_that_cant_convert_yet_stays_listed(
     client: httpx.AsyncClient, form: dict[str, Any], page: str, reason: str
@@ -193,6 +317,45 @@ async def test_an_event_that_cant_convert_yet_stays_listed(
     assert_refused(refused, 409, reason)
     assert json_object(await client.get(page)) == listed
     assert await hosted_events(client, host) == []
+
+
+@pytest.mark.parametrize("sold", ["nothing", "an unpaid pass", "a paid pass"])
+async def test_a_lan_with_passes_stays_listed_even_once_theyre_off_sale(
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, sold: str
+):
+    owner = await create_account("host")
+    lan = await create_lan(path="/friday-cup", owner=owner)
+    lan_pass = await add_tier(lan)
+    if sold == "an unpaid pass":
+        await place_order(client, lan_pass)
+    elif sold == "a paid pass":
+        await buy_pass(client, fake_stripe, lan_pass)
+    await deactivate_tier(lan_pass)
+    listed = json_object(await client.get(LAN_PAGE))
+
+    refused = await convert(client, lan.event_id, owner, {})
+
+    assert_refused(refused, 409, HAS_PASSES)
+    assert json_object(await client.get(LAN_PAGE)) == listed
+    assert await hosted_events(client, owner) == []
+
+
+async def test_a_lan_with_a_staff_built_bracket_stays_listed(client: httpx.AsyncClient):
+    owner, staff = await create_account("host"), await create_staff(can_manage_money=False)
+    lan = await create_lan(path="/friday-cup", owner=owner)
+    await add_tier(lan, requires_team=True, team_size=2)
+    public_id = json_object(await create_bracket(client, staff, lan), 201)["public_id"]
+    await add_listed_entrant(client, staff, lan, "Team 1")
+    listed = json_object(await client.get(LAN_PAGE))
+    bracket = await event_page(client, public_id, staff)
+    entrants = json_object(await list_entrants(client, staff, lan))
+
+    refused = await convert(client, lan.event_id, owner, {})
+
+    assert_refused(refused, 409, STAFF_BUILT)
+    assert json_object(await client.get(LAN_PAGE)) == listed
+    assert await event_page(client, public_id, staff) == bracket
+    assert json_object(await list_entrants(client, staff, lan)) == entrants
 
 
 async def test_a_league_cant_convert(client: httpx.AsyncClient):
@@ -384,6 +547,30 @@ async def test_an_event_cancelled_as_its_owner_converts_it_is_never_half_convert
     assert json_object(cancelled_after)["id"] == public_id
     page = json_object(await client.get("/events/tournaments/converted-first/information"))
     assert (page["hosting"], page["stage"]) == ("hosted", "cancelled")
+
+
+@pytest.mark.parametrize("first", ["order", "convert"])
+async def test_a_pass_ordered_as_its_lan_is_converted_keeps_it_listed(
+    client: httpx.AsyncClient, first: str
+):
+    owner = await create_account("host")
+    lan = await create_lan(path="/friday-cup", owner=owner)
+    lan_pass = await add_tier(lan)
+
+    async def converting(event_id: str) -> httpx.Response:
+        return await convert(client, event_id, owner, conversion_form(owner, **HALO_FORM))
+
+    async def ordering(event_id: str) -> httpx.Response:
+        return await order_pass(client, lan_pass)
+
+    if first == "order":
+        ordered, refused = await in_turn(str(lan.event_id), ordering, converting)
+    else:
+        refused, ordered = await in_turn(str(lan.event_id), converting, ordering)
+
+    json_object(ordered)
+    assert_refused(refused, 409, HAS_PASSES)
+    assert json_object(await client.get(LAN_PAGE))["hosting"] == "listed"
 
 
 async def in_turn(
