@@ -134,6 +134,8 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
             "entry_fee_cents": event.entry_fee_cents,
             "prize_cents": event.prize_cents,
             "prize_basis": event.prize_basis,
+            "entry_fee_text": None,
+            "prize_text": None,
         }
     )
 
@@ -144,9 +146,11 @@ def _hosted_tournament_facts(bracket: BracketEvents) -> dict[str, object]:
         "best_of": bracket.best_of,
         "regions": [],
         "skills": [],
-        "entry_fee_cents": 0 if _is_free(bracket) else bracket.entry_fee_cents,
+        "entry_fee_cents": 0 if _has_no_entry_fee(bracket) else bracket.entry_fee_cents,
         "prize_cents": bracket.guarantee_cents,
         "prize_basis": _prize_basis(bracket),
+        "entry_fee_text": _entry_fee_text(bracket),
+        "prize_text": bracket.prize or None,
     }
 
 
@@ -162,10 +166,11 @@ async def _hosted_facts(bracket: BracketEvents, db: AsyncSession) -> dict[str, o
 
 
 def _hosted_fee_details(bracket: BracketEvents) -> list[str]:
-    if bracket.entry_fee_cents or _is_free(bracket):
+    entry_fee_text = _entry_fee_text(bracket)
+    if bracket.entry_fee_cents or entry_fee_text is None:
         lines = [entry_fee_line(bracket.entry_fee_cents)]
     else:
-        lines = [bracket.entry_fee]
+        lines = [entry_fee_text]
     prize_basis = _prize_basis(bracket)
     if prize_basis:
         lines.append(prize_line(bracket.guarantee_cents, prize_basis))
@@ -174,10 +179,15 @@ def _hosted_fee_details(bracket: BracketEvents) -> list[str]:
     return lines
 
 
-def _is_free(bracket: BracketEvents) -> bool:
+def _has_no_entry_fee(bracket: BracketEvents) -> bool:
     # With no entry fee through the wallet, the host's own words can still name a price, such as
     # its passes'.
-    return not bracket.entry_fee_cents and bracket.entry_fee in ("", DEFAULT_ENTRY_FEE_TEXT)
+    return not bracket.entry_fee_cents and _entry_fee_text(bracket) is None
+
+
+def _entry_fee_text(bracket: BracketEvents) -> str | None:
+    # Every event is given the default, even one that charges a fee.
+    return None if bracket.entry_fee in ("", DEFAULT_ENTRY_FEE_TEXT) else bracket.entry_fee
 
 
 def _prize_basis(bracket: BracketEvents) -> PrizeBasis | None:

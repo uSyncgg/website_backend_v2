@@ -142,6 +142,8 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
         "skills": [],
         "starts_at": "2030-01-01T18:00:00Z",
         "entry_fee_cents": 500,
+        "entry_fee_text": None,
+        "prize_text": None,
         "prize_cents": None,
         "prize_basis": "entrant_based",
         "url": f"https://www.usync.gg/brackets/{public_id}",
@@ -174,6 +176,18 @@ async def test_a_hosted_tournament_shows_what_it_costs_and_pays(
 
     page = await page_at(client, TOURNAMENT_PAGE)
     assert (page["entry_fee_cents"], page["prize_cents"], page["prize_basis"]) == money
+
+
+@pytest.mark.parametrize("wallet_money", [{}, ENTRY_FUNDED], ids=["free", "with an entry fee"])
+async def test_a_hosted_tournament_shows_what_its_host_says_of_its_fee_and_prize(
+    client: httpx.AsyncClient, wallet_money: dict[str, Any]
+):
+    host = await create_account("host")
+
+    await posted(client, host, entryFee="$10 at the door", prize="A trophy", **wallet_money)
+
+    page = await page_at(client, TOURNAMENT_PAGE)
+    assert (page["entry_fee_text"], page["prize_text"]) == ("$10 at the door", "A trophy")
 
 
 @pytest.mark.parametrize(
