@@ -5,15 +5,15 @@ import pytest
 
 from tests.support.accounts import Account, add_player_profile, create_account, create_staff
 from tests.support.converting import (
-    TOURNAMENT_PAGE,
     convert,
     listed_tournament,
     starting_values,
 )
 from tests.support.event_drafts import LISTED_LAN
 from tests.support.hosted_events import event_page
+from tests.support.information_pages import TOURNAMENT_PAGE
 from tests.support.listed_brackets import create_bracket
-from tests.support.listings import create_league
+from tests.support.listings import autumn_league
 from tests.support.passes import add_tier, create_lan
 from tests.support.responses import assert_refused, json_object
 
@@ -158,16 +158,7 @@ async def test_an_event_that_cant_convert_says_so_as_converting_does(
 
 async def unconvertible_event(client: httpx.AsyncClient, owner: Account, why: str) -> uuid.UUID:
     if why == "league":
-        return await create_league(
-            owner=owner,
-            name="Autumn League",
-            path="/autumn-league",
-            game="Halo",
-            url="https://example.com",
-            team_size="4v4",
-            seasonality="Fall",
-            region="NA",
-        )
+        return await autumn_league(owner=owner)
     lan = await create_lan(owner=owner, game="Conventions" if why == "convention" else "Halo")
     if why in ("passes", "staff-built bracket"):
         await add_tier(lan, requires_team=True, team_size=2)

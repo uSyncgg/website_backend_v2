@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from tests.support.accounts import Account, create_account
+from tests.support.hosted_events import hosted_events
 
 
 async def create_event_selling(
@@ -25,12 +26,6 @@ async def create_event_selling(
         },
         headers=host.headers,
     )
-
-
-async def hosted_events(client: httpx.AsyncClient, host: Account) -> list[dict[str, Any]]:
-    page = await client.get("/brackets/hosting", headers=host.headers)
-    assert page.status_code == 200, page.text
-    return page.json()["events"]
 
 
 @pytest.mark.parametrize(

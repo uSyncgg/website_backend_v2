@@ -11,8 +11,6 @@ from tests.support.accounts import Account
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.responses import json_object
 
-TOURNAMENT_PAGE = "/events/tournaments/friday-cup/information"
-
 
 async def listed_tournament(client: httpx.AsyncClient, host: Account, **fields: Any) -> str:
     """The id of a free Rocket League tournament at /friday-cup, unless told otherwise."""
