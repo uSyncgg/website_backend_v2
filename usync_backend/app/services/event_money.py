@@ -674,10 +674,14 @@ def owner_account(event: BracketEvents) -> uuid.UUID | None:
     return event.event.user_id
 
 
-async def fund_guarantee(event: BracketEvents, db: AsyncSession) -> None:
+async def fund_guarantee(
+    event: BracketEvents, db: AsyncSession, *, try_again: str = "open sign-ups"
+) -> None:
     """
     A guaranteed event's prize moves from its owner's wallet into the event when sign-ups open.
     Once per event (unique per event and kind); doing it again is a no-op.
+
+    ::param try_again what an owner whose wallet is short is told to do once they've added funds
     """
 
     if event.prize_funding != "guaranteed" or await _guarantee_txn(event, "guarantee_fund", db):
@@ -695,7 +699,7 @@ async def fund_guarantee(event: BracketEvents, db: AsyncSession) -> None:
             status_code=409,
             detail=(
                 f"Sign-ups open once your {money(cents)} guaranteed prize is paid in, and your wallet doesn't have enough. "
-                "Add funds, then open sign-ups."
+                f"Add funds, then {try_again}."
             ),
         )
     held = (await event_accounts(event.id, db))[GUARANTEE]

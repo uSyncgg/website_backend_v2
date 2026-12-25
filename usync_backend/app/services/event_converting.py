@@ -70,9 +70,6 @@ def _require_convertible(event: Events) -> None:
         raise Conflict("uSync can't host a convention, so it can't be converted to hosted.")
     if event.event_type == "lan":
         raise Conflict("LANs can't be converted to hosted yet.")
-    # Or it would turn into a free event without its host saying so.
-    if event.entry_fee_cents or event.prize_cents:
-        raise Conflict("Events with an entry fee or a prize can't be converted to hosted yet.")
 
 
 async def _hosted_form(form: ConversionForm, event: Events, db: AsyncSession) -> HostedDraftFields:
