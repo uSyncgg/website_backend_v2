@@ -18,6 +18,7 @@ from app.core.limiter import MODERATE, limiter
 from app.models.host_data import WagerEvents, XpEvents
 from app.schemas.events import (
     LanBracketOut,
+    LanInformationOut,
     LansOut,
     LeagueParentsOut,
     LeaguesOut,
@@ -27,11 +28,11 @@ from app.schemas.events import (
 )
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
 from app.services.event_deleting import delete_event as delete_whole_event
+from app.services.event_pages import lan_information_page, tournament_information_page
 from app.services.events import (
     EventUnion,
     get_all_lans,
     get_event_by_path,
-    get_lan_information,
     get_lans,
     get_league_children,
     get_league_information,
@@ -48,7 +49,6 @@ from app.services.events import (
     league_parent_page,
 )
 from app.services.listed_brackets import published_bracket
-from app.services.listed_tournaments import listed_tournament_page
 
 router = APIRouter(prefix="/events", tags=["Events"])
 
@@ -141,34 +141,34 @@ async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LansOut]:
     return await get_all_lans(db)
 
 
-@router.get("/lans/{path}/information", response_model=EventModel)
-async def lan_information(path: str, db: AsyncSession = Depends(get_db)) -> LansOut:
+@router.get("/lans/{path}/information", response_model=LanInformationOut)
+async def lan_information(path: str, db: AsyncSession = Depends(get_db)) -> LanInformationOut:
     """
-    GET route to get a lan event's information.
+    GET route to get a lan's information, listed or hosted.
 
     ::param path the string containing the frontend path slug
     ::param db the Asynchronous Session depending on the local session to acquire the db object
 
-    ::return a lan event validated by the EventModel schema union
+    ::return the lan's information page (404 if there is none)
     """
 
-    return await get_lan_information(path, db)
+    return await lan_information_page(path, db)
 
 
 @router.get("/tournaments/{path}/information", response_model=TournamentOut)
 async def tournament_information(path: str, db: AsyncSession = Depends(get_db)) -> TournamentOut:
     """
-    A listed tournament's page. 404 for an unknown one, a hosted one or a scraped one.
+    A tournament's information page, listed or hosted. 404 for an unknown one or a scraped one.
     """
 
-    return await listed_tournament_page(path, db)
+    return await tournament_information_page(path, db)
 
 
 @router.get("/lans/{path}/bracket", response_model=LanBracketOut | None)
 async def lan_bracket(path: str, db: AsyncSession = Depends(get_db)) -> LanBracketOut | None:
     """
-    The listed LAN's published bracket for its page's "View bracket" link, or null until staff
-    publish one. 404 for an unknown LAN.
+    The LAN's published bracket for its page's "View bracket" link, or null until it's published.
+    404 for an unknown LAN.
     """
 
     return await published_bracket(path, db)

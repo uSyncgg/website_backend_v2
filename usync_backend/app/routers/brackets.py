@@ -8,9 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.dependencies import (
     AfterCommit,
     LoginClaims,
+    SitemapCache,
     get_after_commit,
     get_db,
     get_openai,
+    get_sitemap_cache,
     optional_supabase_jwt,
     verify_supabase_jwt,
 )
@@ -46,6 +48,7 @@ from app.services.chats import ChatView
 from app.services.event_deleting import delete_by_bracket
 from app.services.lookups import BracketMeta, bracket_meta
 from app.services.notifications import NotificationView, list_notifications, mark_read
+from app.services.sitemap import invalidate_sitemap_cache
 
 # Bracket hosting. Event routes return the event as the bracket pages use it (EventOut), with
 # canManage / viewerEntrantId / viewerCanAct and the viewer's view of each match filled in for
@@ -148,8 +151,12 @@ async def createEvent(
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
     openai: AsyncOpenAI = Depends(get_openai),
+    sitemap_cache: SitemapCache = Depends(get_sitemap_cache),
 ) -> svc.HostedEventView:
-    return await svc.create_event(claims["sub"], body, db, openai)
+    event = await svc.create_event(claims["sub"], body, db, openai)
+    # Otherwise a new LAN stays out of the sitemap until its cache expires.
+    await invalidate_sitemap_cache(sitemap_cache)
+    return event
 
 
 @router.patch("/{event_id}", response_model=EventOut)

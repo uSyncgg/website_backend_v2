@@ -35,7 +35,7 @@ from app.services.entries import notify_sign_ups_closed
 from app.services.event_actions import Action
 from app.services.event_dates import is_after_last_day
 from app.services.event_identity import EventAndBracket
-from app.services.listed_stage import ListedStage
+from app.services.stage_names import ListedStage, Stage
 
 # When an event allows each named action (ADR backend-0008); who may do it is event_permissions'
 # (ADR backend-0007). An event's Event Stage, listed or hosted, is worked out from its columns
@@ -48,7 +48,6 @@ from app.services.listed_stage import ListedStage
 #
 # This module never imports money code: money modules move the money, then ask this one.
 
-Stage = Literal["registration", "seeding", "live", "complete", "paid_out", "cancelled"]
 STAGES: tuple[Stage, ...] = get_args(Stage)
 
 # The bracket statuses past the draft, which decide Live and Completed.

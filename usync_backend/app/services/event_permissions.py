@@ -26,6 +26,7 @@ from app.services.entries import entries_of, entry_accounts, my_team_roles, play
 from app.services.event_actions import Action
 from app.services.event_identity import EventAndBracket, facts_of, lock_event, lock_events
 from app.services.naming import account_profile_ids
+from app.services.stage_names import Stage
 
 # Who may do what to an event lives only here (ADR backend-0007), so a rule is read, changed and
 # tested in one place instead of being re-derived by each service. Services load the event and
@@ -427,7 +428,7 @@ class ActingOn:
     event: BracketEvents
     actor: Actor
     bracket: Brackets | None
-    stage: lifecycle.Stage
+    stage: Stage
     no_op: bool
 
 

@@ -136,6 +136,12 @@ def facts_of(bracket: BracketEvents) -> BracketFacts:
     return BracketFacts(event.name, event.game_id, event.starts_at, event.team_size)
 
 
+def path_of(event: Events) -> str:
+    if event.path is None:
+        raise ValueError(f"Event {event.id} has no path")
+    return event.path
+
+
 async def venues_of(brackets: Collection[BracketEvents], db: AsyncSession) -> dict[uuid.UUID, str]:
     """{ bracket id: venue }. A LAN's is its location; other events keep theirs on the bracket."""
 

@@ -204,7 +204,8 @@ async def test_conventions_are_listed_under_their_own_name(visitor: httpx.AsyncC
 async def test_a_lan_has_its_own_page(visitor: httpx.AsyncClient, fields: dict[str, Any]):
     lan = await list_lan(**fields)
 
-    assert await get(visitor, f"/events/lans{lan['path']}/information") == lan
+    information = await get(visitor, f"/events/lans{lan['path']}/information")
+    assert information == lan | {"hosting": "listed", "bracket_public_id": None}
     assert await get(visitor, f"/events/lans/{lan['game']}{lan['path']}") == lan
 
 
@@ -291,13 +292,10 @@ async def test_a_hosted_lan_isnt_shown_claimed_or_sold_as_a_listing(client: http
     assert await get(client, "/events/all_lans") == []
     assert (await get(client, "/events/Halo/verified"))["lan_events"] == []
     assert (await get(client, "/events/lans/verified/event/type"))["lan_events"] == []
-    assert "frag-fest" not in (await client.get("/sitemap.xml")).text
     assert (await get(client, "/admin/events"))["events"] == []
     assert (await get(client, "/admin/passes/events"))["events"] == []
     for url in (
-        "/events/lans/frag-fest/information",
         "/events/lans/Halo/frag-fest",
-        "/events/lans/frag-fest/bracket",
         "/pass-orders/event/frag-fest/passes",
         f"/admin/passes/events/{lan.event_id}",
         f"/host/event-claims/events/{lan.event_id}",
