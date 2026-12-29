@@ -22,6 +22,7 @@ from app.models.host_data import (
 )
 from app.models.pass_orders import EventPassTiers, PassOrders, PassPools
 from app.services.event_dates import check_starts_by_end_date
+from app.services.event_images import EventFile, own_files
 from app.services.event_paths import candidate_paths
 from app.services.lan_address import LanAddress
 
@@ -454,17 +455,28 @@ async def change_facts(
         event.venue = facts["venue"]
 
 
-async def delete_events(event_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
+async def delete_events(event_ids: Collection[uuid.UUID], db: AsyncSession) -> list[EventFile]:
     """
     Deletes events, listed or hosted, with everything in them: their brackets, pass tiers, shared
     pass capacity and pass orders. Postgres refuses to delete one with ledger entries, but not one
-    whose passes were paid for, so check that first. The caller has locked them.
+    whose passes were paid for, so check that first. The caller has locked them, and commits.
+
+    ::return their images' files, for event_images.delete_files once that's committed
     """
 
     # Orders, tiers, then pools: the order releasing a pass order locks them in.
     for table in (PassOrders, EventPassTiers, PassPools, LanEvents, LeagueEvents):
         await db.execute(delete(table).where(table.event_id.in_(event_ids)))
-    await db.execute(delete(Events).where(Events.id.in_(event_ids)))
+    deleted = await db.execute(
+        delete(Events)
+        .where(Events.id.in_(event_ids))
+        .returning(Events.id, Events.banner_img, Events.header_img)
+    )
+    return [
+        file
+        for event_id, banner, header in deleted.tuples()
+        for file in own_files(event_id, [banner, header])
+    ]
 
 
 async def remove_owner(event_ids: Collection[uuid.UUID], db: AsyncSession) -> None:

@@ -36,6 +36,7 @@ from tests.support.accounts import (
 )
 from tests.support.converting import conversion_form, convert, listed_tournament, starting_values
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
+from tests.support.event_images import remove_event_image
 from tests.support.event_issues import let_no_shows_be_reported
 from tests.support.event_records import stored_event
 from tests.support.fake_stripe import FakeStripe
@@ -824,6 +825,13 @@ async def _cancel_by_event_id(client: httpx.AsyncClient, world: World, actor: Ac
     )
 
 
+async def _change_images(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """Removing an image: uploading one asks the same permission (test_changing_event_images.py)."""
+
+    event_id = await _whole_event_id(world)
+    return outcome_of(await remove_event_image(client, actor, event_id, "banner"))
+
+
 async def _convert(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
     event_id = await _whole_event_id(world)
     return outcome_of(await convert(client, event_id, actor, conversion_form(world.owner)))
@@ -897,6 +905,7 @@ ACTIONS: dict[str, Action] = {
     "edit_other_details": Action(
         _request("PATCH", lambda world: world.url, lambda world: {"prize": "A trophy"})
     ),
+    "change_images": Action(_change_images),
     "delay": Action(_delay),
     "delay_once_its_lan_started": Action(_delay_once_its_lan_started),
     "see_address": Action(_request("GET", lambda world: f"/events/{world.public_id}/address")),

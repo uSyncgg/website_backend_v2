@@ -43,14 +43,29 @@ class ShownImages(TypedDict):
 def shown_images(event: Events) -> ShownImages:
     """The images an event's pages and listings show: its own, or else uSync's defaults."""
 
-    has_banner = event.banner_img not in ("", _NONE)
-    has_header = event.is_verified and not _is_default_header(event.header_img)
+    own = own_images(event)
+    banner = own.get("banner")
+    header = own.get("header") if event.is_verified else None
     default_header = _DEFAULT_LAN_HEADER if event.event_type == "lan" else _DEFAULT_HEADER
     return {
-        "banner_img": event.banner_img if has_banner else _public_url(_DEFAULT_BANNER),
-        "header_img": event.header_img if has_header else _public_url(default_header),
-        "header_img_is_default": not has_header,
+        "banner_img": banner or _public_url(_DEFAULT_BANNER),
+        "header_img": header or _public_url(default_header),
+        "header_img_is_default": header is None,
     }
+
+
+def own_images(event: Events) -> dict[EventImage, str]:
+    """
+    The images the event has instead of uSync's defaults, uploaded or linked by uSync. A header is
+    included even if the event isn't verified, so doesn't show it.
+    """
+
+    images: dict[EventImage, str] = {}
+    if event.banner_img not in ("", _NONE):
+        images["banner"] = event.banner_img
+    if not _is_default_header(event.header_img):
+        images["header"] = event.header_img
+    return images
 
 
 async def replace_image(

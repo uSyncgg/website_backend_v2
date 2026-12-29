@@ -118,6 +118,11 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     # ---- managing the event ----
     "edit_best_of": managing(),
     "edit_other_details": managing(listed=LISTED_BEST_OF_ONLY),
+    # Of the whole event. A listed one's event admins and staff only run its bracket.
+    "change_images": {
+        "hosted": managers(NOT_FOUND, ALLOWED, "hosted"),
+        "listed": row(NOT_FOUND, event_owner=ALLOWED),
+    },
     "delay": managing(),
     # Only staff can move the start of a LAN that has already started.
     "delay_once_its_lan_started": {
@@ -408,7 +413,8 @@ CASES = [
 ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "manage_event": ("event_page", "event_lists"),
     "act_as_event_owner": ("event_page", "event_lists"),
-    "edit_details": ("edit_other_details",),
+    "edit_details": ("edit_other_details", "change_images"),
+    "edit_listed_details": ("change_images",),
     "delay_any_lan": ("delay", "delay_once_its_lan_started"),
     "post_hosted_event": (
         "post_hosted_event",
