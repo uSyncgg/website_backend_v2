@@ -1,3 +1,4 @@
+from app.models.address_lookup import AddressLookupSchedule
 from app.models.admin import AdminAuditLog, Admins
 from app.models.base import Base
 from app.models.brackets import (

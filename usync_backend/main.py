@@ -20,6 +20,7 @@ from app.core.middleware import add_process_time
 from app.core.settings import require_settings, required_setting
 from app.core.supabase import connect_supabase
 from app.routers import (
+    addresses,
     admin,
     brackets,
     chats,
@@ -42,6 +43,7 @@ from app.services import (
     STRIPE_SECRET_KEY_VARIABLE,
     STRIPE_WEBHOOK_SECRET_VARIABLE,
 )
+from app.services.address_lookup import CONTACT_VARIABLE as ADDRESS_LOOKUP_CONTACT_VARIABLE
 from app.services.events import populate_verified_events_cache, populate_verified_events_type_cache
 from app.services.pass_holds import run_hold_sweeper
 from app.services.sitemap import get_sitemap_xml
@@ -63,6 +65,7 @@ REQUIRED_SETTINGS = (
     "SITEMAP_INVALIDATION_TOKEN",
     "RESEND_API_KEY",
     "OPENAI_SECRET_KEY",
+    ADDRESS_LOOKUP_CONTACT_VARIABLE,
 )
 
 
@@ -134,6 +137,7 @@ app.include_router(users.router)
 app.include_router(admin.router)
 app.include_router(event_claims.router)
 app.include_router(event_drafts.router)
+app.include_router(addresses.router)
 app.include_router(teams.router)
 app.include_router(brackets.router)
 app.include_router(brackets.notifications_router)

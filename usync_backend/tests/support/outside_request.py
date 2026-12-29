@@ -8,6 +8,7 @@ class OutsideRequest:
     method: str
     host: str
     path: str
+    query: dict[str, str]
     headers: dict[str, str]  # names are lowercase
     body: bytes
 
