@@ -24,7 +24,7 @@ from app.models.pass_orders import EventPassTiers, PassOrders, PassPools
 from app.services.event_dates import check_starts_by_end_date
 from app.services.event_images import EventFile, own_files
 from app.services.event_paths import candidate_paths
-from app.services.lan_address import LanAddress
+from app.services.lan_address import LanAddress, set_free_text
 
 # An event with a bracket is two rows: `events` is its identity and holds the facts every event
 # has, and `bracket_events` holds what running the bracket needs (ADR 0002). Creating, locking,
@@ -435,7 +435,7 @@ async def change_facts(
 ) -> None:
     """
     Changes an event's shared facts. The caller has locked it. Refused if it would start after its
-    end date.
+    end date, or for the venue of a LAN that has an address.
     """
 
     if "starts_at" in facts:
@@ -446,11 +446,8 @@ async def change_facts(
     if "venue" not in facts:
         return
     if event.event.event_type == "lan":
-        await db.execute(
-            update(LanEvents)
-            .where(LanEvents.event_id == event.event_id)
-            .values(location=facts["venue"])
-        )
+        lan = await db.get_one(LanEvents, event.event_id, populate_existing=True)
+        set_free_text(lan, facts["venue"])
     else:
         event.venue = facts["venue"]
 

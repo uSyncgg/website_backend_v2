@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Any
 
@@ -6,12 +7,13 @@ import pytest
 
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.address_search import (
+    change_address,
     count_transactions_during_searches,
     next_lookup_in,
     pick_address,
     reference_to,
 )
-from tests.support.converting import conversion_form, convert
+from tests.support.converting import conversion_form, convert, listed_tournament
 from tests.support.event_drafts import (
     HOSTED_LAN,
     LISTED_CONVENTION,
@@ -21,18 +23,21 @@ from tests.support.event_drafts import (
     saved_form,
     start_draft,
 )
+from tests.support.event_images import remove_event_image
 from tests.support.fake_nominatim import (
     CONVENTION_CENTER,
     CONVENTION_CENTER_ADDRESS,
     WRIGLEY_FIELD,
     FakeNominatim,
 )
-from tests.support.hosted_events import event_page, hosted_events
+from tests.support.hosted_events import event_page, hosted_events, posted
 from tests.support.information_pages import LAN_PAGE
 from tests.support.passes import create_lan
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
+from tests.support.whole_events import cancel, lan_starting
 
-# A host picking the match for their LAN's address on a Draft Event, and publishing with its pin.
+# A host picking the match for their LAN's address on a Draft Event, publishing with its pin, and
+# changing the address afterwards.
 
 ADDRESS = "1060 W Addison St, Suite 200, Chicago, IL"
 MATCH = {
@@ -382,3 +387,254 @@ async def test_a_lan_keeps_its_address_and_pin_when_it_converts_to_hosted(
     page = json_object(await client.get(LAN_PAGE))
     assert (page["hosting"], page["lat"], page["long"]) == ("hosted", 41.9481, -87.6557)
     assert await seen_address(client, host, event_id) == address
+
+
+# ---- changing a published LAN's address --------------------------------------------------
+
+# Just after midnight on the 5th in Columbus, and still the 4th in Chicago.
+IN_COLUMBUS: dict[str, Any] = {"address": CONVENTION_CENTER_ADDRESS, "startsAt": LATE}
+
+
+async def shown_place(client: httpx.AsyncClient) -> tuple[object, ...]:
+    page = json_object(await client.get(LAN_PAGE))
+    return page["location"], page["lat"], page["long"], page["date"]
+
+
+@pytest.mark.parametrize(
+    ("form", "before", "after"),
+    [
+        (LISTED_LAN, "January 5 - 6, 2030", "January 4 - 6, 2030"),
+        (LISTED_CONVENTION, "January 5 - 6, 2030", "January 4 - 6, 2030"),
+        (HOSTED_LAN, "January 5, 2030", "January 4, 2030"),
+    ],
+    ids=["listed LAN", "convention", "hosted LAN"],
+)
+async def test_a_new_address_moves_the_pin_city_and_timezone_but_not_the_start(
+    client: httpx.AsyncClient, form: dict[str, Any], before: str, after: str
+):
+    host = await create_account("host")
+    event_id = await published(client, host, form | IN_COLUMBUS)
+    assert await shown_place(client) == ("Columbus, OH", 39.9702, -83.0007, before)
+    reference = await reference_to(client, host, ADDRESS)
+
+    changed = json_object(await change_address(client, host, event_id, f" {ADDRESS} ", reference))
+
+    assert changed == {"address": ADDRESS, "matchedAddress": MATCH["address"]}
+    assert await seen_address(client, host, event_id) == changed
+    assert await shown_place(client) == ("Chicago, IL", 41.9481, -87.6557, after)
+    assert "Addison" not in (await client.get(LAN_PAGE)).text
+
+
+async def test_a_listed_lan_from_before_addresses_can_be_given_one(client: httpx.AsyncClient):
+    owner = await create_account("host")
+    lan = await create_lan(owner=owner, path="/friday-cup", usync_pass=True)
+    reference = await reference_to(client, owner, ADDRESS)
+
+    changed = json_object(await change_address(client, owner, lan.event_id, ADDRESS, reference))
+
+    assert changed == {"address": ADDRESS, "matchedAddress": MATCH["address"]}
+    assert await shown_place(client) == ("Chicago, IL", 41.9481, -87.6557, "January 1, 2030")
+    [listed] = json_list(await client.get("/events/lans/Halo"))
+    assert listed["usync_pass"] is True
+
+
+async def test_a_hosted_lan_with_a_venue_as_free_text_can_be_given_an_address(
+    client: httpx.AsyncClient,
+):
+    host = await create_account("host")
+    public_id = await posted(client, host, eventType="lan", venue="The old arcade")
+    reference = await reference_to(client, host, ADDRESS)
+
+    json_object(await change_address(client, host, public_id, ADDRESS, reference))
+
+    page = await event_page(client, public_id)
+    assert (page["venue"], page["lat"], page["long"]) == ("Chicago, IL", 41.9481, -87.6557)
+
+
+async def test_a_new_address_shows_in_the_cached_listings_right_away(client: httpx.AsyncClient):
+    owner = await create_account("host")
+    lan = await create_lan(owner=owner, verified=True)
+
+    async def cached_location() -> str:
+        [listed] = json_object(await client.get("/events/Halo/verified"))["lan_events"]
+        location: str = listed["location"]
+        return location
+
+    assert await cached_location() == "Testville"
+    reference = await reference_to(client, owner, ADDRESS)
+    json_object(await change_address(client, owner, lan.event_id, ADDRESS, reference))
+    assert await cached_location() == "Chicago, IL"
+
+
+async def test_a_new_address_that_isnt_found_or_picked_changes_nothing(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    host = await create_account("host")
+    event_id = await published(client, host, LISTED_LAN | IN_COLUMBUS)
+    before = await shown_place(client), await seen_address(client, host, event_id)
+    reference = await reference_to(client, host, ADDRESS)
+
+    for sent in (
+        {"address": ADDRESS},
+        {"address": ADDRESS, "city": "Chicago", "state": "IL", "timezone": "America/Chicago"},
+        {"address": ADDRESS, "reference": reference, "latitude": 1.5, "longitude": 1.5},
+    ):
+        refused = await client.put(f"/events/{event_id}/address", json=sent, headers=host.headers)
+        assert refused.status_code == 422
+    fake_nominatim.failing_status = 500
+    assert_refused(
+        await change_address(client, host, event_id, ADDRESS, reference),
+        503,
+        "The address search is down right now. Please try again later.",
+    )
+    fake_nominatim.failing_status = None
+    fake_nominatim.places[ADDRESS] = []
+    assert_refused_for(
+        await change_address(client, host, event_id, ADDRESS, reference),
+        {"reference": "That address can't be found any more. Search for it again."},
+    )
+
+    assert (await shown_place(client), await seen_address(client, host, event_id)) == before
+
+
+async def test_an_address_where_the_event_would_end_before_it_starts_is_refused(
+    client: httpx.AsyncClient,
+):
+    host = await create_account("host")
+    event_id = await published(client, host, LISTED_LAN | IN_CHICAGO)
+    before = await shown_place(client), await seen_address(client, host, event_id)
+    reference = await reference_to(client, host, CONVENTION_CENTER_ADDRESS)
+
+    refused = await change_address(client, host, event_id, CONVENTION_CENTER_ADDRESS, reference)
+
+    assert_refused_for(
+        refused,
+        {"address": "In this address's timezone, the event would end before the day it starts."},
+    )
+    assert (await shown_place(client), await seen_address(client, host, event_id)) == before
+
+
+async def test_a_looked_up_address_cant_be_changed_as_free_text(client: httpx.AsyncClient):
+    host = await create_account("host")
+    event_id = await published(client, host, HOSTED_LAN)
+    [event] = await hosted_events(client, host)
+    before = await shown_place(client), await seen_address(client, host, event_id)
+
+    refused = await client.patch(
+        f"/brackets/{event['id']}",
+        json={"venue": "Toledo, OH", "name": "Saturday Cup"},
+        headers=host.headers,
+    )
+
+    assert_refused(
+        refused,
+        409,
+        "This LAN's place comes from its address. Search for the new address to change it.",
+    )
+    assert (await shown_place(client), await seen_address(client, host, event_id)) == before
+    assert (await event_page(client, event["id"]))["name"] == "Friday Cup"
+
+
+async def test_only_a_lan_or_convention_can_be_given_an_address(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    host = await create_account("host")
+    event_id = await listed_tournament(client, host)
+    reference = await reference_to(client, host, ADDRESS)
+    searches = len(fake_nominatim.searches)
+
+    refused = await change_address(client, host, event_id, ADDRESS, reference)
+
+    assert_refused(refused, 409, "Only a LAN or a convention has an address.")
+    assert len(fake_nominatim.searches) == searches
+
+
+type Refusing = Callable[[httpx.AsyncClient], Awaitable[tuple[Account, object]]]
+
+
+async def _by_a_stranger(client: httpx.AsyncClient) -> tuple[Account, object]:
+    lan = await create_lan(owner=await create_account("host"))
+    return await create_account("host"), lan.event_id
+
+
+async def _by_staff(client: httpx.AsyncClient) -> tuple[Account, object]:
+    lan = await create_lan(owner=await create_account("host"))
+    return await create_staff(), lan.event_id
+
+
+async def _once_cancelled(client: httpx.AsyncClient) -> tuple[Account, object]:
+    owner = await create_account("host")
+    lan = await create_lan(owner=owner)
+    json_object(await cancel(client, lan.event_id, owner))
+    return owner, lan.event_id
+
+
+async def _once_complete(client: httpx.AsyncClient) -> tuple[Account, object]:
+    owner = await create_account("host")
+    return owner, (await lan_starting(timedelta(days=-3), owner=owner)).event_id
+
+
+@pytest.mark.parametrize(
+    ("setting", "status_code"),
+    [(_by_a_stranger, 404), (_by_staff, 404), (_once_cancelled, 409), (_once_complete, 409)],
+)
+async def test_an_address_change_is_refused_like_an_image_change_and_isnt_looked_up(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim, setting: Refusing, status_code: int
+):
+    account, event_id = await setting(client)
+    reference = await reference_to(client, account, ADDRESS)
+    searches = len(fake_nominatim.searches)
+
+    refused = await change_address(client, account, event_id, ADDRESS, reference)
+
+    image_refused = await remove_event_image(client, account, event_id, "banner")
+    assert refused.status_code == status_code
+    assert (refused.status_code, refused.json()) == (
+        image_refused.status_code,
+        image_refused.json(),
+    )
+    assert len(fake_nominatim.searches) == searches
+
+
+async def test_no_transaction_stays_open_while_a_new_address_is_looked_up(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    owner = await create_account("host")
+    lan = await create_lan(owner=owner)
+    reference = await reference_to(client, owner, ADDRESS)
+    open_transactions = count_transactions_during_searches(fake_nominatim)
+
+    json_object(await change_address(client, owner, lan.event_id, ADDRESS, reference))
+
+    assert open_transactions == [0]
+
+
+async def test_a_lan_cancelled_while_its_new_address_is_looked_up_keeps_the_old_one(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    host = await create_account("host")
+    event_id = await published(client, host, LISTED_LAN | IN_COLUMBUS)
+    before = await shown_place(client), await seen_address(client, host, event_id)
+    reference = await reference_to(client, host, ADDRESS)
+
+    async def cancel_it() -> None:
+        json_object(await cancel(client, event_id, host))
+
+    fake_nominatim.during_searches = cancel_it
+
+    refused = await change_address(client, host, event_id, ADDRESS, reference)
+
+    assert_refused(refused, 409, "This event was cancelled.")
+    assert (await shown_place(client), await seen_address(client, host, event_id)) == before
+
+
+async def test_each_account_can_change_an_address_10_times_a_minute(client: httpx.AsyncClient):
+    owner = await create_account("host")
+    lan = await create_lan(owner=owner)
+    reference = await reference_to(client, owner, ADDRESS)
+
+    changes = [
+        await change_address(client, owner, lan.event_id, ADDRESS, reference) for _ in range(11)
+    ]
+
+    assert [change.status_code for change in changes] == [200] * 10 + [429]

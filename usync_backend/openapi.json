@@ -826,6 +826,62 @@
             }
           }
         }
+      },
+      "put": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Change Event Address",
+        "description": "Changes a published LAN's or convention's address to the match picked for it, for those who can\nchange its images. The match is looked up again, and the pin, city and state, and timezone all\nfollow it. The start stays the same moment. A 422 means the match isn't found any more, or that\nin its timezone the event would end before the day it starts, and a 503 that the search is\ndown: all leave the event as it was.\n\n::param event_id the event's own id, or its bracket's public id",
+        "operationId": "change_event_address_events__event_id__address_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressPickIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventAddressOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/events/{event_id}/conversion": {

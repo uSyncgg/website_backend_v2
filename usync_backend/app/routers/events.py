@@ -16,9 +16,9 @@ from app.core.dependencies import (
     verify_sitemap_token,
     verify_supabase_jwt,
 )
-from app.core.limiter import MODERATE, STRICT_IMAGE_UPLOAD, limiter
+from app.core.limiter import MODERATE, STRICT_ADDRESS_SEARCH, STRICT_IMAGE_UPLOAD, limiter
 from app.models.host_data import WagerEvents, XpEvents
-from app.schemas.addresses import EventAddressOut
+from app.schemas.addresses import AddressPickIn, EventAddressOut
 from app.schemas.event_conversion import ConversionStartOut, ConvertedEventOut, SentConversionForm
 from app.schemas.event_images import EventImagesOut
 from app.schemas.events import (
@@ -39,7 +39,7 @@ from app.services.event_converting import (
     convert_to_hosted,
 )
 from app.services.event_deleting import delete_event as delete_whole_event
-from app.services.event_editing import remove_image, upload_image
+from app.services.event_editing import change_address, remove_image, upload_image
 from app.services.event_images import EventImage
 from app.services.event_pages import lan_information_page, tournament_information_page
 from app.services.events import (
@@ -313,6 +313,30 @@ async def event_address(
     """
 
     return await published_address(claims["sub"], event_id, db)
+
+
+@router.put("/{event_id}/address", response_model=EventAddressOut)
+@limiter.limit(STRICT_ADDRESS_SEARCH)
+async def change_event_address(
+    request: Request,
+    response: Response,
+    event_id: str,
+    body: AddressPickIn,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> EventAddressView:
+    """
+    Changes a published LAN's or convention's address to the match picked for it, for those who can
+    change its images. The match is looked up again, and the pin, city and state, and timezone all
+    follow it. The start stays the same moment. A 422 means the match isn't found any more, or that
+    in its timezone the event would end before the day it starts, and a 503 that the search is
+    down: all leave the event as it was.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await change_address(claims["sub"], event_id, body, db, after_commit)
 
 
 @router.get("/{event_id}/conversion", response_model=ConversionStartOut)
