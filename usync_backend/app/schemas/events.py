@@ -34,8 +34,8 @@ class LeaguesOut(BaseModel):
     group: str | None
     is_hs: bool
     is_college: bool
-    seo_title: str | None
-    seo_description: str | None
+    seo_title: str
+    seo_description: str
     game: str
 
 
@@ -96,8 +96,8 @@ class LanFields(BaseModel):
     lat: float
     long: float
     game: str
-    seo_title: str | None
-    seo_description: str | None
+    seo_title: str
+    seo_description: str
     usync_pass: bool
 
 
@@ -161,6 +161,8 @@ class TournamentOut(InformationPage):
     banner_img: str
     verified: bool
     path: str
+    seo_title: str
+    seo_description: str
 
 
 class WagersOut(BaseModel):

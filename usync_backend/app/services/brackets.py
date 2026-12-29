@@ -91,6 +91,7 @@ from app.services.event_identity import facts_of
 from app.services.event_occasions import CONVERTING, OPENING_SIGN_UPS, POSTING, HostingOccasion
 from app.services.naming import joined_names, moderate_name, new_public_id
 from app.services.notifications import notify
+from app.services.seo_text import seo_text
 
 # Bracket hosting: events a host profile runs, their sign-ups and their brackets.
 #
@@ -289,6 +290,8 @@ class HostedEventView(TypedDict):
     viewerActsFor: list[str]
     bracket: EventBracketView | None
     listedLan: bool
+    seoTitle: str
+    seoDescription: str
 
 
 class ViewerMatchView(TypedDict):
@@ -685,6 +688,8 @@ async def _event_out(
     mode = await db.get(GameModes, event.game_mode_id) if event.game_mode_id else None
     ruleset = await db.get(Rulesets, event.ruleset_id) if event.ruleset_id else None
     host = registrants.get(host_profile_id)
+    venue = (await event_identity.venues_of([event], db))[event.id]
+    seo = seo_text(event.event, game=game.name, location=venue)
     return {
         "id": event.public_id,
         "name": facts.name,
@@ -710,7 +715,7 @@ async def _event_out(
         "restrictions": event.restrictions or [],
         "startsAt": _iso(facts.starts_at),
         "locationType": event.location_type,
-        "venue": (await event_identity.venues_of([event], db))[event.id],
+        "venue": venue,
         "entryFee": event.entry_fee,
         "prize": event.prize,
         "description": event.event.description,
@@ -756,6 +761,8 @@ async def _event_out(
         "viewerActsFor": acts_for,
         "bracket": bracket_out,
         "listedLan": access.is_listed_lan_bracket(event),
+        "seoTitle": seo["seo_title"],
+        "seoDescription": seo["seo_description"],
     }
 
 

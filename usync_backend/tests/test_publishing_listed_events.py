@@ -94,6 +94,8 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
         "verified": False,
         "stage": "upcoming",
         "path": "/friday-cup",
+        "seo_title": "Friday Cup - Halo",
+        "seo_description": "3v3 Halo tournament, January 4, 2030. Bring a pad.",
     }
 
 
@@ -148,8 +150,9 @@ async def test_a_published_lan_is_listed_right_away(client: httpx.AsyncClient):
         "lat": 0,
         "long": 0,
         "game": "Halo",
-        "seo_title": None,
-        "seo_description": None,
+        "seo_title": "Friday Cup - Halo",
+        "seo_description": "4v4 Halo LAN in Columbus, OH, January 4 - 6, 2030."
+        " Bring a pad. Doors open at 9.",
         "usync_pass": False,
     }
     page = json_object(await client.get("/events/lans/friday-cup/information"))
