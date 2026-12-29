@@ -1,38 +1,44 @@
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import NamedTuple, TypedDict
 
+from fastapi import UploadFile
 from openai import AsyncOpenAI
-from sqlalchemy import ColumnElement, Text, cast, delete, func, select, update
+from sqlalchemy import ColumnElement, Text, and_, cast, delete, func, select, update
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from supabase import AsyncClient
 
 from app.core import clock
 from app.core.errors import Conflict, FieldProblems, NotFound
-from app.core.results import affected_rows
 from app.models.host_data import EventDrafts, Events, Hosting
 from app.schemas.event_drafts import (
-    EventDraftFields,
+    DraftImagesOut,
     EventDraftForm,
     HostedDraftFields,
     ListedDraftFields,
+    SavedDraftFields,
     SharedDraftFields,
 )
 from app.schemas.form_reading import read_form
-from app.services import brackets, event_posting, listed_publishing
+from app.services import brackets, event_images, event_posting, listed_publishing
 from app.services.account_lock import lock_account
-from app.services.event_identity import path_of
+from app.services.event_identity import lock_whole_events, path_of
+from app.services.event_images import EventFile, EventImage
 
 # Draft Events (GLOSSARY.md). Only the account that started a draft can see or change it, and
 # saving never checks more than each field on its own: the rest waits until it's published.
 
 MAX_DRAFTS_PER_ACCOUNT = 10
 RETENTION_DAYS = 30
+# Where the form keeps the URL of each image.
+_IMAGE_KEYS: dict[EventImage, str] = {"banner": "bannerImg", "header": "headerImg"}
 
 
 class DraftEventView(TypedDict):
     id: uuid.UUID
-    form: EventDraftFields
+    form: SavedDraftFields
     createdAt: datetime
     updatedAt: datetime
 
@@ -101,13 +107,75 @@ async def save_draft(
     return _view(draft)
 
 
-async def delete_draft(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> None:
-    deleted = await db.scalar(
-        delete(EventDrafts).where(*_owned(user_id, draft_id)).returning(EventDrafts.id)
-    )
-    if deleted is None:
+async def upload_image(
+    user_id: str,
+    draft_id: uuid.UUID,
+    image: EventImage,
+    file: UploadFile,
+    db: AsyncSession,
+    supabase: AsyncClient,
+    openai: AsyncOpenAI,
+) -> DraftImagesOut:
+    """Replaces one of the draft's images. If the draft is published meanwhile, its event gets it."""
+
+    await get_draft(user_id, draft_id, db)
+    images: dict[EventImage, str] = {}
+
+    async def save(url: str) -> list[EventFile]:
+        draft = await _lock_draft(user_id, draft_id, db)
+        if draft is not None:
+            replaced = _set_image(draft, image, url)
+            images.update(_images_of(draft))
+            return replaced
+        published = await lock_whole_events(
+            and_(Events.id == draft_id, Events.user_id == uuid.UUID(user_id)), db
+        )
+        if not published:
+            raise _not_found()
+        event = published[0].event
+        replaced = event_images.set_images(event, {image: url})
+        images.update(
+            event_images.uploaded_images(
+                draft_id, {"banner": event.banner_img, "header": event.header_img}
+            )
+        )
+        return replaced
+
+    await event_images.replace_image(image, file, draft_id, save, db, supabase, openai)
+    return _images_view(images)
+
+
+async def remove_image(
+    user_id: str, draft_id: uuid.UUID, image: EventImage, db: AsyncSession, supabase: AsyncClient
+) -> DraftImagesOut:
+    draft = await _lock_draft(user_id, draft_id, db)
+    if draft is None:
+        raise _not_found()
+    removed = _set_image(draft, image, None)
+    images = _images_view(_images_of(draft))
+    await db.commit()
+    await event_images.delete_files(removed, supabase)
+    return images
+
+
+async def delete_draft(
+    user_id: str, draft_id: uuid.UUID, db: AsyncSession, supabase: AsyncClient
+) -> None:
+    deleted = await _delete(and_(*_owned(user_id, draft_id)), db)
+    if not deleted.total:
         raise _not_found()
     await db.commit()
+    await event_images.delete_files(deleted.files, supabase)
+
+
+async def delete_all(user_id: uuid.UUID, db: AsyncSession) -> list[EventFile]:
+    """
+    Deletes the account's drafts as the account goes. The caller commits.
+
+    ::return their files, for event_images.delete_files once that's committed
+    """
+
+    return (await _delete(EventDrafts.user_id == user_id, db)).files
 
 
 async def publish(
@@ -121,10 +189,11 @@ async def publish(
     # The event limit needs this lock too, but lock_account has to come before the draft's.
     await lock_account(uuid.UUID(user_id), db)
     # Locked, so publishing it twice at once can't make two events.
-    draft = await db.scalar(select(EventDrafts).where(*_owned(user_id, draft_id)).with_for_update())
+    draft = await _lock_draft(user_id, draft_id, db)
     if draft is None:
         raise _not_found()
     event = await _create_event(user_id, draft, db, openai)
+    event_images.set_images(event, _images_of(draft))
     await db.delete(draft)
     published = _published_view(event)
     await db.commit()
@@ -161,7 +230,13 @@ async def _create_event(
     )
 
 
-async def delete_expired(db: AsyncSession) -> int:
+class DeletedDrafts(NamedTuple):
+    total: int
+    # For event_images.delete_files, once the caller commits.
+    files: list[EventFile]
+
+
+async def delete_expired(db: AsyncSession) -> DeletedDrafts:
     """
     Deletes drafts last edited more than 30 days ago (the background sweeper; the caller commits).
     """
@@ -174,7 +249,47 @@ async def delete_expired(db: AsyncSession) -> int:
         .where(EventDrafts.updated_at < cutoff)
         .with_for_update(skip_locked=True)
     )
-    return affected_rows(await db.execute(delete(EventDrafts).where(EventDrafts.id.in_(expired))))
+    return await _delete(EventDrafts.id.in_(expired), db)
+
+
+async def _delete(condition: ColumnElement[bool], db: AsyncSession) -> DeletedDrafts:
+    deleted = (await db.scalars(delete(EventDrafts).where(condition).returning(EventDrafts))).all()
+    files = [
+        file
+        for draft in deleted
+        for file in event_images.own_files(draft.id, _images_of(draft).values())
+    ]
+    return DeletedDrafts(len(deleted), files)
+
+
+async def _lock_draft(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> EventDrafts | None:
+    draft: EventDrafts | None = await db.scalar(
+        select(EventDrafts)
+        .where(*_owned(user_id, draft_id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return draft
+
+
+def _set_image(draft: EventDrafts, image: EventImage, url: str | None) -> list[EventFile]:
+    """Changes one of a locked draft's images, and returns the files it no longer uses."""
+
+    before = _images_of(draft).get(image)
+    form = {key: value for key, value in draft.form.items() if key != _IMAGE_KEYS[image]}
+    draft.form = form if url is None else form | {_IMAGE_KEYS[image]: url}
+    return event_images.own_files(draft.id, [before] if before else [])
+
+
+def _images_of(draft: EventDrafts) -> dict[EventImage, str]:
+    # An old draft can hold links from when the form took them, which were never moderated.
+    return event_images.uploaded_images(
+        draft.id, {image: draft.form.get(key) for image, key in _IMAGE_KEYS.items()}
+    )
+
+
+def _images_view(images: Mapping[EventImage, str]) -> DraftImagesOut:
+    return DraftImagesOut(banner_img=images.get("banner"), header_img=images.get("header"))
 
 
 def _owned(user_id: str, draft_id: uuid.UUID) -> tuple[ColumnElement[bool], ...]:
@@ -201,7 +316,7 @@ def _changes(form: EventDraftForm) -> _Changes:
 def _view(draft: EventDrafts) -> DraftEventView:
     return {
         "id": draft.id,
-        "form": _readable(draft.form),
+        "form": _readable(draft),
         "createdAt": draft.created_at,
         "updatedAt": draft.updated_at,
     }
@@ -213,10 +328,15 @@ def _published_view(event: Events) -> PublishedEventView:
     return {"id": event.id, "hosting": event.hosting, "path": path_of(event)}
 
 
-def _readable(form: dict[str, object]) -> EventDraftFields:
-    """The form without values saved before a field's limits changed, so its draft still opens."""
+def _readable(draft: EventDrafts) -> SavedDraftFields:
+    """
+    The form without values saved before a field's limits changed, so its draft still opens, or
+    image links from before images were uploaded.
+    """
 
-    return read_form(EventDraftFields, form).usable_fields()
+    fields = {key: value for key, value in draft.form.items() if key not in _IMAGE_KEYS.values()}
+    images = {_IMAGE_KEYS[image]: url for image, url in _images_of(draft).items()}
+    return read_form(SavedDraftFields, fields | images).usable_fields()
 
 
 def _usable[Fields: SharedDraftFields](

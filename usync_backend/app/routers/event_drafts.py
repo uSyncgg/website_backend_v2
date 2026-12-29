@@ -1,8 +1,9 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
 from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
+from supabase import AsyncClient
 
 from app.core.dependencies import (
     LoginClaims,
@@ -10,11 +11,18 @@ from app.core.dependencies import (
     get_db,
     get_openai,
     get_sitemap_cache,
+    get_supabase,
     verify_supabase_jwt,
 )
-from app.core.limiter import LOOSE, MODERATE, limiter
-from app.schemas.event_drafts import EventDraftForm, EventDraftOut, PublishedEventOut
+from app.core.limiter import LOOSE, MODERATE, STRICT_IMAGE_UPLOAD, limiter
+from app.schemas.event_drafts import (
+    DraftImagesOut,
+    EventDraftForm,
+    EventDraftOut,
+    PublishedEventOut,
+)
 from app.services import event_drafts
+from app.services.event_images import EventImage
 from app.services.sitemap import invalidate_sitemap_cache
 
 # Draft Events. A draft is its owner's alone, so anyone else gets a 404. Forms leave out what the
@@ -68,6 +76,45 @@ async def saveEventDraft(
     return await event_drafts.save_draft(claims["sub"], draft_id, body, db)
 
 
+@router.put("/{draft_id}/images/{image}", response_model=DraftImagesOut)
+@limiter.limit(STRICT_IMAGE_UPLOAD)
+async def uploadEventDraftImage(
+    request: Request,
+    response: Response,
+    draft_id: uuid.UUID,
+    image: EventImage,
+    file: UploadFile = File(...),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    supabase: AsyncClient = Depends(get_supabase),
+    openai: AsyncOpenAI = Depends(get_openai),
+) -> DraftImagesOut:
+    """
+    Uploads or replaces the draft's Banner or Header Image: a JPEG, PNG or WebP of up to 5 MB. A
+    Banner Image is cropped to a centred square. Returns both of the draft's images.
+    """
+
+    return await event_drafts.upload_image(
+        claims["sub"], draft_id, image, file, db, supabase, openai
+    )
+
+
+@router.delete("/{draft_id}/images/{image}", response_model=DraftImagesOut)
+@limiter.limit(MODERATE)
+async def removeEventDraftImage(
+    request: Request,
+    response: Response,
+    draft_id: uuid.UUID,
+    image: EventImage,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    supabase: AsyncClient = Depends(get_supabase),
+) -> DraftImagesOut:
+    """Removes the image, so uSync's default shows instead. Returns both of the draft's images."""
+
+    return await event_drafts.remove_image(claims["sub"], draft_id, image, db, supabase)
+
+
 @router.post("/{draft_id}/publish", response_model=PublishedEventOut)
 @limiter.limit(MODERATE)
 async def publishEventDraft(
@@ -95,5 +142,6 @@ async def deleteEventDraft(
     draft_id: uuid.UUID,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
+    supabase: AsyncClient = Depends(get_supabase),
 ) -> None:
-    await event_drafts.delete_draft(claims["sub"], draft_id, db)
+    await event_drafts.delete_draft(claims["sub"], draft_id, db, supabase)

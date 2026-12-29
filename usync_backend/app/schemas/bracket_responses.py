@@ -82,7 +82,13 @@ class BracketOut(Out):
     playoff: PlayoffStateOut | None
 
 
-class EventOut(Out):
+class EventImagesOut(Out):
+    bannerImg: str
+    headerImg: str
+    headerImgIsDefault: bool
+
+
+class EventOut(EventImagesOut):
     id: str
     name: str
     verified: bool
@@ -148,7 +154,7 @@ class EventOut(Out):
     listedLan: bool = False
 
 
-class EventSummary(Out):
+class EventSummary(EventImagesOut):
     id: str
     name: str
     verified: bool
@@ -184,7 +190,7 @@ class EventPage(Out):
     nextCursor: str | None
 
 
-class HostedEventCard(Out):
+class HostedEventCard(EventImagesOut):
     """
     A Hosted Event as the public game pages list it. Public on purpose: nothing host-only
     (open issues, admin flags, the viewer's entry) and nothing the event page wouldn't show.

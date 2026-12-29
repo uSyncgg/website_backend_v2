@@ -11,7 +11,6 @@ from openai import AsyncOpenAI
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIASGIMiddleware
 from stripe import StripeClient
-from supabase import acreate_client
 
 from app.core.db import AsyncSessionLocal, engine
 from app.core.error_handlers import domain_error_handler
@@ -19,6 +18,7 @@ from app.core.errors import DomainError
 from app.core.limiter import limiter, rate_limit_exceeded_handler
 from app.core.middleware import add_process_time
 from app.core.settings import require_settings, required_setting
+from app.core.supabase import connect_supabase
 from app.routers import (
     admin,
     brackets,
@@ -81,9 +81,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.sitemap_cache = TTLCache(maxsize=1, ttl=3600)
     app.state.verified_cache = TTLCache(maxsize=len(GAMES) + len(EVENT_TYPES), ttl=3600)
     app.state.jwk_client = PyJWKClient(required_setting("SUPABASE_JWTK_URL"), cache_keys=True)
-    app.state.supabase = await acreate_client(
-        required_setting("SUPABASE_URL"), required_setting("SUPABASE_SECRET_KEY")
-    )
+    app.state.supabase = await connect_supabase()
     app.state.openai = AsyncOpenAI(
         api_key=required_setting("OPENAI_SECRET_KEY"), timeout=10.0, max_retries=2
     )

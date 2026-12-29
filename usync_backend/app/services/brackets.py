@@ -88,6 +88,7 @@ from app.services.entries import (
 )
 from app.services.event_actions import Action
 from app.services.event_identity import facts_of
+from app.services.event_images import shown_images
 from app.services.event_occasions import CONVERTING, OPENING_SIGN_UPS, POSTING, HostingOccasion
 from app.services.naming import joined_names, moderate_name, new_public_id
 from app.services.notifications import notify
@@ -232,7 +233,13 @@ class PublicPaymentsView(TypedDict):
     tiers: list[PassTierView]
 
 
-class HostedEventView(TypedDict):
+class EventImagesView(TypedDict):
+    bannerImg: str
+    headerImg: str
+    headerImgIsDefault: bool
+
+
+class HostedEventView(EventImagesView):
     """
     A full hosted event, as its own page shows it to the viewer.
     """
@@ -296,7 +303,7 @@ class ViewerMatchView(TypedDict):
     opponent: str
 
 
-class EventSummaryView(TypedDict):
+class EventSummaryView(EventImagesView):
     """
     A hosted event as the dashboard and profile cards show it.
     """
@@ -336,7 +343,7 @@ class EventSummaryListView(TypedDict):
     nextCursor: str | None
 
 
-class HostedEventCardView(TypedDict):
+class HostedEventCardView(EventImagesView):
     """
     A hosted event as the public game pages list it.
     """
@@ -405,6 +412,15 @@ def _iso(dt: datetime) -> str: ...
 def _iso(dt: datetime | None) -> str | None: ...
 def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt else None
+
+
+def _images(event: Events) -> EventImagesView:
+    shown = shown_images(event)
+    return {
+        "bannerImg": shown["banner_img"],
+        "headerImg": shown["header_img"],
+        "headerImgIsDefault": shown["header_img_is_default"],
+    }
 
 
 def _new_public_id() -> str:
@@ -689,6 +705,7 @@ async def _event_out(
         "id": event.public_id,
         "name": facts.name,
         "verified": event.event.is_verified,
+        **_images(event.event),
         "eventType": event.event.event_type,
         "game": game.name,
         "gameKey": game.key,
@@ -960,6 +977,7 @@ async def _summaries(
                 "id": event.public_id,
                 "name": facts.name,
                 "verified": event.event.is_verified,
+                **_images(event.event),
                 "eventType": event.event.event_type,
                 "game": games.get(facts.game_id, ""),
                 "gameTitle": titles.get(event.game_title_id, ""),
@@ -1200,6 +1218,7 @@ async def discover_events(
                 "id": event.public_id,
                 "name": facts.name,
                 "verified": event.event.is_verified,
+                **_images(event.event),
                 "eventType": event.event.event_type,
                 "hostProfile": host_public_id,
                 "hostName": host_name,

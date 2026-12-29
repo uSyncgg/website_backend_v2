@@ -1,7 +1,10 @@
+import uuid
+from datetime import timedelta
 from typing import Any
 
 import httpx
 
+from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.models.host_data import EventDrafts
 from tests.support.accounts import Account
@@ -73,3 +76,22 @@ async def draft_ids(client: httpx.AsyncClient, host: Account) -> list[str]:
 
 async def publish_draft(client: httpx.AsyncClient, host: Account, draft_id: str) -> httpx.Response:
     return await client.post(f"/event-drafts/{draft_id}/publish", headers=host.headers)
+
+
+async def age_draft(draft_id: str, days: int) -> None:
+    """As if the draft was last edited that many days ago."""
+
+    # Added again already backdated, because the database resets the time on any update.
+    async with AsyncSessionLocal.begin() as db:
+        draft = await db.get_one(EventDrafts, uuid.UUID(draft_id))
+        user_id, form = draft.user_id, draft.form
+        await db.delete(draft)
+        await db.flush()
+        db.add(
+            EventDrafts(
+                id=uuid.UUID(draft_id),
+                user_id=user_id,
+                form=form,
+                updated_at=clock.now() - timedelta(days=days),
+            )
+        )
