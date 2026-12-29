@@ -239,6 +239,7 @@ class HostedEventView(TypedDict):
 
     id: str
     name: str
+    verified: bool
     eventType: str
     game: str
     gameKey: str
@@ -302,6 +303,7 @@ class EventSummaryView(TypedDict):
 
     id: str
     name: str
+    verified: bool
     eventType: str
     game: str
     gameTitle: str
@@ -341,6 +343,7 @@ class HostedEventCardView(TypedDict):
 
     id: str
     name: str
+    verified: bool
     eventType: str
     hostProfile: str | None
     hostName: str | None
@@ -685,6 +688,7 @@ async def _event_out(
     return {
         "id": event.public_id,
         "name": facts.name,
+        "verified": event.event.is_verified,
         "eventType": event.event.event_type,
         "game": game.name,
         "gameKey": game.key,
@@ -955,6 +959,7 @@ async def _summaries(
             {
                 "id": event.public_id,
                 "name": facts.name,
+                "verified": event.event.is_verified,
                 "eventType": event.event.event_type,
                 "game": games.get(facts.game_id, ""),
                 "gameTitle": titles.get(event.game_title_id, ""),
@@ -1194,6 +1199,7 @@ async def discover_events(
             {
                 "id": event.public_id,
                 "name": facts.name,
+                "verified": event.event.is_verified,
                 "eventType": event.event.event_type,
                 "hostProfile": host_public_id,
                 "hostName": host_name,

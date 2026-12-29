@@ -10697,6 +10697,10 @@
             "type": "string",
             "title": "Name"
           },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
+          },
           "eventType": {
             "type": "string",
             "title": "Eventtype"
@@ -11024,6 +11028,7 @@
         "required": [
           "id",
           "name",
+          "verified",
           "eventType",
           "game",
           "gameKey",
@@ -11348,6 +11353,10 @@
             "type": "string",
             "title": "Name"
           },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
+          },
           "eventType": {
             "type": "string",
             "title": "Eventtype"
@@ -11529,6 +11538,7 @@
         "required": [
           "id",
           "name",
+          "verified",
           "eventType",
           "game",
           "gameTitle",
@@ -12120,6 +12130,10 @@
             "type": "string",
             "title": "Name"
           },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
+          },
           "eventType": {
             "type": "string",
             "title": "Eventtype"
@@ -12247,6 +12261,7 @@
         "required": [
           "id",
           "name",
+          "verified",
           "eventType",
           "hostProfile",
           "hostName",
