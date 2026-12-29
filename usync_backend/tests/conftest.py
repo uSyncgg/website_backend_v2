@@ -13,6 +13,7 @@ from supabase import acreate_client
 from app.core.db import engine
 from app.core.limiter import limiter
 from main import app
+from tests.support.fake_nominatim import FakeNominatim
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.fake_realtime import FakeRealtime
 from tests.support.fake_resend import FakeResend
@@ -88,6 +89,11 @@ def fake_resend(outside_services: OutsideServices) -> FakeResend:
 @pytest.fixture
 def fake_openai(outside_services: OutsideServices) -> FakeOpenAI:
     return outside_services.openai
+
+
+@pytest.fixture
+def fake_nominatim(outside_services: OutsideServices) -> FakeNominatim:
+    return outside_services.nominatim
 
 
 @pytest.fixture

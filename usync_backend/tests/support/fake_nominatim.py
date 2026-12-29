@@ -1,0 +1,78 @@
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from typing import TypedDict
+
+import httpx
+
+from tests.support.outside_request import OutsideRequest, OutsideResponse
+
+
+class Place(TypedDict):
+    """A search result as Nominatim's jsonv2 format sends it, without the parts uSync ignores."""
+
+    osm_type: str
+    osm_id: int
+    lat: str
+    lon: str
+    display_name: str
+    address: Mapping[str, str]
+
+
+WRIGLEY_FIELD: Place = {
+    "osm_type": "way",
+    "osm_id": 24790111,
+    "lat": "41.9481",
+    "lon": "-87.6557",
+    "display_name": (
+        "Wrigley Field, 1060, West Addison Street, Chicago, Cook County, Illinois, 60613,"
+        " United States"
+    ),
+    "address": {
+        "house_number": "1060",
+        "road": "West Addison Street",
+        "city": "Chicago",
+        "county": "Cook County",
+        "state": "Illinois",
+        "ISO3166-2-lvl4": "US-IL",
+        "postcode": "60613",
+        "country_code": "us",
+    },
+}
+
+
+class FakeNominatim:
+    """
+    Finds the places a test has put on the map, each only by the exact text it's listed under. It
+    remembers what it was asked, by whom and when.
+    """
+
+    def __init__(self) -> None:
+        self.places: dict[str, list[Place]] = {}
+        self.searches: list[str] = []
+        self.search_times: list[float] = []
+        self.user_agents: list[str] = []
+        self.failing_status: int | None = None
+        self.times_out = False
+        self.during_searches: Callable[[], Awaitable[None]] | None = None
+
+    def respond(self, request: OutsideRequest) -> OutsideResponse | None:
+        if (request.method, request.path) != ("GET", "/search"):
+            return None
+        self.searches.append(request.query["q"])
+        self.search_times.append(time.monotonic())
+        self.user_agents.append(request.headers["user-agent"])
+        if self.times_out:
+            raise httpx.ReadTimeout("Nominatim took too long")
+        if self.failing_status is not None:
+            return OutsideResponse(self.failing_status, {"error": "Unavailable"})
+        countries = (
+            request.query["countrycodes"].split(",") if "countrycodes" in request.query else None
+        )
+        found = [
+            place
+            for place in self.places.get(request.query["q"], [])
+            if countries is None or place["address"]["country_code"] in countries
+        ]
+        return OutsideResponse(
+            200, list(found[: int(request.query.get("limit", "10"))]), self.during_searches
+        )

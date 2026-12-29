@@ -2,6 +2,16 @@
 
 Run these from `usync_backend/`. CI runs all of them on every PR.
 
+## Address search settings
+
+The address search uses OpenStreetMap's Nominatim, under its
+[usage policy](https://operations.osmfoundation.org/policies/nominatim/).
+
+- `NOMINATIM_CONTACT` (required, or the app won't start): an email address or URL sent with every
+  request, so its operators can reach us.
+- `NOMINATIM_URL` (optional): another Nominatim server's base URL, if we have to leave the public
+  one. Defaults to `https://nominatim.openstreetmap.org`.
+
 ## Linting and formatting
 
 ```sh

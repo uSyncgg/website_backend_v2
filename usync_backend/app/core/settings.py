@@ -19,3 +19,9 @@ def required_setting(name: str) -> str:
 
     require_settings([name])
     return os.environ[name]
+
+
+def setting_or(name: str, default: str) -> str:
+    """The environment variable's value, or the default if it's missing or blank."""
+
+    return os.getenv(name, "").strip() or default

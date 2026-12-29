@@ -3399,6 +3399,53 @@
         }
       }
     },
+    "/addresses/search": {
+      "post": {
+        "tags": [
+          "Addresses"
+        ],
+        "summary": "Searchaddresses",
+        "description": "Up to 5 United States matches for an address. No matches means nothing was found, and a 503\nmeans the search is down. For a find button, not search-as-you-type.",
+        "operationId": "searchAddresses_addresses_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressSearchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressMatchesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/teams/me": {
       "get": {
         "tags": [
@@ -6506,6 +6553,66 @@
   },
   "components": {
     "schemas": {
+      "AddressMatchOut": {
+        "properties": {
+          "reference": {
+            "type": "string",
+            "title": "Reference"
+          },
+          "address": {
+            "type": "string",
+            "title": "Address"
+          },
+          "city": {
+            "type": "string",
+            "title": "City"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reference",
+          "address",
+          "city",
+          "state"
+        ],
+        "title": "AddressMatchOut",
+        "description": "`reference` is what to send back when the host picks this match. It has no other meaning."
+      },
+      "AddressMatchesOut": {
+        "properties": {
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/AddressMatchOut"
+            },
+            "type": "array",
+            "title": "Matches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "matches"
+        ],
+        "title": "AddressMatchesOut"
+      },
+      "AddressSearchIn": {
+        "properties": {
+          "address": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Address"
+          }
+        },
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "title": "AddressSearchIn"
+      },
       "AdminAccount": {
         "properties": {
           "id": {
