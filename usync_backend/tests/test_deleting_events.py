@@ -30,7 +30,7 @@ from tests.support.hosted_events import (
     save_draft_bracket,
 )
 from tests.support.listed_brackets import add_listed_entrant, create_bracket
-from tests.support.listings import create_league
+from tests.support.listings import AUTUMN_LEAGUE_PAGE, autumn_league
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.notifications import about_event, notifications
 from tests.support.passes import (
@@ -115,21 +115,13 @@ async def test_deleting_a_lan_removes_its_bracket_passes_and_unpaid_orders(
 
 async def test_staff_delete_a_listed_league_and_tournament(client: httpx.AsyncClient):
     host, staff = await create_account("host"), await create_staff(can_manage_money=False)
-    league = await create_league(
-        name="Autumn League",
-        path="/autumn-league",
-        game="Halo",
-        url="https://example.com",
-        team_size="4v4",
-        seasonality="Fall",
-        region="NA",
-    )
+    league = await autumn_league()
     draft = LISTED_TOURNAMENT | {"hostProfile": host.profile_public_id}
     tournament = json_object(
         await publish_draft(client, host, await start_draft(client, host, **draft))
     )
     pages = [
-        "/events/leagues/Halo/autumn-league/information",
+        AUTUMN_LEAGUE_PAGE,
         f"/events/tournaments{tournament['path']}/information",
     ]
     assert [(await client.get(page)).status_code for page in pages] == [200, 200]

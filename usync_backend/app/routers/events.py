@@ -16,8 +16,10 @@ from app.core.dependencies import (
 )
 from app.core.limiter import MODERATE, limiter
 from app.models.host_data import WagerEvents, XpEvents
+from app.schemas.event_conversion import ConversionStartOut, ConvertedEventOut, SentConversionForm
 from app.schemas.events import (
     LanBracketOut,
+    LanInformationOut,
     LansOut,
     LeagueParentsOut,
     LeaguesOut,
@@ -26,12 +28,18 @@ from app.schemas.events import (
     XpsOut,
 )
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
+from app.services.event_converting import (
+    ConversionStartView,
+    ConvertedEventView,
+    conversion_start,
+    convert_to_hosted,
+)
 from app.services.event_deleting import delete_event as delete_whole_event
+from app.services.event_pages import lan_information_page, tournament_information_page
 from app.services.events import (
     EventUnion,
     get_all_lans,
     get_event_by_path,
-    get_lan_information,
     get_lans,
     get_league_children,
     get_league_information,
@@ -48,7 +56,6 @@ from app.services.events import (
     league_parent_page,
 )
 from app.services.listed_brackets import published_bracket
-from app.services.listed_tournaments import listed_tournament_page
 
 router = APIRouter(prefix="/events", tags=["Events"])
 
@@ -141,34 +148,34 @@ async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LansOut]:
     return await get_all_lans(db)
 
 
-@router.get("/lans/{path}/information", response_model=EventModel)
-async def lan_information(path: str, db: AsyncSession = Depends(get_db)) -> LansOut:
+@router.get("/lans/{path}/information", response_model=LanInformationOut)
+async def lan_information(path: str, db: AsyncSession = Depends(get_db)) -> LanInformationOut:
     """
-    GET route to get a lan event's information.
+    GET route to get a lan's information, listed or hosted.
 
     ::param path the string containing the frontend path slug
     ::param db the Asynchronous Session depending on the local session to acquire the db object
 
-    ::return a lan event validated by the EventModel schema union
+    ::return the lan's information page (404 if there is none)
     """
 
-    return await get_lan_information(path, db)
+    return await lan_information_page(path, db)
 
 
 @router.get("/tournaments/{path}/information", response_model=TournamentOut)
 async def tournament_information(path: str, db: AsyncSession = Depends(get_db)) -> TournamentOut:
     """
-    A listed tournament's page. 404 for an unknown one, a hosted one or a scraped one.
+    A tournament's information page, listed or hosted. 404 for an unknown one or a scraped one.
     """
 
-    return await listed_tournament_page(path, db)
+    return await tournament_information_page(path, db)
 
 
 @router.get("/lans/{path}/bracket", response_model=LanBracketOut | None)
 async def lan_bracket(path: str, db: AsyncSession = Depends(get_db)) -> LanBracketOut | None:
     """
-    The listed LAN's published bracket for its page's "View bracket" link, or null until staff
-    publish one. 404 for an unknown LAN.
+    The LAN's published bracket for its page's "View bracket" link, or null until it's published.
+    404 for an unknown LAN.
     """
 
     return await published_bracket(path, db)
@@ -282,6 +289,48 @@ async def cancel_event(
     """
 
     return await cancel_as_owner(claims["sub"], event_id, db, after_commit)
+
+
+@router.get("/{event_id}/conversion", response_model=ConversionStartOut)
+async def conversion_starting_values(
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> ConversionStartView:
+    """
+    What the listing already says, for its owner's Convert to Hosted form to start with. Null where
+    it doesn't say, or for a host profile that isn't one of the owner's. The prize is the one
+    advertised, for reference. Refused, with the same status and message, if the event can't
+    convert. Changes nothing.
+
+    ::param event_id the event's own id
+    """
+
+    return await conversion_start(claims["sub"], event_id, db)
+
+
+@router.post("/{event_id}/convert", response_model=ConvertedEventOut)
+@limiter.limit(MODERATE)
+async def convert_event(
+    request: Request,
+    response: Response,
+    event_id: str,
+    body: SentConversionForm,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> ConvertedEventView:
+    """
+    The owner of a listed event that hasn't started converts it to hosted, for good. It keeps its
+    id, path, name, description, start time and game, and registration opens right away. A
+    guaranteed prize is taken from the owner's wallet: a short or frozen one is a 409. A field left
+    out is never filled in from the listing. A 422 lists every problem in `errors`, each with
+    the field it's on, and leaves the event listed as it was.
+
+    ::param event_id the event's own id
+    """
+
+    return await convert_to_hosted(claims["sub"], event_id, body, db, after_commit)
 
 
 @router.delete("/{event_id}", status_code=204)

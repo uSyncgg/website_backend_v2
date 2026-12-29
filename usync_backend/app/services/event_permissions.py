@@ -24,8 +24,16 @@ from app.services import event_lifecycle as lifecycle
 from app.services.bracket_access import event_by_public_id, is_listed_lan_bracket
 from app.services.entries import entries_of, entry_accounts, my_team_roles, player_accounts
 from app.services.event_actions import Action
-from app.services.event_identity import EventAndBracket, facts_of, lock_event, lock_events
+from app.services.event_identity import (
+    EventAndBracket,
+    facts_of,
+    find_event,
+    lock_event,
+    lock_events,
+)
+from app.services.event_occasions import HostingOccasion
 from app.services.naming import account_profile_ids
+from app.services.stage_names import Stage
 
 # Who may do what to an event lives only here (ADR backend-0007), so a rule is read, changed and
 # tested in one place instead of being re-derived by each service. Services load the event and
@@ -136,7 +144,8 @@ INVITEE: frozenset[Who] = frozenset({"invitee"})
 RUNS_THE_EVENT: frozenset[Who] = frozenset({"event_owner", "event_admin", "pending_event_admin"})
 SIGNED_UP: frozenset[Who] = frozenset({"signed_up"})
 HOSTING_PROFILE_OWNER: frozenset[Who] = frozenset({"hosting_profile_owner"})
-HOST_PROFILE_ONLY = Refusal(NotAllowed, "Post events from a host profile.")
+# Worded by what the account is doing (event_occasions).
+HOST_PROFILE_ONLY = Refusal(NotAllowed, "{host_profile_only}")
 
 
 TEAM_OWNER_OR_CAPTAIN: frozenset[Who] = frozenset({"team_owner", "team_captain"})
@@ -290,6 +299,8 @@ RULES: dict[Action, Rule] = {
     ),
     # Staff cancel through their own route, which refunds and audit logs as staff.
     "cancel_event": Rule(OWNER, EVENT_NOT_FOUND),
+    # Not staff: whether uSync runs an event is its host's choice.
+    "convert_event": Rule(OWNER, EVENT_NOT_FOUND),
     "post_listed_event": Rule(HOSTING_PROFILE_OWNER, HOST_PROFILE_ONLY),
     "post_hosted_event": Rule(
         HOSTING_PROFILE_OWNER,
@@ -329,8 +340,9 @@ def _refusal(actor: Actor, action: Action) -> Refusal | None:
     return rule.listed_refusal if actor.on_listed_lan_bracket else None
 
 
-def _raise(refusal: Refusal, name: str = "") -> NoReturn:
-    raise refusal.error(refusal.message.format(name=name))
+def _raise(refusal: Refusal, name: str = "", host_profile_only: str = "") -> NoReturn:
+    message = refusal.message.format(name=name, host_profile_only=host_profile_only)
+    raise refusal.error(message)
 
 
 def can(actor: Actor, action: Action) -> bool:
@@ -427,7 +439,7 @@ class ActingOn:
     event: BracketEvents
     actor: Actor
     bracket: Brackets | None
-    stage: lifecycle.Stage
+    stage: Stage
     no_op: bool
 
 
@@ -500,17 +512,29 @@ def deleting(actor: Actor) -> lifecycle.WholeEventAction:
 
 
 async def whole_event_for_action(
-    user_id: str, event_id: str, action: lifecycle.WholeEventAction, db: AsyncSession
+    user_id: str,
+    event_id: str,
+    action: lifecycle.WholeEventAction,
+    db: AsyncSession,
+    *,
+    lock: bool = True,
 ) -> ActingOnWhole:
     """
-    event_for_action, always row-locked, for an action on a whole event. A listed event's own stage
-    decides when, even if it has a staff-built bracket.
+    event_for_action for an action on a whole event. A listed event's own stage decides when, even
+    if it has a staff-built bracket.
 
     ::param event_id the event's own id, or its bracket's public id
+    ::param lock row-lock the event; only a request that changes nothing can go without
     """
 
-    target, actor = await locked_whole_event(user_id, event_id, db)
-    return await require_on_whole(actor, target, action, db, lock=True)
+    if lock:
+        target, actor = await locked_whole_event(user_id, event_id, db)
+    else:
+        found = await find_event(event_id, db)
+        if found is None:
+            _raise(EVENT_NOT_FOUND)
+        target, actor = found, await actor_on_whole(user_id, found, db)
+    return await require_on_whole(actor, target, action, db, lock=lock)
 
 
 async def locked_whole_event(
@@ -597,6 +621,7 @@ async def require_posting_as(
     user_id: str,
     profile_public_id: str,
     action: Literal["post_listed_event", "post_hosted_event"],
+    occasion: HostingOccasion,
     db: AsyncSession,
 ) -> Profiles:
     """
@@ -606,15 +631,23 @@ async def require_posting_as(
 
     profile = await db.scalar(select(Profiles).where(Profiles.public_id == profile_public_id))
     if profile is None:
-        _refuse_unrelated(None, action)
+        _raise(RULES[action].refusal, host_profile_only=occasion.host_profile_only)
     roles: set[Role] = set()
-    if str(profile.account_id) == user_id and profile.type in HOSTING_PROFILE_TYPES:
+    if is_own_host_profile(user_id, profile):
         roles.add("hosting_profile_owner")
     if not profile.bracket_hosting:
         roles.add("without_bracket_hosting")
     actor = Actor(user_id, frozenset(roles), money_access=False, on_listed_lan_bracket=False)
-    require(actor, action)
+    refusal = _refusal(actor, action)
+    if refusal is not None:
+        _raise(refusal, host_profile_only=occasion.host_profile_only)
     return profile
+
+
+def is_own_host_profile(user_id: str, profile: Profiles) -> bool:
+    """Whether the profile is one the account can post events as, bracket hosting aside."""
+
+    return str(profile.account_id) == user_id and profile.type in HOSTING_PROFILE_TYPES
 
 
 def require_on_new_event(owner_id: uuid.UUID, account_id: uuid.UUID, action: Action) -> None:

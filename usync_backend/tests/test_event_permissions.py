@@ -62,6 +62,10 @@ BRACKET_HOSTING_OFF = Refused(403, "Bracket hosting is turned off for this profi
 SIGNED_UP_CANT_RUN_IT = Refused(
     409, "You're signed up to play in this event, so you can't be an admin of it."
 )
+ALREADY_HOSTED = Refused(409, "This event is already hosted on uSync.")
+STAFF_BUILT_CANT_CONVERT = Refused(
+    409, "uSync staff built this event's bracket, so it can't be converted to hosted."
+)
 ALREADY_RUNS_IT = Refused(409, "You already run this event.")
 ALREADY_AN_ADMIN = Refused(409, "is already an admin.")
 ALREADY_INVITED = Refused(409, "is already invited.")
@@ -210,6 +214,20 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED),
         "listed": row(NOT_FOUND, event_owner=ALLOWED),
     },
+    # Converting the world's own event: the hosted one already is, and the listed one has a
+    # staff-built bracket.
+    "convert_event": {
+        "hosted": row(NOT_FOUND, event_owner=ALREADY_HOSTED),
+        "listed": row(NOT_FOUND, event_owner=STAFF_BUILT_CANT_CONVERT),
+    },
+    # One that can convert, of the world's owner's.
+    "convert_listed_tournament": {"hosted": row(NOT_FOUND, event_owner=ALLOWED)},
+    # What the form starts with, for the same events: refused as converting them is.
+    "see_conversion_form": {
+        "hosted": row(NOT_FOUND, event_owner=ALREADY_HOSTED),
+        "listed": row(NOT_FOUND, event_owner=STAFF_BUILT_CANT_CONVERT),
+    },
+    "see_conversion_form_of_listed_tournament": {"hosted": row(NOT_FOUND, event_owner=ALLOWED)},
     # Accepting the pending admin's invite.
     "accept_admin_invite": {
         "hosted": row(INVITE_NOT_FOUND, pending_event_admin=ALLOWED),
@@ -428,6 +446,12 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "delete_event": ("delete_event", "delete_event_by_event_id"),
     "delete_any_event": ("delete_event_before_cancelling_it",),
     "cancel_event": ("cancel_event", "cancel_event_by_event_id"),
+    "convert_event": (
+        "convert_event",
+        "convert_listed_tournament",
+        "see_conversion_form",
+        "see_conversion_form_of_listed_tournament",
+    ),
     "cancel_any_event": ("staff_cancel_event", "staff_cancel_event_by_event_id"),
     "cancel_event_that_held_money": ("staff_cancel_event_that_held_money",),
 }

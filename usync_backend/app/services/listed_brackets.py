@@ -36,7 +36,12 @@ from app.services.event_identity import (
     facts_of,
     lock_events,
 )
-from app.services.listed_lans import CONVENTIONS, listed_lan_or_404, listed_lans
+from app.services.listed_lans import (
+    CONVENTIONS,
+    lan_or_404,
+    listed_and_hosted_lans,
+    listed_lans,
+)
 from app.services.naming import new_public_id
 
 # The bracket uSync staff build for a listed LAN's main event (spec #148). It's on the LAN's own
@@ -61,7 +66,7 @@ async def linked_bracket(lan_id: uuid.UUID, db: AsyncSession) -> StaffPassBracke
     ::param db the database session (read-only is fine)
     """
 
-    row = await _bracket_row(lan_id, db)
+    row = await _bracket_row(_is_bracket_of(lan_id), db)
     if row is None:
         return None
     public_id, status = row
@@ -70,31 +75,37 @@ async def linked_bracket(lan_id: uuid.UUID, db: AsyncSession) -> StaffPassBracke
 
 async def published_bracket(lan_path: str, db: AsyncSession) -> LanBracketOut | None:
     """
-    The listed LAN's bracket once staff have published it, for the LAN's own page. A draft stays
-    hidden there, as staff are still building it.
+    A LAN's bracket once it's published, for the LAN's own page, listed or hosted. The live site
+    asks for it on both. A draft stays hidden there, as it's still being built.
 
-    ::param lan_path the listed LAN's path, without its leading "/"
+    ::param lan_path the LAN's path, without its leading "/"
     ::param db the database session
 
     ::return the bracket, None if it has none published yet, or 404 for an unknown LAN
     """
 
-    lan = await listed_lan_or_404(listed_lans(), lan_path, db)
-    row = await _bracket_row(lan.event_id, db)
+    lan = await lan_or_404(listed_and_hosted_lans(), lan_path, db)
+    row = await _bracket_row(BracketEvents.event_id == lan.event_id, db)
     if row is None or row[1] not in ("published", "complete"):
         return None
     public_id, status = row
     return LanBracketOut.model_validate({"public_id": public_id, "status": status})
 
 
-async def _bracket_row(lan_id: uuid.UUID, db: AsyncSession) -> tuple[str, str | None] | None:
-    """The public id and status (None before any seeding is saved) of the LAN's bracket, if any."""
+async def _bracket_row(
+    condition: ColumnElement[bool], db: AsyncSession
+) -> tuple[str, str | None] | None:
+    """
+    The public id and status (None before any seeding is saved) of the bracket, if any.
+
+    ::param condition which one, as a condition on BracketEvents
+    """
 
     row = (
         await db.execute(
             select(BracketEvents.public_id, Brackets.status)
             .outerjoin(Brackets, Brackets.event_id == BracketEvents.id)
-            .where(_is_bracket_of(lan_id))
+            .where(condition)
         )
     ).first()
     return None if row is None else (row[0], row[1])

@@ -4,6 +4,9 @@ from zoneinfo import ZoneInfo
 from app.core.errors import Invalid
 from app.models.host_data import Events
 
+# For an event that doesn't say where it is. In UTC, an American evening would be the next day.
+DEFAULT_TIMEZONE = ZoneInfo("America/New_York")
+
 
 def venue_dates(starts_at: datetime, end_date: date, timezone: str) -> str:
     """
@@ -36,7 +39,7 @@ def is_after_last_day(end_date: date, timezone: str, at: datetime) -> bool:
 
 
 def check_starts_by_end_date(event: Events, starts_at: datetime) -> None:
-    """Refuses a start after the event's last day at the venue. Hosted events have no last day."""
+    """Refuses a start after the event's last day at the venue, if it has one."""
 
     if event.end_date is None or event.timezone is None:
         return
@@ -48,9 +51,16 @@ def _day(day: date) -> str:
     return f"{day:%B} {day.day}, {day.year}"
 
 
-def listed_lan_dates(event: Events) -> str:
-    """venue_dates for a listed LAN's event, which always has all three facts."""
+def lan_dates(event: Events) -> str:
+    """
+    venue_dates for a LAN's event. Only one posted as hosted can have no last day or timezone: it shows
+    the day it starts.
+    """
 
-    if event.starts_at is None or event.end_date is None or event.timezone is None:
-        raise ValueError(f"Event {event.id} has no dates, so it isn't a listed LAN")
+    if event.starts_at is None:
+        raise ValueError(f"Event {event.id} has no start, so it isn't a LAN")
+    if event.hosting == "hosted" and event.end_date is None:
+        return _day(event.starts_at.astimezone(DEFAULT_TIMEZONE).date())
+    if event.end_date is None or event.timezone is None:
+        raise ValueError(f"Event {event.id} has no last day or timezone, so it isn't a listed LAN")
     return venue_dates(event.starts_at, event.end_date, event.timezone)

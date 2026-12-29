@@ -114,6 +114,14 @@ async def has_unreleased_order(event_id: uuid.UUID, db: AsyncSession) -> bool:
     return found is not None
 
 
+async def has_passes(event_id: uuid.UUID, db: AsyncSession) -> bool:
+    """Whether the event has any pass tier, on sale or not, or any pass order, paid or not."""
+
+    tier = select(EventPassTiers.id).where(EventPassTiers.event_id == event_id)
+    order = select(PassOrders.id).where(PassOrders.event_id == event_id)
+    return (await db.scalars(select(or_(tier.exists(), order.exists())))).one()
+
+
 async def release_pass_order(
     pass_order_id: uuid.UUID,
     new_status: str,

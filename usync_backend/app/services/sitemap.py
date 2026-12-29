@@ -14,7 +14,8 @@ from app.models.host_data import (
 )
 from app.services import BASE_URL
 from app.services import event_lifecycle as lifecycle
-from app.services.listed_lans import lan_page, listed_lans
+from app.services.event_identity import path_of
+from app.services.listed_lans import lan_game, listed_and_hosted_lans
 from app.services.listed_leagues import league_page, listed_leagues
 
 EVENT_TYPE_LOOKUP: dict[str, type[ListedEvent]] = {
@@ -24,9 +25,9 @@ EVENT_TYPE_LOOKUP: dict[str, type[ListedEvent]] = {
 }
 
 
-class ListedPage(TypedDict):
+class SitemapPage(TypedDict):
     """
-    A listed event's page, as stored.
+    A page to put in the sitemap, as stored.
     """
 
     path: str
@@ -43,7 +44,7 @@ class SitemapUrl(TypedDict):
     lastmod: str
 
 
-def _format_sitemap_entries(entries: dict[str, list[ListedPage]]) -> list[SitemapUrl]:
+def _format_sitemap_entries(entries: dict[str, list[SitemapPage]]) -> list[SitemapUrl]:
     """
     Helper function to format sitemap entires appropriately.
 
@@ -66,10 +67,11 @@ def _format_sitemap_entries(entries: dict[str, list[ListedPage]]) -> list[Sitema
     return sitemap_entries
 
 
-async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[ListedPage]:
+async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[SitemapPage]:
     """
     Asynchronous helper function to fetch all sitemap entries based on event. Past Events stay, as they
-    keep bringing in search traffic; Cancelled ones go.
+    keep bringing in search traffic; Cancelled ones go. Of hosted events, only LANs have a page on
+    the site to put here.
 
     ::param db the Asynchronous database Session
     ::param event the string containing the event
@@ -78,12 +80,12 @@ async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[ListedPag
     """
 
     if event == "lans":
-        lans = (await db.scalars(listed_lans().where(~lifecycle.cancelled_clause()))).all()
+        lans = await db.scalars(listed_and_hosted_lans().where(~lifecycle.cancelled_clause()))
         return [
             {
-                "path": (page := lan_page(lan)).path,
+                "path": path_of(lan.event),
                 "updated_at": lan.event.updated_at,
-                "game": page.game,
+                "game": lan_game(lan.event),
             }
             for lan in lans
         ]
@@ -116,7 +118,7 @@ async def _to_sitemap_xml(db: AsyncSession) -> bytes:
     ::return the bytes of the generated sitemap
     """
 
-    entries: dict[str, list[ListedPage]] = {}
+    entries: dict[str, list[SitemapPage]] = {}
 
     for event in ["leagues", "wagers", "lans", "head-to-head", "league-parents"]:
         entries[event] = await _fetch_sitemap_entries(db, event)

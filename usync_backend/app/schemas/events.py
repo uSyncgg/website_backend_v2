@@ -4,9 +4,9 @@ from typing import Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
-from app.models.host_data import PrizeBasis, Region
+from app.models.host_data import Hosting, PrizeBasis, Region
 from app.schemas.users import ProfileSummary
-from app.services.listed_stage import ListedStage
+from app.services.stage_names import ListedStage, Stage
 
 
 class LeaguesOut(BaseModel):
@@ -65,15 +65,15 @@ class LeagueParentsOut(BaseModel):
 
 
 class LanBracketOut(BaseModel):
-    """A listed LAN's published bracket, which its page links to ("View bracket")."""
+    """A LAN's published bracket, which its page links to ("View bracket")."""
 
     public_id: str = Field(description="The bracket's public page is /brackets/{public_id}.")
     status: Literal["published", "complete"]
 
 
-class LansOut(BaseModel):
+class LanFields(BaseModel):
     """
-    Validation class for the response payload information related to the /events/lans endpoint.
+    What the API shows of a LAN, in listings and on its own page.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -90,7 +90,6 @@ class LansOut(BaseModel):
     header_img: str
     banner_img: str
     verified: bool
-    stage: ListedStage
     # Whether it's a Past Event.
     archived: bool
     path: str
@@ -102,8 +101,32 @@ class LansOut(BaseModel):
     usync_pass: bool
 
 
-class TournamentOut(BaseModel):
-    """A listed tournament's page."""
+class LansOut(LanFields):
+    """
+    Validation class for the response payload information related to the /events/lans endpoint.
+    """
+
+    stage: ListedStage
+
+
+class InformationPage(BaseModel):
+    """What an information page also says of an event, as it can be listed or hosted."""
+
+    hosting: Hosting
+    bracket_public_id: str | None = Field(
+        description="A hosted event's bracket, whose public page is /brackets/{bracket_public_id}."
+        " Null for a listed event, even one with a staff-built bracket."
+    )
+    # The first is a listed event's, the second a hosted one's.
+    stage: ListedStage | Stage
+
+
+class LanInformationOut(LanFields, InformationPage):
+    """A LAN's information page. A hosted one's `url` is its bracket's public page."""
+
+
+class TournamentOut(InformationPage):
+    """A tournament's information page. A hosted one's `url` is its bracket's public page."""
 
     event_id: uuid.UUID
     name: str
@@ -116,18 +139,27 @@ class TournamentOut(BaseModel):
     platform: str
     team_size: str | None
     best_of: int
+    # Both empty for a hosted tournament.
     regions: list[Region]
     skills: list[str]
     starts_at: datetime
     # Per player. 0 is free, and null is a tournament that doesn't say.
     entry_fee_cents: int | None
+    # Null with a basis is a prize pool that entry fees pay for, so it has no set amount.
     prize_cents: int | None
     prize_basis: PrizeBasis | None
+    entry_fee_text: str | None = Field(
+        description="What a hosted event's host says of its fee, such as one paid outside uSync."
+        " Null if they say nothing, and for a listed event."
+    )
+    prize_text: str | None = Field(
+        description="What a hosted event's host says of its prize. Null if they say nothing, and"
+        " for a listed event."
+    )
     url: str
     header_img: str
     banner_img: str
     verified: bool
-    stage: ListedStage
     path: str
 
 

@@ -28,7 +28,7 @@ from app.models.wallet import (
 from app.services.event_identity import NewEventFacts, add_hosted_event
 from tests.support.accounts import Account, create_account
 from tests.support.money import fund_wallet, write_to_ledger
-from tests.support.responses import json_list, json_object
+from tests.support.responses import as_object, json_list, json_object
 from tests.support.whole_events import staff_cancel
 
 EventAccount = Literal["event_pool", "event_guarantee"]
@@ -36,6 +36,13 @@ PayMode = Literal["team", "each"]
 Side = Literal["a", "b"]
 
 REGION_QUESTION = {"label": "Region", "type": "select", "options": "NA, EU", "required": True}
+# Money settings as a host sends them.
+ENTRY_FUNDED = {"entryFeeCents": 500, "prizeFunding": "entry_funded", "payoutStructure": [10_000]}
+GUARANTEED = {"prizeFunding": "guaranteed", "guaranteeCents": 10_000, "payoutStructure": [10_000]}
+FROZEN = (
+    "Your wallet is frozen after a disputed deposit, so it can't pay guaranteed prizes. "
+    "Contact uSync support."
+)
 
 
 class EventWithBracket(Protocol):
@@ -72,6 +79,13 @@ class HostedEvent:
 class Entry:
     id: uuid.UUID
     team: Team
+
+
+async def hosted_events(client: httpx.AsyncClient, account: Account) -> list[dict[str, Any]]:
+    """The hosted events the account runs, as its hosting list shows them."""
+
+    page = json_object(await client.get("/brackets/hosting", headers=account.headers))
+    return [as_object(event) for event in page["events"]]
 
 
 async def create_team(players: int = 2, *, captains: int = 1) -> Team:
@@ -521,6 +535,12 @@ async def invite_event_admin(
         json={"profile": invited.profile_public_id},
         headers=inviter.headers,
     )
+
+
+async def admin_invites(client: httpx.AsyncClient, player: Account) -> list[dict[str, Any]]:
+    """The invites to be an event admin the player hasn't answered."""
+
+    return json_list(await client.get("/brackets/admin-invites", headers=player.headers))
 
 
 async def add_event_admin(client: httpx.AsyncClient, event: HostedEvent) -> Account:

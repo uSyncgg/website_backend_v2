@@ -16,9 +16,17 @@ from tests.support.event_drafts import (
     start_outdated_draft,
 )
 from tests.support.fake_openai import FakeOpenAI
-from tests.support.hosted_events import event_page, post_event, posted
+from tests.support.hosted_events import (
+    FROZEN,
+    GUARANTEED,
+    admin_invites,
+    event_page,
+    hosted_events,
+    post_event,
+    posted,
+)
 from tests.support.money import fund_wallet
-from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
+from tests.support.responses import assert_refused, assert_refused_for, json_object
 from tests.support.wallets import WalletBalances, freeze_wallet, wallet_balances
 
 # A host publishing a Draft Event that uSync will host.
@@ -41,18 +49,6 @@ def hosted_form(host: Account, **fields: Any) -> dict[str, Any]:
         "bestOf": 3,
         "startsAt": "2030-01-01T18:00:00Z",
     } | fields
-
-
-async def hosted_events(client: httpx.AsyncClient, host: Account) -> list[dict[str, Any]]:
-    """The published events the host runs."""
-
-    events = json_object(await client.get("/brackets/hosting", headers=host.headers))["events"]
-    assert isinstance(events, list)
-    return events
-
-
-async def admin_invites(client: httpx.AsyncClient, player: Account) -> list[dict[str, Any]]:
-    return json_list(await client.get("/brackets/admin-invites", headers=player.headers))
 
 
 async def test_a_published_hosted_draft_becomes_an_event_taking_registrations(
@@ -93,13 +89,6 @@ async def test_another_account_cant_publish_a_draft(client: httpx.AsyncClient):
     assert_refused(await publish_draft(client, other, draft_id), 404, "Draft event not found.")
 
     assert await draft_ids(client, host) == [draft_id]
-
-
-GUARANTEED = {"prizeFunding": "guaranteed", "guaranteeCents": 10_000, "payoutStructure": [10_000]}
-FROZEN = (
-    "Your wallet is frozen after a disputed deposit, so it can't pay guaranteed prizes. "
-    "Contact uSync support."
-)
 
 
 async def test_publishing_takes_the_guarantee_from_the_hosts_wallet(client: httpx.AsyncClient):

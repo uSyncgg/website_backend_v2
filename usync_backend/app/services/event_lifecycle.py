@@ -30,12 +30,12 @@ from app.models.brackets import (
 )
 from app.models.host_data import CancelReason, Events
 from app.services import bracket_resets
-from app.services.bracket_access import bracket_of, is_listed_lan_bracket
+from app.services.bracket_access import bracket_event_of, bracket_of, is_listed_lan_bracket
 from app.services.entries import notify_sign_ups_closed
 from app.services.event_actions import Action
 from app.services.event_dates import is_after_last_day
 from app.services.event_identity import EventAndBracket
-from app.services.listed_stage import ListedStage
+from app.services.stage_names import ListedStage, Stage
 
 # When an event allows each named action (ADR backend-0008); who may do it is event_permissions'
 # (ADR backend-0007). An event's Event Stage, listed or hosted, is worked out from its columns
@@ -48,7 +48,6 @@ from app.services.listed_stage import ListedStage
 #
 # This module never imports money code: money modules move the money, then ask this one.
 
-Stage = Literal["registration", "seeding", "live", "complete", "paid_out", "cancelled"]
 STAGES: tuple[Stage, ...] = get_args(Stage)
 
 # The bracket statuses past the draft, which decide Live and Completed.
@@ -258,10 +257,13 @@ async def pass_sales(event_id: uuid.UUID, db: AsyncSession, *, lock: bool = Fals
 async def _any_stage_of(event: Events, db: AsyncSession) -> Stage | ListedStage:
     if event.hosting == "listed":
         return listed_stage_of(event)
-    hosted = (
-        await db.scalars(select(BracketEvents).where(BracketEvents.event_id == event.id))
-    ).one()
-    return stage_of(hosted, await bracket_of(hosted.id, db))
+    return await hosted_stage_of(await bracket_event_of(event, db), db)
+
+
+async def hosted_stage_of(event: BracketEvents, db: AsyncSession) -> Stage:
+    """stage_of, for a caller that hasn't loaded the event's bracket."""
+
+    return stage_of(event, await bracket_of(event.id, db))
 
 
 # ---- the stage table -------------------------------------------------------------------
@@ -373,6 +375,8 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
         frozenset({"cancelled"}),
     ),
     "cancel_any_event": StageRule({"paid_out": PAID_OUT}, frozenset({"cancelled"})),
+    # Only a listed event converts (LISTED_STAGE_RULES).
+    "convert_event": StageRule(dict.fromkeys(STAGES, "This event is already hosted on uSync.")),
     # Checked inside cancelling any event, whose row decides when.
     "cancel_event_that_held_money": _every_stage(),
     # Checked before every side action; the side's own action has the stage rule.
@@ -416,6 +420,7 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
 WholeEventAction = Literal[
     "cancel_event",
     "cancel_any_event",
+    "convert_event",
     "delete_event",
     "delete_any_event",
     # Only on a listed LAN, while it has no bracket to act on.
@@ -446,6 +451,14 @@ LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
         frozenset({"cancelled"}),
     ),
     "cancel_any_event": StageRule({}, frozenset({"cancelled"})),
+    "convert_event": StageRule(
+        {
+            "underway": "This event has started, so it can't be converted to hosted.",
+            "complete": "This event is over, so it can't be converted to hosted.",
+            "cancelled": "This event was cancelled, so it can't be converted to hosted. "
+            "Post a new event instead.",
+        }
+    ),
     # Once cancelled, it also can't have started before that: require_on_whole.
     "delete_event": StageRule(
         {

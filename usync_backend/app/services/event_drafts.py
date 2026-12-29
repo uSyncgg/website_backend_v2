@@ -3,8 +3,6 @@ from datetime import datetime, timedelta
 from typing import NamedTuple, TypedDict
 
 from openai import AsyncOpenAI
-from pydantic import ValidationError
-from pydantic.alias_generators import to_snake
 from sqlalchemy import ColumnElement, Text, cast, delete, func, select, update
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,8 +18,10 @@ from app.schemas.event_drafts import (
     ListedDraftFields,
     SharedDraftFields,
 )
+from app.schemas.form_reading import read_form
 from app.services import brackets, event_posting, listed_publishing
 from app.services.account_lock import lock_account
+from app.services.event_identity import path_of
 
 # Draft Events (GLOSSARY.md). Only the account that started a draft can see or change it, and
 # saving never checks more than each field on its own: the rest waits until it's published.
@@ -208,15 +208,15 @@ def _view(draft: EventDrafts) -> DraftEventView:
 
 
 def _published_view(event: Events) -> PublishedEventView:
-    if event.hosting is None or event.path is None:
-        raise ValueError(f"Event {event.id} was published with no hosting or path")
-    return {"id": event.id, "hosting": event.hosting, "path": event.path}
+    if event.hosting is None:
+        raise ValueError(f"Event {event.id} was published with no hosting")
+    return {"id": event.id, "hosting": event.hosting, "path": path_of(event)}
 
 
 def _readable(form: dict[str, object]) -> EventDraftFields:
     """The form without values saved before a field's limits changed, so its draft still opens."""
 
-    return _read(EventDraftFields, form).fields
+    return read_form(EventDraftFields, form).usable_fields()
 
 
 def _usable[Fields: SharedDraftFields](
@@ -224,24 +224,6 @@ def _usable[Fields: SharedDraftFields](
 ) -> Fields:
     """The kind of event's fields from the form. Values saved under older limits are problems."""
 
-    read = _read(kind, form)
-    for field in read.outdated:
-        label = to_snake(field).replace("_", " ")
-        problems.add_unusable(field, f"The saved {label} isn't accepted any more. Enter it again.")
-    return read.fields
-
-
-class _Read[Fields: SharedDraftFields](NamedTuple):
-    fields: Fields
-    # The keys left out because their values break today's limits.
-    outdated: list[str]
-
-
-def _read[Fields: SharedDraftFields](kind: type[Fields], form: dict[str, object]) -> _Read[Fields]:
-    try:
-        return _Read(kind.model_validate(form), [])
-    except ValidationError as error:
-        # One value can break several limits, and a list can break one in each item.
-        outdated = list(dict.fromkeys(str(problem["loc"][0]) for problem in error.errors()))
-        kept = {key: value for key, value in form.items() if key not in outdated}
-        return _Read(kind.model_validate(kept), outdated)
+    return read_form(kind, form).fields_reporting(
+        problems, "The saved {field} isn't accepted any more. Enter it again."
+    )
