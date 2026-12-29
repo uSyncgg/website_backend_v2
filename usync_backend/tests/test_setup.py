@@ -18,7 +18,6 @@ from tests.support.accounts import create_account
 from tests.support.fake_resend import FakeResend
 from tests.support.local_database import (
     BACKEND_DIR,
-    DATABASE,
     REFERENCE_TABLES,
     NotTestDatabaseError,
     migrate,
@@ -28,14 +27,17 @@ from tests.support.login import login_token
 from tests.support.money import fund_wallet, usync_balance
 from tests.support.wallets import WalletBalances, wallet_balances
 
+# Named like a run's database, so only the host or port can be why it's refused. Not this run's own
+# name: these are test names too, which have to be the same in every parallel worker.
+VALID_NAME = "usync_test_0123456789abcd"
 OTHER_DATABASES = [
-    f"db.supabase.invalid:54322/{DATABASE}",
-    f"localhost:54322/{DATABASE}",
-    f"127.0.0.1:5432/{DATABASE}",
-    f"127.0.0.1:54322/{DATABASE}?host=db.supabase.invalid",
+    f"db.supabase.invalid:54322/{VALID_NAME}",
+    f"localhost:54322/{VALID_NAME}",
+    f"127.0.0.1:5432/{VALID_NAME}",
+    f"127.0.0.1:54322/{VALID_NAME}?host=db.supabase.invalid",
     "127.0.0.1:54322/postgres",
     "127.0.0.1:54322/usync_test_",
-    f"127.0.0.1:54322/{DATABASE}_copy",
+    f"127.0.0.1:54322/{VALID_NAME}_copy",
     "127.0.0.1:54322",
 ]
 

@@ -32,6 +32,7 @@ With local Supabase running (`supabase start`):
 ```sh
 uv run --locked pytest tests/test_payout.py  # one file
 uv run --locked pytest                       # everything
+uv run --locked pytest -n 4                  # everything, faster, if the machine is free
 ```
 
 Each run builds its own database on `127.0.0.1:54322` from this branch's migrations, which takes a
@@ -41,6 +42,11 @@ few seconds, and drops it at the end. So:
 - Any number of runs can go at once, on any branches.
 - `.env` and database settings in your shell are ignored.
 - A killed run's database is dropped by the next run.
+
+`-n 4` runs tests in four parallel workers, each with a copy of the run's database. Don't go above
+4: Postgres allows 100 connections, and each worker can use 10. Starting workers takes a while, so
+a few tests are quicker without them. Test names have to be the same in every worker, so don't
+parametrize on random values.
 
 Which tests to run locally, and which to leave to CI, is in the home repo's
 [docs/TESTING.md](https://github.com/uSyncgg/home-repository/blob/staging/docs/TESTING.md).

@@ -126,9 +126,12 @@ def connect(database: str = DATABASE, user: str = "postgres") -> psycopg2.extens
 
 
 @contextmanager
-def run_database() -> Iterator[None]:
+def run_database(copy_of: str | None = None) -> Iterator[None]:
     """
-    This run's own database, on its branch's newest migration. Dropped at the end.
+    This process's own database, on its branch's newest migration. Dropped at the end.
+
+    A run with parallel workers builds one, and each worker's is a copy of it, which is quicker.
+    Nothing can be connected to it while it's copied.
 
     Postgres allows 1600 columns per table, counting dropped ones, and the migration tests add about
     800 to `events` in one run. A new database starts the count again.
@@ -150,19 +153,20 @@ def run_database() -> Iterator[None]:
             )
         try:
             _drop_leftovers(server)
-            _create(server)
+            _create(server, copy_of or "template0")
         except psycopg2.Error as error:
             raise DatabaseNotBuiltError(f"Couldn't create the test database: {error}") from error
         try:
-            _fill()
+            if copy_of is None:
+                _fill()
             yield
         finally:
             _drop(server, DATABASE)
 
 
-def _create(server: psycopg2.extensions.connection) -> None:
+def _create(server: psycopg2.extensions.connection, template: str) -> None:
     with server.cursor() as cursor:
-        cursor.execute(f"CREATE DATABASE {DATABASE} OWNER postgres TEMPLATE template0")
+        cursor.execute(f"CREATE DATABASE {DATABASE} OWNER postgres TEMPLATE {template}")
 
 
 def _fill() -> None:
