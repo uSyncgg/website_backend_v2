@@ -22,6 +22,10 @@ async def published_address(user_id: str, event_id: str, db: AsyncSession) -> Ev
         user_id, event_id, "see_address", db, lock=False
     )
     lan = await db.get(LanEvents, acting.target.event.id)
+    return address_view(lan)
+
+
+def address_view(lan: LanEvents | None) -> EventAddressView:
     return {
         "address": lan.typed_address if lan else None,
         "matchedAddress": lan.matched_address if lan else None,

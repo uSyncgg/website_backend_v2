@@ -51,11 +51,29 @@ async def pick_address(
 ) -> httpx.Response:
     """The host picks one of the matches a search for the address gave, for their draft."""
 
+    return await _pick(client, host, f"/event-drafts/{draft_id}", address, reference)
+
+
+async def change_address(
+    client: httpx.AsyncClient, account: Account, event_id: object, address: str, reference: str
+) -> httpx.Response:
+    """
+    pick_address, for a published LAN.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await _pick(client, account, f"/events/{event_id}", address, reference)
+
+
+async def _pick(
+    client: httpx.AsyncClient, account: Account, url: str, address: str, reference: str
+) -> httpx.Response:
     await next_lookup_in(timedelta(0))
     return await client.put(
-        f"/event-drafts/{draft_id}/address",
+        f"{url}/address",
         json={"address": address, "reference": reference},
-        headers=host.headers,
+        headers=account.headers,
     )
 
 

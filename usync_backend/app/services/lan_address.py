@@ -1,17 +1,19 @@
 import uuid
 from dataclasses import dataclass
 
+from sqlalchemy.ext.asyncio import AsyncSession
 from timezonefinder import timezone_at
 
-from app.core.errors import FieldProblems, InvalidFields, required
-from app.models.host_data import LanEvents, PinState
+from app.core.errors import Conflict, FieldProblems, InvalidFields, required
+from app.models.host_data import Events, LanEvents, PinState
 from app.schemas.addresses import PickedAddressFields, PickedMatch
 from app.services import address_lookup
+from app.services.event_dates import is_after_last_day
 
 # Where a LAN or convention is held, whether it's listed or hosted: picking the match for its
-# address, what publishing it needs, and what's stored. Pages show the city and state and the pin.
-# A city entered by hand gets its pin later, from city_pins. The typed and matched addresses are only
-# for those who may see_address (event_permissions).
+# address, what publishing or changing it needs, and what's stored. Pages show the city and state and
+# the pin. A city entered by hand gets its pin later, from city_pins. The typed and matched addresses
+# are only for those who may see_address (event_permissions).
 
 # The keys of PickedAddressFields. Events that aren't in person have none of them.
 MATCH_KEY = "addressMatch"
@@ -123,3 +125,37 @@ def _city_by_hand(form: PickedAddressFields) -> _CityByHand:
         timezone = required(form.timezone, "timezone", "Pick the timezone.")
     problems.raise_if_any()
     return _CityByHand(city, state, timezone)
+
+
+async def change_address(
+    event: Events, typed: str, match: PickedMatch, db: AsyncSession
+) -> LanEvents:
+    """
+    Moves a published LAN to a new address, with its timezone. Its start stays the same moment, so
+    it's refused if the event would then end before the day it starts. The caller has locked the
+    event, and commits.
+    """
+
+    address = LanAddress(typed, match)
+    if (
+        event.starts_at is not None
+        and event.end_date is not None
+        and is_after_last_day(event.end_date, address.timezone, event.starts_at)
+    ):
+        raise InvalidFields.one(
+            "address",
+            "In this address's timezone, the event would end before the day it starts.",
+        )
+    event.timezone = address.timezone
+    # A merge leaves alone the columns new_lan doesn't set, such as whether uSync sells its passes.
+    return await db.merge(address.new_lan(event.id))
+
+
+def set_free_text(lan: LanEvents, place: str) -> None:
+    """Changes the place of a LAN without an address. The caller has locked its event."""
+
+    if lan.typed_address is not None:
+        raise Conflict(
+            "This LAN's place comes from its address. Search for the new address to change it."
+        )
+    lan.location = place

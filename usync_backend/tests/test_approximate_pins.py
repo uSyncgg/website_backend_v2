@@ -10,9 +10,11 @@ from app.services.city_pins import look_up_waiting_city
 from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, create_account
 from tests.support.address_search import (
+    change_address,
     count_transactions_during_searches,
     let_time_pass_since_lookups,
     next_lookup_in,
+    reference_to,
 )
 from tests.support.completed_events import complete_event
 from tests.support.event_drafts import (
@@ -40,6 +42,7 @@ from tests.support.hosted_events import ENTRY_FUNDED, HostedEvent, event_page, h
 from tests.support.information_pages import LAN_PAGE
 from tests.support.passes import Lan, create_lan
 from tests.support.responses import assert_refused_for, json_list, json_object
+from tests.support.whole_events import cancel
 
 # LANs whose pin isn't on their building: the host picked a vaguer match, or none could be found and
 # they entered the city by hand, which the sweeper then looks up.
@@ -467,6 +470,30 @@ async def test_a_lookup_that_ends_after_its_lan_was_cancelled_changes_nothing(
     assert await shown_pin(client) == NO_PIN
 
 
+async def test_a_lookup_that_ends_after_its_lan_got_another_address_changes_nothing(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    host = await create_account("host")
+    draft_id = await draft_by_hand(client, host, LISTED_LAN)
+    json_object(await publish_draft(client, host, draft_id))
+    fake_nominatim.places["W Addison St"] = [STREET]
+    reference = await reference_to(client, host, "W Addison St")
+    searches = len(fake_nominatim.searches)
+
+    async def move() -> None:
+        # Or looking the new address up would do this again.
+        fake_nominatim.during_searches = None
+        moved = await change_address(client, host, draft_id, "W Addison St", reference)
+        json_object(moved)
+
+    fake_nominatim.during_searches = move
+
+    await next_sweep()
+
+    assert fake_nominatim.searches[searches:] == ["Columbus, OH", "W Addison St"]
+    assert await shown_pin(client) == (41.9471, -87.6561)
+
+
 async def test_a_lookup_that_ends_after_its_lan_was_deleted_changes_nothing(
     client: httpx.AsyncClient, fake_nominatim: FakeNominatim
 ):
@@ -515,3 +542,60 @@ async def test_a_slow_city_lookup_doesnt_hold_up_the_sweepers_other_work(
     await next_sweep()
 
     assert drafts_left == [[]]
+
+
+# ---- changing the address ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("pin", ["waiting", "city", "city not found"])
+@pytest.mark.parametrize(
+    ("match", "approximate"),
+    [(WRIGLEY_FIELD, False), (STREET, True), (CHICAGO, True)],
+    ids=["building", "street", "city"],
+)
+async def test_a_new_address_replaces_a_city_entered_by_hand(
+    client: httpx.AsyncClient,
+    fake_nominatim: FakeNominatim,
+    pin: str,
+    match: Place,
+    approximate: bool,
+):
+    host = await create_account("host")
+    draft_id = await draft_by_hand(client, host, LISTED_LAN)
+    json_object(await publish_draft(client, host, draft_id))
+    if pin == "city not found":
+        fake_nominatim.places["Columbus, OH"] = []
+    if pin != "waiting":
+        await next_sweep()
+    assert await shown_pin(client) == (IN_COLUMBUS if pin == "city" else NO_PIN)
+    fake_nominatim.places["Addison"] = [match]
+    reference = await reference_to(client, host, "Addison")
+
+    changed = await change_address(client, host, draft_id, "Addison", reference)
+
+    assert json_object(changed) == {"address": "Addison", "matchedAddress": match["display_name"]}
+    searches = len(fake_nominatim.searches)
+    await next_sweep()
+    assert len(fake_nominatim.searches) == searches
+    page = json_object(await client.get(LAN_PAGE))
+    assert (page["location"], page["lat"], page["long"]) == (
+        "Chicago, IL",
+        float(match["lat"]),
+        float(match["lon"]),
+    )
+    assert page["pin_is_approximate"] is approximate
+
+
+async def test_an_exact_pin_becomes_approximate_when_the_new_address_is_only_a_street(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    host = await create_account("host")
+    draft_id = await start_draft(client, host, **LISTED_LAN, hostProfile=host.profile_public_id)
+    json_object(await publish_draft(client, host, draft_id))
+    fake_nominatim.places["W Addison St"] = [STREET]
+    reference = await reference_to(client, host, "W Addison St")
+
+    json_object(await change_address(client, host, draft_id, "W Addison St", reference))
+
+    page = json_object(await client.get(LAN_PAGE))
+    assert (page["lat"], page["long"], page["pin_is_approximate"]) == (41.9471, -87.6561, True)
