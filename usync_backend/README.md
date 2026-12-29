@@ -27,22 +27,30 @@ uv run --locked python scripts/dump_openapi.py
 
 ## Tests
 
-**Running the tests deletes everything in your local database's `public` schema**, except the
-rows migrations add, such as games. They only ever touch `127.0.0.1:54322`, and ignore `.env`.
-
-1. Stop the local backend. Its sweepers use the same database and would act on test data.
-2. Start local Supabase: `supabase start`
-3. Migrate the database and run every test:
+With local Supabase running (`supabase start`):
 
 ```sh
-uv run --locked pytest
+uv run --locked pytest tests/test_payout.py  # one file
+uv run --locked pytest                       # everything
 ```
 
-The migration tests use up Postgres's limit on columns per table, which counts dropped ones. When
-too few are left, the run starts with `supabase db reset --local`. That also deletes local logins and
-stored files.
+Each run builds its own database on `127.0.0.1:54322` from this branch's migrations, which takes a
+few seconds, and drops it at the end. So:
 
-Run one copy at a time: each test wipes the database the others are using.
+- Your own local database is never touched, and the local backend can stay up.
+- Any number of runs can go at once, on any branches.
+- `.env` and database settings in your shell are ignored.
+- A killed run's database is dropped by the next run.
+
+Which tests to run locally, and which to leave to CI, is in the home repo's
+[docs/TESTING.md](https://github.com/uSyncgg/home-repository/blob/staging/docs/TESTING.md).
+
+CI also runs the pgTAP tests in `supabase/tests`. If you change database permissions, run them
+locally too, on a throwaway database built the same way:
+
+```sh
+uv run --locked python scripts/run_pgtap.py
+```
 
 ## Address search settings
 

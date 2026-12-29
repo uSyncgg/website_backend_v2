@@ -70,6 +70,6 @@ jobs:
       - name: Start local Supabase
         run: supabase start -x gotrue,storage-api,kong,postgrest,postgres-meta,studio,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor
 
-      # Runs the migrations itself.
+      # Builds and migrates its own database.
       - name: Run pytest
         run: uv run --locked pytest
