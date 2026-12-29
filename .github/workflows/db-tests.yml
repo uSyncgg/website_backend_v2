@@ -35,13 +35,9 @@ jobs:
       - name: Start local Supabase
         run: supabase start -x gotrue,storage-api,kong,postgrest,postgres-meta,studio,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor
 
-      - name: Run migrations
-        env:
-          SUPABASE_CONNECTION_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
-        run: uv run --locked alembic upgrade head
-
+      # Builds and migrates its own database.
       - name: Run pgTAP tests
-        run: supabase test db
+        run: uv run --locked python scripts/run_pgtap.py
 
   pytest:
     name: pytest
@@ -70,6 +66,6 @@ jobs:
       - name: Start local Supabase
         run: supabase start -x gotrue,storage-api,kong,postgrest,postgres-meta,studio,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor
 
-      # Runs the migrations itself.
+      # Builds and migrates its own database.
       - name: Run pytest
         run: uv run --locked pytest
