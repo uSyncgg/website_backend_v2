@@ -9,6 +9,7 @@ from PIL import Image
 from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, create_account, set_verified
 from tests.support.event_drafts import (
+    HOSTED_LAN,
     LISTED_LAN,
     LISTED_TOURNAMENT,
     age_draft,
@@ -41,18 +42,6 @@ from tests.support.responses import assert_refused, json_list, json_object
 
 # A Draft Event's Banner and Header Images, and what an event shows with and without them.
 
-HOSTED_LAN: dict[str, Any] = {
-    "hosting": "hosted",
-    "name": "Friday Cup",
-    "eventType": "lan",
-    "game": "halo",
-    "gameTitle": "halo_3",
-    "format": "single_elim",
-    "teamSize": "4v4",
-    "bestOf": 3,
-    "venue": "Columbus, OH",
-    "startsAt": "2030-01-01T18:00:00Z",
-}
 NOT_FOUND = "Draft event not found."
 
 both_images = pytest.mark.parametrize("image", ["banner", "header"])

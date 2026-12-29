@@ -38,6 +38,18 @@ LISTED_LAN: dict[str, Any] = LISTED_CONVENTION | {
     "game": "halo",
     "teamSize": "4v4",
 }
+HOSTED_LAN: dict[str, Any] = {
+    "hosting": "hosted",
+    "name": "Friday Cup",
+    "eventType": "lan",
+    "game": "halo",
+    "gameTitle": "halo_3",
+    "format": "single_elim",
+    "teamSize": "4v4",
+    "bestOf": 3,
+    "address": CONVENTION_CENTER_ADDRESS,
+    "startsAt": "2030-01-01T18:00:00Z",
+}
 
 
 async def start_draft(client: httpx.AsyncClient, host: Account, **form: Any) -> str:

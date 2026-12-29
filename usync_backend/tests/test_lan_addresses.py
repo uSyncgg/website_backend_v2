@@ -13,6 +13,7 @@ from tests.support.address_search import (
 )
 from tests.support.converting import conversion_form, convert
 from tests.support.event_drafts import (
+    HOSTED_LAN,
     LISTED_CONVENTION,
     LISTED_LAN,
     publish_draft,
@@ -45,16 +46,6 @@ MATCH = {
 # 11:30 PM on the 4th in Chicago, and already the 5th in Columbus.
 LATE = "2030-01-05T05:30:00Z"
 IN_CHICAGO: dict[str, Any] = {"address": ADDRESS, "startsAt": LATE, "endDate": "2030-01-04"}
-HOSTED_LAN: dict[str, Any] = {
-    "hosting": "hosted",
-    "name": "Friday Cup",
-    "eventType": "lan",
-    "game": "halo",
-    "gameTitle": "halo_3",
-    "format": "single_elim",
-    "teamSize": "4v4",
-    "bestOf": 3,
-}
 LAN_KINDS = pytest.mark.parametrize(
     "form",
     [LISTED_LAN, LISTED_CONVENTION, HOSTED_LAN],
