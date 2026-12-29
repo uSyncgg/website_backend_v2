@@ -13,6 +13,7 @@ from slowapi.middleware import SlowAPIASGIMiddleware
 from stripe import StripeClient
 
 from app.core.db import AsyncSessionLocal, engine
+from app.core.dependencies import ListingCaches
 from app.core.error_handlers import domain_error_handler
 from app.core.errors import DomainError
 from app.core.limiter import limiter, rate_limit_exceeded_handler
@@ -95,9 +96,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await populate_verified_events_cache(db, app.state.verified_cache)
         await populate_verified_events_type_cache(db, app.state.verified_cache)
 
+    listing_caches = ListingCaches(app.state.sitemap_cache, app.state.verified_cache)
     hold_sweeper = asyncio.create_task(run_hold_sweeper(app.state.stripe))
     bracket_sweeper = asyncio.create_task(run_bracket_sweeper())
-    city_pin_sweeper = asyncio.create_task(run_city_pin_sweeper())
+    city_pin_sweeper = asyncio.create_task(run_city_pin_sweeper(listing_caches))
 
     yield
 

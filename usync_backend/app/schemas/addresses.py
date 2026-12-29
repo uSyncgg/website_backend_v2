@@ -4,6 +4,7 @@ from zoneinfo import available_timezones
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from app.schemas.brackets import CamelModel, EventFields
+from app.services.address_lookup import longest_reference
 
 MAX_ADDRESS_LENGTH = 300
 
@@ -46,6 +47,11 @@ City = Annotated[
     str, StringConstraints(strip_whitespace=True, max_length=100, pattern=r"^[^\d,\r\n\t]*$")
 ]
 
+MatchIsExact = Annotated[
+    bool,
+    Field(description="Whether it's a building or venue. If not, its pin is shown as approximate."),
+]
+
 
 class AddressSearchIn(BaseModel):
     address: TypedAddress
@@ -60,6 +66,7 @@ class AddressMatchOut(BaseModel):
     address: str
     city: str
     state: str
+    exact: MatchIsExact
 
 
 class AddressMatchesOut(BaseModel):
@@ -75,10 +82,9 @@ class AddressPickIn(EventFields):
     model_config = ConfigDict(extra="forbid")
 
     address: TypedAddress = Field(description="What the host typed and searched for")
-    # Holds the address that was searched for, so it can be longer than one.
     reference: str = Field(
         min_length=1,
-        max_length=MAX_ADDRESS_LENGTH + 200,
+        max_length=longest_reference(MAX_ADDRESS_LENGTH),
         description="The picked match's `reference`, from POST /addresses/search",
     )
 
@@ -89,9 +95,7 @@ class PickedMatch(CamelModel):
     address: str
     city: str
     state: str
-    exact: bool = Field(
-        description="Whether it's a building or venue. If not, its pin is shown as approximate."
-    )
+    exact: MatchIsExact
     latitude: float
     longitude: float
     timezone: str

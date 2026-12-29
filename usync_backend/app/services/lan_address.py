@@ -1,6 +1,9 @@
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 
+from pydantic.alias_generators import to_camel
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from timezonefinder import timezone_at
 
@@ -8,6 +11,7 @@ from app.core.errors import Conflict, FieldProblems, InvalidFields, required
 from app.models.host_data import Events, LanEvents, PinState
 from app.schemas.addresses import PickedAddressFields, PickedMatch
 from app.services import address_lookup
+from app.services.address_lookup import AddressMatch
 from app.services.event_dates import is_after_last_day
 
 # Where a LAN or convention is held, whether it's listed or hosted: picking the match for its
@@ -15,9 +19,16 @@ from app.services.event_dates import is_after_last_day
 # the pin. A city entered by hand gets its pin later, from city_pins. The typed and matched addresses
 # are only for those who may see_address (event_permissions).
 
-# The keys of PickedAddressFields. Events that aren't in person have none of them.
+# Events that aren't in person have none of these keys in their form.
+FORM_KEYS = frozenset(to_camel(field) for field in PickedAddressFields.model_fields)
 MATCH_KEY = "addressMatch"
-FORM_KEYS = frozenset({"address", "city", "state", "timezone", MATCH_KEY})
+_ENTERED_KEYS = FORM_KEYS - {MATCH_KEY}
+
+
+def same_entered(before: Mapping[str, object], now: Mapping[str, object]) -> bool:
+    """Whether two saves of a form have the same address, city, state and timezone entered."""
+
+    return all(before.get(key) == now.get(key) for key in _ENTERED_KEYS)
 
 
 @dataclass(frozen=True)
@@ -27,6 +38,10 @@ class _CityByHand:
     city: str
     state: str
     timezone: str
+
+
+# Between the city and state in a LAN's location.
+_STATE_SEPARATOR = ", "
 
 
 @dataclass(frozen=True)
@@ -49,13 +64,66 @@ class LanAddress:
             pin_state = "exact" if match.exact else "approximate_match"
         return LanEvents(
             event_id=event_id,
-            location=f"{self._place.city}, {self._place.state}",
+            location=f"{self._place.city}{_STATE_SEPARATOR}{self._place.state}",
             typed_address=self._typed,
             matched_address=match.address if match else None,
             pin_state=pin_state,
             lat=match.latitude if match else None,
             long=match.longitude if match else None,
         )
+
+
+@dataclass(frozen=True)
+class WaitingCity:
+    """The city, entered by hand, of a published LAN that has no pin until it's looked up."""
+
+    event_id: uuid.UUID
+    city: str
+    state: str
+    _typed_address: str | None
+
+
+async def waiting_city(events: ColumnElement[bool], db: AsyncSession) -> WaitingCity | None:
+    """
+    One of the cities still to look up, if any.
+
+    ::param events which events' LANs count, as a condition on Events
+    """
+
+    lan = await db.scalar(
+        select(LanEvents)
+        .join(LanEvents.event)
+        .where(LanEvents.pin_state == "waiting", events)
+        # Or one city the search always fails on would keep the others waiting.
+        .order_by(func.random())
+        .limit(1)
+    )
+    return _waiting_city(lan) if lan else None
+
+
+def _waiting_city(lan: LanEvents) -> WaitingCity | None:
+    if lan.pin_state != "waiting":
+        return None
+    city, _, state = lan.location.rpartition(_STATE_SEPARATOR)
+    return WaitingCity(lan.event_id, city, state, lan.typed_address)
+
+
+async def settle_city(waiting: WaitingCity, match: AddressMatch | None, db: AsyncSession) -> bool:
+    """
+    Puts a LAN's pin on its city, or notes that there's no such city. Does nothing if the LAN was
+    given another address meanwhile. The caller has locked its event, and commits.
+
+    ::return whether the LAN got a pin
+    """
+
+    lan = await db.get_one(LanEvents, waiting.event_id)
+    if _waiting_city(lan) != waiting:
+        return False
+    if match is None:
+        lan.pin_state = "city_not_found"
+        return False
+    lan.pin_state, lan.lat, lan.long = "city", match.latitude, match.longitude
+    return True
 
 
 def pin_is_approximate(lan: LanEvents) -> bool:
@@ -125,6 +193,11 @@ def _city_by_hand(form: PickedAddressFields) -> _CityByHand:
         timezone = required(form.timezone, "timezone", "Pick the timezone.")
     problems.raise_if_any()
     return _CityByHand(city, state, timezone)
+
+
+def require_in_person(event: Events) -> None:
+    if event.event_type != "lan":
+        raise Conflict("Only a LAN or a convention has an address.")
 
 
 async def change_address(
