@@ -3,7 +3,17 @@ from datetime import datetime, timedelta
 from typing import NamedTuple, TypedDict
 
 from openai import AsyncOpenAI
-from sqlalchemy import ColumnElement, Text, cast, delete, func, select, update
+from sqlalchemy import (
+    ColumnElement,
+    SQLColumnExpression,
+    Text,
+    case,
+    cast,
+    delete,
+    func,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,15 +21,16 @@ from app.core import clock
 from app.core.errors import Conflict, FieldProblems, NotFound
 from app.core.results import affected_rows
 from app.models.host_data import EventDrafts, Events, Hosting
+from app.schemas.addresses import AddressPickIn, PickedAddressFields
 from app.schemas.event_drafts import (
-    EventDraftFields,
     EventDraftForm,
     HostedDraftFields,
     ListedDraftFields,
+    SavedDraftFields,
     SharedDraftFields,
 )
 from app.schemas.form_reading import read_form
-from app.services import brackets, event_posting, listed_publishing
+from app.services import brackets, event_posting, lan_address, listed_publishing
 from app.services.account_lock import lock_account
 from app.services.event_identity import path_of
 
@@ -32,7 +43,7 @@ RETENTION_DAYS = 30
 
 class DraftEventView(TypedDict):
     id: uuid.UUID
-    form: EventDraftFields
+    form: SavedDraftFields
     createdAt: datetime
     updatedAt: datetime
 
@@ -84,21 +95,30 @@ async def get_draft(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> Draf
 async def save_draft(
     user_id: str, draft_id: uuid.UUID, form: EventDraftForm, db: AsyncSession
 ) -> DraftEventView:
-    """Replaces the fields the form sets, clears the ones it sets to null and keeps the rest."""
+    """
+    Replaces the fields the form sets, clears the ones it sets to null and keeps the rest. A
+    changed address loses the match picked for the old one.
+    """
 
-    changes = _changes(form)
-    # Merged by Postgres, so two saves at once can't undo each other's fields.
-    merged = EventDrafts.form.op("||")(cast(changes.filled_in, JSONB))
-    draft = await db.scalar(
-        update(EventDrafts)
-        .where(*_owned(user_id, draft_id))
-        .values(form=merged.op("-")(cast(changes.cleared, ARRAY(Text))))
-        .returning(EventDrafts)
-    )
-    if draft is None:
-        raise _not_found()
+    kept: SQLColumnExpression[dict[str, object]] = EventDrafts.form
+    if "address" in form.model_fields_set:
+        same_address = EventDrafts.form["address"].astext.is_not_distinct_from(form.address)
+        kept = case((same_address, kept), else_=kept.op("-")(cast(lan_address.MATCH_KEY, Text)))
+    return await _merge(user_id, draft_id, _changes(form), db, onto=kept)
+
+
+async def pick_address(
+    user_id: str, draft_id: uuid.UUID, picked: AddressPickIn, db: AsyncSession
+) -> DraftEventView:
+    """Saves an address with the match picked for it, looked up again by its reference."""
+
+    # Before the lookup, so nobody spends uSync's turns on a draft that isn't theirs.
+    await get_draft(user_id, draft_id, db)
+    # So no transaction stays open during it.
     await db.commit()
-    return _view(draft)
+    match = await lan_address.pick(picked.reference)
+    fields = PickedAddressFields(address=picked.address, address_match=match)
+    return await _merge(user_id, draft_id, _changes(fields), db, onto=EventDrafts.form)
 
 
 async def delete_draft(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> None:
@@ -190,12 +210,34 @@ class _Changes(NamedTuple):
     cleared: list[str]
 
 
-def _changes(form: EventDraftForm) -> _Changes:
+def _changes(form: EventDraftForm | PickedAddressFields) -> _Changes:
     sent = form.model_dump(mode="json", by_alias=True, exclude_unset=True)
     return _Changes(
         filled_in={key: value for key, value in sent.items() if value is not None},
         cleared=[key for key, value in sent.items() if value is None],
     )
+
+
+async def _merge(
+    user_id: str,
+    draft_id: uuid.UUID,
+    changes: _Changes,
+    db: AsyncSession,
+    *,
+    onto: SQLColumnExpression[dict[str, object]],
+) -> DraftEventView:
+    # Merged by Postgres, so two saves at once can't undo each other's fields.
+    merged = onto.op("||")(cast(changes.filled_in, JSONB))
+    draft = await db.scalar(
+        update(EventDrafts)
+        .where(*_owned(user_id, draft_id))
+        .values(form=merged.op("-")(cast(changes.cleared, ARRAY(Text))))
+        .returning(EventDrafts)
+    )
+    if draft is None:
+        raise _not_found()
+    await db.commit()
+    return _view(draft)
 
 
 def _view(draft: EventDrafts) -> DraftEventView:
@@ -213,10 +255,10 @@ def _published_view(event: Events) -> PublishedEventView:
     return {"id": event.id, "hosting": event.hosting, "path": path_of(event)}
 
 
-def _readable(form: dict[str, object]) -> EventDraftFields:
+def _readable(form: dict[str, object]) -> SavedDraftFields:
     """The form without values saved before a field's limits changed, so its draft still opens."""
 
-    return read_form(EventDraftFields, form).usable_fields()
+    return read_form(SavedDraftFields, form).usable_fields()
 
 
 def _usable[Fields: SharedDraftFields](

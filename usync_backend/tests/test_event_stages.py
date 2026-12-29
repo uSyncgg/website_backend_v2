@@ -250,6 +250,7 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
         # Views, shown in every stage.
         "manage_event",
         "act_as_event_owner",
+        "see_address",
         # Before there's an event.
         "post_listed_event",
         "post_hosted_event",

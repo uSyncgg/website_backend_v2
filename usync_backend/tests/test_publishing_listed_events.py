@@ -11,10 +11,12 @@ from tests.support.event_drafts import (
     LISTED_CONVENTION,
     LISTED_LAN,
     LISTED_TOURNAMENT,
+    pick_first_match,
     publish_draft,
     start_draft,
     start_outdated_draft,
 )
+from tests.support.fake_nominatim import CONVENTION_CENTER_ADDRESS
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.hosted_events import posted
 from tests.support.passes import create_lan
@@ -147,8 +149,8 @@ async def test_a_published_lan_is_listed_right_away(client: httpx.AsyncClient):
         "stage": "upcoming",
         "archived": False,
         "path": "/friday-cup",
-        "lat": 0,
-        "long": 0,
+        "lat": 39.9702,
+        "long": -83.0007,
         "game": "Halo",
         "seo_title": "Friday Cup - Halo",
         "seo_description": "4v4 Halo LAN in Columbus, OH, January 4 - 6, 2030."
@@ -181,6 +183,7 @@ async def test_a_published_convention_has_no_game_or_team_size(client: httpx.Asy
     draft_id = await ready_outdated_draft(
         host, LISTED_CONVENTION | {"game": "chess", "teamSize": "12v12", "bestOf": 99}
     )
+    await pick_first_match(client, host, draft_id, CONVENTION_CENTER_ADDRESS)
     json_object(await publish_draft(client, host, draft_id))
 
     [page] = json_list(await client.get("/events/lans/Conventions"))
@@ -221,7 +224,7 @@ async def test_fields_that_dont_fit_a_listed_tournament_are_ignored(client: http
         "guaranteeCents": 150,
         "admins": ["not-a-profile"],
     }
-    lan_only = {"location": "x" * 201, "endDate": "2020-01-01"}
+    lan_only = {"address": "x" * 301, "endDate": "2020-01-01"}
     draft_id = await ready_outdated_draft(
         host,
         LISTED_TOURNAMENT
@@ -241,8 +244,7 @@ LISTED_MISSING = {
     "entryFeeCents": "Add the entry fee per player, or 0 if it's free.",
 }
 IN_PERSON_MISSING = LISTED_MISSING | {
-    "location": "Add where the event is held.",
-    "timezone": "Pick the timezone the event is in.",
+    "address": "Add where the event is held.",
     "endDate": "Pick the event's last day.",
 }
 PLAYED_MISSING = {"game": "Pick one of the supported games.", "teamSize": "Pick a team size."}
@@ -267,7 +269,7 @@ PLAYED_MISSING = {"game": "Pick one of the supported games.", "teamSize": "Pick 
             },
         ),
         (
-            {"hosting": "listed", "eventType": "lan", "location": " "},
+            {"hosting": "listed", "eventType": "lan", "address": " "},
             IN_PERSON_MISSING | PLAYED_MISSING,
         ),
         ({"hosting": "listed", "eventType": "convention"}, IN_PERSON_MISSING),

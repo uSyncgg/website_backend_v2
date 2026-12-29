@@ -23,6 +23,7 @@ from app.models.host_data import (
 from app.models.pass_orders import EventPassTiers, PassOrders, PassPools
 from app.services.event_dates import check_starts_by_end_date
 from app.services.event_paths import candidate_paths
+from app.services.lan_address import LanAddress
 
 # An event with a bracket is two rows: `events` is its identity and holds the facts every event
 # has, and `bracket_events` holds what running the bracket needs (ADR 0002). Creating, locking,
@@ -52,6 +53,7 @@ class NewEventFacts:
     team_size: int
     description: str = ""
     venue: str = ""
+    address: LanAddress | None = None  # A LAN's, instead of its venue as free text.
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -144,17 +146,33 @@ def path_of(event: Events) -> str:
     return event.path
 
 
-async def venues_of(brackets: Collection[BracketEvents], db: AsyncSession) -> dict[uuid.UUID, str]:
-    """{ bracket id: venue }. A LAN's is its location; other events keep theirs on the bracket."""
+class PlaceView(TypedDict):
+    """Where an event with a bracket is held, as anyone may see it."""
+
+    venue: str
+    # Null without a pin, as online events and older LANs are.
+    lat: float | None
+    long: float | None
+
+
+async def places_of(
+    brackets: Collection[BracketEvents], db: AsyncSession
+) -> dict[uuid.UUID, PlaceView]:
+    """
+    { bracket id: place }. A LAN's venue is its location; other events keep theirs on the bracket.
+    """
 
     lan_ids = [bracket.event_id for bracket in brackets if bracket.event.event_type == "lan"]
-    locations: dict[uuid.UUID, str] = {}
+    lans: dict[uuid.UUID, PlaceView] = {}
     if lan_ids:
-        rows = await db.execute(
-            select(LanEvents.event_id, LanEvents.location).where(LanEvents.event_id.in_(lan_ids))
-        )
-        locations = dict(rows.tuples().all())
-    return {bracket.id: locations.get(bracket.event_id, bracket.venue) for bracket in brackets}
+        rows = await db.scalars(select(LanEvents).where(LanEvents.event_id.in_(lan_ids)))
+        lans = {
+            lan.event_id: {"venue": lan.location, "lat": lan.lat, "long": lan.long} for lan in rows
+        }
+    return {
+        bracket.id: lans.get(bracket.event_id, {"venue": bracket.venue, "lat": None, "long": None})
+        for bracket in brackets
+    }
 
 
 async def add_hosted_event(bracket: BracketEvents, facts: NewEventFacts, db: AsyncSession) -> None:
@@ -177,9 +195,12 @@ async def add_hosted_event(bracket: BracketEvents, facts: NewEventFacts, db: Asy
         "starts_at": facts.starts_at,
         "team_size": facts.team_size,
         "description": facts.description,
+        "timezone": facts.address.timezone if facts.address else None,
     }
     await _add_at_free_path(values, facts, db, taken=await _league_parent_paths(facts, db))
-    if facts.event_type == "lan":
+    if facts.address:
+        db.add(facts.address.new_lan(facts.id))
+    elif facts.event_type == "lan":
         db.add(LanEvents(event_id=facts.id, location=facts.venue))
     else:
         bracket.venue = facts.venue

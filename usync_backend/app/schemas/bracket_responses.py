@@ -111,6 +111,9 @@ class EventOut(Out):
     startsAt: str
     locationType: str
     venue: str
+    # Null for an event with no pin.
+    lat: float | None
+    long: float | None
     entryFee: str
     prize: str
     description: str
@@ -208,6 +211,9 @@ class HostedEventCard(Out):
     platform: str
     locationType: str
     venue: str
+    # Null for an event with no pin.
+    lat: float | None
+    long: float | None
     entryFeeCents: int | None
     prizeFunding: str | None
     guaranteeCents: int | None

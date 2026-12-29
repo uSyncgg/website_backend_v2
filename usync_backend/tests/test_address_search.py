@@ -3,11 +3,13 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from sqlalchemy import text
 
-from app.core.db import AsyncSessionLocal
 from tests.support.accounts import create_account
-from tests.support.address_search import next_lookup_in, search_address
+from tests.support.address_search import (
+    count_transactions_during_searches,
+    next_lookup_in,
+    search_address,
+)
 from tests.support.fake_nominatim import WRIGLEY_FIELD, FakeNominatim
 from tests.support.outside_services import OutsideServices
 from tests.support.responses import assert_refused, json_object
@@ -181,20 +183,7 @@ async def test_no_transaction_stays_open_during_a_search(
 ):
     host = await create_account("host")
     fake_nominatim.places[ADDRESS] = [WRIGLEY_FIELD]
-    open_transactions: list[int] = []
-
-    async def count_open_transactions() -> None:
-        async with AsyncSessionLocal() as db:
-            counted = await db.execute(
-                text(
-                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
-                    " AND xact_start IS NOT NULL AND pid <> pg_backend_pid()"
-                    " AND backend_type = 'client backend'"
-                )
-            )
-            open_transactions.append(counted.scalar_one())
-
-    fake_nominatim.during_searches = count_open_transactions
+    open_transactions = count_transactions_during_searches(fake_nominatim)
 
     json_object(await search_address(client, host, ADDRESS))
 

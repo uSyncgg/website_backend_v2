@@ -12,7 +12,8 @@ from app.core.dependencies import (
     get_sitemap_cache,
     verify_supabase_jwt,
 )
-from app.core.limiter import LOOSE, MODERATE, limiter
+from app.core.limiter import LOOSE, MODERATE, STRICT_ADDRESS_SEARCH, limiter
+from app.schemas.addresses import AddressPickIn
 from app.schemas.event_drafts import EventDraftForm, EventDraftOut, PublishedEventOut
 from app.services import event_drafts
 from app.services.sitemap import invalidate_sitemap_cache
@@ -66,6 +67,26 @@ async def saveEventDraft(
     """
 
     return await event_drafts.save_draft(claims["sub"], draft_id, body, db)
+
+
+@router.put("/{draft_id}/address", response_model=EventDraftOut, response_model_exclude_unset=True)
+@limiter.limit(STRICT_ADDRESS_SEARCH)
+async def pickEventDraftAddress(
+    request: Request,
+    response: Response,
+    draft_id: uuid.UUID,
+    body: AddressPickIn,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> event_drafts.DraftEventView:
+    """
+    Saves a LAN's or convention's address with the match the host picked for it. The match is
+    looked up again, so its coordinates and timezone never come from the client. A 422 means it
+    isn't found any more, and a 503 that the search is down: both leave the draft as it was. Saving
+    a different `address` on the draft afterwards clears the match.
+    """
+
+    return await event_drafts.pick_address(claims["sub"], draft_id, body, db)
 
 
 @router.post("/{draft_id}/publish", response_model=PublishedEventOut)

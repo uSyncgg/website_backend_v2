@@ -899,6 +899,7 @@ ACTIONS: dict[str, Action] = {
     ),
     "delay": Action(_delay),
     "delay_once_its_lan_started": Action(_delay_once_its_lan_started),
+    "see_address": Action(_request("GET", lambda world: f"/events/{world.public_id}/address")),
     "remove_entrant": Action(
         _request("DELETE", lambda world: f"{world.url}/entrants/{_rival(world)}")
     ),

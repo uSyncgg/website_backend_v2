@@ -129,6 +129,10 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             money_staff=ALLOWED,
         ),
     },
+    "see_address": {
+        kind: managers(NOT_FOUND, ALLOWED, kind) | {"usync_staff": ALLOWED, "money_staff": ALLOWED}
+        for kind in EVENT_KINDS
+    },
     "remove_entrant": managing(listed=LISTED_ENTRANTS),
     "save_draft": managing(),
     "publish": managing(),

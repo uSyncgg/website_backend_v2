@@ -107,7 +107,7 @@ async def test_switching_hosting_keeps_the_other_kinds_fields(client: httpx.Asyn
         "prizeBasis": "entrant_based",
         "regions": ["NA", "EU"],
         "skills": ["Amateur"],
-        "location": "Columbus, OH",
+        "address": "400 N High St, Columbus, OH",
         "endDate": "2030-01-02",
         "timezone": "America/New_York",
         "bannerImg": "banner.png",
@@ -158,7 +158,7 @@ async def test_a_field_that_can_never_be_right_is_refused_by_name(
     host = await create_account("host")
     draft_id = await start_draft(client, host, name="Friday Cup")
 
-    refused = json_object(await save(client, host, draft_id, venue="Ohio", **{field: value}), 422)
+    refused = json_object(await save(client, host, draft_id, address="Ohio", **{field: value}), 422)
 
     assert {problem["loc"][1] for problem in refused["detail"]} == {field}
     assert await saved_form(client, host, draft_id) == {"name": "Friday Cup"}

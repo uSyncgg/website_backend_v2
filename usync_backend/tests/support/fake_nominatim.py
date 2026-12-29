@@ -39,15 +39,38 @@ WRIGLEY_FIELD: Place = {
     },
 }
 
+# Where the listed LANs in tests are held, unless told otherwise.
+CONVENTION_CENTER_ADDRESS = "400 N High St, Columbus, OH"
+CONVENTION_CENTER: Place = {
+    "osm_type": "way",
+    "osm_id": 34633854,
+    "lat": "39.9702",
+    "lon": "-83.0007",
+    "display_name": (
+        "Greater Columbus Convention Center, 400, North High Street, Columbus, Franklin County,"
+        " Ohio, 43215, United States"
+    ),
+    "address": {
+        "house_number": "400",
+        "road": "North High Street",
+        "city": "Columbus",
+        "county": "Franklin County",
+        "state": "Ohio",
+        "ISO3166-2-lvl4": "US-OH",
+        "postcode": "43215",
+        "country_code": "us",
+    },
+}
+
 
 class FakeNominatim:
     """
-    Finds the places a test has put on the map, each only by the exact text it's listed under. It
-    remembers what it was asked, by whom and when.
+    Finds the convention center and the places a test has put on the map, each only by the exact
+    text it's listed under. It remembers what it was asked, by whom and when.
     """
 
     def __init__(self) -> None:
-        self.places: dict[str, list[Place]] = {}
+        self.places: dict[str, list[Place]] = {CONVENTION_CENTER_ADDRESS: [CONVENTION_CENTER]}
         self.searches: list[str] = []
         self.search_times: list[float] = []
         self.user_agents: list[str] = []

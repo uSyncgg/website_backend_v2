@@ -13,6 +13,7 @@ from pydantic import (
 
 from app.models.brackets import PaymentsData
 from app.models.host_data import Hosting, PrizeBasis, Region
+from app.schemas.addresses import AddressFields, PickedAddressFields
 from app.schemas.brackets import (
     AdminPicks,
     BestOf,
@@ -32,7 +33,6 @@ from app.schemas.brackets import (
     Restrictions,
     SignupForm,
     TeamSizeText,
-    Venue,
     within_supported_years,
 )
 from app.schemas.form_reading import RefusesUnknownKeys
@@ -126,15 +126,18 @@ class SharedDraftFields(EventSetupFields):
     banner_img: ImageReference | None = None
 
 
-class HostedDraftFields(HostedSetupFields, SharedDraftFields):
-    """What publishing a hosted event reads from a draft."""
+class HostedFormFields(AddressFields, HostedSetupFields, SharedDraftFields):
+    """What a host fills in for a hosted event."""
 
-    venue: Venue | None = None
     payments: PaymentsData | None = None
 
 
-class ListedDraftFields(SharedDraftFields):
-    """What publishing a listed event reads from a draft."""
+class HostedDraftFields(PickedAddressFields, HostedFormFields):
+    """What publishing a hosted event reads from a draft."""
+
+
+class ListedFormFields(AddressFields, SharedDraftFields):
+    """What a host fills in for a listed event."""
 
     external_url: ExternalUrl | None = None
     entry_fee_cents: ListedCents | None = None
@@ -142,16 +145,22 @@ class ListedDraftFields(SharedDraftFields):
     prize_basis: PrizeBasis | None = None
     regions: list[Region] | None = Field(default=None, max_length=9)
     skills: list[SkillLabel] | None = Field(default=None, max_length=20)
-    location: Venue | None = None
     end_date: LastDay | None = None
-    timezone: Timezone | None = None
 
 
-class EventDraftFields(ListedDraftFields, HostedDraftFields):
+class ListedDraftFields(PickedAddressFields, ListedFormFields):
+    """What publishing a listed event reads from a draft."""
+
+
+class EventDraftFields(ListedFormFields, HostedFormFields):
     """
     Everything a draft's form can hold, for listed and hosted events together, so a draft can
     switch between them without losing anything.
     """
+
+    # Saved for a LAN with no picked match, which can't be published yet (#288). With a match, the
+    # timezone always comes from its coordinates.
+    timezone: Timezone | None = None
 
 
 class EventDraftForm(EventDraftFields, RefusesUnknownKeys):
@@ -160,9 +169,13 @@ class EventDraftForm(EventDraftFields, RefusesUnknownKeys):
     known_fields = EventDraftFields
 
 
+class SavedDraftFields(PickedAddressFields, EventDraftFields):
+    """A draft's form as its owner reads it. Only picking an address sets its match."""
+
+
 class EventDraftOut(CamelModel):
     id: uuid.UUID
-    form: EventDraftFields
+    form: SavedDraftFields
     created_at: datetime
     updated_at: datetime
 

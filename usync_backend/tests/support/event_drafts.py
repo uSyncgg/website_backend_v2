@@ -5,6 +5,8 @@ import httpx
 from app.core.db import AsyncSessionLocal
 from app.models.host_data import EventDrafts
 from tests.support.accounts import Account
+from tests.support.address_search import pick_address, reference_to
+from tests.support.fake_nominatim import CONVENTION_CENTER_ADDRESS
 from tests.support.responses import json_list, json_object
 
 # Complete but for their hostProfile.
@@ -25,8 +27,7 @@ LISTED_TOURNAMENT: dict[str, Any] = LISTED | {
 }
 LISTED_CONVENTION: dict[str, Any] = LISTED | {
     "eventType": "convention",
-    "location": "Columbus, OH",
-    "timezone": "America/New_York",
+    "address": CONVENTION_CENTER_ADDRESS,
     "endDate": "2030-01-06",
 }
 LISTED_LAN: dict[str, Any] = LISTED_CONVENTION | {
@@ -37,10 +38,23 @@ LISTED_LAN: dict[str, Any] = LISTED_CONVENTION | {
 
 
 async def start_draft(client: httpx.AsyncClient, host: Account, **form: Any) -> str:
-    """The new draft's id."""
+    """
+    The new draft's id. If the form has an address, its first match is picked, as a LAN can't be
+    published without one.
+    """
 
     started = await client.post("/event-drafts", json=form, headers=host.headers)
-    return json_object(started, 201)["id"]
+    draft_id: str = json_object(started, 201)["id"]
+    if address := form.get("address", "").strip():
+        await pick_first_match(client, host, draft_id, address)
+    return draft_id
+
+
+async def pick_first_match(
+    client: httpx.AsyncClient, host: Account, draft_id: str, address: str
+) -> None:
+    reference = await reference_to(client, host, address)
+    json_object(await pick_address(client, host, draft_id, address, reference))
 
 
 async def start_outdated_draft(host: Account, form: dict[str, Any]) -> str:

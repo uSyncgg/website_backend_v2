@@ -16,6 +16,7 @@ from app.core.dependencies import (
 )
 from app.core.limiter import MODERATE, limiter
 from app.models.host_data import WagerEvents, XpEvents
+from app.schemas.addresses import EventAddressOut
 from app.schemas.event_conversion import ConversionStartOut, ConvertedEventOut, SentConversionForm
 from app.schemas.events import (
     LanBracketOut,
@@ -56,6 +57,7 @@ from app.services.events import (
     league_parent_page,
 )
 from app.services.listed_brackets import published_bracket
+from app.services.published_address import EventAddressView, published_address
 
 router = APIRouter(prefix="/events", tags=["Events"])
 
@@ -289,6 +291,23 @@ async def cancel_event(
     """
 
     return await cancel_as_owner(claims["sub"], event_id, db, after_commit)
+
+
+@router.get("/{event_id}/address", response_model=EventAddressOut)
+async def event_address(
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> EventAddressView:
+    """
+    The address an event's host typed and the match they picked, for its owner, its event admins
+    and uSync staff. Everyone else gets a 404, and public responses only have the city and state
+    and the pin.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await published_address(claims["sub"], event_id, db)
 
 
 @router.get("/{event_id}/conversion", response_model=ConversionStartOut)

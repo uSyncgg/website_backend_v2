@@ -230,6 +230,8 @@ def _managing(listed_refusal: Refusal | None = None) -> Rule:
 RULES: dict[Action, Rule] = {
     "manage_event": _managing(),
     "act_as_event_owner": Rule(OWNER, EVENT_NOT_FOUND),
+    # Staff on any event, to look into a wrong location.
+    "see_address": Rule(MANAGERS | STAFF, EVENT_NOT_FOUND),
     "reconcile_listed_bracket_entrants": Rule(frozenset(), STAFF_ONLY, STAFF),
     "edit_best_of": _managing(),
     "edit_details": _managing(

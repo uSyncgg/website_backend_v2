@@ -324,6 +324,7 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     # Views and actions before there's an event: every stage.
     "manage_event": _every_stage(),
     "act_as_event_owner": _every_stage(),
+    "see_address": _every_stage(),
     "post_listed_event": _every_stage(),
     "post_hosted_event": _every_stage(),
     "reconcile_listed_bracket_entrants": _every_stage(),
@@ -423,6 +424,7 @@ WholeEventAction = Literal[
     "convert_event",
     "delete_event",
     "delete_any_event",
+    "see_address",
     # Only on a listed LAN, while it has no bracket to act on.
     "create_listed_bracket",
 ]
@@ -468,6 +470,7 @@ LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
         }
     ),
     "delete_any_event": StageRule({}),
+    "see_address": StageRule({}),
     "create_listed_bracket": StageRule(
         {"cancelled": "This LAN was cancelled, so it can't have a bracket."}
     ),
