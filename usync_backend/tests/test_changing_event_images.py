@@ -12,67 +12,57 @@ from tests.support.accounts import (
     set_verified,
 )
 from tests.support.converting import conversion_form, convert, listed_tournament
-from tests.support.event_drafts import LISTED_LAN, publish_draft, start_draft
+from tests.support.event_drafts import LISTED_LAN, draft_of, publish
 from tests.support.event_images import (
+    BUCKET_URL,
     DEFAULT_BANNER,
+    IMAGES,
     LAN_HEADER,
     OTHER_HEADER,
     EventImage,
+    both_images,
+    not_accepted_images,
     opened,
     picture,
     remove_event_image,
     upload_event_image,
-    upload_image,
+    uploaded,
+    uploaded_to_event,
 )
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.fake_supabase import FakeSupabase
-from tests.support.hosted_events import create_event, event_page
+from tests.support.hosted_events import add_event_admin, create_event, event_page
 from tests.support.information_pages import LAN_PAGE, TOURNAMENT_PAGE
-from tests.support.outside_services import OutsideServices
+from tests.support.listing_caches import another_server
 from tests.support.passes import Lan, create_lan
 from tests.support.responses import assert_refused, json_object
-from tests.support.whole_events import cancel, delete, lan_stage, staff_cancel, start_lan
+from tests.support.whole_events import (
+    cached_listings_with,
+    cancel,
+    delete,
+    lan_stage,
+    staff_cancel,
+    start_lan,
+)
 
 # Changing a published event's Banner and Header Images. Who may, and in which stage, is in the
 # event permission and stage tables. A Draft Event's images are in test_draft_event_images.
 
-IMAGES: tuple[EventImage, ...] = ("banner", "header")
-both_images = pytest.mark.parametrize("image", IMAGES)
+pytestmark = pytest.mark.usefixtures("storage")
+
 NOT_FOUND = "Event not found."
 CANCELLED = "This event was cancelled."
 # Files listings share, in the bucket but in no event's folder.
-SHARED_FOLDER = "https://supabase.invalid/storage/v1/object/public/event_images/Frag%20Fest"
-
-
-@pytest.fixture(autouse=True)
-def storage(outside_services: OutsideServices) -> FakeSupabase:
-    supabase = FakeSupabase()
-    outside_services.allow("supabase.invalid", supabase)
-    return supabase
-
-
-async def uploaded(
-    client: httpx.AsyncClient,
-    account: Account,
-    event_id: object,
-    image: EventImage,
-    file: bytes | None = None,
-) -> str:
-    """The uploaded image's URL."""
-
-    images = json_object(await upload_event_image(client, account, event_id, image, file))
-    url: str = images[f"{image}Img"]
-    return url
+SHARED_FOLDER = f"{BUCKET_URL}/Frag%20Fest"
 
 
 async def lan_with_images(client: httpx.AsyncClient, host: Account) -> Lan:
     """A listed LAN at LAN_PAGE, published with both images."""
 
-    form = LISTED_LAN | {"hostProfile": host.profile_public_id}
-    draft_id = await start_draft(client, host, **form)
+    draft_id = await draft_of(client, host, LISTED_LAN)
     for image in IMAGES:
-        json_object(await upload_image(client, host, draft_id, image))
-    json_object(await publish_draft(client, host, draft_id))
+        await uploaded(client, host, draft_id, image)
+    await publish(client, host, draft_id)
     return Lan(event_id=uuid.UUID(draft_id), slug="friday-cup")
 
 
@@ -91,9 +81,9 @@ async def test_a_listed_events_owner_uploads_replaces_and_removes_its_images(
     await set_verified(host)
     event_id = await listed_tournament(client, host)
 
-    await uploaded(client, host, event_id, "banner")
-    banner = await uploaded(client, host, event_id, "banner", picture(1200, 600))
-    header = await uploaded(client, host, event_id, "header", picture(3840, 1200))
+    await uploaded_to_event(client, host, event_id, "banner")
+    banner = await uploaded_to_event(client, host, event_id, "banner", picture(1200, 600))
+    header = await uploaded_to_event(client, host, event_id, "header", picture(3840, 1200))
 
     assert await tournament_images(client) == (banner, header)
     assert opened(storage.file_at(banner)).size == (512, 512)
@@ -114,7 +104,19 @@ async def test_a_hosted_events_images_change_by_either_of_its_ids(
 ):
     event = await create_event()
 
-    banner = await uploaded(client, event.host, event.public_id, "banner")
+    banner = await uploaded_to_event(client, event.host, event.public_id, "banner")
+
+    assert (await event_page(client, event))["bannerImg"] == banner
+    assert storage.file_at(banner)
+
+
+async def test_an_event_admin_uploads_an_image_to_a_hosted_event(
+    client: httpx.AsyncClient, storage: FakeSupabase
+):
+    event = await create_event()
+    admin = await add_event_admin(client, event)
+
+    banner = await uploaded_to_event(client, admin, event.public_id, "banner")
 
     assert (await event_page(client, event))["bannerImg"] == banner
     assert storage.file_at(banner)
@@ -126,7 +128,7 @@ async def test_an_unverified_hosts_header_is_kept_but_not_shown(
     host = await create_account("host")
     event_id = await listed_tournament(client, host)
 
-    header = await uploaded(client, host, event_id, "header")
+    header = await uploaded_to_event(client, host, event_id, "header")
 
     assert await tournament_images(client) == (DEFAULT_BANNER, OTHER_HEADER)
     await set_verified(host)
@@ -134,14 +136,7 @@ async def test_an_unverified_hosts_header_is_kept_but_not_shown(
 
 
 @both_images
-@pytest.mark.parametrize(
-    ("file", "status_code", "detail"),
-    [
-        (b"0" * (5 * 1024 * 1024 + 1), 413, "Image size is too large"),
-        (picture(file_type="GIF"), 422, "Invalid image"),
-    ],
-    ids=["too big", "GIF"],
-)
+@not_accepted_images
 async def test_a_file_that_isnt_an_accepted_image_is_refused(
     client: httpx.AsyncClient,
     storage: FakeSupabase,
@@ -198,7 +193,7 @@ async def test_a_new_image_shows_in_the_cached_listings_right_away(client: httpx
         return url
 
     before = await cached_banner()
-    banner = await uploaded(client, host, lan.event_id, "banner")
+    banner = await uploaded_to_event(client, host, lan.event_id, "banner")
     assert before != banner
     assert await cached_banner() == banner
     json_object(await remove_event_image(client, host, lan.event_id, "banner"))
@@ -224,7 +219,7 @@ async def test_an_image_listings_share_outlives_its_use_on_one_of_them(
         ]
 
     if change == "replaced":
-        await uploaded(client, owner, lan.event_id, image)
+        await uploaded_to_event(client, owner, lan.event_id, image)
     elif change == "removed":
         json_object(await remove_event_image(client, owner, lan.event_id, image))
     else:
@@ -260,17 +255,25 @@ async def staff_delete(client: httpx.AsyncClient, host: Account, lan: Lan) -> ht
     return await delete(client, lan.event_id, await create_staff())
 
 
+async def leave(client: httpx.AsyncClient, host: Account) -> httpx.Response:
+    return await client.delete("/users/me", headers=host.headers)
+
+
+async def delete_host_profile(client: httpx.AsyncClient, host: Account) -> httpx.Response:
+    await add_player_profile(host)
+    return await client.delete("/users/me/profiles/host", headers=host.headers)
+
+
 async def cancel_then_leave(client: httpx.AsyncClient, host: Account, lan: Lan) -> httpx.Response:
     json_object(await cancel(client, lan.event_id, host))
-    return await client.delete("/users/me", headers=host.headers)
+    return await leave(client, host)
 
 
 async def cancel_then_delete_profile(
     client: httpx.AsyncClient, host: Account, lan: Lan
 ) -> httpx.Response:
     json_object(await cancel(client, lan.event_id, host))
-    await add_player_profile(host)
-    return await client.delete("/users/me/profiles/host", headers=host.headers)
+    return await delete_host_profile(client, host)
 
 
 every_ending = pytest.mark.parametrize(
@@ -294,11 +297,29 @@ async def test_a_deleted_events_images_go_with_it(
     assert storage.files == {}
 
 
+@pytest.mark.parametrize("go", [leave, delete_host_profile], ids=["account", "host profile"])
+async def test_an_event_that_goes_with_its_host_leaves_the_cached_listings_right_away(
+    client: httpx.AsyncClient, go: Callable[[httpx.AsyncClient, Account], Awaitable[httpx.Response]]
+):
+    host = await create_account("host")
+    await set_verified(host)
+    lan = await lan_with_images(client, host)
+    everywhere = {"game", "type", "sitemap"}
+    assert await cached_listings_with(client, lan) == everywhere
+    with another_server():
+        json_object(await cancel(client, lan.event_id, host))
+    assert await cached_listings_with(client, lan) == everywhere
+
+    assert (await go(client, host)).is_success
+
+    assert await cached_listings_with(client, lan) == set()
+
+
 async def test_a_hosted_events_images_go_when_its_deleted_by_its_public_id(
     client: httpx.AsyncClient, storage: FakeSupabase
 ):
     event = await create_event()
-    await uploaded(client, event.host, event.public_id, "banner")
+    await uploaded_to_event(client, event.host, event.public_id, "banner")
     staff = await create_staff()
 
     deleted = await client.delete(f"/brackets/{event.public_id}", headers=staff.headers)
@@ -362,7 +383,7 @@ async def test_an_event_left_without_an_owner_keeps_its_images(
     await start_lan(lan)
     json_object(await staff_cancel(client, lan.event_id, await create_staff()))
 
-    assert (await client.delete("/users/me", headers=host.headers)).status_code == 204
+    assert (await leave(client, host)).status_code == 204
 
     assert json_object(await client.get(LAN_PAGE))["banner_img"] == banner
     assert storage.file_at(banner) and len(storage.files) == 2
@@ -411,13 +432,13 @@ async def test_a_listed_event_converted_during_an_upload_gets_the_new_image(
 ):
     host = await create_account("host")
     event_id = await listed_tournament(client, host)
-    await uploaded(client, host, event_id, "banner")
+    await uploaded_to_event(client, host, event_id, "banner")
 
     async def go_hosted() -> None:
         json_object(await convert(client, event_id, host, conversion_form(host)))
 
     storage.before_uploaded = go_hosted
-    banner = await uploaded(client, host, event_id, "banner")
+    banner = await uploaded_to_event(client, host, event_id, "banner")
 
     page = json_object(await client.get(TOURNAMENT_PAGE))
     assert (page["hosting"], page["banner_img"]) == ("hosted", banner)

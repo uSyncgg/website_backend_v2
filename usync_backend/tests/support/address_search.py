@@ -11,6 +11,11 @@ from tests.support.accounts import Account
 from tests.support.fake_nominatim import FakeNominatim
 from tests.support.responses import json_object
 
+SEARCH_IS_DOWN = "The address search is down right now. Please try again later."
+NEITHER_PICKED_NOR_BY_HAND = (
+    "Search for the address and pick one of the matches, or enter its city, state and timezone."
+)
+
 
 async def search_address(client: httpx.AsyncClient, host: Account, address: str) -> httpx.Response:
     return await client.post("/addresses/search", json={"address": address}, headers=host.headers)

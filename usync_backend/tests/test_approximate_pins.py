@@ -8,8 +8,9 @@ import pytest
 
 from app.services.city_pins import look_up_waiting_city
 from app.services.sweeper import sweep_once
-from tests.support.accounts import Account, create_account
+from tests.support.accounts import Account, create_account, set_verified
 from tests.support.address_search import (
+    NEITHER_PICKED_NOR_BY_HAND,
     change_address,
     count_transactions_during_searches,
     let_time_pass_since_lookups,
@@ -19,27 +20,40 @@ from tests.support.address_search import (
 from tests.support.completed_events import complete_event
 from tests.support.event_drafts import (
     HOSTED_LAN,
-    LISTED_CONVENTION,
+    LAN_KINDS,
     LISTED_LAN,
     age_draft,
     draft_ids,
+    draft_of,
     pick_first_match,
+    public_pages_with,
+    publish,
     publish_draft,
+    published,
     save,
     saved_form,
     start_draft,
+    without_address,
 )
 from tests.support.event_records import stored_bracket
-from tests.support.event_stages import reach_listed
+from tests.support.event_stages import ListedStage, reach_listed
 from tests.support.fake_nominatim import (
     COLUMBUS,
     CONVENTION_CENTER_ADDRESS,
+    STREET,
     WRIGLEY_FIELD,
     FakeNominatim,
     Place,
 )
-from tests.support.hosted_events import ENTRY_FUNDED, HostedEvent, event_page, hosted_events
+from tests.support.hosted_events import (
+    ENTRY_FUNDED,
+    HostedEvent,
+    discover,
+    event_page,
+    hosted_events,
+)
 from tests.support.information_pages import LAN_PAGE
+from tests.support.listing_caches import listing_caches
 from tests.support.passes import Lan, create_lan
 from tests.support.responses import assert_refused_for, json_list, json_object
 from tests.support.whole_events import cancel
@@ -51,14 +65,6 @@ TYPED = "The old mill, Mill Rd, Columbus, OH"
 BY_HAND = {"address": TYPED, "city": "Columbus", "state": "OH", "timezone": "America/New_York"}
 IN_COLUMBUS = (39.9623, -83.0007)
 NO_PIN = (0.0, 0.0)
-NEITHER = (
-    "Search for the address and pick one of the matches, or enter its city, state and timezone."
-)
-LAN_KINDS = pytest.mark.parametrize(
-    "form",
-    [LISTED_LAN, LISTED_CONVENTION, HOSTED_LAN],
-    ids=["listed LAN", "convention", "hosted LAN"],
-)
 
 
 @pytest.fixture(autouse=True)
@@ -71,10 +77,7 @@ async def draft_by_hand(
 ) -> str:
     """A complete LAN draft with no match picked. Changes set to None are left out."""
 
-    without_address = {key: value for key, value in form.items() if key != "address"}
-    draft_id = await start_draft(
-        client, host, **without_address, hostProfile=host.profile_public_id
-    )
+    draft_id = await draft_of(client, host, without_address(form))
     json_object(await save(client, host, draft_id, **BY_HAND | changes))
     return draft_id
 
@@ -86,7 +89,7 @@ async def published_by_hand(
 
     host = await create_account("host")
     draft_id = await draft_by_hand(client, host, form, **changes)
-    event = json_object(await publish_draft(client, host, draft_id))
+    event = await publish(client, host, draft_id)
     return Lan(event_id=uuid.UUID(event["id"]), slug=event["path"].removeprefix("/"))
 
 
@@ -94,7 +97,7 @@ async def sweep_after(wait: timedelta) -> None:
     """The next run of the sweeper that looks cities up, that much later."""
 
     await let_time_pass_since_lookups(wait)
-    await look_up_waiting_city()
+    await look_up_waiting_city(listing_caches())
 
 
 async def next_sweep() -> None:
@@ -131,12 +134,11 @@ async def test_a_lan_is_published_by_hand_and_gets_its_citys_pin_from_the_next_s
 async def test_a_hosted_lans_page_and_card_say_its_pin_is_approximate(client: httpx.AsyncClient):
     host = await create_account("host")
     draft_id = await draft_by_hand(client, host, HOSTED_LAN)
-    json_object(await publish_draft(client, host, draft_id))
+    await publish(client, host, draft_id)
 
     async def shown() -> list[tuple[float | None, float | None, bool]]:
         [event] = await hosted_events(client, host)
-        discover = await client.get("/brackets/discover", params={"game": "halo", "type": "lan"})
-        [card] = json_object(discover)["events"]
+        [card] = await discover(client, "halo", "lan")
         page = await event_page(client, event["id"])
         return [(each["lat"], each["long"], each["pinIsApproximate"]) for each in (page, card)]
 
@@ -164,7 +166,7 @@ async def test_dates_go_by_the_timezone_entered_by_hand(client: httpx.AsyncClien
 @pytest.mark.parametrize(
     ("left_out", "problems"),
     [
-        (["city", "state", "timezone"], {"address": NEITHER}),
+        (["city", "state", "timezone"], {"address": NEITHER_PICKED_NOR_BY_HAND}),
         (["city"], {"city": "Add the city."}),
         (["state", "timezone"], {"state": "Pick the state.", "timezone": "Pick the timezone."}),
         (
@@ -216,44 +218,41 @@ async def test_picking_a_match_later_replaces_what_was_entered_by_hand(client: h
     await pick_first_match(client, host, draft_id, CONVENTION_CENTER_ADDRESS)
 
     assert honolulu.keys().isdisjoint(await saved_form(client, host, draft_id))
-    json_object(await publish_draft(client, host, draft_id))
+    await publish(client, host, draft_id)
     page = json_object(await client.get(LAN_PAGE))
     assert (page["location"], page["lat"], page["long"]) == ("Columbus, OH", 39.9702, -83.0007)
     assert page["pin_is_approximate"] is False
 
 
-async def test_the_address_of_a_lan_published_by_hand_isnt_public(client: httpx.AsyncClient):
+@LAN_KINDS
+async def test_the_address_of_a_lan_published_by_hand_isnt_public(
+    client: httpx.AsyncClient, form: dict[str, Any]
+):
     host = await create_account("host")
-    draft_id = await draft_by_hand(client, host, LISTED_LAN)
-    json_object(await publish_draft(client, host, draft_id))
+    draft_id = await draft_by_hand(client, host, form)
+    await publish(client, host, draft_id)
     await next_sweep()
 
     seen = await client.get(f"/events/{draft_id}/address", headers=host.headers)
     assert json_object(seen) == {"address": TYPED, "matchedAddress": None}
-    for page in (LAN_PAGE, "/events/lans/Halo", "/events/all_lans"):
-        assert "mill" not in (await client.get(page)).text.lower()
+    assert await public_pages_with(client, host, "old mill", "Mill Rd") == []
+    assert LAN_PAGE in await public_pages_with(client, host, "Columbus, OH")
 
 
 # ---- vague matches -----------------------------------------------------------------------
 
-STREET: Place = {
-    "osm_type": "way",
-    "osm_id": 24790111,
-    "place_rank": 26,
-    "category": "highway",
-    "lat": "41.9471",
-    "lon": "-87.6561",
-    "display_name": "West Addison Street, Chicago, Cook County, Illinois, 60613, United States",
-    "address": {
-        key: value for key, value in WRIGLEY_FIELD["address"].items() if key != "house_number"
-    },
+CHICAGO: Place = STREET | {
+    "place_rank": 16,
+    "category": "boundary",
+    "addresstype": "city",
+    "display_name": "Chicago",
 }
-CHICAGO: Place = STREET | {"place_rank": 16, "category": "boundary", "display_name": "Chicago"}
 POSTCODE: Place = STREET | {
     "osm_type": None,
     "osm_id": None,
     "place_rank": 21,
     "category": "place",
+    "addresstype": "postcode",
     "display_name": "60613, Chicago, Cook County, Illinois, United States",
 }
 BUS_STOP: Place = STREET | {"place_rank": 30}
@@ -284,9 +283,7 @@ async def test_only_a_match_on_a_building_or_venue_is_exact(
 ):
     host = await create_account("host")
     fake_nominatim.places["W Addison St"] = [match]
-    lan = form | {"address": "W Addison St", "hostProfile": host.profile_public_id}
-    draft_id = await start_draft(client, host, **lan)
-    json_object(await publish_draft(client, host, draft_id))
+    draft_id = await published(client, host, form | {"address": "W Addison St"})
     searches = len(fake_nominatim.searches)
 
     await next_sweep()
@@ -333,6 +330,81 @@ async def test_the_city_in_the_right_state_is_taken_among_others(
     await next_sweep()
 
     assert await shown_pin(client) == IN_COLUMBUS
+
+
+def kind_of_place(kind: str, name: str, latitude: str) -> Place:
+    """A place in Ohio that isn't in any other city or town."""
+
+    in_ohio = {key: value for key, value in COLUMBUS["address"].items() if key != "city"}
+    return COLUMBUS | {"addresstype": kind, "lat": latitude, "address": in_ohio | {kind: name}}
+
+
+COUNTY = kind_of_place("county", "Columbus", "39.1")
+NEIGHBOURHOOD = kind_of_place("neighbourhood", "Columbus", "39.2")
+
+
+@pytest.mark.parametrize("kind", ["city", "town", "village"])
+async def test_the_pin_goes_on_the_city_not_a_county_or_neighbourhood_ranked_ahead_of_it(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim, kind: str
+):
+    fake_nominatim.places["Columbus, OH"] = [
+        COUNTY,
+        NEIGHBOURHOOD,
+        kind_of_place(kind, "Columbus", "39.9623"),
+    ]
+    await published_by_hand(client)
+
+    await next_sweep()
+
+    assert await shown_pin(client) == IN_COLUMBUS
+
+
+async def test_a_city_found_only_as_a_county_or_neighbourhood_gets_no_pin(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    fake_nominatim.places["Columbus, OH"] = [COUNTY, NEIGHBOURHOOD]
+    await published_by_hand(client)
+
+    await next_sweep()
+
+    assert await shown_pin(client) == NO_PIN
+
+
+async def test_the_city_with_the_name_entered_wins_over_one_ranked_ahead_of_it(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    columbus_grove = kind_of_place("village", "Columbus Grove", "40.9195")
+    fake_nominatim.places["columbus, OH"] = [columbus_grove, COLUMBUS]
+    await published_by_hand(client, city="columbus")
+
+    await next_sweep()
+
+    assert await shown_pin(client) == IN_COLUMBUS
+
+
+async def test_a_city_the_map_spells_differently_is_still_found(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    fake_nominatim.places["St. Paris, OH"] = [kind_of_place("village", "Saint Paris", "40.1284")]
+    await published_by_hand(client, city="St. Paris")
+
+    await next_sweep()
+
+    assert await shown_pin(client) == (40.1284, -83.0007)
+
+
+async def test_a_new_pin_shows_in_the_cached_listings_right_away(client: httpx.AsyncClient):
+    host = await create_account("host")
+    await set_verified(host)
+    await publish(client, host, await draft_by_hand(client, host, LISTED_LAN))
+
+    async def cached_pin() -> tuple[float, float]:
+        [listed] = json_object(await client.get("/events/Halo/verified"))["lan_events"]
+        return listed["lat"], listed["long"]
+
+    assert await cached_pin() == NO_PIN
+    await next_sweep()
+    assert await cached_pin() == IN_COLUMBUS
 
 
 async def test_the_sweeper_waits_longer_between_tries_while_nominatim_is_down(
@@ -384,7 +456,7 @@ async def test_every_server_together_looks_up_one_city_each_15_seconds(
         await published_by_hand(client)
     await let_time_pass_since_lookups(timedelta(minutes=1))
 
-    await asyncio.gather(*(look_up_waiting_city() for _ in range(3)))
+    await asyncio.gather(*(look_up_waiting_city(listing_caches()) for _ in range(3)))
     await sweep_after(timedelta(seconds=8))
     assert len(fake_nominatim.searches) == 1
 
@@ -398,7 +470,7 @@ async def test_a_city_isnt_looked_up_while_hosts_have_taken_every_turn(
     await published_by_hand(client)
     await next_lookup_in(timedelta(minutes=1))
 
-    await look_up_waiting_city()
+    await look_up_waiting_city(listing_caches())
 
     assert fake_nominatim.searches == []
     assert await shown_pin(client) == NO_PIN
@@ -406,7 +478,7 @@ async def test_a_city_isnt_looked_up_while_hosts_have_taken_every_turn(
 
 @pytest.mark.parametrize("stage", ["complete", "cancelled"])
 async def test_a_listed_lan_that_is_over_isnt_looked_up(
-    client: httpx.AsyncClient, fake_nominatim: FakeNominatim, stage: Any
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim, stage: ListedStage
 ):
     await reach_listed(client, await published_by_hand(client), stage)
 
@@ -422,7 +494,7 @@ async def test_a_hosted_lan_with_every_match_decided_isnt_looked_up(
 
     host = await create_account("host")
     draft_id = await draft_by_hand(client, host, HOSTED_LAN | ENTRY_FUNDED)
-    json_object(await publish_draft(client, host, draft_id))
+    await publish(client, host, draft_id)
     [event] = await hosted_events(client, host)
     bracket = await stored_bracket(event["id"])
     hosted = HostedEvent(
@@ -459,10 +531,10 @@ async def test_a_lookup_that_ends_after_its_lan_was_cancelled_changes_nothing(
 ):
     lan = await published_by_hand(client)
 
-    async def cancel() -> None:
+    async def cancel_it() -> None:
         await reach_listed(client, lan, "cancelled")
 
-    fake_nominatim.during_searches = cancel
+    fake_nominatim.during_searches = cancel_it
 
     await next_sweep()
 
@@ -475,7 +547,7 @@ async def test_a_lookup_that_ends_after_its_lan_got_another_address_changes_noth
 ):
     host = await create_account("host")
     draft_id = await draft_by_hand(client, host, LISTED_LAN)
-    json_object(await publish_draft(client, host, draft_id))
+    await publish(client, host, draft_id)
     fake_nominatim.places["W Addison St"] = [STREET]
     reference = await reference_to(client, host, "W Addison St")
     searches = len(fake_nominatim.searches)
@@ -499,7 +571,7 @@ async def test_a_lookup_that_ends_after_its_lan_was_deleted_changes_nothing(
 ):
     host = await create_account("host")
     draft_id = await draft_by_hand(client, host, LISTED_LAN)
-    json_object(await publish_draft(client, host, draft_id))
+    await publish(client, host, draft_id)
 
     async def delete() -> None:
         json_object(await cancel(client, draft_id, host))
@@ -562,7 +634,7 @@ async def test_a_new_address_replaces_a_city_entered_by_hand(
 ):
     host = await create_account("host")
     draft_id = await draft_by_hand(client, host, LISTED_LAN)
-    json_object(await publish_draft(client, host, draft_id))
+    await publish(client, host, draft_id)
     if pin == "city not found":
         fake_nominatim.places["Columbus, OH"] = []
     if pin != "waiting":
@@ -590,8 +662,7 @@ async def test_an_exact_pin_becomes_approximate_when_the_new_address_is_only_a_s
     client: httpx.AsyncClient, fake_nominatim: FakeNominatim
 ):
     host = await create_account("host")
-    draft_id = await start_draft(client, host, **LISTED_LAN, hostProfile=host.profile_public_id)
-    json_object(await publish_draft(client, host, draft_id))
+    draft_id = await published(client, host, LISTED_LAN)
     fake_nominatim.places["W Addison St"] = [STREET]
     reference = await reference_to(client, host, "W Addison St")
 

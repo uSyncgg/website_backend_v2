@@ -1,3 +1,4 @@
+import uuid
 from typing import Any, Protocol
 
 import httpx
@@ -8,21 +9,24 @@ from tests.support.event_drafts import (
     LISTED_CONVENTION,
     LISTED_LAN,
     LISTED_TOURNAMENT,
-    publish_draft,
-    start_draft,
+    draft_of,
+    publish,
+    published,
 )
-from tests.support.hosted_events import create_event, event_page, hosted_events, posted
+from tests.support.hosted_events import (
+    create_event,
+    discover,
+    event_page,
+    hosted_events,
+    posted,
+)
 from tests.support.information_pages import LAN_PAGE, TOURNAMENT_PAGE
 from tests.support.listings import create_league
-from tests.support.passes import create_lan
+from tests.support.passes import Lan, create_lan
 from tests.support.responses import json_list, json_object
+from tests.support.whole_events import cached_listings_with
 
 # An event with a host is verified while its host is. Only one with no host has its own flag.
-
-
-async def publish(client: httpx.AsyncClient, host: Account, form: dict[str, Any]) -> None:
-    draft_id = await start_draft(client, host, **form, hostProfile=host.profile_public_id)
-    json_object(await publish_draft(client, host, draft_id))
 
 
 @pytest.mark.parametrize(
@@ -38,7 +42,7 @@ async def test_a_published_listed_event_is_verified_while_its_host_is(
     client: httpx.AsyncClient, form: dict[str, Any], url: str
 ):
     host = await create_account("host")
-    await publish(client, host, form)
+    await published(client, host, form)
 
     async def is_verified() -> bool:
         verified: bool = json_object(await client.get(url))["verified"]
@@ -49,6 +53,20 @@ async def test_a_published_listed_event_is_verified_while_its_host_is(
     assert await is_verified() is True
     await set_verified(host, False)
     assert await is_verified() is False
+
+
+async def test_a_verified_hosts_new_listing_is_in_the_cached_listings_right_away(
+    client: httpx.AsyncClient,
+):
+    host = await create_account("host")
+    await set_verified(host)
+    draft_id = await draft_of(client, host, LISTED_LAN)
+    lan = Lan(event_id=uuid.UUID(draft_id), slug="friday-cup")
+    assert await cached_listings_with(client, lan) == set()
+
+    await publish(client, host, draft_id)
+
+    assert await cached_listings_with(client, lan) == {"game", "type", "sitemap"}
 
 
 class CreateListing(Protocol):
@@ -116,14 +134,11 @@ async def test_a_hosted_event_is_verified_wherever_its_shown_while_its_host_is(
 
     async def shown_as_verified() -> list[bool]:
         on_profile = await client.get(f"/brackets/profile/{host.profile_public_id}")
-        on_game_page = await client.get(
-            "/brackets/discover", params={"game": "call_of_duty", "type": "lan"}
-        )
         shown = [
             await event_page(client, event),
             *await hosted_events(client, host),
             *json_object(on_profile)["events"],
-            *json_object(on_game_page)["events"],
+            *await discover(client, "call_of_duty", "lan"),
             json_object(await client.get(LAN_PAGE)),
         ]
         return [each["verified"] for each in shown]

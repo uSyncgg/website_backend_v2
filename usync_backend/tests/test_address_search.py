@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import timedelta
 
 import httpx
@@ -6,18 +7,18 @@ import pytest
 
 from tests.support.accounts import create_account
 from tests.support.address_search import (
+    SEARCH_IS_DOWN,
     count_transactions_during_searches,
     next_lookup_in,
     search_address,
 )
-from tests.support.fake_nominatim import WRIGLEY_FIELD, FakeNominatim
+from tests.support.fake_nominatim import STREET, WRIGLEY_FIELD, FakeNominatim
 from tests.support.outside_services import OutsideServices
 from tests.support.responses import assert_refused, json_object
 
 # A host looking up a LAN's address and choosing between the matches.
 
 ADDRESS = "1060 W Addison St, Chicago, IL"
-SEARCH_IS_DOWN = "The address search is down right now. Please try again later."
 
 
 async def test_a_host_finds_a_match_for_an_address(
@@ -33,7 +34,19 @@ async def test_a_host_finds_a_match_for_an_address(
         "address": WRIGLEY_FIELD["display_name"],
         "city": "Chicago",
         "state": "IL",
+        "exact": True,
     }
+
+
+async def test_a_match_that_is_only_a_street_says_it_isnt_exact(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    host = await create_account("host")
+    fake_nominatim.places["W Addison St"] = [STREET, WRIGLEY_FIELD]
+
+    matches = json_object(await search_address(client, host, "W Addison St"))["matches"]
+
+    assert [match["exact"] for match in matches] == [False, True]
 
 
 async def test_a_place_outside_a_city_goes_by_its_town_or_county(
@@ -200,6 +213,27 @@ async def test_searches_tell_nominatim_who_is_asking(
     [user_agent] = fake_nominatim.user_agents
     assert "uSync" in user_agent
     assert "contact@example.com" in user_agent
+
+
+@pytest.mark.parametrize("failing_status", [None, 500])
+async def test_the_address_searched_for_stays_out_of_the_logs(
+    client: httpx.AsyncClient,
+    fake_nominatim: FakeNominatim,
+    caplog: pytest.LogCaptureFixture,
+    failing_status: int | None,
+):
+    """httpx logs every request's URL, and a LAN can be at someone's home."""
+
+    host = await create_account("host")
+    fake_nominatim.failing_status = failing_status
+
+    with caplog.at_level(logging.INFO):
+        await search_address(client, host, ADDRESS)
+
+    assert "Addison" not in caplog.text
+    # That a lookup was made, and how it went, is still there.
+    [line] = [line for line in caplog.messages if "nominatim.openstreetmap.org" in line]
+    assert f" {failing_status or 200} " in line
 
 
 async def test_searches_can_move_to_another_nominatim_server(

@@ -18,6 +18,7 @@ from tests.support.event_drafts import (
     start_draft,
     start_outdated_draft,
 )
+from tests.support.fake_nominatim import CONVENTION_CENTER_ADDRESS
 from tests.support.login import login_token
 from tests.support.responses import assert_refused, json_list, json_object
 
@@ -107,7 +108,7 @@ async def test_switching_hosting_keeps_the_other_kinds_fields(client: httpx.Asyn
         "prizeBasis": "entrant_based",
         "regions": ["NA", "EU"],
         "skills": ["Amateur"],
-        "address": "400 N High St, Columbus, OH",
+        "address": CONVENTION_CENTER_ADDRESS,
         "endDate": "2030-01-02",
         "timezone": "America/New_York",
     }

@@ -18,6 +18,7 @@ from tests.support.fake_openai import FakeOpenAI
 from tests.support.fake_realtime import FakeRealtime
 from tests.support.fake_resend import FakeResend
 from tests.support.fake_stripe import FakeStripe
+from tests.support.fake_supabase import FakeSupabase
 from tests.support.local_database import migrate, reset_if_columns_run_out, wipe, wipe_if_migrated
 from tests.support.login import LoginKeys
 from tests.support.outside_services import OutsideServices, finish_background_tasks
@@ -101,6 +102,15 @@ def fake_realtime(outside_services: OutsideServices) -> None:
     """For tests that post in a chat. Others aren't allowed to broadcast."""
 
     outside_services.allow("supabase.invalid", FakeRealtime())
+
+
+@pytest.fixture
+def storage(outside_services: OutsideServices) -> FakeSupabase:
+    """For tests that upload files. Others aren't allowed to."""
+
+    supabase = FakeSupabase()
+    outside_services.allow("supabase.invalid", supabase)
+    return supabase
 
 
 @pytest.fixture

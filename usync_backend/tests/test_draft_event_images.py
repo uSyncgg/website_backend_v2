@@ -14,7 +14,9 @@ from tests.support.event_drafts import (
     LISTED_TOURNAMENT,
     age_draft,
     draft_ids,
-    publish_draft,
+    draft_of,
+    publish,
+    published,
     save,
     saved_form,
     start_draft,
@@ -25,51 +27,29 @@ from tests.support.event_images import (
     LAN_HEADER,
     OTHER_HEADER,
     EventImage,
+    both_images,
+    not_accepted_images,
     opened,
     picture,
     remove_image,
     saved,
     upload_image,
+    uploaded,
 )
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.fake_supabase import FakeSupabase
-from tests.support.hosted_events import event_page, hosted_events
+from tests.support.hosted_events import discover, event_page, hosted_events
 from tests.support.information_pages import LAN_PAGE, TOURNAMENT_PAGE
 from tests.support.listings import create_league
-from tests.support.outside_services import OutsideServices
 from tests.support.passes import create_lan
 from tests.support.responses import assert_refused, json_list, json_object
+from tests.support.whole_events import cancel
 
 # A Draft Event's Banner and Header Images, and what an event shows with and without them.
 
 NOT_FOUND = "Draft event not found."
 
-both_images = pytest.mark.parametrize("image", ["banner", "header"])
-
-
-@pytest.fixture(autouse=True)
-def storage(outside_services: OutsideServices) -> FakeSupabase:
-    supabase = FakeSupabase()
-    outside_services.allow("supabase.invalid", supabase)
-    return supabase
-
-
-async def uploaded(
-    client: httpx.AsyncClient,
-    host: Account,
-    draft_id: str,
-    image: EventImage,
-    file: bytes | None = None,
-) -> str:
-    """The uploaded image's URL."""
-
-    images = json_object(await upload_image(client, host, draft_id, image, file))
-    url: str = images[f"{image}Img"]
-    return url
-
-
-async def publish(client: httpx.AsyncClient, host: Account, draft_id: str) -> None:
-    json_object(await publish_draft(client, host, draft_id))
+pytestmark = pytest.mark.usefixtures("storage")
 
 
 # ---- uploading -------------------------------------------------------------------------
@@ -148,15 +128,7 @@ async def test_every_accepted_file_type_can_be_uploaded(client: httpx.AsyncClien
 
 
 @both_images
-@pytest.mark.parametrize(
-    ("file", "status_code", "detail"),
-    [
-        (b"0" * (5 * 1024 * 1024 + 1), 413, "Image size is too large"),
-        (picture(file_type="GIF"), 422, "Invalid image"),
-        (b"not an image", 422, "Invalid image"),
-    ],
-    ids=["too big", "GIF", "not an image"],
-)
+@not_accepted_images
 async def test_a_file_that_isnt_an_accepted_image_is_refused(
     client: httpx.AsyncClient,
     storage: FakeSupabase,
@@ -284,7 +256,7 @@ async def test_a_listed_event_shows_its_images_the_header_only_while_verified(
     client: httpx.AsyncClient, form: dict[str, Any], url: str, default_header: str
 ):
     host = await create_account("host")
-    draft_id = await start_draft(client, host, **form, hostProfile=host.profile_public_id)
+    draft_id = await draft_of(client, host, form)
     banner = await uploaded(client, host, draft_id, "banner")
     header = await uploaded(client, host, draft_id, "header")
     await publish(client, host, draft_id)
@@ -302,18 +274,15 @@ async def test_a_listed_event_shows_its_images_the_header_only_while_verified(
 
 async def test_a_hosted_event_shows_its_images_wherever_its_shown(client: httpx.AsyncClient):
     host = await create_account("host")
-    draft_id = await start_draft(client, host, **HOSTED_LAN, hostProfile=host.profile_public_id)
+    draft_id = await draft_of(client, host, HOSTED_LAN)
     banner = await uploaded(client, host, draft_id, "banner")
     header = await uploaded(client, host, draft_id, "header")
     await publish(client, host, draft_id)
 
     async def shown() -> list[tuple[str, str, bool]]:
         mine = await hosted_events(client, host)
-        on_game_page = await client.get(
-            "/brackets/discover", params={"game": "halo", "type": "lan"}
-        )
         events = [await event_page(client, mine[0]["id"]), *mine]
-        events += json_object(on_game_page)["events"]
+        events += await discover(client, "halo", "lan")
         information = json_object(await client.get(LAN_PAGE))
         return [
             *(
@@ -335,8 +304,7 @@ async def test_a_hosted_event_shows_its_images_wherever_its_shown(client: httpx.
 async def test_a_verified_event_without_images_shows_the_defaults(client: httpx.AsyncClient):
     host = await create_account("host")
     await set_verified(host)
-    draft_id = await start_draft(client, host, **LISTED_LAN, hostProfile=host.profile_public_id)
-    await publish(client, host, draft_id)
+    await published(client, host, LISTED_LAN)
 
     [lan] = json_list(await client.get("/events/lans/Halo"))
 
@@ -510,11 +478,14 @@ async def test_a_draft_published_during_an_upload_gets_the_new_image(
 ):
     host = await create_account("host")
     await set_verified(host)
-    form = LISTED_LAN | {"hostProfile": host.profile_public_id}
-    draft_id = await start_draft(client, host, **form)
+    draft_id = await draft_of(client, host, LISTED_LAN)
     await uploaded(client, host, draft_id, "banner")
     header = await uploaded(client, host, draft_id, "header")
-    storage.before_uploaded = lambda: publish(client, host, draft_id)
+
+    async def go_live() -> None:
+        await publish(client, host, draft_id)
+
+    storage.before_uploaded = go_live
 
     images = json_object(await upload_image(client, host, draft_id, "banner"))
 
@@ -523,6 +494,48 @@ async def test_a_draft_published_during_an_upload_gets_the_new_image(
     assert images["headerImg"] == header
     assert len(storage.files) == 2
     assert storage.file_at(page["banner_img"]) and storage.file_at(header)
+
+
+async def test_an_upload_that_ends_after_its_draft_was_published_shows_in_the_cached_listings(
+    client: httpx.AsyncClient, storage: FakeSupabase
+):
+    host = await create_account("host")
+    await set_verified(host)
+    draft_id = await draft_of(client, host, LISTED_LAN)
+
+    async def cached_banner() -> str:
+        [listed] = json_object(await client.get("/events/Halo/verified"))["lan_events"]
+        url: str = listed["banner_img"]
+        return url
+
+    async def go_live() -> None:
+        await publish(client, host, draft_id)
+        assert await cached_banner() == DEFAULT_BANNER
+
+    storage.before_uploaded = go_live
+    banner = await uploaded(client, host, draft_id, "banner")
+
+    assert await cached_banner() == banner
+
+
+async def test_an_upload_that_ends_after_its_draft_was_published_and_cancelled_is_refused(
+    client: httpx.AsyncClient, storage: FakeSupabase
+):
+    host = await create_account("host")
+    draft_id = await draft_of(client, host, LISTED_LAN)
+    banner = await uploaded(client, host, draft_id, "banner")
+
+    async def go_live_then_cancel() -> None:
+        await publish(client, host, draft_id)
+        json_object(await cancel(client, draft_id, host))
+
+    storage.before_uploaded = go_live_then_cancel
+
+    refused = await upload_image(client, host, draft_id, "banner")
+
+    assert_refused(refused, 409, "This event was cancelled.")
+    assert json_object(await client.get(LAN_PAGE))["banner_img"] == banner
+    assert len(storage.files) == 1 and storage.file_at(banner)
 
 
 async def test_two_uploads_at_once_leave_one_file(client: httpx.AsyncClient, storage: FakeSupabase):
@@ -539,8 +552,7 @@ async def test_a_published_events_images_cant_be_changed_through_its_old_draft(
     client: httpx.AsyncClient, storage: FakeSupabase
 ):
     host = await create_account("host")
-    form = LISTED_LAN | {"hostProfile": host.profile_public_id}
-    draft_id = await start_draft(client, host, **form)
+    draft_id = await draft_of(client, host, LISTED_LAN)
     banner = await uploaded(client, host, draft_id, "banner")
     await publish(client, host, draft_id)
 

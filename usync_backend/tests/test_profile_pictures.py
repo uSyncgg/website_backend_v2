@@ -4,17 +4,14 @@ from tests.support.accounts import create_account
 from tests.support.event_images import opened, picture
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.fake_supabase import FakeSupabase
-from tests.support.outside_services import OutsideServices
 from tests.support.responses import assert_refused, json_object
 
 # Profile pictures share their checks, moderation and storage with event images.
 
 
 async def test_a_profile_picture_is_replaced_unless_its_flagged(
-    client: httpx.AsyncClient, outside_services: OutsideServices, fake_openai: FakeOpenAI
+    client: httpx.AsyncClient, storage: FakeSupabase, fake_openai: FakeOpenAI
 ):
-    storage = FakeSupabase()
-    outside_services.allow("supabase.invalid", storage)
     venue = await create_account("venue")
 
     async def upload(color: str) -> httpx.Response:

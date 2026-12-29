@@ -5,23 +5,32 @@ from typing import Any
 import httpx
 import pytest
 
+from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.address_search import (
+    NEITHER_PICKED_NOR_BY_HAND,
+    SEARCH_IS_DOWN,
     change_address,
     count_transactions_during_searches,
     next_lookup_in,
     pick_address,
     reference_to,
 )
+from tests.support.completed_events import complete_event
 from tests.support.converting import conversion_form, convert, listed_tournament
 from tests.support.event_drafts import (
     HOSTED_LAN,
+    LAN_KINDS,
     LISTED_CONVENTION,
     LISTED_LAN,
+    draft_of,
+    public_pages_with,
     publish_draft,
+    published,
     save,
     saved_form,
     start_draft,
+    without_address,
 )
 from tests.support.event_images import remove_event_image
 from tests.support.fake_nominatim import (
@@ -30,7 +39,15 @@ from tests.support.fake_nominatim import (
     WRIGLEY_FIELD,
     FakeNominatim,
 )
-from tests.support.hosted_events import event_page, hosted_events, posted
+from tests.support.hosted_events import (
+    add_entries,
+    add_event_admin,
+    create_event,
+    discover,
+    event_page,
+    hosted_events,
+    posted,
+)
 from tests.support.information_pages import LAN_PAGE
 from tests.support.passes import create_lan
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
@@ -52,28 +69,11 @@ MATCH = {
 # 11:30 PM on the 4th in Chicago, and already the 5th in Columbus.
 LATE = "2030-01-05T05:30:00Z"
 IN_CHICAGO: dict[str, Any] = {"address": ADDRESS, "startsAt": LATE, "endDate": "2030-01-04"}
-LAN_KINDS = pytest.mark.parametrize(
-    "form",
-    [LISTED_LAN, LISTED_CONVENTION, HOSTED_LAN],
-    ids=["listed LAN", "convention", "hosted LAN"],
-)
 
 
 @pytest.fixture(autouse=True)
 def wrigley_field(fake_nominatim: FakeNominatim) -> None:
     fake_nominatim.places[ADDRESS] = [WRIGLEY_FIELD]
-
-
-async def lan_draft(client: httpx.AsyncClient, host: Account, form: dict[str, Any]) -> str:
-    return await start_draft(client, host, **form, hostProfile=host.profile_public_id)
-
-
-async def published(client: httpx.AsyncClient, host: Account, form: dict[str, Any]) -> str:
-    """The new event's id."""
-
-    draft_id = await lan_draft(client, host, form)
-    event_id: str = json_object(await publish_draft(client, host, draft_id))["id"]
-    return event_id
 
 
 async def seen_address(
@@ -203,7 +203,7 @@ async def test_a_pick_while_the_search_is_down_leaves_the_draft_as_it_was(
 
     refused = await pick_address(client, host, draft_id, ADDRESS, reference)
 
-    assert_refused(refused, 503, "The address search is down right now. Please try again later.")
+    assert_refused(refused, 503, SEARCH_IS_DOWN)
     assert await saved_form(client, host, draft_id) == before
 
 
@@ -220,6 +220,63 @@ async def test_a_pick_for_someone_elses_draft_isnt_even_looked_up(
     assert_refused(refused, 404, "Draft event not found.")
     assert len(fake_nominatim.searches) == searches
     assert await saved_form(client, host, draft_id) == {}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"address": "1 Main St, Dayton, OH"},
+        {"address": None},
+        {"city": "Dayton"},
+        {"state": None},
+        {"timezone": "America/Chicago"},
+    ],
+    ids=["another address", "no address", "city", "no state", "timezone"],
+)
+async def test_a_pick_is_refused_if_what_was_entered_changed_during_the_lookup(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim, changes: dict[str, Any]
+):
+    host = await create_account("host")
+    entered = {"city": "Columbus", "state": "OH", "timezone": "America/New_York"}
+    draft_id = await start_draft(client, host)
+    json_object(await save(client, host, draft_id, address="1 High St", **entered))
+    reference = await reference_to(client, host, ADDRESS)
+
+    async def save_in_another_tab() -> None:
+        json_object(await save(client, host, draft_id, **changes))
+
+    fake_nominatim.during_searches = save_in_another_tab
+
+    refused = await pick_address(client, host, draft_id, ADDRESS, reference)
+
+    assert_refused(
+        refused, 409, "The address changed while this match was being saved. Pick it again."
+    )
+    after = {"address": "1 High St"} | entered | changes
+    assert await saved_form(client, host, draft_id) == {
+        key: value for key, value in after.items() if value is not None
+    }
+
+
+async def test_a_pick_keeps_other_fields_saved_during_the_lookup(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    host = await create_account("host")
+    draft_id = await start_draft(client, host)
+    reference = await reference_to(client, host, ADDRESS)
+
+    async def save_in_another_tab() -> None:
+        json_object(await save(client, host, draft_id, name="Friday Cup"))
+
+    fake_nominatim.during_searches = save_in_another_tab
+
+    json_object(await pick_address(client, host, draft_id, ADDRESS, reference))
+
+    assert await saved_form(client, host, draft_id) == {
+        "name": "Friday Cup",
+        "address": ADDRESS,
+        "addressMatch": MATCH,
+    }
 
 
 async def test_no_transaction_stays_open_while_a_pick_is_looked_up(
@@ -253,7 +310,7 @@ async def test_a_lan_is_published_with_the_exact_pin_city_and_dates_of_its_addre
     client: httpx.AsyncClient, fake_nominatim: FakeNominatim, form: dict[str, Any]
 ):
     host = await create_account("host")
-    draft_id = await lan_draft(client, host, form | IN_CHICAGO)
+    draft_id = await draft_of(client, host, form | IN_CHICAGO)
     searches = len(fake_nominatim.searches)
     # So a lookup would be answered as down.
     await next_lookup_in(timedelta(minutes=1))
@@ -271,8 +328,7 @@ async def test_a_hosted_lan_has_a_pin_but_isnt_among_the_listed_lans(client: htt
     await published(client, host, HOSTED_LAN | IN_CHICAGO)
 
     [event] = await hosted_events(client, host)
-    discover = await client.get("/brackets/discover", params={"game": "halo", "type": "lan"})
-    [card] = json_object(discover)["events"]
+    [card] = await discover(client, "halo", "lan")
     for shown in (await event_page(client, event["id"]), card):
         assert (shown["venue"], shown["lat"], shown["long"]) == ("Chicago, IL", 41.9481, -87.6557)
     for listing in ("lans/Halo", "all_lans"):
@@ -283,7 +339,7 @@ async def test_the_last_day_is_checked_in_the_addresss_timezone(client: httpx.As
     host = await create_account("host")
     in_columbus = LISTED_LAN | IN_CHICAGO | {"address": CONVENTION_CENTER_ADDRESS}
     # What the client says the timezone is makes no difference.
-    draft_id = await lan_draft(client, host, in_columbus | {"timezone": "America/Chicago"})
+    draft_id = await draft_of(client, host, in_columbus | {"timezone": "America/Chicago"})
 
     refused = await publish_draft(client, host, draft_id)
 
@@ -295,8 +351,7 @@ async def test_an_address_with_no_match_is_refused_with_the_drafts_other_problem
     client: httpx.AsyncClient, form: dict[str, Any]
 ):
     host = await create_account("host")
-    without_address = {key: value for key, value in form.items() if key != "address"}
-    draft_id = await lan_draft(client, host, without_address)
+    draft_id = await draft_of(client, host, without_address(form))
     by_hand = {"address": ADDRESS, "timezone": "America/Chicago"}
     await save(client, host, draft_id, name=" ", startsAt=LATE, **by_hand)
 
@@ -306,8 +361,7 @@ async def test_an_address_with_no_match_is_refused_with_the_drafts_other_problem
         refused,
         {
             "name": "Give the event a name.",
-            "address": "Search for the address and pick one of the matches,"
-            " or enter its city, state and timezone.",
+            "address": NEITHER_PICKED_NOR_BY_HAND,
         },
     )
 
@@ -316,11 +370,11 @@ async def test_switching_between_listed_and_hosted_keeps_the_address_and_match(
     client: httpx.AsyncClient,
 ):
     host = await create_account("host")
-    draft_id = await lan_draft(client, host, LISTED_LAN | IN_CHICAGO)
+    draft_id = await draft_of(client, host, LISTED_LAN | IN_CHICAGO)
 
     for form in (HOSTED_LAN, LISTED_LAN, HOSTED_LAN):
-        hosting_only = {key: value for key, value in form.items() if key != "address"}
-        json_object(await save(client, host, draft_id, **hosting_only | {"startsAt": LATE}))
+        changes = without_address(form) | {"startsAt": LATE}
+        json_object(await save(client, host, draft_id, **changes))
 
     json_object(await publish_draft(client, host, draft_id))
     assert await seen_address(client, host, draft_id) == {
@@ -349,21 +403,9 @@ async def test_only_a_signed_in_request_by_those_who_run_it_has_the_address(
     signed_out = await client.get(f"/events/{event_id}/address")
     assert_refused(signed_out, 401, "Not authenticated")
 
-    public_pages = [
-        LAN_PAGE,
-        "/events/lans/Halo",
-        "/events/lans/Conventions",
-        "/events/all_lans",
-        "/brackets/discover?game=halo&type=lan",
-        f"/brackets/profile/{host.profile_public_id}",
-        "/sitemap.xml",
-        *(f"/brackets/{event['id']}" for event in await hosted_events(client, host)),
-    ]
-    for page in public_pages:
-        shown = await client.get(page)
-        assert shown.status_code == 200, page
-        # The street, as it was typed and as it was matched.
-        assert "Addison" not in shown.text, page
+    # The street, as it was typed and as it was matched.
+    assert await public_pages_with(client, host, "Addison") == []
+    assert LAN_PAGE in await public_pages_with(client, host, "Chicago, IL")
 
 
 async def test_a_lan_from_before_addresses_has_none(client: httpx.AsyncClient):
@@ -453,6 +495,18 @@ async def test_a_hosted_lan_with_a_venue_as_free_text_can_be_given_an_address(
     assert (page["venue"], page["lat"], page["long"]) == ("Chicago, IL", 41.9481, -87.6557)
 
 
+async def test_an_event_admin_changes_a_hosted_lans_address(client: httpx.AsyncClient):
+    event = await create_event(event_type="lan")
+    admin = await add_event_admin(client, event)
+    reference = await reference_to(client, admin, ADDRESS)
+
+    changed = json_object(await change_address(client, admin, event.public_id, ADDRESS, reference))
+
+    assert changed == {"address": ADDRESS, "matchedAddress": MATCH["address"]}
+    page = await event_page(client, event)
+    assert (page["venue"], page["lat"], page["long"]) == ("Chicago, IL", 41.9481, -87.6557)
+
+
 async def test_a_new_address_shows_in_the_cached_listings_right_away(client: httpx.AsyncClient):
     owner = await create_account("host")
     lan = await create_lan(owner=owner, verified=True)
@@ -487,7 +541,7 @@ async def test_a_new_address_that_isnt_found_or_picked_changes_nothing(
     assert_refused(
         await change_address(client, host, event_id, ADDRESS, reference),
         503,
-        "The address search is down right now. Please try again later.",
+        SEARCH_IS_DOWN,
     )
     fake_nominatim.failing_status = None
     fake_nominatim.places[ADDRESS] = []
@@ -576,9 +630,30 @@ async def _once_complete(client: httpx.AsyncClient) -> tuple[Account, object]:
     return owner, (await lan_starting(timedelta(days=-3), owner=owner)).event_id
 
 
+async def _once_hosted_and_cancelled(client: httpx.AsyncClient) -> tuple[Account, object]:
+    event = await create_event(event_type="lan")
+    json_object(await cancel(client, event.public_id, event.host))
+    return event.host, event.public_id
+
+
+async def _once_hosted_and_paid_out(client: httpx.AsyncClient) -> tuple[Account, object]:
+    event = await create_event(event_type="lan", entry_fee_cents=500)
+    await complete_event(event, await add_entries(event, 2))
+    await sweep_once()
+    assert (await event_page(client, event))["stage"] == "paid_out"
+    return event.host, event.public_id
+
+
 @pytest.mark.parametrize(
     ("setting", "status_code"),
-    [(_by_a_stranger, 404), (_by_staff, 404), (_once_cancelled, 409), (_once_complete, 409)],
+    [
+        (_by_a_stranger, 404),
+        (_by_staff, 404),
+        (_once_cancelled, 409),
+        (_once_complete, 409),
+        (_once_hosted_and_cancelled, 409),
+        (_once_hosted_and_paid_out, 409),
+    ],
 )
 async def test_an_address_change_is_refused_like_an_image_change_and_isnt_looked_up(
     client: httpx.AsyncClient, fake_nominatim: FakeNominatim, setting: Refusing, status_code: int

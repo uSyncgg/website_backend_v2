@@ -16,6 +16,8 @@ class Place(TypedDict):
     # How precise it is: 30 is a building or venue, 26 a street and 16 a city.
     place_rank: int
     category: str
+    # What it's called in an address.
+    addresstype: str
     lat: str
     lon: str
     display_name: str
@@ -27,6 +29,7 @@ WRIGLEY_FIELD: Place = {
     "osm_id": 24790111,
     "place_rank": 30,
     "category": "leisure",
+    "addresstype": "leisure",
     "lat": "41.9481",
     "lon": "-87.6557",
     "display_name": (
@@ -52,6 +55,7 @@ CONVENTION_CENTER: Place = {
     "osm_id": 34633854,
     "place_rank": 30,
     "category": "building",
+    "addresstype": "building",
     "lat": "39.9702",
     "lon": "-83.0007",
     "display_name": (
@@ -75,6 +79,7 @@ COLUMBUS: Place = {
     "osm_id": 182706,
     "place_rank": 16,
     "category": "boundary",
+    "addresstype": "city",
     "lat": "39.9623",
     "lon": "-83.0007",
     "display_name": "Columbus, Franklin County, Ohio, United States",
@@ -84,6 +89,19 @@ COLUMBUS: Place = {
         "state": "Ohio",
         "ISO3166-2-lvl4": "US-OH",
         "country_code": "us",
+    },
+}
+
+# West Addison Street itself, with no house number.
+STREET: Place = WRIGLEY_FIELD | {
+    "place_rank": 26,
+    "category": "highway",
+    "addresstype": "road",
+    "lat": "41.9471",
+    "lon": "-87.6561",
+    "display_name": "West Addison Street, Chicago, Cook County, Illinois, 60613, United States",
+    "address": {
+        key: value for key, value in WRIGLEY_FIELD["address"].items() if key != "house_number"
     },
 }
 
