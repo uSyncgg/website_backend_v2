@@ -18,8 +18,9 @@ from tests.support.accounts import create_account
 from tests.support.fake_resend import FakeResend
 from tests.support.local_database import (
     BACKEND_DIR,
+    DATABASE,
     REFERENCE_TABLES,
-    NotLocalDatabaseError,
+    NotTestDatabaseError,
     migrate,
     wipe,
 )
@@ -28,22 +29,26 @@ from tests.support.money import fund_wallet, usync_balance
 from tests.support.wallets import WalletBalances, wallet_balances
 
 OTHER_DATABASES = [
-    "db.supabase.invalid:54322/postgres",
-    "localhost:54322/postgres",
-    "127.0.0.1:5432/postgres",
-    "127.0.0.1:54322/postgres?host=db.supabase.invalid",
+    f"db.supabase.invalid:54322/{DATABASE}",
+    f"localhost:54322/{DATABASE}",
+    f"127.0.0.1:5432/{DATABASE}",
+    f"127.0.0.1:54322/{DATABASE}?host=db.supabase.invalid",
+    "127.0.0.1:54322/postgres",
+    "127.0.0.1:54322/usync_test_",
+    f"127.0.0.1:54322/{DATABASE}_copy",
+    "127.0.0.1:54322",
 ]
 
 
 @pytest.mark.parametrize("database", OTHER_DATABASES)
 async def test_refuses_to_wipe_any_other_database(database: str):
-    with pytest.raises(NotLocalDatabaseError):
+    with pytest.raises(NotTestDatabaseError):
         await wipe(create_async_engine(f"postgresql+asyncpg://postgres:postgres@{database}"))
 
 
 @pytest.mark.parametrize("database", OTHER_DATABASES)
 def test_refuses_to_migrate_any_other_database(database: str):
-    with pytest.raises(NotLocalDatabaseError):
+    with pytest.raises(NotTestDatabaseError):
         migrate(f"postgresql://postgres:postgres@{database}")
 
 
@@ -54,7 +59,7 @@ def test_ignores_database_settings_from_outside():
         [
             sys.executable,
             "-c",
-            "import os, tests; from app.core.db import engine; print(engine.url.host, engine.url.port, os.environ['SUPABASE_CONNECTION_URL'])",
+            "import os, tests; from app.core.db import engine; print(engine.url.render_as_string(False), os.environ['SUPABASE_CONNECTION_URL'])",
         ],
         cwd=BACKEND_DIR,
         env=os.environ
@@ -64,11 +69,11 @@ def test_ignores_database_settings_from_outside():
         check=True,
     ).stdout
 
-    assert app_database.split() == [
-        "127.0.0.1",
-        "54322",
-        "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
-    ]
+    app_url, migrations_url = app_database.split()
+    name = app_url.rpartition("/")[2]
+    assert name.startswith("usync_test_")
+    assert app_url == f"postgresql+asyncpg://postgres:postgres@127.0.0.1:54322/{name}"
+    assert migrations_url == f"postgresql://postgres:postgres@127.0.0.1:54322/{name}"
 
 
 async def test_wipe_leaves_only_reference_rows():

@@ -14,7 +14,7 @@ from tests.support.local_database import (
     connect,
     migrate,
     run_alembic,
-    wipe_if_migrated,
+    wipe_at_any_revision,
 )
 
 # Runs a migration over rows from before it: start at the old revision, add rows, upgrade,
@@ -120,5 +120,5 @@ def database_at(revision: str) -> Iterator[MigrationDatabase]:
             database.downgrade(revision)
             yield database
         finally:
-            wipe_if_migrated()
+            wipe_at_any_revision()
             migrate()
