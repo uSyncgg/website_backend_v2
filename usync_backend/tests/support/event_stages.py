@@ -245,6 +245,7 @@ ACTIONS: dict[str, Action] = {
     # ---- managing the event ----
     "edit_best_of": Action(_edit_best_of),
     "edit_other_details": _named("edit_other_details"),
+    "change_images": _named("change_images"),
     "close_signups": Action(_edit_request({"registrationOpen": False})),
     "reopen_signups": Action(_edit_request({"registrationOpen": True})),
     "delay": _named("delay"),
@@ -333,6 +334,7 @@ class ListedAction:
 LISTED_ACTIONS: dict[str, ListedAction] = {
     "cancel_event": ListedAction("cancel_event_by_event_id", "event_owner"),
     "cancel_event_through_its_bracket": ListedAction("cancel_event", "event_owner"),
+    "change_images": ListedAction("change_images", "event_owner", with_bracket=False),
     "convert_event": ListedAction("convert_event", "event_owner", with_bracket=False),
     "see_conversion_form": ListedAction("see_conversion_form", "event_owner", with_bracket=False),
     "cancel_any_event": ListedAction("staff_cancel_event_by_event_id", "usync_staff"),

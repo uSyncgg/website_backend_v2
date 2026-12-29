@@ -239,6 +239,8 @@ RULES: dict[Action, Rule] = {
             "money are the listed LAN's passes.",
         )
     ),
+    # Only the owner's: a listed LAN's event admins and staff run its bracket, not its listing.
+    "edit_listed_details": Rule(OWNER, EVENT_NOT_FOUND),
     "delay": _managing(),
     # Staff only run listed LANs' brackets.
     "delay_any_lan": Rule(frozenset(), EVENT_NOT_FOUND, STAFF),
@@ -511,10 +513,16 @@ def deleting(actor: Actor) -> lifecycle.WholeEventAction:
     return "delete_any_event" if can(actor, "delete_any_event") else "delete_event"
 
 
+def editing_details(target: EventAndBracket) -> lifecycle.WholeEventAction:
+    """Which action changes the whole event's details, such as its images."""
+
+    return "edit_listed_details" if target.event.hosting == "listed" else "edit_details"
+
+
 async def whole_event_for_action(
     user_id: str,
     event_id: str,
-    action: lifecycle.WholeEventAction,
+    action: lifecycle.WholeEventAction | Callable[[EventAndBracket], lifecycle.WholeEventAction],
     db: AsyncSession,
     *,
     lock: bool = True,
@@ -524,6 +532,7 @@ async def whole_event_for_action(
     if it has a staff-built bracket.
 
     ::param event_id the event's own id, or its bracket's public id
+    ::param action the action, or how to pick it from the event (editing_details)
     ::param lock row-lock the event; only a request that changes nothing can go without
     """
 
@@ -534,7 +543,8 @@ async def whole_event_for_action(
         if found is None:
             _raise(EVENT_NOT_FOUND)
         target, actor = found, await actor_on_whole(user_id, found, db)
-    return await require_on_whole(actor, target, action, db, lock=lock)
+    chosen = action(target) if callable(action) else action
+    return await require_on_whole(actor, target, chosen, db, lock=lock)
 
 
 async def locked_whole_event(

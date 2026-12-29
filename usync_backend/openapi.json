@@ -886,6 +886,136 @@
         }
       }
     },
+    "/events/{event_id}/images/{image}": {
+      "put": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Upload Event Image",
+        "description": "Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed\nevent's owner can, until it's over, and a hosted event's owner and event admins, until it has\npaid out. Neither can once it's cancelled. Returns both of the event's own images.\n\n::param event_id the event's own id, or its bracket's public id",
+        "operationId": "upload_event_image_events__event_id__images__image__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "banner",
+                "header"
+              ],
+              "type": "string",
+              "title": "Image"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_event_image_events__event_id__images__image__put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventImagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Remove Event Image",
+        "description": "Removes the image, so uSync's default shows instead, for those who can upload one. Returns both\nof the event's own images.\n\n::param event_id the event's own id, or its bracket's public id",
+        "operationId": "remove_event_image_events__event_id__images__image__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "banner",
+                "header"
+              ],
+              "type": "string",
+              "title": "Image"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventImagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/events/{event_id}": {
       "delete": {
         "tags": [
@@ -7714,6 +7844,20 @@
         ],
         "title": "Body_uploadEventDraftImage_event_drafts__draft_id__images__image__put"
       },
+      "Body_upload_event_image_events__event_id__images__image__put": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_event_image_events__event_id__images__image__put"
+      },
       "BracketOut": {
         "properties": {
           "status": {
@@ -10270,6 +10414,39 @@
           "updatedAt"
         ],
         "title": "EventDraftOut"
+      },
+      "EventImagesOut": {
+        "properties": {
+          "bannerImg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headerimg"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bannerImg",
+          "headerImg"
+        ],
+        "title": "EventImagesOut",
+        "description": "A published event's own images, each null while uSync's default stands in. The header is here\neven if the event isn't verified, so its page still shows the default one."
       },
       "EventMoney": {
         "properties": {

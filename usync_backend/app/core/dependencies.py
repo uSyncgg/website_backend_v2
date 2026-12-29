@@ -53,7 +53,7 @@ class ListingCaches:
     verified: VerifiedEventsCache
 
     def clear(self) -> None:
-        """So a cancelled, deleted or converted event changes in them now, not when they expire."""
+        """So a changed event changes in them now, not when they expire."""
 
         self.sitemap.clear()
         self.verified.clear()
@@ -65,6 +65,7 @@ class AfterCommit:
 
     background_tasks: BackgroundTasks
     stripe: StripeClient
+    supabase: AsyncClient
     listing_caches: ListingCaches
 
 
@@ -130,13 +131,19 @@ def get_verified_cache(request: Request) -> VerifiedEventsCache:
     return cache
 
 
+def get_supabase(request: Request) -> AsyncClient:
+    client: AsyncClient = request.app.state.supabase
+    return client
+
+
 def get_after_commit(
     background_tasks: BackgroundTasks,
     stripe: StripeClient = Depends(get_stripe_client),
+    supabase: AsyncClient = Depends(get_supabase),
     sitemap: SitemapCache = Depends(get_sitemap_cache),
     verified: VerifiedEventsCache = Depends(get_verified_cache),
 ) -> AfterCommit:
-    return AfterCommit(background_tasks, stripe, ListingCaches(sitemap, verified))
+    return AfterCommit(background_tasks, stripe, supabase, ListingCaches(sitemap, verified))
 
 
 def verify_sitemap_token(x_sitemap_token: str = Header(...)) -> None:
@@ -191,11 +198,6 @@ def optional_supabase_jwt(
         return verify_supabase_jwt(request, creds)
     except HTTPException:
         return None
-
-
-def get_supabase(request: Request) -> AsyncClient:
-    client: AsyncClient = request.app.state.supabase
-    return client
 
 
 def get_openai(request: Request) -> AsyncOpenAI:

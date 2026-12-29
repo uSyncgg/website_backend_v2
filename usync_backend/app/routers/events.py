@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
+from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import (
@@ -10,13 +11,15 @@ from app.core.dependencies import (
     VerifiedEventsCache,
     get_after_commit,
     get_db,
+    get_openai,
     get_verified_cache,
     verify_sitemap_token,
     verify_supabase_jwt,
 )
-from app.core.limiter import MODERATE, limiter
+from app.core.limiter import MODERATE, STRICT_IMAGE_UPLOAD, limiter
 from app.models.host_data import WagerEvents, XpEvents
 from app.schemas.event_conversion import ConversionStartOut, ConvertedEventOut, SentConversionForm
+from app.schemas.event_images import EventImagesOut
 from app.schemas.events import (
     LanBracketOut,
     LanInformationOut,
@@ -35,6 +38,8 @@ from app.services.event_converting import (
     convert_to_hosted,
 )
 from app.services.event_deleting import delete_event as delete_whole_event
+from app.services.event_editing import remove_image, upload_image
+from app.services.event_images import EventImage
 from app.services.event_pages import lan_information_page, tournament_information_page
 from app.services.events import (
     EventUnion,
@@ -331,6 +336,51 @@ async def convert_event(
     """
 
     return await convert_to_hosted(claims["sub"], event_id, body, db, after_commit)
+
+
+@router.put("/{event_id}/images/{image}", response_model=EventImagesOut)
+@limiter.limit(STRICT_IMAGE_UPLOAD)
+async def upload_event_image(
+    request: Request,
+    response: Response,
+    event_id: str,
+    image: EventImage,
+    file: UploadFile = File(...),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    openai: AsyncOpenAI = Depends(get_openai),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> EventImagesOut:
+    """
+    Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed
+    event's owner can, until it's over, and a hosted event's owner and event admins, until it has
+    paid out. Neither can once it's cancelled. Returns both of the event's own images.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await upload_image(claims["sub"], event_id, image, file, db, openai, after_commit)
+
+
+@router.delete("/{event_id}/images/{image}", response_model=EventImagesOut)
+@limiter.limit(MODERATE)
+async def remove_event_image(
+    request: Request,
+    response: Response,
+    event_id: str,
+    image: EventImage,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> EventImagesOut:
+    """
+    Removes the image, so uSync's default shows instead, for those who can upload one. Returns both
+    of the event's own images.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await remove_image(claims["sub"], event_id, image, db, after_commit)
 
 
 @router.delete("/{event_id}", status_code=204)

@@ -1,4 +1,4 @@
-"""Uploading a Draft Event's images, the pictures to upload, and uSync's defaults."""
+"""Changing a Draft Event's or published event's images, pictures to upload, and uSync's defaults."""
 
 import io
 from typing import Literal
@@ -46,14 +46,46 @@ async def upload_image(
     image: EventImage,
     file: bytes | None = None,
 ) -> httpx.Response:
-    return await client.put(
-        f"/event-drafts/{draft_id}/images/{image}",
-        files={"file": ("artwork", picture() if file is None else file)},
-        headers=host.headers,
-    )
+    return await _upload(client, host, f"/event-drafts/{draft_id}", image, file)
 
 
 async def remove_image(
     client: httpx.AsyncClient, host: Account, draft_id: str, image: EventImage
 ) -> httpx.Response:
-    return await client.delete(f"/event-drafts/{draft_id}/images/{image}", headers=host.headers)
+    return await _remove(client, host, f"/event-drafts/{draft_id}", image)
+
+
+async def upload_event_image(
+    client: httpx.AsyncClient,
+    account: Account,
+    event_id: object,
+    image: EventImage,
+    file: bytes | None = None,
+) -> httpx.Response:
+    """::param event_id the published event's own id, or its bracket's public id"""
+
+    return await _upload(client, account, f"/events/{event_id}", image, file)
+
+
+async def remove_event_image(
+    client: httpx.AsyncClient, account: Account, event_id: object, image: EventImage
+) -> httpx.Response:
+    """::param event_id as upload_event_image"""
+
+    return await _remove(client, account, f"/events/{event_id}", image)
+
+
+async def _upload(
+    client: httpx.AsyncClient, account: Account, url: str, image: EventImage, file: bytes | None
+) -> httpx.Response:
+    return await client.put(
+        f"{url}/images/{image}",
+        files={"file": ("artwork", picture() if file is None else file)},
+        headers=account.headers,
+    )
+
+
+async def _remove(
+    client: httpx.AsyncClient, account: Account, url: str, image: EventImage
+) -> httpx.Response:
+    return await client.delete(f"{url}/images/{image}", headers=account.headers)
