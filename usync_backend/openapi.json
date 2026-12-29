@@ -11018,6 +11018,14 @@
             "type": "boolean",
             "title": "Listedlan",
             "default": false
+          },
+          "seoTitle": {
+            "type": "string",
+            "title": "Seotitle"
+          },
+          "seoDescription": {
+            "type": "string",
+            "title": "Seodescription"
           }
         },
         "type": "object",
@@ -11072,7 +11080,9 @@
           "viewerCanAct",
           "viewerActsFor",
           "bracket",
-          "listedLan"
+          "listedLan",
+          "seoTitle",
+          "seoDescription"
         ],
         "title": "EventOut"
       },
@@ -12582,25 +12592,11 @@
             "title": "Game"
           },
           "seo_title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Seo Title"
           },
           "seo_description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Seo Description"
           },
           "usync_pass": {
@@ -12711,25 +12707,11 @@
             "title": "Game"
           },
           "seo_title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Seo Title"
           },
           "seo_description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Seo Description"
           },
           "usync_pass": {
@@ -12958,25 +12940,11 @@
             "title": "Is College"
           },
           "seo_title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Seo Title"
           },
           "seo_description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Seo Description"
           },
           "game": {
@@ -16559,6 +16527,14 @@
           "path": {
             "type": "string",
             "title": "Path"
+          },
+          "seo_title": {
+            "type": "string",
+            "title": "Seo Title"
+          },
+          "seo_description": {
+            "type": "string",
+            "title": "Seo Description"
           }
         },
         "type": "object",
@@ -16588,7 +16564,9 @@
           "header_img",
           "banner_img",
           "verified",
-          "path"
+          "path",
+          "seo_title",
+          "seo_description"
         ],
         "title": "TournamentOut",
         "description": "A tournament's information page. A hosted one's `url` is its bracket's public page."

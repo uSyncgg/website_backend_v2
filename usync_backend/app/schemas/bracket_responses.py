@@ -145,6 +145,8 @@ class EventOut(Out):
     bracket: BracketOut | None
     # The bracket uSync staff run for a listed LAN's main event: no sign-ups, reports or chats.
     listedLan: bool = False
+    seoTitle: str
+    seoDescription: str
 
 
 class EventSummary(Out):

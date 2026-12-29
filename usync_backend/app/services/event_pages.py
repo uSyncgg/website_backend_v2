@@ -25,6 +25,7 @@ from app.services.listed_lans import (
     prize_line,
 )
 from app.services.naming import profile_summary
+from app.services.seo_text import seo_text
 from app.services.stage_names import Stage
 
 # LANs' and tournaments' information pages, whose address stays the same when a listed event
@@ -139,6 +140,7 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
         "banner_img": event.banner_img,
         "verified": event.verified,
         "path": event.path,
+        **seo_text(event, game=game),
     }
     if event.hosting == "hosted":
         return TournamentOut.model_validate(

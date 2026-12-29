@@ -66,8 +66,9 @@ async def test_a_hosted_lan_has_an_information_page(client: httpx.AsyncClient):
         "lat": 0,
         "long": 0,
         "game": "Rocket League",
-        "seo_title": None,
-        "seo_description": None,
+        "seo_title": "Friday Cup - Rocket League",
+        "seo_description": "4v4 Rocket League LAN in Toledo, OH, January 1, 2030."
+        " Bring a pad. Doors open at 9.",
         "usync_pass": False,
     }
 
@@ -149,6 +150,8 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
         "verified": False,
         "stage": "registration",
         "path": "/friday-cup",
+        "seo_title": "Friday Cup - Halo",
+        "seo_description": "4v4 Halo tournament, January 1, 2030. Bring a pad.",
     }
 
 
