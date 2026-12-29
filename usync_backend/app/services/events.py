@@ -293,7 +293,7 @@ async def get_leagues(game: str, db: AsyncSession) -> Sequence[LeaguesOut]:
     leagues = await db.scalars(
         listed_leagues_of(game)
         .where(lifecycle.in_listings_clause())
-        .order_by(Events.verified.desc())
+        .order_by(Events.is_verified.desc())
     )
     return [league_page(league) for league in leagues]
 
@@ -315,7 +315,7 @@ async def _current_lans(lans: Select[tuple[LanEvents]], db: AsyncSession) -> Seq
     """The ones that aren't Past or Cancelled Events, verified first."""
 
     rows = await db.scalars(
-        lans.where(lifecycle.in_listings_clause()).order_by(Events.verified.desc())
+        lans.where(lifecycle.in_listings_clause()).order_by(Events.is_verified.desc())
     )
     return [lan_page(lan) for lan in rows]
 
@@ -374,14 +374,12 @@ async def _verified_leagues(
     parent that is already listed.
     """
 
-    rows = await db.scalars(
-        leagues.where(Events.verified.is_(True), lifecycle.in_listings_clause())
-    )
+    rows = await db.scalars(leagues.where(Events.is_verified, lifecycle.in_listings_clause()))
     return [league_page(league) for league in rows if league.group not in parent_names]
 
 
 async def _verified_lans(lans: Select[tuple[LanEvents]], db: AsyncSession) -> Sequence[LansOut]:
-    rows = await db.scalars(lans.where(Events.verified.is_(True), lifecycle.in_listings_clause()))
+    rows = await db.scalars(lans.where(Events.is_verified, lifecycle.in_listings_clause()))
     return [lan_page(lan) for lan in rows]
 
 

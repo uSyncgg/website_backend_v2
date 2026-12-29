@@ -13,14 +13,17 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    case,
     func,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from app.models.base import Base
 from app.models.games import Games
+from app.models.users import Profiles, UsersParent
 
 # Which kind an event is. Null for what isn't an event: listed platforms and league parents.
 Hosting = Literal["listed", "hosted"]
@@ -80,6 +83,7 @@ class Events(Base):
     )
     seo_title: Mapped[str | None] = mapped_column(Text)
     seo_description: Mapped[str | None] = mapped_column(Text)
+    # Only counts for an event with no host. Read `is_verified` instead.
     verified: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     # Unused, and dropped by a later migration: event_lifecycle works out which are Past Events.
     archived: Mapped[bool] = mapped_column(server_default=text("false"))
@@ -93,6 +97,22 @@ class Events(Base):
         ARRAY(Text), default=list, server_default=text("'{}'")
     )
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+    # Whether it's a Verified Event, for queries and loaded events alike. Worked out on each load, so
+    # an event follows its host's verification with nothing to update on it.
+    is_verified: Mapped[bool] = column_property(
+        case(
+            (host_profile_id.is_(None), verified),
+            else_=select(UsersParent.verified)
+            .join(Profiles, Profiles.account_id == UsersParent.id)
+            .where(Profiles.id == host_profile_id)
+            .correlate_except(Profiles, UsersParent)
+            .scalar_subquery(),
+        ),
+        # Or saving any change to a loaded event would unload this, and async code can't fetch it
+        # again when it's next read.
+        expire_on_flush=False,
+    )
 
     # "raise", because a query that forgot to load it can't fetch it later in async code.
     game: Mapped[Games | None] = relationship(lazy="raise")

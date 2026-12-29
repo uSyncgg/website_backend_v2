@@ -161,7 +161,7 @@ def lan_facts(lan: LanEvents) -> LanFacts:
         "location": lan.location,
         "header_img": event.header_img,
         "banner_img": event.banner_img,
-        "verified": event.verified,
+        "verified": event.is_verified,
         "path": event.path,
         # The map leaves out a LAN at 0, 0.
         "lat": lan.lat or 0.0,

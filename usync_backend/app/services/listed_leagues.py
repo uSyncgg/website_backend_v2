@@ -61,7 +61,7 @@ def league_page(league: LeagueEvents) -> LeaguesOut:
             "url": event.external_url,
             "header_img": event.header_img,
             "banner_img": event.banner_img,
-            "verified": event.verified,
+            "verified": event.is_verified,
             "stage": lifecycle.listed_stage_of(event),
             "path": event.path,
             "group": league.group,

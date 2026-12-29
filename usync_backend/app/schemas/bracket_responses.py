@@ -85,6 +85,7 @@ class BracketOut(Out):
 class EventOut(Out):
     id: str
     name: str
+    verified: bool
     eventType: str
     game: str
     gameKey: str
@@ -152,6 +153,7 @@ class EventOut(Out):
 class EventSummary(Out):
     id: str
     name: str
+    verified: bool
     eventType: str
     game: str
     gameTitle: str
@@ -192,6 +194,7 @@ class HostedEventCard(Out):
 
     id: str
     name: str
+    verified: bool
     eventType: str
     hostProfile: str | None
     hostName: str | None
