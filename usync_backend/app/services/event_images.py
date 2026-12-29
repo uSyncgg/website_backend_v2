@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass
 from typing import Literal, NewType, TypedDict
 from urllib.parse import quote, unquote
 
@@ -8,8 +9,10 @@ from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
 
+from app.core.dependencies import AfterCommit
 from app.core.settings import required_setting
 from app.models.host_data import Events
+from app.schemas.event_images import OwnImagesOut
 from app.services.images import moderate_image, read_image_upload, remove_images, store_image
 
 # Banner and Header Images (GLOSSARY.md), on Draft Events and published ones. An event's uploads are
@@ -32,6 +35,21 @@ _DEFAULT_BANNER = "defaults/banner.webp"
 _SHARED_HEADERS = "General Headers/"
 _DEFAULT_LAN_HEADER = f"{_SHARED_HEADERS}moredetailersheader2 9.1.26.webp"
 _DEFAULT_HEADER = f"{_SHARED_HEADERS}moredetailersheader 9.1.26.webp"
+
+
+@dataclass(frozen=True)
+class ChangedImages:
+    """
+    A change to an event's or draft's images that isn't committed yet.
+
+    ::param images what it has of its own now
+    ::param unused the files it no longer uses
+    ::param is_published whether it's on public pages, so in the listing caches too
+    """
+
+    images: OwnImagesOut
+    unused: list[EventFile]
+    is_published: bool
 
 
 class ShownImages(TypedDict):
@@ -72,19 +90,21 @@ async def replace_image(
     image: EventImage,
     file: UploadFile,
     event_id: uuid.UUID,
-    save: Callable[[str], Awaitable[list[EventFile]]],
+    save: Callable[[str], Awaitable[ChangedImages]],
     db: AsyncSession,
-    supabase: AsyncClient,
     openai: AsyncOpenAI,
-) -> None:
+    after_commit: AfterCommit,
+) -> OwnImagesOut:
     """
     Checks, moderates and stores an uploaded image, saves its URL and commits, then deletes the
     files it replaced. If it can't be saved, the new file is deleted instead. Check who's asking
     before calling this: it ends the caller's transaction, so none is open while other services
     answer.
 
-    ::param save puts the image's URL on the event, or raises if the event has gone meanwhile, and
-    returns the files the event no longer uses. It doesn't commit.
+    ::param save puts the image's URL on the event, or raises if the event can't have it any more.
+    It doesn't commit.
+
+    ::return the images the event has of its own now
     """
 
     await db.rollback()
@@ -96,24 +116,43 @@ async def replace_image(
         content, openai, refusal="This image is not allowed. Please upload another."
     )
     path = await store_image(
-        content, _BUCKET, str(event_id), supabase, failure="Could not save the image. Try again."
+        content,
+        _BUCKET,
+        str(event_id),
+        after_commit.supabase,
+        failure="Could not save the image. Try again.",
     )
     try:
-        replaced = await save(_public_url(path))
+        changed = await save(_public_url(path))
         await db.commit()
     except Exception:
         await db.rollback()
-        await delete_files([EventFile(path)], supabase)
+        await delete_files([EventFile(path)], after_commit.supabase)
         raise
-    await delete_files(replaced, supabase)
+    await _follow_up(changed, after_commit)
+    return changed.images
 
 
-def set_images(event: Events, images: Mapping[EventImage, str | None]) -> list[EventFile]:
+async def commit_change(
+    changed: ChangedImages, db: AsyncSession, after_commit: AfterCommit
+) -> OwnImagesOut:
+    """Commits, then deletes the files that aren't used any more. replace_image does this itself."""
+
+    await db.commit()
+    await _follow_up(changed, after_commit)
+    return changed.images
+
+
+async def _follow_up(changed: ChangedImages, after_commit: AfterCommit) -> None:
+    if changed.is_published:
+        after_commit.listing_caches.clear()
+    await delete_files(changed.unused, after_commit.supabase)
+
+
+def set_images(event: Events, images: Mapping[EventImage, str | None]) -> ChangedImages:
     """
     Changes a published event's images, None being no image, and leaves the rest. The caller has
     locked the event, and commits.
-
-    ::return the files the event no longer uses, for delete_files once that's committed
     """
 
     replaced: list[str] = []
@@ -124,7 +163,13 @@ def set_images(event: Events, images: Mapping[EventImage, str | None]) -> list[E
         else:
             replaced.append(event.header_img)
             event.header_img = url or _NONE
-    return own_files(event.id, replaced)
+    return ChangedImages(
+        images_out(own_images(event)), own_files(event.id, replaced), is_published=True
+    )
+
+
+def images_out(images: Mapping[EventImage, str]) -> OwnImagesOut:
+    return OwnImagesOut(banner_img=images.get("banner"), header_img=images.get("header"))
 
 
 def uploaded_images(

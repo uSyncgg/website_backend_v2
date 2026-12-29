@@ -20,7 +20,7 @@ from app.core.limiter import MODERATE, STRICT_ADDRESS_SEARCH, STRICT_IMAGE_UPLOA
 from app.models.host_data import WagerEvents, XpEvents
 from app.schemas.addresses import AddressPickIn, EventAddressOut
 from app.schemas.event_conversion import ConversionStartOut, ConvertedEventOut, SentConversionForm
-from app.schemas.event_images import EventImagesOut
+from app.schemas.event_images import OwnImagesOut
 from app.schemas.events import (
     LanBracketOut,
     LanInformationOut,
@@ -381,7 +381,7 @@ async def convert_event(
     return await convert_to_hosted(claims["sub"], event_id, body, db, after_commit)
 
 
-@router.put("/{event_id}/images/{image}", response_model=EventImagesOut)
+@router.put("/{event_id}/images/{image}", response_model=OwnImagesOut)
 @limiter.limit(STRICT_IMAGE_UPLOAD)
 async def upload_event_image(
     request: Request,
@@ -393,7 +393,7 @@ async def upload_event_image(
     db: AsyncSession = Depends(get_db),
     openai: AsyncOpenAI = Depends(get_openai),
     after_commit: AfterCommit = Depends(get_after_commit),
-) -> EventImagesOut:
+) -> OwnImagesOut:
     """
     Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed
     event's owner can, until it's over, and a hosted event's owner and event admins, until it has
@@ -405,7 +405,7 @@ async def upload_event_image(
     return await upload_image(claims["sub"], event_id, image, file, db, openai, after_commit)
 
 
-@router.delete("/{event_id}/images/{image}", response_model=EventImagesOut)
+@router.delete("/{event_id}/images/{image}", response_model=OwnImagesOut)
 @limiter.limit(MODERATE)
 async def remove_event_image(
     request: Request,
@@ -415,7 +415,7 @@ async def remove_event_image(
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
     after_commit: AfterCommit = Depends(get_after_commit),
-) -> EventImagesOut:
+) -> OwnImagesOut:
     """
     Removes the image, so uSync's default shows instead, for those who can upload one. Returns both
     of the event's own images.

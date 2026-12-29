@@ -1043,7 +1043,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EventImagesOut"
+                  "$ref": "#/components/schemas/OwnImagesOut"
                 }
               }
             }
@@ -1102,7 +1102,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EventImagesOut"
+                  "$ref": "#/components/schemas/OwnImagesOut"
                 }
               }
             }
@@ -3590,7 +3590,7 @@
           "Draft events"
         ],
         "summary": "Pickeventdraftaddress",
-        "description": "Saves a LAN's or convention's address with the match the host picked for it. The match is\nlooked up again, so its coordinates and timezone never come from the client. A 422 means it\nisn't found any more, and a 503 that the search is down: both leave the draft as it was. Saving\na different `address` on the draft afterwards clears the match.",
+        "description": "Saves a LAN's or convention's address with the match the host picked for it. The match is\nlooked up again, so its coordinates and timezone never come from the client. A 422 means it\nisn't found any more, a 503 that the search is down, and a 409 that the draft's address, city,\nstate or timezone was changed meanwhile: all leave the draft as it was. Saving a different\n`address` on the draft afterwards clears the match.",
         "operationId": "pickEventDraftAddress_event_drafts__draft_id__address_put",
         "security": [
           {
@@ -3697,7 +3697,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DraftImagesOut"
+                  "$ref": "#/components/schemas/OwnImagesOut"
                 }
               }
             }
@@ -3757,7 +3757,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DraftImagesOut"
+                  "$ref": "#/components/schemas/OwnImagesOut"
                 }
               }
             }
@@ -6995,6 +6995,11 @@
           "state": {
             "type": "string",
             "title": "State"
+          },
+          "exact": {
+            "type": "boolean",
+            "title": "Exact",
+            "description": "Whether it's a building or venue. If not, its pin is shown as approximate."
           }
         },
         "type": "object",
@@ -7002,7 +7007,8 @@
           "reference",
           "address",
           "city",
-          "state"
+          "state",
+          "exact"
         ],
         "title": "AddressMatchOut",
         "description": "`reference` is what to send back when the host picks this match. It has no other meaning."
@@ -7034,7 +7040,7 @@
           },
           "reference": {
             "type": "string",
-            "maxLength": 500,
+            "maxLength": 601,
             "minLength": 1,
             "title": "Reference",
             "description": "The picked match's `reference`, from POST /addresses/search"
@@ -9489,35 +9495,6 @@
         ],
         "title": "DepositStartOut"
       },
-      "DraftImagesOut": {
-        "properties": {
-          "bannerImg": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bannerimg"
-          },
-          "headerImg": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Headerimg"
-          }
-        },
-        "type": "object",
-        "title": "DraftImagesOut",
-        "description": "The images uploaded to a draft, each null if there's none."
-      },
       "EntrantOut": {
         "properties": {
           "id": {
@@ -10651,39 +10628,6 @@
         ],
         "title": "EventDraftOut"
       },
-      "EventImagesOut": {
-        "properties": {
-          "bannerImg": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bannerimg"
-          },
-          "headerImg": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Headerimg"
-          }
-        },
-        "type": "object",
-        "required": [
-          "bannerImg",
-          "headerImg"
-        ],
-        "title": "EventImagesOut",
-        "description": "A published event's own images, each null while uSync's default stands in. The header is here\neven if the event isn't verified, so its page still shows the default one."
-      },
       "EventMoney": {
         "properties": {
           "entryFeeCents": {
@@ -10820,6 +10764,32 @@
       },
       "EventOut": {
         "properties": {
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "long": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long"
+          },
+          "pinIsApproximate": {
+            "type": "boolean",
+            "title": "Pinisapproximate"
+          },
           "bannerImg": {
             "type": "string",
             "title": "Bannerimg"
@@ -10990,32 +10960,6 @@
           "venue": {
             "type": "string",
             "title": "Venue"
-          },
-          "lat": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lat"
-          },
-          "long": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Long"
-          },
-          "pinIsApproximate": {
-            "type": "boolean",
-            "title": "Pinisapproximate"
           },
           "entryFee": {
             "type": "string",
@@ -11203,6 +11147,9 @@
         },
         "type": "object",
         "required": [
+          "lat",
+          "long",
+          "pinIsApproximate",
           "bannerImg",
           "headerImg",
           "headerImgIsDefault",
@@ -11231,9 +11178,6 @@
           "startsAt",
           "locationType",
           "venue",
-          "lat",
-          "long",
-          "pinIsApproximate",
           "entryFee",
           "prize",
           "description",
@@ -12322,6 +12266,32 @@
       },
       "HostedEventCard": {
         "properties": {
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "long": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long"
+          },
+          "pinIsApproximate": {
+            "type": "boolean",
+            "title": "Pinisapproximate"
+          },
           "bannerImg": {
             "type": "string",
             "title": "Bannerimg"
@@ -12412,32 +12382,6 @@
             "type": "string",
             "title": "Venue"
           },
-          "lat": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lat"
-          },
-          "long": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Long"
-          },
-          "pinIsApproximate": {
-            "type": "boolean",
-            "title": "Pinisapproximate"
-          },
           "entryFeeCents": {
             "anyOf": [
               {
@@ -12497,6 +12441,9 @@
         },
         "type": "object",
         "required": [
+          "lat",
+          "long",
+          "pinIsApproximate",
           "bannerImg",
           "headerImg",
           "headerImgIsDefault",
@@ -12516,9 +12463,6 @@
           "platform",
           "locationType",
           "venue",
-          "lat",
-          "long",
-          "pinIsApproximate",
           "entryFeeCents",
           "prizeFunding",
           "guaranteeCents",
@@ -13822,6 +13766,35 @@
           "org_country"
         ],
         "title": "OrgSettings"
+      },
+      "OwnImagesOut": {
+        "properties": {
+          "bannerImg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headerimg"
+          }
+        },
+        "type": "object",
+        "title": "OwnImagesOut",
+        "description": "The images of a draft's or published event's own, each null while uSync's default stands in.\nThe header is here even if the event isn't verified, so its page still shows the default one."
       },
       "PassField": {
         "properties": {

@@ -4,7 +4,15 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
 
-from app.core.dependencies import LoginClaims, get_db, get_openai, get_supabase, verify_supabase_jwt
+from app.core.dependencies import (
+    AfterCommit,
+    LoginClaims,
+    get_after_commit,
+    get_db,
+    get_openai,
+    get_supabase,
+    verify_supabase_jwt,
+)
 from app.core.limiter import (
     MODERATE,
     STRICT_ACCOUNT_CHANGE,
@@ -236,7 +244,7 @@ async def deleteProfile(
     response: Response,
     profile_type: ProfileType,
     db: AsyncSession = Depends(get_db),
-    supabase: AsyncClient = Depends(get_supabase),
+    after_commit: AfterCommit = Depends(get_after_commit),
     claims: LoginClaims = Depends(verify_supabase_jwt),
 ) -> Me:
     """
@@ -244,7 +252,7 @@ async def deleteProfile(
     have that type, 409 if it's their only profile. Deleting the default promotes the oldest remaining profile.
     """
 
-    return await delete_profile(claims["sub"], profile_type, db, supabase)
+    return await delete_profile(claims["sub"], profile_type, db, after_commit)
 
 
 @router.delete("/me", status_code=204)
@@ -253,13 +261,13 @@ async def deleteAccount(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
-    supabase: AsyncClient = Depends(get_supabase),
+    after_commit: AfterCommit = Depends(get_after_commit),
     claims: LoginClaims = Depends(verify_supabase_jwt),
 ) -> Response:
     """
     Permanently deletes the signed in user's account: app data, Supabase auth user and stored files.
     """
 
-    await delete_account(claims["sub"], db, supabase)
+    await delete_account(claims["sub"], db, after_commit)
 
     return Response(status_code=204)

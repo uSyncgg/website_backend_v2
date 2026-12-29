@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
 from supabase_auth.errors import AuthApiError
 
+from app.core.dependencies import AfterCommit
 from app.models.base import Base
 from app.models.users import (
     Hosts,
@@ -1053,7 +1054,7 @@ async def set_default_profile(user_id: str, profile_type: ProfileType, db: Async
 
 
 async def delete_profile(
-    user_id: str, profile_type: ProfileType, db: AsyncSession, supabase: AsyncClient
+    user_id: str, profile_type: ProfileType, db: AsyncSession, after_commit: AfterCommit
 ) -> Me:
     """
     Deletes one of the user's profiles. Removing the profiles row cascades to its players/hosts/
@@ -1103,15 +1104,16 @@ async def delete_profile(
     )
     await after_profiles_deleted(teams_losing_a_member, db)
     await db.commit()
+    after_commit.listing_caches.clear()
 
     # After the commit, so a failed delete never leaves a profile without its picture.
-    await remove_pfps([pfp_path] if pfp_path else [], supabase)
-    await event_images.delete_files(event_files, supabase)
+    await remove_pfps([pfp_path] if pfp_path else [], after_commit.supabase)
+    await event_images.delete_files(event_files, after_commit.supabase)
 
     return await get_me(user_id, db)
 
 
-async def delete_account(user_id: str, db: AsyncSession, supabase: AsyncClient) -> None:
+async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterCommit) -> None:
     """
     Deletes the user's app data and the images of the events and Draft Events that go with it, then
     their Supabase auth user, then their other stored files.
@@ -1143,6 +1145,8 @@ async def delete_account(user_id: str, db: AsyncSession, supabase: AsyncClient) 
     await db.execute(delete(UsersParent).where(UsersParent.id == user_id))
     await after_profiles_deleted(teams_losing_a_member, db)
     await db.commit()
+    after_commit.listing_caches.clear()
+    supabase = after_commit.supabase
     # Before the steps below, which can fail: a retry would no longer know of these files.
     await event_images.delete_files([*event_files, *draft_files], supabase)
 

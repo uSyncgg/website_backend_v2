@@ -34,6 +34,7 @@ from app.schemas.brackets import (
     TeamSizeText,
     within_supported_years,
 )
+from app.schemas.event_images import OwnImagesOut
 from app.schemas.form_reading import RefusesUnknownKeys
 
 # A convention is published as a listed LAN, so this is the only place it has a type of its own.
@@ -150,14 +151,7 @@ class EventDraftForm(EventDraftFields, RefusesUnknownKeys):
     known_fields = EventDraftFields
 
 
-class DraftImagesOut(CamelModel):
-    """The images uploaded to a draft, each null if there's none."""
-
-    banner_img: str | None = None
-    header_img: str | None = None
-
-
-class SavedDraftFields(DraftImagesOut, PickedAddressFields, EventDraftFields):
+class SavedDraftFields(OwnImagesOut, PickedAddressFields, EventDraftFields):
     """
     A draft's form as its owner reads it. Only uploads change its images, and only picking an
     address sets its match, never the form.

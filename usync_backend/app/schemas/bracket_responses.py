@@ -82,13 +82,23 @@ class BracketOut(Out):
     playoff: PlayoffStateOut | None
 
 
-class EventImagesOut(Out):
+class ShownImagesOut(Out):
     bannerImg: str
     headerImg: str
     headerImgIsDefault: bool
 
 
-class EventOut(EventImagesOut):
+class PinOut(Out):
+    """The event's pin on the map, as anyone may see it."""
+
+    # Null for an event with no pin.
+    lat: float | None
+    long: float | None
+    # Whether the pin is only near the venue.
+    pinIsApproximate: bool
+
+
+class EventOut(ShownImagesOut, PinOut):
     id: str
     name: str
     verified: bool
@@ -117,11 +127,6 @@ class EventOut(EventImagesOut):
     startsAt: str
     locationType: str
     venue: str
-    # Null for an event with no pin.
-    lat: float | None
-    long: float | None
-    # Whether the pin is only near the venue.
-    pinIsApproximate: bool
     entryFee: str
     prize: str
     description: str
@@ -161,7 +166,7 @@ class EventOut(EventImagesOut):
     seoDescription: str
 
 
-class EventSummary(EventImagesOut):
+class EventSummary(ShownImagesOut):
     id: str
     name: str
     verified: bool
@@ -197,7 +202,7 @@ class EventPage(Out):
     nextCursor: str | None
 
 
-class HostedEventCard(EventImagesOut):
+class HostedEventCard(ShownImagesOut, PinOut):
     """
     A Hosted Event as the public game pages list it. Public on purpose: nothing host-only
     (open issues, admin flags, the viewer's entry) and nothing the event page wouldn't show.
@@ -219,11 +224,6 @@ class HostedEventCard(EventImagesOut):
     platform: str
     locationType: str
     venue: str
-    # Null for an event with no pin.
-    lat: float | None
-    long: float | None
-    # Whether the pin is only near the venue.
-    pinIsApproximate: bool
     entryFeeCents: int | None
     prizeFunding: str | None
     guaranteeCents: int | None

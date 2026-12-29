@@ -1,5 +1,4 @@
 import uuid
-from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import NamedTuple, TypedDict
 
@@ -22,22 +21,30 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
 
 from app.core import clock
+from app.core.dependencies import AfterCommit
 from app.core.errors import Conflict, FieldProblems, NotFound
 from app.models.host_data import EventDrafts, Events, Hosting
 from app.schemas.addresses import AddressPickIn, PickedAddressFields
 from app.schemas.event_drafts import (
-    DraftImagesOut,
     EventDraftForm,
     HostedDraftFields,
     ListedDraftFields,
     SavedDraftFields,
     SharedDraftFields,
 )
+from app.schemas.event_images import OwnImagesOut
 from app.schemas.form_reading import read_form
-from app.services import brackets, event_images, event_posting, lan_address, listed_publishing
+from app.services import (
+    brackets,
+    event_editing,
+    event_images,
+    event_posting,
+    lan_address,
+    listed_publishing,
+)
 from app.services.account_lock import lock_account
-from app.services.event_identity import lock_whole_events, path_of
-from app.services.event_images import EventFile, EventImage
+from app.services.event_identity import path_of
+from app.services.event_images import ChangedImages, EventFile, EventImage
 
 # Draft Events (GLOSSARY.md). Only the account that started a draft can see or change it, and
 # saving never checks more than each field on its own: the rest waits until it's published.
@@ -93,10 +100,7 @@ async def list_drafts(user_id: str, db: AsyncSession) -> list[DraftEventView]:
 
 
 async def get_draft(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> DraftEventView:
-    draft = await db.scalar(select(EventDrafts).where(*_owned(user_id, draft_id)))
-    if draft is None:
-        raise _not_found()
-    return _view(draft)
+    return _view(await _own_draft(user_id, draft_id, db))
 
 
 async def save_draft(
@@ -119,14 +123,18 @@ async def pick_address(
 ) -> DraftEventView:
     """
     Saves an address with the match picked for it, looked up again by its reference. It replaces a
-    city, state and timezone entered by hand.
+    city, state and timezone entered by hand. Refused if any of those changed during the lookup, as
+    the pick would undo that.
     """
 
     # Before the lookup, so nobody spends uSync's turns on a draft that isn't theirs.
-    await get_draft(user_id, draft_id, db)
+    before = (await _own_draft(user_id, draft_id, db)).form
     # So no transaction stays open during it.
     await db.commit()
     match = await lan_address.pick(picked.reference)
+    draft = await _lock_draft(user_id, draft_id, db)
+    if not lan_address.same_entered(before, draft.form):
+        raise Conflict("The address changed while this match was being saved. Pick it again.")
     fields = PickedAddressFields(
         address=picked.address, address_match=match, city=None, state=None, timezone=None
     )
@@ -139,49 +147,37 @@ async def upload_image(
     image: EventImage,
     file: UploadFile,
     db: AsyncSession,
-    supabase: AsyncClient,
     openai: AsyncOpenAI,
-) -> DraftImagesOut:
-    """Replaces one of the draft's images. If the draft is published meanwhile, its event gets it."""
+    after_commit: AfterCommit,
+) -> OwnImagesOut:
+    """
+    Replaces one of the draft's images. If the draft is published meanwhile, its event gets it, as
+    long as the host could still change the event's images.
+    """
 
-    await get_draft(user_id, draft_id, db)
-    images: dict[EventImage, str] = {}
+    await _own_draft(user_id, draft_id, db)
 
-    async def save(url: str) -> list[EventFile]:
-        draft = await _lock_draft(user_id, draft_id, db)
+    async def save(url: str) -> ChangedImages:
+        draft = await _lock_draft_if_any(user_id, draft_id, db)
         if draft is not None:
-            replaced = _set_image(draft, image, url)
-            images.update(_images_of(draft))
-            return replaced
-        published = await lock_whole_events(
-            and_(Events.id == draft_id, Events.user_id == uuid.UUID(user_id)), db
-        )
-        if not published:
-            raise _not_found()
-        event = published[0].event
-        replaced = event_images.set_images(event, {image: url})
-        images.update(
-            event_images.uploaded_images(
-                draft_id, {"banner": event.banner_img, "header": event.header_img}
-            )
-        )
-        return replaced
+            return _set_image(draft, image, url)
+        try:
+            return await event_editing.set_image(user_id, str(draft_id), image, url, db)
+        except NotFound as error:
+            raise _not_found() from error
 
-    await event_images.replace_image(image, file, draft_id, save, db, supabase, openai)
-    return _images_view(images)
+    return await event_images.replace_image(image, file, draft_id, save, db, openai, after_commit)
 
 
 async def remove_image(
-    user_id: str, draft_id: uuid.UUID, image: EventImage, db: AsyncSession, supabase: AsyncClient
-) -> DraftImagesOut:
+    user_id: str,
+    draft_id: uuid.UUID,
+    image: EventImage,
+    db: AsyncSession,
+    after_commit: AfterCommit,
+) -> OwnImagesOut:
     draft = await _lock_draft(user_id, draft_id, db)
-    if draft is None:
-        raise _not_found()
-    removed = _set_image(draft, image, None)
-    images = _images_view(_images_of(draft))
-    await db.commit()
-    await event_images.delete_files(removed, supabase)
-    return images
+    return await event_images.commit_change(_set_image(draft, image, None), db, after_commit)
 
 
 async def delete_draft(
@@ -205,7 +201,11 @@ async def delete_all(user_id: uuid.UUID, db: AsyncSession) -> list[EventFile]:
 
 
 async def publish(
-    user_id: str, draft_id: uuid.UUID, db: AsyncSession, openai: AsyncOpenAI
+    user_id: str,
+    draft_id: uuid.UUID,
+    db: AsyncSession,
+    openai: AsyncOpenAI,
+    after_commit: AfterCommit,
 ) -> PublishedEventView:
     """
     Turns the draft into an event with the same id. If anything about it is refused, nothing is
@@ -216,13 +216,12 @@ async def publish(
     await lock_account(uuid.UUID(user_id), db)
     # Locked, so publishing it twice at once can't make two events.
     draft = await _lock_draft(user_id, draft_id, db)
-    if draft is None:
-        raise _not_found()
     event = await _create_event(user_id, draft, db, openai)
     event_images.set_images(event, _images_of(draft))
     await db.delete(draft)
     published = _published_view(event)
     await db.commit()
+    after_commit.listing_caches.clear()
     return published
 
 
@@ -288,7 +287,23 @@ async def _delete(condition: ColumnElement[bool], db: AsyncSession) -> DeletedDr
     return DeletedDrafts(len(deleted), files)
 
 
-async def _lock_draft(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> EventDrafts | None:
+async def _own_draft(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> EventDrafts:
+    draft = await db.scalar(select(EventDrafts).where(*_owned(user_id, draft_id)))
+    if draft is None:
+        raise _not_found()
+    return draft
+
+
+async def _lock_draft(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> EventDrafts:
+    draft = await _lock_draft_if_any(user_id, draft_id, db)
+    if draft is None:
+        raise _not_found()
+    return draft
+
+
+async def _lock_draft_if_any(
+    user_id: str, draft_id: uuid.UUID, db: AsyncSession
+) -> EventDrafts | None:
     draft: EventDrafts | None = await db.scalar(
         select(EventDrafts)
         .where(*_owned(user_id, draft_id))
@@ -298,13 +313,17 @@ async def _lock_draft(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> Ev
     return draft
 
 
-def _set_image(draft: EventDrafts, image: EventImage, url: str | None) -> list[EventFile]:
-    """Changes one of a locked draft's images, and returns the files it no longer uses."""
+def _set_image(draft: EventDrafts, image: EventImage, url: str | None) -> ChangedImages:
+    """Changes one of a locked draft's images. The caller commits."""
 
     before = _images_of(draft).get(image)
     form = {key: value for key, value in draft.form.items() if key != _IMAGE_KEYS[image]}
     draft.form = form if url is None else form | {_IMAGE_KEYS[image]: url}
-    return event_images.own_files(draft.id, [before] if before else [])
+    return ChangedImages(
+        event_images.images_out(_images_of(draft)),
+        event_images.own_files(draft.id, [before] if before else []),
+        is_published=False,
+    )
 
 
 def _images_of(draft: EventDrafts) -> dict[EventImage, str]:
@@ -312,10 +331,6 @@ def _images_of(draft: EventDrafts) -> dict[EventImage, str]:
     return event_images.uploaded_images(
         draft.id, {image: draft.form.get(key) for image, key in _IMAGE_KEYS.items()}
     )
-
-
-def _images_view(images: Mapping[EventImage, str]) -> DraftImagesOut:
-    return DraftImagesOut(banner_img=images.get("banner"), header_img=images.get("header"))
 
 
 def _owned(user_id: str, draft_id: uuid.UUID) -> tuple[ColumnElement[bool], ...]:
@@ -354,6 +369,7 @@ async def _merge(
         .where(*_owned(user_id, draft_id))
         .values(form=merged.op("-")(cast(changes.cleared, ARRAY(Text))))
         .returning(EventDrafts)
+        .execution_options(populate_existing=True)
     )
     if draft is None:
         raise _not_found()
