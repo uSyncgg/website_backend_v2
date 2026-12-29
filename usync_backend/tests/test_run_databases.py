@@ -10,7 +10,7 @@ from pathlib import Path
 import psycopg2
 import pytest
 
-from tests.support.local_database import BACKEND_DIR, DATABASE, HOST, PORT
+from tests.support.local_database import BACKEND_DIR, DATABASE, connect
 
 # These start real runs of one tiny example, in run_examples/.
 
@@ -70,11 +70,7 @@ def start_run(tmp_path: Path):
 def local_postgres() -> psycopg2.extensions.connection:
     """The developer's own database, which runs must leave alone."""
 
-    connection = psycopg2.connect(
-        host=HOST, port=PORT, user="postgres", password="postgres", dbname="postgres"
-    )
-    connection.autocommit = True
-    return connection
+    return connect("postgres")
 
 
 def databases() -> set[str]:
