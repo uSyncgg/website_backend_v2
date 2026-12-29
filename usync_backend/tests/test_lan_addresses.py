@@ -39,6 +39,7 @@ MATCH = {
     "address": WRIGLEY_FIELD["display_name"],
     "city": "Chicago",
     "state": "IL",
+    "exact": True,
     "latitude": 41.9481,
     "longitude": -87.6557,
     "timezone": "America/Chicago",
@@ -300,7 +301,8 @@ async def test_an_address_with_no_match_is_refused_with_the_drafts_other_problem
         refused,
         {
             "name": "Give the event a name.",
-            "address": "Search for the address and pick one of the matches.",
+            "address": "Search for the address and pick one of the matches,"
+            " or enter its city, state and timezone.",
         },
     )
 

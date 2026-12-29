@@ -4,8 +4,12 @@ Revision ID: c3e8b5d2a917
 Revises: a9d3c6e1f748
 Create Date: 2026-12-29
 
-Home repo spec #172, ticket #287. Existing LANs keep all three empty: nothing looks them up, and
-they read as they did. Only 'exact' is written so far; #288 writes the other pin states.
+Home repo spec #172, tickets #287 and #288. Existing LANs keep all three empty: nothing looks
+them up, and they read as they did.
+
+A pin is 'exact' on the building or venue the host picked, 'approximate_match' on the street,
+postcode or city they picked, and 'city' on the city they entered by hand, once the sweeper has
+looked it up. Until then it's 'waiting', and 'city_not_found' if there's no such city.
 """
 
 from collections.abc import Sequence
@@ -27,15 +31,19 @@ def upgrade() -> None:
             ADD COLUMN pin_state text,
             ADD CONSTRAINT ck_lan_events_pin_state CHECK (
                 pin_state IS NULL
-                OR pin_state IN ('exact', 'city', 'waiting', 'city_not_found')
+                OR pin_state IN (
+                    'exact', 'approximate_match', 'city', 'waiting', 'city_not_found'
+                )
             ),
             ADD CONSTRAINT ck_lan_events_address CHECK (
                 (typed_address IS NULL) = (pin_state IS NULL)
-                AND (matched_address IS NOT NULL) = (pin_state IS NOT DISTINCT FROM 'exact')
+                AND (matched_address IS NOT NULL)
+                    = coalesce(pin_state IN ('exact', 'approximate_match'), false)
             ),
             ADD CONSTRAINT ck_lan_events_pin CHECK (
                 pin_state IS NULL
-                OR (pin_state IN ('exact', 'city')) = (lat IS NOT NULL AND long IS NOT NULL)
+                OR (pin_state IN ('exact', 'approximate_match', 'city'))
+                    = (lat IS NOT NULL AND long IS NOT NULL)
             )
         """
     )

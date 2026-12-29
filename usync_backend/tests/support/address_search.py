@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 import httpx
-from sqlalchemy import text
+from sqlalchemy import text, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core import clock
@@ -27,6 +27,21 @@ async def next_lookup_in(wait: timedelta) -> None:
             .on_conflict_do_update(
                 index_elements=[AddressLookupSchedule.id],
                 set_={"next_request_at": next_request_at},
+            )
+        )
+
+
+async def let_time_pass_since_lookups(wait: timedelta) -> None:
+    """
+    As if that long had passed since the last address lookup. Call it after anything that looks an
+    address up, or the next lookup waits for its turn.
+    """
+
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(
+            update(AddressLookupSchedule).values(
+                next_request_at=AddressLookupSchedule.next_request_at - wait,
+                sweeper_next_try_at=AddressLookupSchedule.sweeper_next_try_at - wait,
             )
         )
 

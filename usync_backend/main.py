@@ -44,6 +44,7 @@ from app.services import (
     STRIPE_WEBHOOK_SECRET_VARIABLE,
 )
 from app.services.address_lookup import CONTACT_VARIABLE as ADDRESS_LOOKUP_CONTACT_VARIABLE
+from app.services.city_pins import run_city_pin_sweeper
 from app.services.events import populate_verified_events_cache, populate_verified_events_type_cache
 from app.services.pass_holds import run_hold_sweeper
 from app.services.sitemap import get_sitemap_xml
@@ -96,10 +97,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     hold_sweeper = asyncio.create_task(run_hold_sweeper(app.state.stripe))
     bracket_sweeper = asyncio.create_task(run_bracket_sweeper())
+    city_pin_sweeper = asyncio.create_task(run_city_pin_sweeper())
 
     yield
 
-    for task in (hold_sweeper, bracket_sweeper):
+    for task in (hold_sweeper, bracket_sweeper, city_pin_sweeper):
         task.cancel()
         try:
             await task

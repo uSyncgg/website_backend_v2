@@ -67,6 +67,7 @@ async def test_a_hosted_lan_has_an_information_page(client: httpx.AsyncClient):
         "path": "/friday-cup",
         "lat": 0,
         "long": 0,
+        "pin_is_approximate": False,
         "game": "Rocket League",
         "seo_title": "Friday Cup - Rocket League",
         "seo_description": "4v4 Rocket League LAN in Toledo, OH, January 1, 2030."

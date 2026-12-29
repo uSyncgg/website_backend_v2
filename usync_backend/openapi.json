@@ -10419,6 +10419,41 @@
             ],
             "title": "Address"
           },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[^\\d,\\r\\n\\t]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
           "payments": {
             "anyOf": [
               {
@@ -10523,17 +10558,6 @@
               }
             ],
             "title": "Enddate"
-          },
-          "timezone": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Timezone"
           }
         },
         "additionalProperties": false,
@@ -10933,6 +10957,10 @@
             ],
             "title": "Long"
           },
+          "pinIsApproximate": {
+            "type": "boolean",
+            "title": "Pinisapproximate"
+          },
           "entryFee": {
             "type": "string",
             "title": "Entryfee"
@@ -11149,6 +11177,7 @@
           "venue",
           "lat",
           "long",
+          "pinIsApproximate",
           "entryFee",
           "prize",
           "description",
@@ -12349,6 +12378,10 @@
             ],
             "title": "Long"
           },
+          "pinIsApproximate": {
+            "type": "boolean",
+            "title": "Pinisapproximate"
+          },
           "entryFeeCents": {
             "anyOf": [
               {
@@ -12429,6 +12462,7 @@
           "venue",
           "lat",
           "long",
+          "pinIsApproximate",
           "entryFeeCents",
           "prizeFunding",
           "guaranteeCents",
@@ -12750,6 +12784,11 @@
             "type": "number",
             "title": "Long"
           },
+          "pin_is_approximate": {
+            "type": "boolean",
+            "title": "Pin Is Approximate",
+            "description": "Whether the pin is only near the venue"
+          },
           "game": {
             "type": "string",
             "title": "Game"
@@ -12786,6 +12825,7 @@
           "path",
           "lat",
           "long",
+          "pin_is_approximate",
           "game",
           "seo_title",
           "seo_description",
@@ -12870,6 +12910,11 @@
             "type": "number",
             "title": "Long"
           },
+          "pin_is_approximate": {
+            "type": "boolean",
+            "title": "Pin Is Approximate",
+            "description": "Whether the pin is only near the venue"
+          },
           "game": {
             "type": "string",
             "title": "Game"
@@ -12913,6 +12958,7 @@
           "path",
           "lat",
           "long",
+          "pin_is_approximate",
           "game",
           "seo_title",
           "seo_description",
@@ -13876,6 +13922,11 @@
             "type": "string",
             "title": "State"
           },
+          "exact": {
+            "type": "boolean",
+            "title": "Exact",
+            "description": "Whether it's a building or venue. If not, its pin is shown as approximate."
+          },
           "latitude": {
             "type": "number",
             "title": "Latitude"
@@ -13894,6 +13945,7 @@
           "address",
           "city",
           "state",
+          "exact",
           "latitude",
           "longitude",
           "timezone"
@@ -15338,6 +15390,41 @@
             ],
             "title": "Address"
           },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[^\\d,\\r\\n\\t]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
           "payments": {
             "anyOf": [
               {
@@ -15442,17 +15529,6 @@
               }
             ],
             "title": "Enddate"
-          },
-          "timezone": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Timezone"
           },
           "addressMatch": {
             "anyOf": [

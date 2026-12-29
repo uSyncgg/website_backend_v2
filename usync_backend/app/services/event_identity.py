@@ -24,7 +24,7 @@ from app.models.pass_orders import EventPassTiers, PassOrders, PassPools
 from app.services.event_dates import check_starts_by_end_date
 from app.services.event_images import EventFile, own_files
 from app.services.event_paths import candidate_paths
-from app.services.lan_address import LanAddress
+from app.services.lan_address import LanAddress, pin_is_approximate
 
 # An event with a bracket is two rows: `events` is its identity and holds the facts every event
 # has, and `bracket_events` holds what running the bracket needs (ADR 0002). Creating, locking,
@@ -154,6 +154,7 @@ class PlaceView(TypedDict):
     # Null without a pin, as online events and older LANs are.
     lat: float | None
     long: float | None
+    pinIsApproximate: bool
 
 
 async def places_of(
@@ -168,10 +169,19 @@ async def places_of(
     if lan_ids:
         rows = await db.scalars(select(LanEvents).where(LanEvents.event_id.in_(lan_ids)))
         lans = {
-            lan.event_id: {"venue": lan.location, "lat": lan.lat, "long": lan.long} for lan in rows
+            lan.event_id: {
+                "venue": lan.location,
+                "lat": lan.lat,
+                "long": lan.long,
+                "pinIsApproximate": pin_is_approximate(lan),
+            }
+            for lan in rows
         }
     return {
-        bracket.id: lans.get(bracket.event_id, {"venue": bracket.venue, "lat": None, "long": None})
+        bracket.id: lans.get(
+            bracket.event_id,
+            {"venue": bracket.venue, "lat": None, "long": None, "pinIsApproximate": False},
+        )
         for bracket in brackets
     }
 

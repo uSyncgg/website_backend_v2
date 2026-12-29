@@ -120,6 +120,8 @@ class EventOut(EventImagesOut):
     # Null for an event with no pin.
     lat: float | None
     long: float | None
+    # Whether the pin is only near the venue.
+    pinIsApproximate: bool
     entryFee: str
     prize: str
     description: str
@@ -220,6 +222,8 @@ class HostedEventCard(EventImagesOut):
     # Null for an event with no pin.
     lat: float | None
     long: float | None
+    # Whether the pin is only near the venue.
+    pinIsApproximate: bool
     entryFeeCents: int | None
     prizeFunding: str | None
     guaranteeCents: int | None

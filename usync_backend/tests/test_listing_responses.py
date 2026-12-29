@@ -35,6 +35,7 @@ LAN: dict[str, Any] = {
     "path": "/frag-fest",
     "lat": 39.96,
     "long": -82.99,
+    "pin_is_approximate": False,
     "game": "Halo",
     "seo_title": "Frag Fest | uSync",
     "seo_description": "A Halo LAN in Columbus",

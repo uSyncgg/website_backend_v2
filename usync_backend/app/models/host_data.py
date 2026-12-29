@@ -35,8 +35,10 @@ EventType = Literal["league", "lan", "tournament", "league_parent", "WAGER", "XP
 # Who cancelled the event, min_entrants being the sweeper, for too few entrants.
 CancelReason = Literal["host", "min_entrants", "admin"]
 PrizeBasis = Literal["guaranteed", "entrant_based"]
-# How good a LAN's pin is. Waiting is for the sweeper to look the city up.
-PinState = Literal["exact", "city", "waiting", "city_not_found"]
+# How good a LAN's pin is. An approximate match is one the host picked that's vaguer than a building
+# or venue, such as a street. The rest are for a city entered by hand, which waits for the sweeper to
+# look it up.
+PinState = Literal["exact", "approximate_match", "city", "waiting", "city_not_found"]
 
 
 class Events(Base):
@@ -235,17 +237,20 @@ class LanEvents(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "pin_state IS NULL OR pin_state IN ('exact', 'city', 'waiting', 'city_not_found')",
+            "pin_state IS NULL OR pin_state IN"
+            " ('exact', 'approximate_match', 'city', 'waiting', 'city_not_found')",
             name="ck_lan_events_pin_state",
         ),
         CheckConstraint(
             "(typed_address IS NULL) = (pin_state IS NULL)"
-            " AND (matched_address IS NOT NULL) = (pin_state IS NOT DISTINCT FROM 'exact')",
+            " AND (matched_address IS NOT NULL)"
+            " = coalesce(pin_state IN ('exact', 'approximate_match'), false)",
             name="ck_lan_events_address",
         ),
         CheckConstraint(
             "pin_state IS NULL"
-            " OR (pin_state IN ('exact', 'city')) = (lat IS NOT NULL AND long IS NOT NULL)",
+            " OR (pin_state IN ('exact', 'approximate_match', 'city'))"
+            " = (lat IS NOT NULL AND long IS NOT NULL)",
             name="ck_lan_events_pin",
         ),
     )

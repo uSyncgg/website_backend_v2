@@ -13,6 +13,7 @@ from app.services.event_dates import lan_dates
 from app.services.event_identity import team_size_label
 from app.services.event_images import ShownImages, shown_images
 from app.services.event_money import money
+from app.services.lan_address import pin_is_approximate
 from app.services.seo_text import SeoText, seo_text
 
 # What the API calls the game of a LAN that has none.
@@ -30,6 +31,7 @@ class LanFacts(ShownImages, SeoText):
     path: str | None
     lat: float
     long: float
+    pin_is_approximate: bool
     game: str
 
 
@@ -164,6 +166,7 @@ def lan_facts(lan: LanEvents) -> LanFacts:
         # The map leaves out a LAN at 0, 0.
         "lat": lan.lat or 0.0,
         "long": lan.long or 0.0,
+        "pin_is_approximate": pin_is_approximate(lan),
         "game": lan_game(event),
         **seo_text(event, game=event.game.name if event.game else None, location=lan.location),
     }

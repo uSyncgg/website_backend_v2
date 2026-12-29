@@ -151,6 +151,19 @@ def unfinished_clause() -> ColumnElement[bool]:
     return and_(~cancelled_clause(), ~past_event_clause())
 
 
+def not_over_clause() -> ColumnElement[bool]:
+    """
+    unfinished_clause, but without the hosted events that are Completed and wait to be Paid-Out.
+    """
+
+    completed = exists(
+        select(BracketEvents.id)
+        .where(BracketEvents.event_id == Events.id, bracket_complete_clause())
+        .correlate(Events)
+    )
+    return and_(unfinished_clause(), ~and_(Events.hosting == "hosted", completed))
+
+
 def in_listings_clause() -> ColumnElement[bool]:
     """What players are shown in listings."""
 

@@ -97,6 +97,7 @@ class LanFields(BaseModel):
     path: str
     lat: float
     long: float
+    pin_is_approximate: bool = Field(description="Whether the pin is only near the venue")
     game: str
     seo_title: str
     seo_description: str

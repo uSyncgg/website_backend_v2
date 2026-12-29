@@ -154,6 +154,7 @@ async def test_a_published_lan_is_listed_right_away(client: httpx.AsyncClient):
         "path": "/friday-cup",
         "lat": 39.9702,
         "long": -83.0007,
+        "pin_is_approximate": False,
         "game": "Halo",
         "seo_title": "Friday Cup - Halo",
         "seo_description": "4v4 Halo LAN in Columbus, OH, January 4 - 6, 2030."

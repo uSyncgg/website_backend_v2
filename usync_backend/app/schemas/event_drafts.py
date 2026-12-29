@@ -2,7 +2,6 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
-from zoneinfo import available_timezones
 
 from pydantic import (
     AfterValidator,
@@ -40,9 +39,6 @@ from app.schemas.form_reading import RefusesUnknownKeys
 # A convention is published as a listed LAN, so this is the only place it has a type of its own.
 DraftEventType = Literal["league", "lan", "tournament", "convention"]
 
-# "localtime" is the server's own setting. Postgres doesn't know it, and stores the others.
-TIMEZONES = frozenset(available_timezones() - {"localtime"})
-
 
 def _absolute_https(url: str) -> str:
     try:
@@ -56,12 +52,6 @@ def _absolute_https(url: str) -> str:
     return url
 
 
-def _known_timezone(timezone: str) -> str:
-    if timezone not in TIMEZONES:
-        raise ValueError("Pick a timezone, such as America/New_York.")
-    return timezone
-
-
 ExternalUrl = Annotated[
     str,
     StringConstraints(strip_whitespace=True, max_length=2048),
@@ -69,7 +59,6 @@ ExternalUrl = Annotated[
 ]
 DraftStart = Annotated[AwareDatetime, AfterValidator(within_supported_years)]
 LastDay = Annotated[date, AfterValidator(within_supported_years)]
-Timezone = Annotated[str, AfterValidator(_known_timezone)]
 # What a listed event's money columns can hold. uSync never handles that money, so there's no cap.
 ListedCents = Annotated[int, Field(ge=0, le=2_147_483_647)]
 ProfilePublicId = Annotated[str, Field(min_length=1, max_length=64)]
@@ -153,10 +142,6 @@ class EventDraftFields(ListedFormFields, HostedFormFields):
     Everything a draft's form can hold, for listed and hosted events together, so a draft can
     switch between them without losing anything.
     """
-
-    # Saved for a LAN with no picked match, which can't be published yet (#288). With a match, the
-    # timezone always comes from its coordinates.
-    timezone: Timezone | None = None
 
 
 class EventDraftForm(EventDraftFields, RefusesUnknownKeys):

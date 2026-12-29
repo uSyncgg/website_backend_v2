@@ -1,5 +1,5 @@
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from typing import TypedDict
 
 import httpx
@@ -10,17 +10,23 @@ from tests.support.outside_request import OutsideRequest, OutsideResponse
 class Place(TypedDict):
     """A search result as Nominatim's jsonv2 format sends it, without the parts uSync ignores."""
 
-    osm_type: str
-    osm_id: int
+    # Null for places that aren't OpenStreetMap objects, such as a whole postcode.
+    osm_type: str | None
+    osm_id: int | None
+    # How precise it is: 30 is a building or venue, 26 a street and 16 a city.
+    place_rank: int
+    category: str
     lat: str
     lon: str
     display_name: str
-    address: Mapping[str, str]
+    address: dict[str, str]
 
 
 WRIGLEY_FIELD: Place = {
     "osm_type": "way",
     "osm_id": 24790111,
+    "place_rank": 30,
+    "category": "leisure",
     "lat": "41.9481",
     "lon": "-87.6557",
     "display_name": (
@@ -44,6 +50,8 @@ CONVENTION_CENTER_ADDRESS = "400 N High St, Columbus, OH"
 CONVENTION_CENTER: Place = {
     "osm_type": "way",
     "osm_id": 34633854,
+    "place_rank": 30,
+    "category": "building",
     "lat": "39.9702",
     "lon": "-83.0007",
     "display_name": (
@@ -58,6 +66,23 @@ CONVENTION_CENTER: Place = {
         "state": "Ohio",
         "ISO3166-2-lvl4": "US-OH",
         "postcode": "43215",
+        "country_code": "us",
+    },
+}
+
+COLUMBUS: Place = {
+    "osm_type": "relation",
+    "osm_id": 182706,
+    "place_rank": 16,
+    "category": "boundary",
+    "lat": "39.9623",
+    "lon": "-83.0007",
+    "display_name": "Columbus, Franklin County, Ohio, United States",
+    "address": {
+        "city": "Columbus",
+        "county": "Franklin County",
+        "state": "Ohio",
+        "ISO3166-2-lvl4": "US-OH",
         "country_code": "us",
     },
 }

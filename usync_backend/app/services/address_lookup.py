@@ -35,6 +35,10 @@ LONGEST_WAIT = timedelta(seconds=5)
 
 REFERENCE_SEPARATOR = "|"
 
+# How precise Nominatim says a place is: streets are 26 and 27.
+# https://nominatim.org/release-docs/latest/customize/Ranking/
+BUILDING_RANK = 30
+
 # What the unit is called has to be followed by a number or a single letter, so that "Ste. Genevieve"
 # survives. "Fl" isn't here because it's also Florida.
 UNIT = re.compile(
@@ -66,12 +70,14 @@ class AddressMatch:
     ::param reference identifies this match to fetch(). Opaque to everyone else
     ::param address the full address, as the map has it
     ::param state two letters, such as "OH"
+    ::param exact whether it's a building or venue, not a street, postcode or whole city
     """
 
     reference: str
     address: str
     city: str
     state: str
+    exact: bool
     latitude: float
     longitude: float
 
@@ -125,6 +131,8 @@ class _Place(BaseModel):
     # Missing for places that aren't OpenStreetMap objects, such as a whole postcode.
     osm_type: str | None = None
     osm_id: int | None = None
+    place_rank: int
+    category: str
     lat: float
     lon: float
     display_name: str
@@ -164,20 +172,33 @@ def _match(place: _Place, searched_for: str) -> AddressMatch | None:
     country, _, state = parts.get("ISO3166-2-lvl4", "").partition("-")
     if city is None or country != "US" or not state:
         return None
-    if place.osm_type is None or place.osm_id is None:
+    if place.osm_type is not None and place.osm_id is not None:
+        place_id = f"{place.osm_type}/{place.osm_id}"
+    elif "postcode" in parts:
+        place_id = f"postcode/{parts['postcode']}"
+    else:
         return None
     # Nominatim works many US house numbers out from their street, and gives them the street's id.
     # Looking that id up returns the middle of the street, so fetch() has to repeat the search and
     # needs the house number to tell the results apart.
-    identity = f"{place.osm_type}/{place.osm_id}/{parts.get('house_number', '')}"
+    identity = f"{place_id}/{parts.get('house_number', '')}"
     return AddressMatch(
         reference=f"{identity}{REFERENCE_SEPARATOR}{searched_for}",
         address=place.display_name,
         city=city,
         state=state,
+        exact=_is_building_or_venue(place),
         latitude=place.lat,
         longitude=place.lon,
     )
+
+
+def _is_building_or_venue(place: _Place) -> bool:
+    # A house number worked out from its street comes with the street's own rank.
+    if "house_number" in place.address:
+        return True
+    # Bus stops, junctions and some stretches of land share the rank of buildings and venues.
+    return place.place_rank >= BUILDING_RANK and place.category not in ("highway", "landuse")
 
 
 async def _ask_nominatim(parameters: dict[str, str]) -> list[_Place]:

@@ -117,14 +117,19 @@ async def save_draft(
 async def pick_address(
     user_id: str, draft_id: uuid.UUID, picked: AddressPickIn, db: AsyncSession
 ) -> DraftEventView:
-    """Saves an address with the match picked for it, looked up again by its reference."""
+    """
+    Saves an address with the match picked for it, looked up again by its reference. It replaces a
+    city, state and timezone entered by hand.
+    """
 
     # Before the lookup, so nobody spends uSync's turns on a draft that isn't theirs.
     await get_draft(user_id, draft_id, db)
     # So no transaction stays open during it.
     await db.commit()
     match = await lan_address.pick(picked.reference)
-    fields = PickedAddressFields(address=picked.address, address_match=match)
+    fields = PickedAddressFields(
+        address=picked.address, address_match=match, city=None, state=None, timezone=None
+    )
     return await _merge(user_id, draft_id, _changes(fields), db, onto=EventDrafts.form)
 
 
