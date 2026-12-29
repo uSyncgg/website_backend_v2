@@ -14,6 +14,7 @@ from tests.support.accounts import (
     add_player_profile,
     create_account,
     create_staff,
+    set_verified,
     turn_off_bracket_hosting,
 )
 from tests.support.converting import (
@@ -120,6 +121,7 @@ async def test_a_converted_tournament_keeps_what_every_event_has_and_drops_what_
         "game_title": "Halo 3",
         "team_size": "4v4",
         "best_of": 7,
+        "seo_description": "4v4 Halo tournament, January 4, 2030. Bring a pad.",
         # Left out of the form, so it's what publishing gives, not what was listed.
         "platform": "pc_allowed",
         "regions": [],
@@ -190,6 +192,7 @@ async def test_teams_find_enter_and_play_a_converted_tournament(client: httpx.As
 
 async def test_a_converted_lan_keeps_its_place_dates_and_page(client: httpx.AsyncClient):
     host = await create_account("host")
+    await set_verified(host)
     lan = await create_lan(
         name="Friday Cup",
         path="/friday-cup",
@@ -206,7 +209,6 @@ async def test_a_converted_lan_keeps_its_place_dates_and_page(client: httpx.Asyn
         team_size=2,
         header_img="header.webp",
         banner_img="banner.webp",
-        verified=True,
         seo_title="Friday Cup LAN",
         seo_description="A Halo LAN in Honolulu.",
     )

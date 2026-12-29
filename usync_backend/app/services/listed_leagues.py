@@ -8,6 +8,8 @@ from app.models.games import Games
 from app.models.host_data import Events, LeagueEvents
 from app.schemas.events import LeaguesOut
 from app.services import event_lifecycle as lifecycle
+from app.services.event_images import shown_images
+from app.services.seo_text import seo_text
 
 
 def listed_leagues() -> Select[tuple[LeagueEvents]]:
@@ -47,6 +49,7 @@ def league_page(league: LeagueEvents) -> LeaguesOut:
 
     event = league.event
     size = event.team_size
+    game = event.game.name if event.game else None
     return LeaguesOut.model_validate(
         {
             "event_id": league.event_id,
@@ -57,16 +60,14 @@ def league_page(league: LeagueEvents) -> LeaguesOut:
             "team_size": f"{size}v{size}" if size else league.team_size or "",
             "fee_details": event.fee_details,
             "url": event.external_url,
-            "header_img": event.header_img,
-            "banner_img": event.banner_img,
-            "verified": event.verified,
+            **shown_images(event),
+            "verified": event.is_verified,
             "stage": lifecycle.listed_stage_of(event),
             "path": event.path,
             "group": league.group,
             "is_hs": league.is_hs,
             "is_college": league.is_college,
-            "seo_title": event.seo_title,
-            "seo_description": event.seo_description,
-            "game": event.game and event.game.name,
+            "game": game,
+            **seo_text(event, game=game),
         }
     )

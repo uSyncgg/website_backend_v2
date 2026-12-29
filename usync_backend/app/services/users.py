@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
 from supabase_auth.errors import AuthApiError
 
+from app.core.dependencies import AfterCommit
 from app.models.base import Base
 from app.models.users import (
     Hosts,
@@ -47,7 +48,7 @@ from app.schemas.users import (
     VenueSettings,
     VenueUpdate,
 )
-from app.services import event_deleting, event_money
+from app.services import event_deleting, event_drafts, event_images, event_money
 from app.services.account_lock import lock_account_if_any
 from app.services.event_claims import PROOF_BUCKET
 from app.services.naming import (
@@ -1053,7 +1054,7 @@ async def set_default_profile(user_id: str, profile_type: ProfileType, db: Async
 
 
 async def delete_profile(
-    user_id: str, profile_type: ProfileType, db: AsyncSession, supabase: AsyncClient
+    user_id: str, profile_type: ProfileType, db: AsyncSession, after_commit: AfterCommit
 ) -> Me:
     """
     Deletes one of the user's profiles. Removing the profiles row cascades to its players/hosts/
@@ -1094,7 +1095,7 @@ async def delete_profile(
     # sync_team.)
     leaving = await event_deleting.lock_events_left_by(user_id, profile.id, db)
     await event_money.check_players_can_go({profile.id}, db)
-    await event_deleting.delete_or_disown(user_id, leaving, db)
+    event_files = await event_deleting.delete_or_disown(user_id, leaving, db)
 
     # Teams it owns pass to another player instead of being deleted with it.
     teams_losing_a_member = await before_profiles_deleted({profile.id}, db)
@@ -1103,16 +1104,19 @@ async def delete_profile(
     )
     await after_profiles_deleted(teams_losing_a_member, db)
     await db.commit()
+    after_commit.listing_caches.clear()
 
     # After the commit, so a failed delete never leaves a profile without its picture.
-    await remove_pfps([pfp_path] if pfp_path else [], supabase)
+    await remove_pfps([pfp_path] if pfp_path else [], after_commit.supabase)
+    await event_images.delete_files(event_files, after_commit.supabase)
 
     return await get_me(user_id, db)
 
 
-async def delete_account(user_id: str, db: AsyncSession, supabase: AsyncClient) -> None:
+async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterCommit) -> None:
     """
-    Deletes the user's app data, then their Supabase auth user, then their stored files.
+    Deletes the user's app data and the images of the events and Draft Events that go with it, then
+    their Supabase auth user, then their other stored files.
     The FK rules on users.id cascade to the user's own rows and null out shared event data.
     App data goes first so a failure never leaves a public profile nobody can log into.
     Every step is safe to retry: a missing users row just deletes nothing.
@@ -1128,7 +1132,7 @@ async def delete_account(user_id: str, db: AsyncSession, supabase: AsyncClient) 
     leaving = await event_deleting.lock_events_left_by(user_id, None, db)
     await event_money.check_account_can_go(user_id, db)
 
-    await event_deleting.delete_or_disown(user_id, leaving, db)
+    event_files = await event_deleting.delete_or_disown(user_id, leaving, db)
 
     # Teams the account owns pass to another player instead of being deleted with it.
     profile_ids = set(
@@ -1137,9 +1141,14 @@ async def delete_account(user_id: str, db: AsyncSession, supabase: AsyncClient) 
         .all()
     )
     teams_losing_a_member = await before_profiles_deleted(profile_ids, db)
+    draft_files = await event_drafts.delete_all(uuid.UUID(user_id), db)
     await db.execute(delete(UsersParent).where(UsersParent.id == user_id))
     await after_profiles_deleted(teams_losing_a_member, db)
     await db.commit()
+    after_commit.listing_caches.clear()
+    supabase = after_commit.supabase
+    # Before the steps below, which can fail: a retry would no longer know of these files.
+    await event_images.delete_files([*event_files, *draft_files], supabase)
 
     try:
         await supabase.auth.admin.delete_user(user_id)

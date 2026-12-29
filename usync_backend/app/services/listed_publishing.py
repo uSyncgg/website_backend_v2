@@ -6,19 +6,20 @@ from datetime import date, datetime
 from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import FieldProblems, required
-from app.models.host_data import Events, LanEvents, PrizeBasis, Region, TournamentEvents
+from app.core.errors import FieldProblems, InvalidFields, required
+from app.models.host_data import Events, PrizeBasis, Region, TournamentEvents
 from app.schemas.brackets import DEFAULT_PLATFORM
 from app.schemas.event_drafts import ListedDraftFields
-from app.services import event_identity, event_posting, lookups
+from app.services import event_identity, event_posting, lan_address, lookups
 from app.services.event_dates import is_after_last_day
+from app.services.lan_address import LanAddress
 
 # Publishing a Draft Event as a listed event: a tournament, a LAN or a convention that's run
 # somewhere else. It's live as soon as it's published.
 
 _PLAYED = frozenset({"game", "teamSize"})
 _TOURNAMENT = frozenset({"gameTitle", "gameMode", "platform", "bestOf", "regions", "skills"})
-_IN_PERSON = frozenset({"location", "timezone", "endDate"})
+_IN_PERSON = lan_address.FORM_KEYS | {"endDate"}
 # The fields only some types have. A convention is a LAN with no game and no team size.
 _FIELDS_OF_TYPE = {
     "tournament": _PLAYED | _TOURNAMENT,
@@ -43,8 +44,7 @@ class _Prize:
 
 @dataclass(frozen=True)
 class _Place:
-    location: str
-    timezone: str
+    address: LanAddress
     end_date: date
 
 
@@ -155,7 +155,7 @@ def _facts(
         team_size=details.team_size,
         starts_at=checked.shared.starts_at,
         end_date=details.place.end_date if details.place else None,
-        timezone=details.place.timezone if details.place else None,
+        timezone=details.place.address.timezone if details.place else None,
         external_url=details.external_url,
         entry_fee_cents=details.entry_fee_cents,
         prize_cents=details.prize.cents,
@@ -167,8 +167,7 @@ def _add_type_row(
     event_id: uuid.UUID, form: ListedDraftFields, details: _ListedDetails, db: AsyncSession
 ) -> None:
     if details.place:
-        # With no coordinates, the map leaves it out until addresses are looked up (#172).
-        db.add(LanEvents(event_id=event_id, location=details.place.location))
+        db.add(details.place.address.new_lan(event_id))
     if details.match_settings:
         picked = details.match_settings.picked
         db.add(
@@ -204,17 +203,13 @@ def _prize(form: ListedDraftFields) -> _Prize:
 def _place(form: ListedDraftFields, starts_at: datetime | None) -> _Place:
     problems = FieldProblems()
     with problems.gathering():
-        location = required(
-            (form.location or "").strip() or None, "location", "Add where the event is held."
-        )
-    with problems.gathering():
-        timezone = required(form.timezone, "timezone", "Pick the timezone the event is in.")
+        address = lan_address.address_to_publish(form)
     with problems.gathering():
         end_date = required(form.end_date, "endDate", "Pick the event's last day.")
-        if starts_at and form.timezone and is_after_last_day(end_date, form.timezone, starts_at):
-            problems.add("endDate", "The event can't end before the day it starts.")
     problems.raise_if_any()
-    return _Place(location, timezone, end_date)
+    if starts_at and is_after_last_day(end_date, address.timezone, starts_at):
+        raise InvalidFields.one("endDate", "The event can't end before the day it starts.")
+    return _Place(address, end_date)
 
 
 async def _match_settings(form: ListedDraftFields, db: AsyncSession) -> _MatchSettings:

@@ -88,6 +88,13 @@ async def hosted_events(client: httpx.AsyncClient, account: Account) -> list[dic
     return [as_object(event) for event in page["events"]]
 
 
+async def discover(client: httpx.AsyncClient, game: str, event_type: str) -> list[dict[str, Any]]:
+    """The hosted events a game's public page lists."""
+
+    page = await client.get("/brackets/discover", params={"game": game, "type": event_type})
+    return [as_object(event) for event in json_object(page)["events"]]
+
+
 async def create_team(players: int = 2, *, captains: int = 1) -> Team:
     unique = uuid.uuid4().hex[:12]
     team = Team(

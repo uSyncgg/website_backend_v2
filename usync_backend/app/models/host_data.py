@@ -13,14 +13,17 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    case,
     func,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from app.models.base import Base
 from app.models.games import Games
+from app.models.users import Profiles, UsersParent
 
 # Which kind an event is. Null for what isn't an event: listed platforms and league parents.
 Hosting = Literal["listed", "hosted"]
@@ -32,6 +35,10 @@ EventType = Literal["league", "lan", "tournament", "league_parent", "WAGER", "XP
 # Who cancelled the event, min_entrants being the sweeper, for too few entrants.
 CancelReason = Literal["host", "min_entrants", "admin"]
 PrizeBasis = Literal["guaranteed", "entrant_based"]
+# How good a LAN's pin is. An approximate match is one the host picked that's vaguer than a building
+# or venue, such as a street. The rest are for a city entered by hand, which waits for the sweeper to
+# look it up.
+PinState = Literal["exact", "approximate_match", "city", "waiting", "city_not_found"]
 
 
 class Events(Base):
@@ -80,6 +87,7 @@ class Events(Base):
     )
     seo_title: Mapped[str | None] = mapped_column(Text)
     seo_description: Mapped[str | None] = mapped_column(Text)
+    # Only counts for an event with no host. Read `is_verified` instead.
     verified: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     # Unused, and dropped by a later migration: event_lifecycle works out which are Past Events.
     archived: Mapped[bool] = mapped_column(server_default=text("false"))
@@ -93,6 +101,22 @@ class Events(Base):
         ARRAY(Text), default=list, server_default=text("'{}'")
     )
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+    # Whether it's a Verified Event, for queries and loaded events alike. Worked out on each load, so
+    # an event follows its host's verification with nothing to update on it.
+    is_verified: Mapped[bool] = column_property(
+        case(
+            (host_profile_id.is_(None), verified),
+            else_=select(UsersParent.verified)
+            .join(Profiles, Profiles.account_id == UsersParent.id)
+            .where(Profiles.id == host_profile_id)
+            .correlate_except(Profiles, UsersParent)
+            .scalar_subquery(),
+        ),
+        # Or saving any change to a loaded event would unload this, and async code can't fetch it
+        # again when it's next read.
+        expire_on_flush=False,
+    )
 
     # "raise", because a query that forgot to load it can't fetch it later in async code.
     game: Mapped[Games | None] = relationship(lazy="raise")
@@ -197,13 +221,39 @@ class LanEvents(Base):
     event_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("events.id"), primary_key=True, unique=True
     )
+    # What pages show, such as "Columbus, OH".
     location: Mapped[str] = mapped_column()
+    # As the host typed it, and as the map has it. Only for those who may see_address: never in a
+    # public response. Both are empty, like pin_state, for a LAN whose place is only free text.
+    typed_address: Mapped[str | None] = mapped_column(Text)
+    matched_address: Mapped[str | None] = mapped_column(Text)
+    pin_state: Mapped[PinState | None] = mapped_column(Text)
     drop_val: Mapped[bool] = mapped_column(server_default=text("true"))
     lat: Mapped[float | None] = mapped_column()
     long: Mapped[float | None] = mapped_column()
     usync_pass: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
     event: Mapped[Events] = relationship(lazy="raise")
+
+    __table_args__ = (
+        CheckConstraint(
+            "pin_state IS NULL OR pin_state IN"
+            " ('exact', 'approximate_match', 'city', 'waiting', 'city_not_found')",
+            name="ck_lan_events_pin_state",
+        ),
+        CheckConstraint(
+            "(typed_address IS NULL) = (pin_state IS NULL)"
+            " AND (matched_address IS NOT NULL)"
+            " = coalesce(pin_state IN ('exact', 'approximate_match'), false)",
+            name="ck_lan_events_address",
+        ),
+        CheckConstraint(
+            "pin_state IS NULL"
+            " OR (pin_state IN ('exact', 'approximate_match', 'city'))"
+            " = (lat IS NOT NULL AND long IS NOT NULL)",
+            name="ck_lan_events_pin",
+        ),
+    )
 
 
 class TournamentEvents(Base):

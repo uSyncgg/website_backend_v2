@@ -68,6 +68,7 @@ from app.services import (
     event_deleting,
     event_identity,
     event_posting,
+    lan_address,
     listed_brackets,
     lookups,
     match_chats,
@@ -88,9 +89,12 @@ from app.services.entries import (
 )
 from app.services.event_actions import Action
 from app.services.event_identity import facts_of
+from app.services.event_images import shown_images
 from app.services.event_occasions import CONVERTING, OPENING_SIGN_UPS, POSTING, HostingOccasion
+from app.services.lan_address import LanAddress
 from app.services.naming import joined_names, moderate_name, new_public_id
 from app.services.notifications import notify
+from app.services.seo_text import seo_text
 
 # Bracket hosting: events a host profile runs, their sign-ups and their brackets.
 #
@@ -232,13 +236,20 @@ class PublicPaymentsView(TypedDict):
     tiers: list[PassTierView]
 
 
-class HostedEventView(TypedDict):
+class EventImagesView(TypedDict):
+    bannerImg: str
+    headerImg: str
+    headerImgIsDefault: bool
+
+
+class HostedEventView(EventImagesView, event_identity.PlaceView):
     """
     A full hosted event, as its own page shows it to the viewer.
     """
 
     id: str
     name: str
+    verified: bool
     eventType: str
     game: str
     gameKey: str
@@ -260,7 +271,6 @@ class HostedEventView(TypedDict):
     restrictions: list[str]
     startsAt: str
     locationType: str
-    venue: str
     entryFee: str
     prize: str
     description: str
@@ -288,6 +298,8 @@ class HostedEventView(TypedDict):
     viewerActsFor: list[str]
     bracket: EventBracketView | None
     listedLan: bool
+    seoTitle: str
+    seoDescription: str
 
 
 class ViewerMatchView(TypedDict):
@@ -295,13 +307,14 @@ class ViewerMatchView(TypedDict):
     opponent: str
 
 
-class EventSummaryView(TypedDict):
+class EventSummaryView(EventImagesView):
     """
     A hosted event as the dashboard and profile cards show it.
     """
 
     id: str
     name: str
+    verified: bool
     eventType: str
     game: str
     gameTitle: str
@@ -334,13 +347,14 @@ class EventSummaryListView(TypedDict):
     nextCursor: str | None
 
 
-class HostedEventCardView(TypedDict):
+class HostedEventCardView(EventImagesView, event_identity.PlaceView):
     """
     A hosted event as the public game pages list it.
     """
 
     id: str
     name: str
+    verified: bool
     eventType: str
     hostProfile: str | None
     hostName: str | None
@@ -353,7 +367,6 @@ class HostedEventCardView(TypedDict):
     startsAt: str
     platform: str
     locationType: str
-    venue: str
     entryFeeCents: int | None
     prizeFunding: str | None
     guaranteeCents: int | None
@@ -402,6 +415,15 @@ def _iso(dt: datetime) -> str: ...
 def _iso(dt: datetime | None) -> str | None: ...
 def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt else None
+
+
+def _images(event: Events) -> EventImagesView:
+    shown = shown_images(event)
+    return {
+        "bannerImg": shown["banner_img"],
+        "headerImg": shown["header_img"],
+        "headerImgIsDefault": shown["header_img_is_default"],
+    }
 
 
 def _new_public_id() -> str:
@@ -682,9 +704,13 @@ async def _event_out(
     mode = await db.get(GameModes, event.game_mode_id) if event.game_mode_id else None
     ruleset = await db.get(Rulesets, event.ruleset_id) if event.ruleset_id else None
     host = registrants.get(host_profile_id)
+    place = (await event_identity.places_of([event], db))[event.id]
+    seo = seo_text(event.event, game=game.name, location=place["venue"])
     return {
         "id": event.public_id,
         "name": facts.name,
+        "verified": event.event.is_verified,
+        **_images(event.event),
         "eventType": event.event.event_type,
         "game": game.name,
         "gameKey": game.key,
@@ -706,7 +732,7 @@ async def _event_out(
         "restrictions": event.restrictions or [],
         "startsAt": _iso(facts.starts_at),
         "locationType": event.location_type,
-        "venue": (await event_identity.venues_of([event], db))[event.id],
+        **place,
         "entryFee": event.entry_fee,
         "prize": event.prize,
         "description": event.event.description,
@@ -752,6 +778,8 @@ async def _event_out(
         "viewerActsFor": acts_for,
         "bracket": bracket_out,
         "listedLan": access.is_listed_lan_bracket(event),
+        "seoTitle": seo["seo_title"],
+        "seoDescription": seo["seo_description"],
     }
 
 
@@ -955,6 +983,8 @@ async def _summaries(
             {
                 "id": event.public_id,
                 "name": facts.name,
+                "verified": event.event.is_verified,
+                **_images(event.event),
                 "eventType": event.event.event_type,
                 "game": games.get(facts.game_id, ""),
                 "gameTitle": titles.get(event.game_title_id, ""),
@@ -1184,7 +1214,7 @@ async def discover_events(
         .all()
     )
 
-    venues = await event_identity.venues_of(events, db)
+    places = await event_identity.places_of(events, db)
 
     out: list[HostedEventCardView] = []
     for event, bracket_status in rows:
@@ -1194,6 +1224,8 @@ async def discover_events(
             {
                 "id": event.public_id,
                 "name": facts.name,
+                "verified": event.event.is_verified,
+                **_images(event.event),
                 "eventType": event.event.event_type,
                 "hostProfile": host_public_id,
                 "hostName": host_name,
@@ -1206,7 +1238,7 @@ async def discover_events(
                 "startsAt": _iso(facts.starts_at),
                 "platform": event.platform,
                 "locationType": event.location_type,
-                "venue": venues[event.id],
+                **places[event.id],
                 "entryFeeCents": event.entry_fee_cents,
                 "prizeFunding": event.prize_funding,
                 "guaranteeCents": event.guarantee_cents,
@@ -1242,8 +1274,8 @@ def _check_play_settings(
 def fitting_fields(form: Mapping[str, object]) -> dict[str, object]:
     """The form without the fields its type of hosted event doesn't have, whatever is in them."""
 
-    is_lan = form.get("eventType") == "lan"
-    return {field: value for field, value in form.items() if is_lan or field != "venue"}
+    unfitting = frozenset() if form.get("eventType") == "lan" else lan_address.FORM_KEYS
+    return {field: value for field, value in form.items() if field not in unfitting}
 
 
 @dataclass(frozen=True)
@@ -1261,8 +1293,9 @@ class _HostedSettings:
 @dataclass(frozen=True)
 class _HostedDetails:
     settings: _HostedSettings
-    # Empty for an online event.
-    venue: str
+    # Neither is set for an online event, and only one for a LAN.
+    venue: str = ""
+    address: LanAddress | None = None
 
 
 HostedEventForm = EventCreate | HostedDraftFields
@@ -1276,10 +1309,17 @@ async def _check_hosted_details(
         problems.add("eventType", "uSync can't host a convention. List it instead.")
     with problems.gathering():
         settings = await _check_hosted_settings(owner_id, form, db)
-    with problems.gathering():
-        venue = _venue(form)
+    venue = ""
+    address: LanAddress | None = None
+    if form.event_type == "lan":
+        with problems.gathering():
+            # POST /brackets takes the place as free text until #174 removes it.
+            if isinstance(form, EventCreate):
+                venue = required(form.venue.strip() or None, "venue", "Add where the LAN is held.")
+            else:
+                address = lan_address.address_to_publish(form)
     problems.raise_if_any()
-    return _HostedDetails(settings, venue)
+    return _HostedDetails(settings, venue, address)
 
 
 async def _check_hosted_settings(
@@ -1312,12 +1352,6 @@ async def _check_hosted_settings(
         admins = await _check_new_admins(owner_id, form.admins or [], db)
     problems.raise_if_any()
     return _HostedSettings(bracket_format, picked, team_size, best_of, money_columns, admins)
-
-
-def _venue(form: HostedEventForm) -> str:
-    if form.event_type != "lan":
-        return ""
-    return required((form.venue or "").strip() or None, "venue", "Add where the LAN is held.")
 
 
 async def publish_hosted_event(
@@ -1443,6 +1477,7 @@ def _new_event_facts(
         team_size=checked.details.settings.team_size,
         description=form.description or "",
         venue=checked.details.venue,
+        address=checked.details.address,
     )
 
 

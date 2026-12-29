@@ -6,8 +6,17 @@ from sqlalchemy import delete, select, text
 
 from app.core.db import AsyncSessionLocal
 from app.core.results import affected_rows
+from app.core.supabase import connect_supabase
 from app.models.teams import TeamInvites
-from app.services import event_drafts, event_issues, event_money, match_chats, matches, payouts
+from app.services import (
+    event_drafts,
+    event_images,
+    event_issues,
+    event_money,
+    match_chats,
+    matches,
+    payouts,
+)
 from app.services.notifications import delete_old_read
 
 logger = logging.getLogger(__name__)
@@ -19,7 +28,7 @@ logger = logging.getLogger(__name__)
 #   a result close themselves;
 # - read notifications older than 90 days, and answered team invites older than 90 days, are
 #   deleted;
-# - draft events nobody has edited for 30 days are deleted;
+# - draft events nobody has edited for 30 days are deleted, then their images;
 # - events with money that reach their start time short of their minimum entrants are cancelled
 #   and everyone is refunded (each event row-locked with SKIP LOCKED, so a request working on it
 #   isn't waited on; the next tick picks it up);
@@ -62,9 +71,11 @@ async def sweep_once() -> None:
         )
         await db.commit()
         await payouts.alert_held(held)
+        if drafts.files:
+            await event_images.delete_files(drafts.files, await connect_supabase())
         if chats_closed:
             logger.info("Bracket sweep: %s match chats closed.", chats_closed)
-        if raised or stalled or removed or invites or drafts or cancelled or paid:
+        if raised or stalled or removed or invites or drafts.total or cancelled or paid:
             logger.info(
                 "Bracket sweep: %s one-sided reports and %s stalled matches queued, %s notifications, %s invites and %s draft events deleted, "
                 "%s events cancelled below their minimum, %s paid out.",
@@ -72,7 +83,7 @@ async def sweep_once() -> None:
                 stalled,
                 removed,
                 invites,
-                drafts,
+                drafts.total,
                 cancelled,
                 paid,
             )

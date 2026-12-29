@@ -151,6 +151,19 @@ def unfinished_clause() -> ColumnElement[bool]:
     return and_(~cancelled_clause(), ~past_event_clause())
 
 
+def not_over_clause() -> ColumnElement[bool]:
+    """
+    unfinished_clause, but without the hosted events that are Completed and wait to be Paid-Out.
+    """
+
+    completed = exists(
+        select(BracketEvents.id)
+        .where(BracketEvents.event_id == Events.id, bracket_complete_clause())
+        .correlate(Events)
+    )
+    return and_(unfinished_clause(), ~and_(Events.hosting == "hosted", completed))
+
+
 def in_listings_clause() -> ColumnElement[bool]:
     """What players are shown in listings."""
 
@@ -324,12 +337,15 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     # Views and actions before there's an event: every stage.
     "manage_event": _every_stage(),
     "act_as_event_owner": _every_stage(),
+    "see_address": _every_stage(),
     "post_listed_event": _every_stage(),
     "post_hosted_event": _every_stage(),
     "reconcile_listed_bracket_entrants": _every_stage(),
     "edit_best_of": _read_only(),
     # Live and Completed drop the frozen fields and refuse reopening: allowed_edits.
     "edit_details": _read_only(),
+    # Only a listed event's (LISTED_STAGE_RULES).
+    "edit_listed_details": _every_stage(),
     # Once underway, a "start time moved" notice would mislead everyone entered. A listed LAN's own
     # stage decides instead (LISTED_STAGE_RULES), and staff only delay those.
     "delay": _until_live("The bracket is live, so the start can't be delayed."),
@@ -418,11 +434,15 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
 
 # Actions on a whole event, listed or hosted, rather than on its bracket.
 WholeEventAction = Literal[
+    # A hosted event's, and a listed one's: event_permissions.editing_details picks.
+    "edit_details",
+    "edit_listed_details",
     "cancel_event",
     "cancel_any_event",
     "convert_event",
     "delete_event",
     "delete_any_event",
+    "see_address",
     # Only on a listed LAN, while it has no bracket to act on.
     "create_listed_bracket",
 ]
@@ -436,6 +456,9 @@ _STARTED_CANT_DELETE = "This event has started, so only uSync can delete it. Con
 
 # When a listed event allows an action, by its own stage. A listed LAN's bracket has no say.
 LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
+    "edit_listed_details": StageRule(
+        {"complete": "This event is over, so it can't be changed.", "cancelled": CANCELLED}
+    ),
     # Once it has started, a later start would make it Upcoming again, when its owner can cancel
     # and delete it and team passes are on sale.
     "delay": StageRule(
@@ -468,6 +491,7 @@ LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
         }
     ),
     "delete_any_event": StageRule({}),
+    "see_address": StageRule({}),
     "create_listed_bracket": StageRule(
         {"cancelled": "This LAN was cancelled, so it can't have a bracket."}
     ),

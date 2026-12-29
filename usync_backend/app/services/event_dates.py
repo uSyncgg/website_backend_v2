@@ -51,16 +51,28 @@ def _day(day: date) -> str:
     return f"{day:%B} {day.day}, {day.year}"
 
 
-def lan_dates(event: Events) -> str:
+def event_dates(event: Events) -> str | None:
     """
-    venue_dates for a LAN's event. Only one posted as hosted can have no last day or timezone: it shows
-    the day it starts.
+    venue_dates for any event. One with no last day shows the day it starts, and one with no start
+    has no dates.
     """
 
     if event.starts_at is None:
-        raise ValueError(f"Event {event.id} has no start, so it isn't a LAN")
-    if event.hosting == "hosted" and event.end_date is None:
-        return _day(event.starts_at.astimezone(DEFAULT_TIMEZONE).date())
+        return None
     if event.end_date is None or event.timezone is None:
-        raise ValueError(f"Event {event.id} has no last day or timezone, so it isn't a listed LAN")
+        timezone = ZoneInfo(event.timezone) if event.timezone else DEFAULT_TIMEZONE
+        return _day(event.starts_at.astimezone(timezone).date())
     return venue_dates(event.starts_at, event.end_date, event.timezone)
+
+
+def lan_dates(event: Events) -> str:
+    """
+    event_dates for a LAN's event. Only one posted as hosted can have no last day or timezone.
+    """
+
+    dates = event_dates(event)
+    if dates is None:
+        raise ValueError(f"Event {event.id} has no start, so it isn't a LAN")
+    if event.hosting != "hosted" and (event.end_date is None or event.timezone is None):
+        raise ValueError(f"Event {event.id} has no last day or timezone, so it isn't a listed LAN")
+    return dates

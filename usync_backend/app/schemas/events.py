@@ -28,14 +28,15 @@ class LeaguesOut(BaseModel):
     url: str
     header_img: str
     banner_img: str
+    header_img_is_default: bool
     verified: bool
     stage: ListedStage
     path: str
     group: str | None
     is_hs: bool
     is_college: bool
-    seo_title: str | None
-    seo_description: str | None
+    seo_title: str
+    seo_description: str
     game: str
 
 
@@ -89,15 +90,17 @@ class LanFields(BaseModel):
     url: str
     header_img: str
     banner_img: str
+    header_img_is_default: bool
     verified: bool
     # Whether it's a Past Event.
     archived: bool
     path: str
     lat: float
     long: float
+    pin_is_approximate: bool = Field(description="Whether the pin is only near the venue")
     game: str
-    seo_title: str | None
-    seo_description: str | None
+    seo_title: str
+    seo_description: str
     usync_pass: bool
 
 
@@ -159,8 +162,11 @@ class TournamentOut(InformationPage):
     url: str
     header_img: str
     banner_img: str
+    header_img_is_default: bool
     verified: bool
     path: str
+    seo_title: str
+    seo_description: str
 
 
 class WagersOut(BaseModel):

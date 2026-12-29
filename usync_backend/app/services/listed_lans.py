@@ -1,5 +1,4 @@
 import uuid
-from typing import TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, Select, and_, select
@@ -12,28 +11,28 @@ from app.schemas.events import LansOut
 from app.services import event_lifecycle as lifecycle
 from app.services.event_dates import lan_dates
 from app.services.event_identity import team_size_label
+from app.services.event_images import ShownImages, shown_images
 from app.services.event_money import money
+from app.services.lan_address import pin_is_approximate
+from app.services.seo_text import SeoText, seo_text
 
 # What the API calls the game of a LAN that has none.
 CONVENTIONS = "Conventions"
 
 
-class LanFacts(TypedDict):
+class LanFacts(ShownImages, SeoText):
     """The fields of LanFields that a listed and a hosted LAN show the same way."""
 
     event_id: uuid.UUID
     name: str | None
     date: str
     location: str
-    header_img: str
-    banner_img: str
     verified: bool
     path: str | None
     lat: float
     long: float
+    pin_is_approximate: bool
     game: str
-    seo_title: str | None
-    seo_description: str | None
 
 
 def is_convention(event: Events) -> bool:
@@ -161,16 +160,15 @@ def lan_facts(lan: LanEvents) -> LanFacts:
         "name": event.name,
         "date": lan_dates(event),
         "location": lan.location,
-        "header_img": event.header_img,
-        "banner_img": event.banner_img,
-        "verified": event.verified,
+        **shown_images(event),
+        "verified": event.is_verified,
         "path": event.path,
         # The map leaves out a LAN at 0, 0.
         "lat": lan.lat or 0.0,
         "long": lan.long or 0.0,
+        "pin_is_approximate": pin_is_approximate(lan),
         "game": lan_game(event),
-        "seo_title": event.seo_title,
-        "seo_description": event.seo_description,
+        **seo_text(event, game=event.game.name if event.game else None, location=lan.location),
     }
 
 

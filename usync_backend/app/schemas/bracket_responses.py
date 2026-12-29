@@ -82,9 +82,26 @@ class BracketOut(Out):
     playoff: PlayoffStateOut | None
 
 
-class EventOut(Out):
+class ShownImagesOut(Out):
+    bannerImg: str
+    headerImg: str
+    headerImgIsDefault: bool
+
+
+class PinOut(Out):
+    """The event's pin on the map, as anyone may see it."""
+
+    # Null for an event with no pin.
+    lat: float | None
+    long: float | None
+    # Whether the pin is only near the venue.
+    pinIsApproximate: bool
+
+
+class EventOut(ShownImagesOut, PinOut):
     id: str
     name: str
+    verified: bool
     eventType: str
     game: str
     gameKey: str
@@ -145,11 +162,14 @@ class EventOut(Out):
     bracket: BracketOut | None
     # The bracket uSync staff run for a listed LAN's main event: no sign-ups, reports or chats.
     listedLan: bool = False
+    seoTitle: str
+    seoDescription: str
 
 
-class EventSummary(Out):
+class EventSummary(ShownImagesOut):
     id: str
     name: str
+    verified: bool
     eventType: str
     game: str
     gameTitle: str
@@ -182,7 +202,7 @@ class EventPage(Out):
     nextCursor: str | None
 
 
-class HostedEventCard(Out):
+class HostedEventCard(ShownImagesOut, PinOut):
     """
     A Hosted Event as the public game pages list it. Public on purpose: nothing host-only
     (open issues, admin flags, the viewer's entry) and nothing the event page wouldn't show.
@@ -190,6 +210,7 @@ class HostedEventCard(Out):
 
     id: str
     name: str
+    verified: bool
     eventType: str
     hostProfile: str | None
     hostName: str | None

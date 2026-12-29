@@ -18,9 +18,16 @@ os.environ.update(
         "SITEMAP_INVALIDATION_TOKEN": "test-sitemap-token",
         "RESEND_API_KEY": "re_test",
         "OPENAI_SECRET_KEY": "sk-test",
+        "NOMINATIM_CONTACT": "contact@example.com",
         "MONEY_ALERT_EMAIL": "money-alerts@example.com",
     }
 )
 # A live key, or an address that would send a library past its fake.
-for name in ("STRIPE_KEY", "STRIPE_LIVE_WEBHOOK_KEY", "OPENAI_BASE_URL", "RESEND_API_URL"):
+for name in (
+    "STRIPE_KEY",
+    "STRIPE_LIVE_WEBHOOK_KEY",
+    "OPENAI_BASE_URL",
+    "RESEND_API_URL",
+    "NOMINATIM_URL",
+):
     os.environ.pop(name, None)

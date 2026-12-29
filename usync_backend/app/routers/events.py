@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
+from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import (
@@ -10,13 +11,16 @@ from app.core.dependencies import (
     VerifiedEventsCache,
     get_after_commit,
     get_db,
+    get_openai,
     get_verified_cache,
     verify_sitemap_token,
     verify_supabase_jwt,
 )
-from app.core.limiter import MODERATE, limiter
+from app.core.limiter import MODERATE, STRICT_ADDRESS_SEARCH, STRICT_IMAGE_UPLOAD, limiter
 from app.models.host_data import WagerEvents, XpEvents
+from app.schemas.addresses import AddressPickIn, EventAddressOut
 from app.schemas.event_conversion import ConversionStartOut, ConvertedEventOut, SentConversionForm
+from app.schemas.event_images import OwnImagesOut
 from app.schemas.events import (
     LanBracketOut,
     LanInformationOut,
@@ -35,6 +39,8 @@ from app.services.event_converting import (
     convert_to_hosted,
 )
 from app.services.event_deleting import delete_event as delete_whole_event
+from app.services.event_editing import change_address, remove_image, upload_image
+from app.services.event_images import EventImage
 from app.services.event_pages import lan_information_page, tournament_information_page
 from app.services.events import (
     EventUnion,
@@ -56,6 +62,7 @@ from app.services.events import (
     league_parent_page,
 )
 from app.services.listed_brackets import published_bracket
+from app.services.published_address import EventAddressView, published_address
 
 router = APIRouter(prefix="/events", tags=["Events"])
 
@@ -291,6 +298,47 @@ async def cancel_event(
     return await cancel_as_owner(claims["sub"], event_id, db, after_commit)
 
 
+@router.get("/{event_id}/address", response_model=EventAddressOut)
+async def event_address(
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> EventAddressView:
+    """
+    The address an event's host typed and the match they picked, for its owner, its event admins
+    and uSync staff. Everyone else gets a 404, and public responses only have the city and state
+    and the pin.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await published_address(claims["sub"], event_id, db)
+
+
+@router.put("/{event_id}/address", response_model=EventAddressOut)
+@limiter.limit(STRICT_ADDRESS_SEARCH)
+async def change_event_address(
+    request: Request,
+    response: Response,
+    event_id: str,
+    body: AddressPickIn,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> EventAddressView:
+    """
+    Changes a published LAN's or convention's address to the match picked for it, for those who can
+    change its images. The match is looked up again, and the pin, city and state, and timezone all
+    follow it. The start stays the same moment. A 422 means the match isn't found any more, or that
+    in its timezone the event would end before the day it starts, and a 503 that the search is
+    down: all leave the event as it was.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await change_address(claims["sub"], event_id, body, db, after_commit)
+
+
 @router.get("/{event_id}/conversion", response_model=ConversionStartOut)
 async def conversion_starting_values(
     event_id: str,
@@ -331,6 +379,51 @@ async def convert_event(
     """
 
     return await convert_to_hosted(claims["sub"], event_id, body, db, after_commit)
+
+
+@router.put("/{event_id}/images/{image}", response_model=OwnImagesOut)
+@limiter.limit(STRICT_IMAGE_UPLOAD)
+async def upload_event_image(
+    request: Request,
+    response: Response,
+    event_id: str,
+    image: EventImage,
+    file: UploadFile = File(...),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    openai: AsyncOpenAI = Depends(get_openai),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> OwnImagesOut:
+    """
+    Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed
+    event's owner can, until it's over, and a hosted event's owner and event admins, until it has
+    paid out. Neither can once it's cancelled. Returns both of the event's own images.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await upload_image(claims["sub"], event_id, image, file, db, openai, after_commit)
+
+
+@router.delete("/{event_id}/images/{image}", response_model=OwnImagesOut)
+@limiter.limit(MODERATE)
+async def remove_event_image(
+    request: Request,
+    response: Response,
+    event_id: str,
+    image: EventImage,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> OwnImagesOut:
+    """
+    Removes the image, so uSync's default shows instead, for those who can upload one. Returns both
+    of the event's own images.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await remove_image(claims["sub"], event_id, image, db, after_commit)
 
 
 @router.delete("/{event_id}", status_code=204)

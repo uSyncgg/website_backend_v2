@@ -780,6 +780,110 @@
         }
       }
     },
+    "/events/{event_id}/address": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Event Address",
+        "description": "The address an event's host typed and the match they picked, for its owner, its event admins\nand uSync staff. Everyone else gets a 404, and public responses only have the city and state\nand the pin.\n\n::param event_id the event's own id, or its bracket's public id",
+        "operationId": "event_address_events__event_id__address_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventAddressOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Change Event Address",
+        "description": "Changes a published LAN's or convention's address to the match picked for it, for those who can\nchange its images. The match is looked up again, and the pin, city and state, and timezone all\nfollow it. The start stays the same moment. A 422 means the match isn't found any more, or that\nin its timezone the event would end before the day it starts, and a 503 that the search is\ndown: all leave the event as it was.\n\n::param event_id the event's own id, or its bracket's public id",
+        "operationId": "change_event_address_events__event_id__address_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressPickIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventAddressOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/events/{event_id}/conversion": {
       "get": {
         "tags": [
@@ -869,6 +973,136 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConvertedEventOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/events/{event_id}/images/{image}": {
+      "put": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Upload Event Image",
+        "description": "Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed\nevent's owner can, until it's over, and a hosted event's owner and event admins, until it has\npaid out. Neither can once it's cancelled. Returns both of the event's own images.\n\n::param event_id the event's own id, or its bracket's public id",
+        "operationId": "upload_event_image_events__event_id__images__image__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "banner",
+                "header"
+              ],
+              "type": "string",
+              "title": "Image"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_event_image_events__event_id__images__image__put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnImagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Remove Event Image",
+        "description": "Removes the image, so uSync's default shows instead, for those who can upload one. Returns both\nof the event's own images.\n\n::param event_id the event's own id, or its bracket's public id",
+        "operationId": "remove_event_image_events__event_id__images__image__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "banner",
+                "header"
+              ],
+              "type": "string",
+              "title": "Image"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnImagesOut"
                 }
               }
             }
@@ -3350,6 +3584,197 @@
         }
       }
     },
+    "/event-drafts/{draft_id}/address": {
+      "put": {
+        "tags": [
+          "Draft events"
+        ],
+        "summary": "Pickeventdraftaddress",
+        "description": "Saves a LAN's or convention's address with the match the host picked for it. The match is\nlooked up again, so its coordinates and timezone never come from the client. A 422 means it\nisn't found any more, a 503 that the search is down, and a 409 that the draft's address, city,\nstate or timezone was changed meanwhile: all leave the draft as it was. Saving a different\n`address` on the draft afterwards clears the match.",
+        "operationId": "pickEventDraftAddress_event_drafts__draft_id__address_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressPickIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventDraftOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/event-drafts/{draft_id}/images/{image}": {
+      "put": {
+        "tags": [
+          "Draft events"
+        ],
+        "summary": "Uploadeventdraftimage",
+        "description": "Uploads or replaces the draft's Banner or Header Image: a JPEG, PNG or WebP of up to 5 MB. A\nBanner Image is cropped to a centred square. Returns both of the draft's images.",
+        "operationId": "uploadEventDraftImage_event_drafts__draft_id__images__image__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Draft Id"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "banner",
+                "header"
+              ],
+              "type": "string",
+              "title": "Image"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_uploadEventDraftImage_event_drafts__draft_id__images__image__put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnImagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Draft events"
+        ],
+        "summary": "Removeeventdraftimage",
+        "description": "Removes the image, so uSync's default shows instead. Returns both of the draft's images.",
+        "operationId": "removeEventDraftImage_event_drafts__draft_id__images__image__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Draft Id"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "banner",
+                "header"
+              ],
+              "type": "string",
+              "title": "Image"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnImagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/event-drafts/{draft_id}/publish": {
       "post": {
         "tags": [
@@ -3397,6 +3822,53 @@
             }
           }
         }
+      }
+    },
+    "/addresses/search": {
+      "post": {
+        "tags": [
+          "Addresses"
+        ],
+        "summary": "Searchaddresses",
+        "description": "Up to 5 United States matches for an address. No matches means nothing was found, and a 503\nmeans the search is down. For a find button, not search-as-you-type.",
+        "operationId": "searchAddresses_addresses_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressSearchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressMatchesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/teams/me": {
@@ -6506,6 +6978,98 @@
   },
   "components": {
     "schemas": {
+      "AddressMatchOut": {
+        "properties": {
+          "reference": {
+            "type": "string",
+            "title": "Reference"
+          },
+          "address": {
+            "type": "string",
+            "title": "Address"
+          },
+          "city": {
+            "type": "string",
+            "title": "City"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "exact": {
+            "type": "boolean",
+            "title": "Exact",
+            "description": "Whether it's a building or venue. If not, its pin is shown as approximate."
+          }
+        },
+        "type": "object",
+        "required": [
+          "reference",
+          "address",
+          "city",
+          "state",
+          "exact"
+        ],
+        "title": "AddressMatchOut",
+        "description": "`reference` is what to send back when the host picks this match. It has no other meaning."
+      },
+      "AddressMatchesOut": {
+        "properties": {
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/AddressMatchOut"
+            },
+            "type": "array",
+            "title": "Matches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "matches"
+        ],
+        "title": "AddressMatchesOut"
+      },
+      "AddressPickIn": {
+        "properties": {
+          "address": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Address",
+            "description": "What the host typed and searched for"
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 601,
+            "minLength": 1,
+            "title": "Reference",
+            "description": "The picked match's `reference`, from POST /addresses/search"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "address",
+          "reference"
+        ],
+        "title": "AddressPickIn",
+        "description": "The match a host picked for an address. Anything else is refused, coordinates and timezone\nincluded: those only come from the lookup."
+      },
+      "AddressSearchIn": {
+        "properties": {
+          "address": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Address"
+          }
+        },
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "title": "AddressSearchIn"
+      },
       "AdminAccount": {
         "properties": {
           "id": {
@@ -7460,6 +8024,34 @@
           "picture"
         ],
         "title": "Body_updateTeamPicture_teams__team_id__picture_put"
+      },
+      "Body_uploadEventDraftImage_event_drafts__draft_id__images__image__put": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_uploadEventDraftImage_event_drafts__draft_id__images__image__put"
+      },
+      "Body_upload_event_image_events__event_id__images__image__put": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_event_image_events__event_id__images__image__put"
       },
       "BracketOut": {
         "properties": {
@@ -9055,6 +9647,41 @@
         ],
         "title": "EntrantOut"
       },
+      "EventAddressOut": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address",
+            "description": "As the host typed it"
+          },
+          "matchedAddress": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matchedaddress",
+            "description": "The match they picked for it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "address",
+          "matchedAddress"
+        ],
+        "title": "EventAddressOut",
+        "description": "Both null for an event with no address, such as an online one or an older LAN."
+      },
       "EventCancelIn": {
         "properties": {
           "reason": {
@@ -9442,546 +10069,6 @@
         ],
         "title": "EventDelayData"
       },
-      "EventDraftFields": {
-        "properties": {
-          "hostProfile": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hostprofile"
-          },
-          "gameTitle": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gametitle"
-          },
-          "gameMode": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gamemode"
-          },
-          "platform": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^(pc_allowed|console_only)$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Platform"
-          },
-          "teamSize": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^([1-9]|10)v([1-9]|10)$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Teamsize"
-          },
-          "bestOf": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 9.0,
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bestof"
-          },
-          "hosting": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "listed",
-                  "hosted"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hosting"
-          },
-          "eventType": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "league",
-                  "lan",
-                  "tournament",
-                  "convention"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Eventtype"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 5000
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "game": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 60,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Game"
-          },
-          "startsAt": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Startsat"
-          },
-          "headerImg": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 2048
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Headerimg"
-          },
-          "bannerImg": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 2048
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bannerimg"
-          },
-          "entryFeeCents": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 2147483647.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Entryfeecents"
-          },
-          "prizeFunding": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "guaranteed",
-                  "entry_funded"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prizefunding"
-          },
-          "guaranteeCents": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 10000000.0,
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Guaranteecents"
-          },
-          "hostCutBps": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 5000.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hostcutbps"
-          },
-          "payoutStructure": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "integer"
-                },
-                "type": "array",
-                "maxItems": 16,
-                "minItems": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Payoutstructure"
-          },
-          "admins": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array",
-                "maxItems": 10
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Admins"
-          },
-          "format": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 40,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Format"
-          },
-          "ruleset": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ruleset"
-          },
-          "finalBestOf": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 9.0,
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Finalbestof"
-          },
-          "maxEntrants": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 1024.0,
-                "minimum": 2.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Maxentrants"
-          },
-          "minEntrants": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 1024.0,
-                "minimum": 2.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Minentrants"
-          },
-          "restrictions": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string",
-                  "maxLength": 200,
-                  "minLength": 1
-                },
-                "type": "array",
-                "maxItems": 10
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Restrictions"
-          },
-          "entryFee": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 40
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Entryfee"
-          },
-          "prize": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prize"
-          },
-          "noShowMinutes": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 240.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Noshowminutes"
-          },
-          "signupForm": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SignupForm"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "venue": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Venue"
-          },
-          "payments": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PaymentsData"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "externalUrl": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 2048
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Externalurl"
-          },
-          "prizeCents": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 2147483647.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prizecents"
-          },
-          "prizeBasis": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "guaranteed",
-                  "entrant_based"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prizebasis"
-          },
-          "regions": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string",
-                  "enum": [
-                    "ALL",
-                    "NA",
-                    "USA",
-                    "EU",
-                    "UK",
-                    "APAC",
-                    "OCE",
-                    "SA",
-                    "ME"
-                  ]
-                },
-                "type": "array",
-                "maxItems": 9
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Regions"
-          },
-          "skills": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string",
-                  "maxLength": 60,
-                  "minLength": 1
-                },
-                "type": "array",
-                "maxItems": 20
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Skills"
-          },
-          "location": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Location"
-          },
-          "endDate": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Enddate"
-          },
-          "timezone": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Timezone"
-          }
-        },
-        "type": "object",
-        "title": "EventDraftFields",
-        "description": "Everything a draft's form can hold, for listed and hosted events together, so a draft can\nswitch between them without losing anything."
-      },
       "EventDraftForm": {
         "properties": {
           "hostProfile": {
@@ -10140,30 +10227,6 @@
             ],
             "title": "Startsat"
           },
-          "headerImg": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 2048
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Headerimg"
-          },
-          "bannerImg": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 2048
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bannerimg"
-          },
           "entryFeeCents": {
             "anyOf": [
               {
@@ -10377,17 +10440,52 @@
               }
             ]
           },
-          "venue": {
+          "address": {
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 200
+                "maxLength": 300
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Venue"
+            "title": "Address"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[^\\d,\\r\\n\\t]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           },
           "payments": {
             "anyOf": [
@@ -10482,18 +10580,6 @@
             ],
             "title": "Skills"
           },
-          "location": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Location"
-          },
           "endDate": {
             "anyOf": [
               {
@@ -10505,17 +10591,6 @@
               }
             ],
             "title": "Enddate"
-          },
-          "timezone": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Timezone"
           }
         },
         "additionalProperties": false,
@@ -10531,7 +10606,7 @@
             "title": "Id"
           },
           "form": {
-            "$ref": "#/components/schemas/EventDraftFields"
+            "$ref": "#/components/schemas/SavedDraftFields"
           },
           "createdAt": {
             "type": "string",
@@ -10689,6 +10764,44 @@
       },
       "EventOut": {
         "properties": {
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "long": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long"
+          },
+          "pinIsApproximate": {
+            "type": "boolean",
+            "title": "Pinisapproximate"
+          },
+          "bannerImg": {
+            "type": "string",
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "type": "string",
+            "title": "Headerimg"
+          },
+          "headerImgIsDefault": {
+            "type": "boolean",
+            "title": "Headerimgisdefault"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -10696,6 +10809,10 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
           },
           "eventType": {
             "type": "string",
@@ -11018,12 +11135,27 @@
             "type": "boolean",
             "title": "Listedlan",
             "default": false
+          },
+          "seoTitle": {
+            "type": "string",
+            "title": "Seotitle"
+          },
+          "seoDescription": {
+            "type": "string",
+            "title": "Seodescription"
           }
         },
         "type": "object",
         "required": [
+          "lat",
+          "long",
+          "pinIsApproximate",
+          "bannerImg",
+          "headerImg",
+          "headerImgIsDefault",
           "id",
           "name",
+          "verified",
           "eventType",
           "game",
           "gameKey",
@@ -11072,7 +11204,9 @@
           "viewerCanAct",
           "viewerActsFor",
           "bracket",
-          "listedLan"
+          "listedLan",
+          "seoTitle",
+          "seoDescription"
         ],
         "title": "EventOut"
       },
@@ -11340,6 +11474,18 @@
       },
       "EventSummary": {
         "properties": {
+          "bannerImg": {
+            "type": "string",
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "type": "string",
+            "title": "Headerimg"
+          },
+          "headerImgIsDefault": {
+            "type": "boolean",
+            "title": "Headerimgisdefault"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -11347,6 +11493,10 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
           },
           "eventType": {
             "type": "string",
@@ -11527,8 +11677,12 @@
         },
         "type": "object",
         "required": [
+          "bannerImg",
+          "headerImg",
+          "headerImgIsDefault",
           "id",
           "name",
+          "verified",
           "eventType",
           "game",
           "gameTitle",
@@ -12112,6 +12266,44 @@
       },
       "HostedEventCard": {
         "properties": {
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "long": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long"
+          },
+          "pinIsApproximate": {
+            "type": "boolean",
+            "title": "Pinisapproximate"
+          },
+          "bannerImg": {
+            "type": "string",
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "type": "string",
+            "title": "Headerimg"
+          },
+          "headerImgIsDefault": {
+            "type": "boolean",
+            "title": "Headerimgisdefault"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -12119,6 +12311,10 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
           },
           "eventType": {
             "type": "string",
@@ -12245,8 +12441,15 @@
         },
         "type": "object",
         "required": [
+          "lat",
+          "long",
+          "pinIsApproximate",
+          "bannerImg",
+          "headerImg",
+          "headerImgIsDefault",
           "id",
           "name",
+          "verified",
           "eventType",
           "hostProfile",
           "hostName",
@@ -12557,6 +12760,10 @@
             "type": "string",
             "title": "Banner Img"
           },
+          "header_img_is_default": {
+            "type": "boolean",
+            "title": "Header Img Is Default"
+          },
           "verified": {
             "type": "boolean",
             "title": "Verified"
@@ -12577,30 +12784,21 @@
             "type": "number",
             "title": "Long"
           },
+          "pin_is_approximate": {
+            "type": "boolean",
+            "title": "Pin Is Approximate",
+            "description": "Whether the pin is only near the venue"
+          },
           "game": {
             "type": "string",
             "title": "Game"
           },
           "seo_title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Seo Title"
           },
           "seo_description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Seo Description"
           },
           "usync_pass": {
@@ -12621,11 +12819,13 @@
           "url",
           "header_img",
           "banner_img",
+          "header_img_is_default",
           "verified",
           "archived",
           "path",
           "lat",
           "long",
+          "pin_is_approximate",
           "game",
           "seo_title",
           "seo_description",
@@ -12686,6 +12886,10 @@
             "type": "string",
             "title": "Banner Img"
           },
+          "header_img_is_default": {
+            "type": "boolean",
+            "title": "Header Img Is Default"
+          },
           "verified": {
             "type": "boolean",
             "title": "Verified"
@@ -12706,30 +12910,21 @@
             "type": "number",
             "title": "Long"
           },
+          "pin_is_approximate": {
+            "type": "boolean",
+            "title": "Pin Is Approximate",
+            "description": "Whether the pin is only near the venue"
+          },
           "game": {
             "type": "string",
             "title": "Game"
           },
           "seo_title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Seo Title"
           },
           "seo_description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Seo Description"
           },
           "usync_pass": {
@@ -12757,11 +12952,13 @@
           "url",
           "header_img",
           "banner_img",
+          "header_img_is_default",
           "verified",
           "archived",
           "path",
           "lat",
           "long",
+          "pin_is_approximate",
           "game",
           "seo_title",
           "seo_description",
@@ -12920,6 +13117,10 @@
             "type": "string",
             "title": "Banner Img"
           },
+          "header_img_is_default": {
+            "type": "boolean",
+            "title": "Header Img Is Default"
+          },
           "verified": {
             "type": "boolean",
             "title": "Verified"
@@ -12958,25 +13159,11 @@
             "title": "Is College"
           },
           "seo_title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Seo Title"
           },
           "seo_description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Seo Description"
           },
           "game": {
@@ -12995,6 +13182,7 @@
           "url",
           "header_img",
           "banner_img",
+          "header_img_is_default",
           "verified",
           "stage",
           "path",
@@ -13579,6 +13767,35 @@
         ],
         "title": "OrgSettings"
       },
+      "OwnImagesOut": {
+        "properties": {
+          "bannerImg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headerimg"
+          }
+        },
+        "type": "object",
+        "title": "OwnImagesOut",
+        "description": "The images of a draft's or published event's own, each null while uSync's default stands in.\nThe header is here even if the event isn't verified, so its page still shows the default one."
+      },
       "PassField": {
         "properties": {
           "key": {
@@ -13719,6 +13936,51 @@
         "type": "object",
         "title": "PaymentsData",
         "description": "The passes a host sells for an event."
+      },
+      "PickedMatch": {
+        "properties": {
+          "address": {
+            "type": "string",
+            "title": "Address"
+          },
+          "city": {
+            "type": "string",
+            "title": "City"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "exact": {
+            "type": "boolean",
+            "title": "Exact",
+            "description": "Whether it's a building or venue. If not, its pin is shown as approximate."
+          },
+          "latitude": {
+            "type": "number",
+            "title": "Latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "title": "Longitude"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "address",
+          "city",
+          "state",
+          "exact",
+          "latitude",
+          "longitude",
+          "timezone"
+        ],
+        "title": "PickedMatch",
+        "description": "A match as the lookup gave it when it was picked, kept so that it's never asked for again."
       },
       "PlayerPublic": {
         "properties": {
@@ -14773,6 +15035,566 @@
           "action"
         ],
         "title": "Ruling"
+      },
+      "SavedDraftFields": {
+        "properties": {
+          "hostProfile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostprofile"
+          },
+          "gameTitle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gametitle"
+          },
+          "gameMode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gamemode"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(pc_allowed|console_only)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "teamSize": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([1-9]|10)v([1-9]|10)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teamsize"
+          },
+          "bestOf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bestof"
+          },
+          "hosting": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "listed",
+                  "hosted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosting"
+          },
+          "eventType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "league",
+                  "lan",
+                  "tournament",
+                  "convention"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eventtype"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "game": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game"
+          },
+          "startsAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startsat"
+          },
+          "entryFeeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entryfeecents"
+          },
+          "prizeFunding": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "guaranteed",
+                  "entry_funded"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizefunding"
+          },
+          "guaranteeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guaranteecents"
+          },
+          "hostCutBps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 5000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostcutbps"
+          },
+          "payoutStructure": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array",
+                "maxItems": 16,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payoutstructure"
+          },
+          "admins": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admins"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "ruleset": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ruleset"
+          },
+          "finalBestOf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finalbestof"
+          },
+          "maxEntrants": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1024.0,
+                "minimum": 2.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxentrants"
+          },
+          "minEntrants": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1024.0,
+                "minimum": 2.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minentrants"
+          },
+          "restrictions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restrictions"
+          },
+          "entryFee": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entryfee"
+          },
+          "prize": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prize"
+          },
+          "noShowMinutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 240.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noshowminutes"
+          },
+          "signupForm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignupForm"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[^\\d,\\r\\n\\t]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "payments": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentsData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "externalUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Externalurl"
+          },
+          "prizeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizecents"
+          },
+          "prizeBasis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "guaranteed",
+                  "entrant_based"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizebasis"
+          },
+          "regions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "ALL",
+                    "NA",
+                    "USA",
+                    "EU",
+                    "UK",
+                    "APAC",
+                    "OCE",
+                    "SA",
+                    "ME"
+                  ]
+                },
+                "type": "array",
+                "maxItems": 9
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regions"
+          },
+          "skills": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skills"
+          },
+          "endDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enddate"
+          },
+          "addressMatch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PickedMatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bannerImg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headerimg"
+          }
+        },
+        "type": "object",
+        "title": "SavedDraftFields",
+        "description": "A draft's form as its owner reads it. Only uploads change its images, and only picking an\naddress sets its match, never the form."
       },
       "SeedsUpdate": {
         "properties": {
@@ -16552,6 +17374,10 @@
             "type": "string",
             "title": "Banner Img"
           },
+          "header_img_is_default": {
+            "type": "boolean",
+            "title": "Header Img Is Default"
+          },
           "verified": {
             "type": "boolean",
             "title": "Verified"
@@ -16559,6 +17385,14 @@
           "path": {
             "type": "string",
             "title": "Path"
+          },
+          "seo_title": {
+            "type": "string",
+            "title": "Seo Title"
+          },
+          "seo_description": {
+            "type": "string",
+            "title": "Seo Description"
           }
         },
         "type": "object",
@@ -16587,8 +17421,11 @@
           "url",
           "header_img",
           "banner_img",
+          "header_img_is_default",
           "verified",
-          "path"
+          "path",
+          "seo_title",
+          "seo_description"
         ],
         "title": "TournamentOut",
         "description": "A tournament's information page. A hosted one's `url` is its bracket's public page."

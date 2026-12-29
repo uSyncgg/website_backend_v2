@@ -2,7 +2,6 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
-from zoneinfo import available_timezones
 
 from pydantic import (
     AfterValidator,
@@ -13,6 +12,7 @@ from pydantic import (
 
 from app.models.brackets import PaymentsData
 from app.models.host_data import Hosting, PrizeBasis, Region
+from app.schemas.addresses import AddressFields, PickedAddressFields
 from app.schemas.brackets import (
     AdminPicks,
     BestOf,
@@ -32,16 +32,13 @@ from app.schemas.brackets import (
     Restrictions,
     SignupForm,
     TeamSizeText,
-    Venue,
     within_supported_years,
 )
+from app.schemas.event_images import OwnImagesOut
 from app.schemas.form_reading import RefusesUnknownKeys
 
 # A convention is published as a listed LAN, so this is the only place it has a type of its own.
 DraftEventType = Literal["league", "lan", "tournament", "convention"]
-
-# "localtime" is the server's own setting. Postgres doesn't know it, and stores the others.
-TIMEZONES = frozenset(available_timezones() - {"localtime"})
 
 
 def _absolute_https(url: str) -> str:
@@ -56,12 +53,6 @@ def _absolute_https(url: str) -> str:
     return url
 
 
-def _known_timezone(timezone: str) -> str:
-    if timezone not in TIMEZONES:
-        raise ValueError("Pick a timezone, such as America/New_York.")
-    return timezone
-
-
 ExternalUrl = Annotated[
     str,
     StringConstraints(strip_whitespace=True, max_length=2048),
@@ -69,13 +60,10 @@ ExternalUrl = Annotated[
 ]
 DraftStart = Annotated[AwareDatetime, AfterValidator(within_supported_years)]
 LastDay = Annotated[date, AfterValidator(within_supported_years)]
-Timezone = Annotated[str, AfterValidator(_known_timezone)]
 # What a listed event's money columns can hold. uSync never handles that money, so there's no cap.
 ListedCents = Annotated[int, Field(ge=0, le=2_147_483_647)]
 ProfilePublicId = Annotated[str, Field(min_length=1, max_length=64)]
 SkillLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
-# Kept as the client sent them until uploads exist (#172).
-ImageReference = Annotated[str, Field(max_length=2048)]
 
 
 class EventSetupFields(EventFields):
@@ -122,19 +110,20 @@ class SharedDraftFields(EventSetupFields):
     game: GameKey | None = None
     # Needs its UTC offset, or publishing couldn't tell whether it has passed.
     starts_at: DraftStart | None = None
-    header_img: ImageReference | None = None
-    banner_img: ImageReference | None = None
 
 
-class HostedDraftFields(HostedSetupFields, SharedDraftFields):
-    """What publishing a hosted event reads from a draft."""
+class HostedFormFields(AddressFields, HostedSetupFields, SharedDraftFields):
+    """What a host fills in for a hosted event."""
 
-    venue: Venue | None = None
     payments: PaymentsData | None = None
 
 
-class ListedDraftFields(SharedDraftFields):
-    """What publishing a listed event reads from a draft."""
+class HostedDraftFields(PickedAddressFields, HostedFormFields):
+    """What publishing a hosted event reads from a draft."""
+
+
+class ListedFormFields(AddressFields, SharedDraftFields):
+    """What a host fills in for a listed event."""
 
     external_url: ExternalUrl | None = None
     entry_fee_cents: ListedCents | None = None
@@ -142,12 +131,14 @@ class ListedDraftFields(SharedDraftFields):
     prize_basis: PrizeBasis | None = None
     regions: list[Region] | None = Field(default=None, max_length=9)
     skills: list[SkillLabel] | None = Field(default=None, max_length=20)
-    location: Venue | None = None
     end_date: LastDay | None = None
-    timezone: Timezone | None = None
 
 
-class EventDraftFields(ListedDraftFields, HostedDraftFields):
+class ListedDraftFields(PickedAddressFields, ListedFormFields):
+    """What publishing a listed event reads from a draft."""
+
+
+class EventDraftFields(ListedFormFields, HostedFormFields):
     """
     Everything a draft's form can hold, for listed and hosted events together, so a draft can
     switch between them without losing anything.
@@ -160,9 +151,16 @@ class EventDraftForm(EventDraftFields, RefusesUnknownKeys):
     known_fields = EventDraftFields
 
 
+class SavedDraftFields(OwnImagesOut, PickedAddressFields, EventDraftFields):
+    """
+    A draft's form as its owner reads it. Only uploads change its images, and only picking an
+    address sets its match, never the form.
+    """
+
+
 class EventDraftOut(CamelModel):
     id: uuid.UUID
-    form: EventDraftFields
+    form: SavedDraftFields
     created_at: datetime
     updated_at: datetime
 

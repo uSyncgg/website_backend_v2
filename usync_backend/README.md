@@ -43,3 +43,13 @@ too few are left, the run starts with `supabase db reset --local`. That also del
 stored files.
 
 Run one copy at a time: each test wipes the database the others are using.
+
+## Address search settings
+
+The address search uses OpenStreetMap's Nominatim, under its
+[usage policy](https://operations.osmfoundation.org/policies/nominatim/).
+
+- `NOMINATIM_CONTACT` (required, or the app won't start): an email address or URL sent with every
+  request, so its operators can reach us.
+- `NOMINATIM_URL` (optional): another Nominatim server's base URL, if we have to leave the public
+  one. Defaults to `https://nominatim.openstreetmap.org`.

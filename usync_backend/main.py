@@ -11,15 +11,17 @@ from openai import AsyncOpenAI
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIASGIMiddleware
 from stripe import StripeClient
-from supabase import acreate_client
 
 from app.core.db import AsyncSessionLocal, engine
+from app.core.dependencies import ListingCaches
 from app.core.error_handlers import domain_error_handler
 from app.core.errors import DomainError
 from app.core.limiter import limiter, rate_limit_exceeded_handler
 from app.core.middleware import add_process_time
 from app.core.settings import require_settings, required_setting
+from app.core.supabase import connect_supabase
 from app.routers import (
+    addresses,
     admin,
     brackets,
     chats,
@@ -42,6 +44,8 @@ from app.services import (
     STRIPE_SECRET_KEY_VARIABLE,
     STRIPE_WEBHOOK_SECRET_VARIABLE,
 )
+from app.services.address_lookup import CONTACT_VARIABLE as ADDRESS_LOOKUP_CONTACT_VARIABLE
+from app.services.city_pins import run_city_pin_sweeper
 from app.services.events import populate_verified_events_cache, populate_verified_events_type_cache
 from app.services.pass_holds import run_hold_sweeper
 from app.services.sitemap import get_sitemap_xml
@@ -63,6 +67,7 @@ REQUIRED_SETTINGS = (
     "SITEMAP_INVALIDATION_TOKEN",
     "RESEND_API_KEY",
     "OPENAI_SECRET_KEY",
+    ADDRESS_LOOKUP_CONTACT_VARIABLE,
 )
 
 
@@ -81,9 +86,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.sitemap_cache = TTLCache(maxsize=1, ttl=3600)
     app.state.verified_cache = TTLCache(maxsize=len(GAMES) + len(EVENT_TYPES), ttl=3600)
     app.state.jwk_client = PyJWKClient(required_setting("SUPABASE_JWTK_URL"), cache_keys=True)
-    app.state.supabase = await acreate_client(
-        required_setting("SUPABASE_URL"), required_setting("SUPABASE_SECRET_KEY")
-    )
+    app.state.supabase = await connect_supabase()
     app.state.openai = AsyncOpenAI(
         api_key=required_setting("OPENAI_SECRET_KEY"), timeout=10.0, max_retries=2
     )
@@ -93,12 +96,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await populate_verified_events_cache(db, app.state.verified_cache)
         await populate_verified_events_type_cache(db, app.state.verified_cache)
 
+    listing_caches = ListingCaches(app.state.sitemap_cache, app.state.verified_cache)
     hold_sweeper = asyncio.create_task(run_hold_sweeper(app.state.stripe))
     bracket_sweeper = asyncio.create_task(run_bracket_sweeper())
+    city_pin_sweeper = asyncio.create_task(run_city_pin_sweeper(listing_caches))
 
     yield
 
-    for task in (hold_sweeper, bracket_sweeper):
+    for task in (hold_sweeper, bracket_sweeper, city_pin_sweeper):
         task.cancel()
         try:
             await task
@@ -136,6 +141,7 @@ app.include_router(users.router)
 app.include_router(admin.router)
 app.include_router(event_claims.router)
 app.include_router(event_drafts.router)
+app.include_router(addresses.router)
 app.include_router(teams.router)
 app.include_router(brackets.router)
 app.include_router(brackets.notifications_router)

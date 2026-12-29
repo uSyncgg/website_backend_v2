@@ -24,6 +24,7 @@ dependencies = [
     "sqlalchemy>=2.0.50",
     "stripe>=15.2.0",
     "supabase>=2.31.0",
+    "timezonefinder>=9.3.0",
     "uvicorn>=0.48.0",
 ]
 

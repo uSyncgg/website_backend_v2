@@ -5,6 +5,7 @@ import pytest
 
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.completed_events import complete_event
+from tests.support.event_images import DEFAULT_BANNER, LAN_HEADER, OTHER_HEADER
 from tests.support.event_records import stored_bracket
 from tests.support.hosted_events import (
     ENTRY_FUNDED,
@@ -57,17 +58,20 @@ async def test_a_hosted_lan_has_an_information_page(client: httpx.AsyncClient):
         "details": ["Bring a pad.", "Doors open at 9.", "4v4"],
         "fee_details": ["$5.00 per player", "Prize pool based on entrants"],
         "url": f"https://www.usync.gg/brackets/{public_id}",
-        "header_img": "pending",
-        "banner_img": "pending",
+        "header_img": LAN_HEADER,
+        "banner_img": DEFAULT_BANNER,
+        "header_img_is_default": True,
         "verified": False,
         "stage": "registration",
         "archived": False,
         "path": "/friday-cup",
         "lat": 0,
         "long": 0,
+        "pin_is_approximate": False,
         "game": "Rocket League",
-        "seo_title": None,
-        "seo_description": None,
+        "seo_title": "Friday Cup - Rocket League",
+        "seo_description": "4v4 Rocket League LAN in Toledo, OH, January 1, 2030."
+        " Bring a pad. Doors open at 9.",
         "usync_pass": False,
     }
 
@@ -144,11 +148,14 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
         "prize_cents": None,
         "prize_basis": "entrant_based",
         "url": f"https://www.usync.gg/brackets/{public_id}",
-        "header_img": "pending",
-        "banner_img": "pending",
+        "header_img": OTHER_HEADER,
+        "banner_img": DEFAULT_BANNER,
+        "header_img_is_default": True,
         "verified": False,
         "stage": "registration",
         "path": "/friday-cup",
+        "seo_title": "Friday Cup - Halo",
+        "seo_description": "4v4 Halo tournament, January 1, 2030. Bring a pad.",
     }
 
 

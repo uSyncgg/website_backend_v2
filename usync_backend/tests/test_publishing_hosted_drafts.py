@@ -9,12 +9,14 @@ from app.services import event_limit
 from tests.support.accounts import Account, add_player_profile, create_account
 from tests.support.event_drafts import (
     draft_ids,
+    pick_first_match,
     publish_draft,
     save,
     saved_form,
     start_draft,
     start_outdated_draft,
 )
+from tests.support.fake_nominatim import CONVENTION_CENTER_ADDRESS
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.hosted_events import (
     FROZEN,
@@ -244,14 +246,14 @@ async def test_a_draft_without_a_kind_still_hears_what_every_event_needs(
     )
 
 
-async def test_a_hosted_lan_draft_needs_its_venue(client: httpx.AsyncClient):
+async def test_a_hosted_lan_draft_needs_its_address(client: httpx.AsyncClient):
     host = await create_account("host")
     draft_id = await start_draft(client, host, **hosted_form(host, eventType="lan"))
 
     refused = await publish_draft(client, host, draft_id)
 
-    assert_refused_for(refused, {"venue": "Add where the LAN is held."})
-    await save(client, host, draft_id, venue="Columbus, OH")
+    assert_refused_for(refused, {"address": "Add where the event is held."})
+    await pick_first_match(client, host, draft_id, CONVENTION_CENTER_ADDRESS)
     json_object(await publish_draft(client, host, draft_id))
     [event] = await hosted_events(client, host)
     assert (await event_page(client, event["id"]))["venue"] == "Columbus, OH"
@@ -327,9 +329,8 @@ async def test_fields_a_hosted_event_doesnt_use_are_ignored_even_when_unusable(
         "prizeCents": -1,
         "regions": ["MARS"],
         "timezone": "Ohio",
-        "location": "x" * 201,
         # Only LANs have one.
-        "venue": "x" * 201,
+        "address": "x" * 301,
         "signupForm": {"questions": [{"label": "Region", "renamedField": "old"}], "old": 1},
         "payments": {"tiers": [{"name": "VIP", "renamedField": "old"}], "old": 1},
     }

@@ -7,6 +7,7 @@ import httpx2
 import pytest
 
 from tests.support import local_database
+from tests.support.fake_nominatim import FakeNominatim
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.fake_resend import FakeResend
 from tests.support.fake_stripe import FakeStripe
@@ -20,7 +21,7 @@ class FakeService(Protocol):
 
 class OutsideServices:
     """
-    Answers the app's calls to Stripe, Resend and OpenAI, and blocks every other call out of this
+    Answers the app's calls to Stripe, Resend, OpenAI and Nominatim, and blocks every other call out of this
     process except to the local database. Blocked calls are remembered, so they fail the test even
     when the app catches the error.
     """
@@ -29,11 +30,13 @@ class OutsideServices:
         self.stripe = FakeStripe()
         self.resend = FakeResend()
         self.openai = FakeOpenAI()
+        self.nominatim = FakeNominatim()
         self.unexpected_calls: list[str] = []
         self._fakes: dict[str, FakeService] = {
             "api.stripe.com": self.stripe,
             "api.resend.com": self.resend,
             "api.openai.com": self.openai,
+            "nominatim.openstreetmap.org": self.nominatim,
         }
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -54,7 +57,12 @@ class OutsideServices:
     def _replace_transports(self, library, monkeypatch: pytest.MonkeyPatch) -> None:
         def respond(request, body: bytes) -> OutsideResponse:
             outside_request = OutsideRequest(
-                request.method, request.url.host, request.url.path, dict(request.headers), body
+                request.method,
+                request.url.host,
+                request.url.path,
+                dict(request.url.params),
+                dict(request.headers),
+                body,
             )
             fake = self._fakes.get(outside_request.host)
             response = fake.respond(outside_request) if fake else None

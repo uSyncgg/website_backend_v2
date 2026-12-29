@@ -9,11 +9,15 @@ Action = Literal[
     "manage_event",
     # Backs isEventOwner and the staff audit log's skip, so "is this the owner" has one answer.
     "act_as_event_owner",
+    # What a host typed can be more than the public pin says, such as a unit number.
+    "see_address",
     # A listed LAN's bracket takes its entrants from paid pass orders, which only staff see.
     "reconcile_listed_bracket_entrants",
     "edit_best_of",
     # Split from edit_best_of because a listed LAN's bracket only lets its best of change.
     "edit_details",
+    # Split from edit_details because that one, on a listed LAN, is about its staff-built bracket.
+    "edit_listed_details",
     "delay",
     "delay_any_lan",
     "remove_entrant",

@@ -86,6 +86,7 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     # ---- managing the event ----
     "edit_best_of": read_only(live=DROPPED, complete=DROPPED),
     "edit_other_details": read_only(),
+    "change_images": read_only(),
     # Closing when already closed, or once Live, is a 2xx that changes nothing visible.
     "close_signups": read_only(),
     # In Registration Open it's a 2xx no-op.
@@ -188,6 +189,11 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     "cancel_event_through_its_bracket": listed_stages(
         ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC
     ),
+    "change_images": listed_stages(
+        ALLOWED,
+        complete=Refused(409, "This event is over, so it can't be changed."),
+        cancelled=CANCELLED,
+    ),
     "convert_event": CONVERTING,
     "see_conversion_form": CONVERTING,
     "cancel_any_event": listed_stages(ALLOWED),
@@ -228,7 +234,8 @@ CASES = [
 # several actions, and one action can need several requests. Every other action is walked by its
 # own row, unless NOT_STAGE_GATED names it.
 ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
-    "edit_details": ("edit_other_details", "close_signups", "reopen_signups"),
+    "edit_details": ("edit_other_details", "change_images", "close_signups", "reopen_signups"),
+    "edit_listed_details": ("change_images",),
     "side_action": (
         "join_match_chat",
         "report_result",
@@ -250,6 +257,7 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
         # Views, shown in every stage.
         "manage_event",
         "act_as_event_owner",
+        "see_address",
         # Before there's an event.
         "post_listed_event",
         "post_hosted_event",

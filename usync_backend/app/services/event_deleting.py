@@ -10,12 +10,13 @@ from app.models.brackets import BracketEvents
 from app.models.host_data import Events
 from app.models.users import Profiles
 from app.services import bracket_access as access
-from app.services import event_identity, pass_holds
+from app.services import event_identity, event_images, pass_holds
 from app.services import event_lifecycle as lifecycle
 from app.services import event_money as money
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action
 from app.services.event_identity import EventAndBracket, facts_of
+from app.services.event_images import EventFile
 from app.services.naming import joined_names
 from app.services.notifications import notify
 
@@ -64,9 +65,10 @@ async def delete_event(
             "event_deleted",
             {"event_id": target.public_id, "event_name": target.name},
         )
-    await event_identity.delete_events([target.event.id], db)
+    files = await event_identity.delete_events([target.event.id], db)
     await db.commit()
     after_commit.listing_caches.clear()
+    await event_images.delete_files(files, after_commit.supabase)
 
 
 async def delete_by_bracket(
@@ -189,11 +191,13 @@ async def _require_finished(event_ids: Collection[uuid.UUID], db: AsyncSession) 
 
 async def delete_or_disown(
     user_id: str, leaving: Collection[EventAndBracket], db: AsyncSession
-) -> None:
+) -> list[EventFile]:
     """
     Deletes those of the events lock_events_left_by returned that their owner could delete now. The
     rest stay up without an owner, so another host can claim the listed ones; deleting the profile
-    takes it off them as their host.
+    takes it off them as their host. The caller commits.
+
+    ::return the deleted ones' images' files, for event_images.delete_files once that's committed
     """
 
     going: set[uuid.UUID] = set()
@@ -203,8 +207,9 @@ async def delete_or_disown(
         await pass_holds.lock_orders(target.event.id, db)
         if await _goes_with_owner(user_id, target, db):
             going.add(target.event.id)
-    await event_identity.delete_events(going, db)
+    files = await event_identity.delete_events(going, db)
     await event_identity.remove_owner({target.event.id for target in leaving} - going, db)
+    return files
 
 
 async def _goes_with_owner(user_id: str, target: EventAndBracket, db: AsyncSession) -> bool:

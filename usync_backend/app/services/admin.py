@@ -182,7 +182,7 @@ async def get_admin_events(db: AsyncSession) -> AdminEventsOut:
             case((Events.event_type == "lan", "LAN"), else_="LEAGUE").label("event_type"),
             func.coalesce(Games.name, CONVENTIONS).label("game"),
             Events.path,
-            Events.verified,
+            Events.is_verified.label("verified"),
             Events.updated_at,
             Events.user_id.is_not(None).label("host_owned"),
         )

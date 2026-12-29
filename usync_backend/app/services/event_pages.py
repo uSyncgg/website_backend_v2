@@ -15,6 +15,7 @@ from app.services import BASE_URL
 from app.services import event_lifecycle as lifecycle
 from app.services.bracket_access import bracket_event_of
 from app.services.event_identity import team_size_label
+from app.services.event_images import shown_images
 from app.services.listed_lans import (
     entry_fee_line,
     host_written_details,
@@ -25,6 +26,7 @@ from app.services.listed_lans import (
     prize_line,
 )
 from app.services.naming import profile_summary
+from app.services.seo_text import seo_text
 from app.services.stage_names import Stage
 
 # LANs' and tournaments' information pages, whose address stays the same when a listed event
@@ -135,10 +137,10 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
         "game_mode": game_mode,
         "team_size": team_size_label(event.team_size) if event.team_size else None,
         "starts_at": event.starts_at,
-        "header_img": event.header_img,
-        "banner_img": event.banner_img,
-        "verified": event.verified,
+        **shown_images(event),
+        "verified": event.is_verified,
         "path": event.path,
+        **seo_text(event, game=game),
     }
     if event.hosting == "hosted":
         return TournamentOut.model_validate(
