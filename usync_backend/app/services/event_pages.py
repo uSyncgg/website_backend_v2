@@ -137,7 +137,7 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
         "starts_at": event.starts_at,
         "header_img": event.header_img,
         "banner_img": event.banner_img,
-        "verified": event.verified,
+        "verified": event.is_verified,
         "path": event.path,
     }
     if event.hosting == "hosted":

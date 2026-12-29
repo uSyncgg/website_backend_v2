@@ -100,6 +100,13 @@ async def turn_off_bracket_hosting(account: Account) -> None:
         (await db.get_one(Profiles, account.profile_id)).bracket_hosting = False
 
 
+async def set_verified(account: Account, verified: bool = True) -> None:
+    """The account gains or loses verification, which uSync sets by hand."""
+
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(UsersParent, account.id)).verified = verified
+
+
 async def delete_own_account(
     client: httpx.AsyncClient, outside_services: OutsideServices, account: Account
 ) -> None:
