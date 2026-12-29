@@ -34,8 +34,9 @@ REFERENCE_TABLES = (
 )
 
 # Copies the schema Supabase sets up, without any rows, into the database named in $1. Cloning
-# `postgres` isn't possible, as Supabase's services are always connected to it. Policies on
-# realtime.messages are left out because our migrations create them, and they need our functions.
+# `postgres` isn't possible, as Supabase's services are always connected to it. Policies and
+# database-wide default permissions are left out because only our migrations add them, and the ones
+# in `postgres` can be from another branch.
 COPY_SUPABASE_SCHEMA = """
 set -e
 folder=$(mktemp -d)
@@ -43,7 +44,7 @@ trap 'rm -rf "$folder"' EXIT
 pg_dump -U supabase_admin --format=custom --schema-only --exclude-schema=public \\
     --exclude-schema=cron --exclude-extension=pg_cron --file="$folder/dump" postgres
 pg_restore --list "$folder/dump" > "$folder/everything"
-grep -v ' POLICY realtime messages ' "$folder/everything" > "$folder/contents"
+grep -vE ' (POLICY|DEFAULT ACL -) ' "$folder/everything" > "$folder/contents"
 pg_restore -U supabase_admin --exit-on-error --use-list="$folder/contents" --dbname="$1" "$folder/dump"
 """
 
@@ -143,18 +144,28 @@ def run_database() -> Iterator[None]:
         ) from error
     with closing(server):
         # Taken before the database exists, so another run can't mistake it for a leftover.
-        _take_lock(server, RUN_ID)
-        _drop_leftovers(server)
+        if not _take_lock(server, RUN_ID):
+            raise DatabaseNotBuiltError(
+                f"Another run is already using {DATABASE}. Start this one again."
+            )
         try:
-            _build(server)
+            _drop_leftovers(server)
+            _create(server)
+        except psycopg2.Error as error:
+            raise DatabaseNotBuiltError(f"Couldn't create the test database: {error}") from error
+        try:
+            _fill()
             yield
         finally:
             _drop(server, DATABASE)
 
 
-def _build(server: psycopg2.extensions.connection) -> None:
+def _create(server: psycopg2.extensions.connection) -> None:
     with server.cursor() as cursor:
         cursor.execute(f"CREATE DATABASE {DATABASE} OWNER postgres TEMPLATE template0")
+
+
+def _fill() -> None:
     try:
         _copy_supabase_schema()
         migrate()

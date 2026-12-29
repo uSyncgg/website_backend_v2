@@ -3,16 +3,33 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
 
 import psycopg2
 import pytest
 
-from tests.support.local_database import BACKEND_DIR, DATABASE, connect
+from tests.support.local_database import (
+    BACKEND_DIR,
+    DATABASE,
+    DatabaseNotBuiltError,
+    connect,
+    run_database,
+)
 
 # These start real runs of one tiny example, in run_examples/.
+
+
+def start_example(environment: dict[str, str]) -> subprocess.Popen[str]:
+    return subprocess.Popen(
+        [sys.executable, "-m", "pytest", "tests/run_examples/adds_an_account.py"],
+        cwd=BACKEND_DIR,
+        env=os.environ | environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
 
 
 class ExampleRun:
@@ -21,14 +38,7 @@ class ExampleRun:
     def __init__(self, folder: Path) -> None:
         folder.mkdir()
         self._folder = folder
-        self._process = subprocess.Popen(
-            [sys.executable, "-m", "pytest", "tests/run_examples/adds_an_account.py"],
-            cwd=BACKEND_DIR,
-            env=os.environ | {"RUN_EXAMPLE_FOLDER": str(folder)},
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
+        self._process = start_example({"RUN_EXAMPLE_FOLDER": str(folder)})
 
     def database(self) -> str:
         """Its database's name, once its test has added an account there."""
@@ -54,8 +64,11 @@ class ExampleRun:
         self._process.wait()
 
 
+StartRun = Callable[[], ExampleRun]
+
+
 @pytest.fixture
-def start_run(tmp_path: Path):
+def start_run(tmp_path: Path) -> Iterator[StartRun]:
     runs: list[ExampleRun] = []
 
     def start() -> ExampleRun:
@@ -92,7 +105,7 @@ def developers_table() -> Iterator[str]:
             cursor.execute(f"DROP TABLE public.{table}")
 
 
-def test_two_runs_at_once_dont_see_each_others_rows(start_run):
+def test_two_runs_at_once_dont_see_each_others_rows(start_run: StartRun):
     first, second = start_run(), start_run()
     names = {first.database(), second.database()}
 
@@ -103,7 +116,7 @@ def test_two_runs_at_once_dont_see_each_others_rows(start_run):
     assert not names & {DATABASE, "postgres"}
 
 
-def test_a_run_leaves_the_developers_database_alone(start_run, developers_table: str):
+def test_a_run_leaves_the_developers_database_alone(start_run: StartRun, developers_table: str):
     run = start_run()
     run.database()
     code, output = run.finish()
@@ -115,7 +128,7 @@ def test_a_run_leaves_the_developers_database_alone(start_run, developers_table:
 
 
 @pytest.mark.parametrize(("result", "exit_code"), [("pass", 0), ("fail", 1)])
-def test_a_runs_database_is_gone_after_it_ends(start_run, result: str, exit_code: int):
+def test_a_runs_database_is_gone_after_it_ends(start_run: StartRun, result: str, exit_code: int):
     run = start_run()
     name = run.database()
     assert name in databases()
@@ -126,7 +139,7 @@ def test_a_runs_database_is_gone_after_it_ends(start_run, result: str, exit_code
     assert name not in databases()
 
 
-def test_the_next_run_drops_a_killed_runs_database_but_not_a_live_runs(start_run):
+def test_the_next_run_drops_a_killed_runs_database_but_not_a_live_runs(start_run: StartRun):
     killed, live = start_run(), start_run()
     killed_name, live_name = killed.database(), live.database()
     assert {killed_name, live_name} <= databases()
@@ -143,16 +156,30 @@ def test_the_next_run_drops_a_killed_runs_database_but_not_a_live_runs(start_run
         assert code == 0, output
 
 
-def test_a_database_that_cant_be_built_stops_the_run_with_the_reason(tmp_path: Path):
-    # Without Docker on the path, there's no way to copy Supabase's schema.
-    run = subprocess.run(
-        [sys.executable, "-m", "pytest", "tests/run_examples/adds_an_account.py"],
-        cwd=BACKEND_DIR,
-        env=os.environ | {"PATH": str(tmp_path)},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+@pytest.mark.parametrize(
+    ("environment", "reason"),
+    [
+        # Without Docker on the path, there's no way to copy Supabase's schema.
+        ({"PATH": ""}, "Couldn't run Docker"),
+        # Makes Postgres refuse to create a database.
+        ({"PGOPTIONS": "-c default_transaction_read_only=on"}, "Couldn't create the test database"),
+    ],
+    ids=["no Docker", "Postgres refuses"],
+)
+def test_a_database_that_cant_be_built_stops_the_run_with_the_reason(
+    environment: dict[str, str], reason: str
+):
+    run = start_example(environment)
+    output, _ = run.communicate(timeout=60)
 
-    assert run.returncode == 1
-    assert "Docker" in run.stdout + run.stderr
+    assert run.returncode == 1, output
+    assert reason in output
+    assert "Traceback" not in output
+
+
+def test_a_run_wont_share_or_drop_a_live_runs_database():
+    # This test's own run holds the lock for this name.
+    with pytest.raises(DatabaseNotBuiltError, match=DATABASE), run_database():
+        pytest.fail("Two runs shared a database")
+
+    assert DATABASE in databases()
