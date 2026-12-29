@@ -13,12 +13,13 @@ from app.services.event_dates import lan_dates
 from app.services.event_identity import team_size_label
 from app.services.event_images import ShownImages, shown_images
 from app.services.event_money import money
+from app.services.seo_text import SeoText, seo_text
 
 # What the API calls the game of a LAN that has none.
 CONVENTIONS = "Conventions"
 
 
-class LanFacts(ShownImages):
+class LanFacts(ShownImages, SeoText):
     """The fields of LanFields that a listed and a hosted LAN show the same way."""
 
     event_id: uuid.UUID
@@ -30,8 +31,6 @@ class LanFacts(ShownImages):
     lat: float
     long: float
     game: str
-    seo_title: str | None
-    seo_description: str | None
 
 
 def is_convention(event: Events) -> bool:
@@ -166,8 +165,7 @@ def lan_facts(lan: LanEvents) -> LanFacts:
         "lat": lan.lat or 0.0,
         "long": lan.long or 0.0,
         "game": lan_game(event),
-        "seo_title": event.seo_title,
-        "seo_description": event.seo_description,
+        **seo_text(event, game=event.game.name if event.game else None, location=lan.location),
     }
 
 

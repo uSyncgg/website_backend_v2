@@ -121,6 +121,7 @@ async def test_a_converted_tournament_keeps_what_every_event_has_and_drops_what_
         "game_title": "Halo 3",
         "team_size": "4v4",
         "best_of": 7,
+        "seo_description": "4v4 Halo tournament, January 4, 2030. Bring a pad.",
         # Left out of the form, so it's what publishing gives, not what was listed.
         "platform": "pc_allowed",
         "regions": [],

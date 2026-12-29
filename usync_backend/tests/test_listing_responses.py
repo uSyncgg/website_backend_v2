@@ -62,7 +62,7 @@ LEAGUE: dict[str, Any] = {
     "is_hs": False,
     "is_college": True,
     "seo_title": "Ladder League | uSync",
-    "seo_description": None,
+    "seo_description": "A Halo league with playoffs",
     "game": "Halo",
 }
 # A league parent's page is only found if its path is stored without the leading slash that every
