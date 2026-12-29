@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from tests.support.accounts import create_account, create_staff
+from tests.support.event_images import LAN_HEADER, OTHER_HEADER
 from tests.support.listed_brackets import create_bracket
 from tests.support.listings import (
     create_head_to_head,
@@ -118,24 +119,43 @@ async def get(client: httpx.AsyncClient, url: str) -> Any:
     return response.json()
 
 
+def shown_header(event: dict[str, Any], default: str) -> dict[str, Any]:
+    """Only a Verified Event shows its own Header Image."""
+
+    if event["verified"]:
+        return {"header_img_is_default": False}
+    return {"header_img": default, "header_img_is_default": True}
+
+
 async def list_lan(*, past: bool = False, **fields: Any) -> dict[str, Any]:
     """Lists a LAN that's upcoming, or over, and returns how every page should show it."""
 
     lan = LAN | fields
     dates = {"first_day": LAST_YEAR} if past else {}
-    return lan | {
-        "event_id": str((await create_lan(**lan, **dates)).event_id),
-        "date": ANY,
-        "stage": "complete" if past else "upcoming",
-        "archived": past,
-    }
+    return (
+        lan
+        | shown_header(lan, LAN_HEADER)
+        | {
+            "event_id": str((await create_lan(**lan, **dates)).event_id),
+            "date": ANY,
+            "stage": "complete" if past else "upcoming",
+            "archived": past,
+        }
+    )
 
 
 async def list_league(**fields: Any) -> dict[str, Any]:
     """Lists a league with no start time, and returns how every page should show it."""
 
     league = LEAGUE | fields
-    return league | {"event_id": str(await create_league(**league)), "stage": "upcoming"}
+    return (
+        league
+        | shown_header(league, OTHER_HEADER)
+        | {
+            "event_id": str(await create_league(**league)),
+            "stage": "upcoming",
+        }
+    )
 
 
 async def list_wager(**fields: Any) -> dict[str, Any]:

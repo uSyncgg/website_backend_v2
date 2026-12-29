@@ -28,6 +28,7 @@ class LeaguesOut(BaseModel):
     url: str
     header_img: str
     banner_img: str
+    header_img_is_default: bool
     verified: bool
     stage: ListedStage
     path: str
@@ -89,6 +90,7 @@ class LanFields(BaseModel):
     url: str
     header_img: str
     banner_img: str
+    header_img_is_default: bool
     verified: bool
     # Whether it's a Past Event.
     archived: bool
@@ -159,6 +161,7 @@ class TournamentOut(InformationPage):
     url: str
     header_img: str
     banner_img: str
+    header_img_is_default: bool
     verified: bool
     path: str
     seo_title: str

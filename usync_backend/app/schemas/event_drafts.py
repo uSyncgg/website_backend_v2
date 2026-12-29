@@ -74,8 +74,6 @@ Timezone = Annotated[str, AfterValidator(_known_timezone)]
 ListedCents = Annotated[int, Field(ge=0, le=2_147_483_647)]
 ProfilePublicId = Annotated[str, Field(min_length=1, max_length=64)]
 SkillLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
-# Kept as the client sent them until uploads exist (#172).
-ImageReference = Annotated[str, Field(max_length=2048)]
 
 
 class EventSetupFields(EventFields):
@@ -122,8 +120,6 @@ class SharedDraftFields(EventSetupFields):
     game: GameKey | None = None
     # Needs its UTC offset, or publishing couldn't tell whether it has passed.
     starts_at: DraftStart | None = None
-    header_img: ImageReference | None = None
-    banner_img: ImageReference | None = None
 
 
 class HostedFormFields(AddressFields, HostedSetupFields, SharedDraftFields):
@@ -169,8 +165,18 @@ class EventDraftForm(EventDraftFields, RefusesUnknownKeys):
     known_fields = EventDraftFields
 
 
-class SavedDraftFields(PickedAddressFields, EventDraftFields):
-    """A draft's form as its owner reads it. Only picking an address sets its match."""
+class DraftImagesOut(CamelModel):
+    """The images uploaded to a draft, each null if there's none."""
+
+    banner_img: str | None = None
+    header_img: str | None = None
+
+
+class SavedDraftFields(DraftImagesOut, PickedAddressFields, EventDraftFields):
+    """
+    A draft's form as its owner reads it. Only uploads change its images, and only picking an
+    address sets its match, never the form.
+    """
 
 
 class EventDraftOut(CamelModel):

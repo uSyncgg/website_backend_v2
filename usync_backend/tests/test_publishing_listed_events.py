@@ -16,6 +16,7 @@ from tests.support.event_drafts import (
     start_draft,
     start_outdated_draft,
 )
+from tests.support.event_images import DEFAULT_BANNER, LAN_HEADER, OTHER_HEADER
 from tests.support.fake_nominatim import CONVENTION_CENTER_ADDRESS
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.hosted_events import posted
@@ -91,8 +92,9 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
         "prize_cents": 100_000,
         "prize_basis": "entrant_based",
         "url": "https://example.gg/friday-cup",
-        "header_img": "pending",
-        "banner_img": "pending",
+        "header_img": OTHER_HEADER,
+        "banner_img": DEFAULT_BANNER,
+        "header_img_is_default": True,
         "verified": False,
         "stage": "upcoming",
         "path": "/friday-cup",
@@ -143,8 +145,9 @@ async def test_a_published_lan_is_listed_right_away(client: httpx.AsyncClient):
         "details": ["Bring a pad.", "Doors open at 9.", "4v4"],
         "fee_details": ["$25.00 per player", "$1,000.00 prize pool, guaranteed"],
         "url": "https://example.gg/friday-cup",
-        "header_img": "pending",
-        "banner_img": "pending",
+        "header_img": LAN_HEADER,
+        "banner_img": DEFAULT_BANNER,
+        "header_img_is_default": True,
         "verified": False,
         "stage": "upcoming",
         "archived": False,

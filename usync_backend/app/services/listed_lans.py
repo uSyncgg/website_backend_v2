@@ -11,6 +11,7 @@ from app.schemas.events import LansOut
 from app.services import event_lifecycle as lifecycle
 from app.services.event_dates import lan_dates
 from app.services.event_identity import team_size_label
+from app.services.event_images import ShownImages, shown_images
 from app.services.event_money import money
 from app.services.seo_text import SeoText, seo_text
 
@@ -18,15 +19,13 @@ from app.services.seo_text import SeoText, seo_text
 CONVENTIONS = "Conventions"
 
 
-class LanFacts(SeoText):
+class LanFacts(ShownImages, SeoText):
     """The fields of LanFields that a listed and a hosted LAN show the same way."""
 
     event_id: uuid.UUID
     name: str | None
     date: str
     location: str
-    header_img: str
-    banner_img: str
     verified: bool
     path: str | None
     lat: float
@@ -159,8 +158,7 @@ def lan_facts(lan: LanEvents) -> LanFacts:
         "name": event.name,
         "date": lan_dates(event),
         "location": lan.location,
-        "header_img": event.header_img,
-        "banner_img": event.banner_img,
+        **shown_images(event),
         "verified": event.is_verified,
         "path": event.path,
         # The map leaves out a LAN at 0, 0.

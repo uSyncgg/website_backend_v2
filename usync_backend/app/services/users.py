@@ -47,7 +47,7 @@ from app.schemas.users import (
     VenueSettings,
     VenueUpdate,
 )
-from app.services import event_deleting, event_money
+from app.services import event_deleting, event_drafts, event_images, event_money
 from app.services.account_lock import lock_account_if_any
 from app.services.event_claims import PROOF_BUCKET
 from app.services.naming import (
@@ -1112,7 +1112,8 @@ async def delete_profile(
 
 async def delete_account(user_id: str, db: AsyncSession, supabase: AsyncClient) -> None:
     """
-    Deletes the user's app data, then their Supabase auth user, then their stored files.
+    Deletes the user's app data and Draft Events' images, then their Supabase auth user, then
+    their other stored files.
     The FK rules on users.id cascade to the user's own rows and null out shared event data.
     App data goes first so a failure never leaves a public profile nobody can log into.
     Every step is safe to retry: a missing users row just deletes nothing.
@@ -1137,9 +1138,12 @@ async def delete_account(user_id: str, db: AsyncSession, supabase: AsyncClient) 
         .all()
     )
     teams_losing_a_member = await before_profiles_deleted(profile_ids, db)
+    draft_files = await event_drafts.delete_all(uuid.UUID(user_id), db)
     await db.execute(delete(UsersParent).where(UsersParent.id == user_id))
     await after_profiles_deleted(teams_losing_a_member, db)
     await db.commit()
+    # Before the steps below, which can fail: a retry would no longer know of these files.
+    await event_images.delete_files(draft_files, supabase)
 
     try:
         await supabase.auth.admin.delete_user(user_id)

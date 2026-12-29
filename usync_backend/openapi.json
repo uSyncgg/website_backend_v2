@@ -3457,6 +3457,138 @@
         }
       }
     },
+    "/event-drafts/{draft_id}/images/{image}": {
+      "put": {
+        "tags": [
+          "Draft events"
+        ],
+        "summary": "Uploadeventdraftimage",
+        "description": "Uploads or replaces the draft's Banner or Header Image: a JPEG, PNG or WebP of up to 5 MB. A\nBanner Image is cropped to a centred square. Returns both of the draft's images.",
+        "operationId": "uploadEventDraftImage_event_drafts__draft_id__images__image__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Draft Id"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "banner",
+                "header"
+              ],
+              "type": "string",
+              "title": "Image"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_uploadEventDraftImage_event_drafts__draft_id__images__image__put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftImagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Draft events"
+        ],
+        "summary": "Removeeventdraftimage",
+        "description": "Removes the image, so uSync's default shows instead. Returns both of the draft's images.",
+        "operationId": "removeEventDraftImage_event_drafts__draft_id__images__image__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Draft Id"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "banner",
+                "header"
+              ],
+              "type": "string",
+              "title": "Image"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftImagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/event-drafts/{draft_id}/publish": {
       "post": {
         "tags": [
@@ -7701,6 +7833,20 @@
         ],
         "title": "Body_updateTeamPicture_teams__team_id__picture_put"
       },
+      "Body_uploadEventDraftImage_event_drafts__draft_id__images__image__put": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_uploadEventDraftImage_event_drafts__draft_id__images__image__put"
+      },
       "BracketOut": {
         "properties": {
           "status": {
@@ -9143,6 +9289,35 @@
         ],
         "title": "DepositStartOut"
       },
+      "DraftImagesOut": {
+        "properties": {
+          "bannerImg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headerimg"
+          }
+        },
+        "type": "object",
+        "title": "DraftImagesOut",
+        "description": "The images uploaded to a draft, each null if there's none."
+      },
       "EntrantOut": {
         "properties": {
           "id": {
@@ -9875,30 +10050,6 @@
             ],
             "title": "Startsat"
           },
-          "headerImg": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 2048
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Headerimg"
-          },
-          "bannerImg": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 2048
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bannerimg"
-          },
           "entryFeeCents": {
             "anyOf": [
               {
@@ -10412,6 +10563,18 @@
       },
       "EventOut": {
         "properties": {
+          "bannerImg": {
+            "type": "string",
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "type": "string",
+            "title": "Headerimg"
+          },
+          "headerImgIsDefault": {
+            "type": "boolean",
+            "title": "Headerimgisdefault"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -10779,6 +10942,9 @@
         },
         "type": "object",
         "required": [
+          "bannerImg",
+          "headerImg",
+          "headerImgIsDefault",
           "id",
           "name",
           "verified",
@@ -11102,6 +11268,18 @@
       },
       "EventSummary": {
         "properties": {
+          "bannerImg": {
+            "type": "string",
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "type": "string",
+            "title": "Headerimg"
+          },
+          "headerImgIsDefault": {
+            "type": "boolean",
+            "title": "Headerimgisdefault"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -11293,6 +11471,9 @@
         },
         "type": "object",
         "required": [
+          "bannerImg",
+          "headerImg",
+          "headerImgIsDefault",
           "id",
           "name",
           "verified",
@@ -11879,6 +12060,18 @@
       },
       "HostedEventCard": {
         "properties": {
+          "bannerImg": {
+            "type": "string",
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "type": "string",
+            "title": "Headerimg"
+          },
+          "headerImgIsDefault": {
+            "type": "boolean",
+            "title": "Headerimgisdefault"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -12038,6 +12231,9 @@
         },
         "type": "object",
         "required": [
+          "bannerImg",
+          "headerImg",
+          "headerImgIsDefault",
           "id",
           "name",
           "verified",
@@ -12353,6 +12549,10 @@
             "type": "string",
             "title": "Banner Img"
           },
+          "header_img_is_default": {
+            "type": "boolean",
+            "title": "Header Img Is Default"
+          },
           "verified": {
             "type": "boolean",
             "title": "Verified"
@@ -12403,6 +12603,7 @@
           "url",
           "header_img",
           "banner_img",
+          "header_img_is_default",
           "verified",
           "archived",
           "path",
@@ -12468,6 +12669,10 @@
             "type": "string",
             "title": "Banner Img"
           },
+          "header_img_is_default": {
+            "type": "boolean",
+            "title": "Header Img Is Default"
+          },
           "verified": {
             "type": "boolean",
             "title": "Verified"
@@ -12525,6 +12730,7 @@
           "url",
           "header_img",
           "banner_img",
+          "header_img_is_default",
           "verified",
           "archived",
           "path",
@@ -12688,6 +12894,10 @@
             "type": "string",
             "title": "Banner Img"
           },
+          "header_img_is_default": {
+            "type": "boolean",
+            "title": "Header Img Is Default"
+          },
           "verified": {
             "type": "boolean",
             "title": "Verified"
@@ -12749,6 +12959,7 @@
           "url",
           "header_img",
           "banner_img",
+          "header_img_is_default",
           "verified",
           "stage",
           "path",
@@ -14725,30 +14936,6 @@
             ],
             "title": "Startsat"
           },
-          "headerImg": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 2048
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Headerimg"
-          },
-          "bannerImg": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 2048
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bannerimg"
-          },
           "entryFeeCents": {
             "anyOf": [
               {
@@ -15099,11 +15286,33 @@
                 "type": "null"
               }
             ]
+          },
+          "bannerImg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headerimg"
           }
         },
         "type": "object",
         "title": "SavedDraftFields",
-        "description": "A draft's form as its owner reads it. Only picking an address sets its match."
+        "description": "A draft's form as its owner reads it. Only uploads change its images, and only picking an\naddress sets its match, never the form."
       },
       "SeedsUpdate": {
         "properties": {
@@ -16883,6 +17092,10 @@
             "type": "string",
             "title": "Banner Img"
           },
+          "header_img_is_default": {
+            "type": "boolean",
+            "title": "Header Img Is Default"
+          },
           "verified": {
             "type": "boolean",
             "title": "Verified"
@@ -16926,6 +17139,7 @@
           "url",
           "header_img",
           "banner_img",
+          "header_img_is_default",
           "verified",
           "path",
           "seo_title",

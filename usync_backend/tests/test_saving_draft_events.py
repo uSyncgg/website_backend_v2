@@ -110,8 +110,6 @@ async def test_switching_hosting_keeps_the_other_kinds_fields(client: httpx.Asyn
         "address": "400 N High St, Columbus, OH",
         "endDate": "2030-01-02",
         "timezone": "America/New_York",
-        "bannerImg": "banner.png",
-        "headerImg": "header.png",
     }
     draft_id = await start_draft(client, host, **hosted)
 
