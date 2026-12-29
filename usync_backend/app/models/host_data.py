@@ -35,6 +35,8 @@ EventType = Literal["league", "lan", "tournament", "league_parent", "WAGER", "XP
 # Who cancelled the event, min_entrants being the sweeper, for too few entrants.
 CancelReason = Literal["host", "min_entrants", "admin"]
 PrizeBasis = Literal["guaranteed", "entrant_based"]
+# How good a LAN's pin is. Waiting is for the sweeper to look the city up.
+PinState = Literal["exact", "city", "waiting", "city_not_found"]
 
 
 class Events(Base):
@@ -217,13 +219,36 @@ class LanEvents(Base):
     event_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("events.id"), primary_key=True, unique=True
     )
+    # What pages show, such as "Columbus, OH".
     location: Mapped[str] = mapped_column()
+    # As the host typed it, and as the map has it. Only for those who may see_address: never in a
+    # public response. Both are empty, like pin_state, for a LAN whose place is only free text.
+    typed_address: Mapped[str | None] = mapped_column(Text)
+    matched_address: Mapped[str | None] = mapped_column(Text)
+    pin_state: Mapped[PinState | None] = mapped_column(Text)
     drop_val: Mapped[bool] = mapped_column(server_default=text("true"))
     lat: Mapped[float | None] = mapped_column()
     long: Mapped[float | None] = mapped_column()
     usync_pass: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
     event: Mapped[Events] = relationship(lazy="raise")
+
+    __table_args__ = (
+        CheckConstraint(
+            "pin_state IS NULL OR pin_state IN ('exact', 'city', 'waiting', 'city_not_found')",
+            name="ck_lan_events_pin_state",
+        ),
+        CheckConstraint(
+            "(typed_address IS NULL) = (pin_state IS NULL)"
+            " AND (matched_address IS NOT NULL) = (pin_state IS NOT DISTINCT FROM 'exact')",
+            name="ck_lan_events_address",
+        ),
+        CheckConstraint(
+            "pin_state IS NULL"
+            " OR (pin_state IN ('exact', 'city')) = (lat IS NOT NULL AND long IS NOT NULL)",
+            name="ck_lan_events_pin",
+        ),
+    )
 
 
 class TournamentEvents(Base):
