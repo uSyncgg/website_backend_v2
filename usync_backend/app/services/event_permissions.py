@@ -535,7 +535,8 @@ async def whole_event_for_action(
 
     ::param event_id the event's own id, or its bracket's public id
     ::param action the action, or how to pick it from the event (editing_details)
-    ::param lock row-lock the event; only a request that changes nothing can go without
+    ::param lock row-lock the event. Without it, whatever this allowed can be over by the time a
+        change is saved, so call it again with the lock before changing anything
     """
 
     if lock:

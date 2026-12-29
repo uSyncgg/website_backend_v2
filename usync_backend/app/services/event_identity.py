@@ -151,7 +151,7 @@ class PlaceView(TypedDict):
     """Where an event with a bracket is held, as anyone may see it."""
 
     venue: str
-    # Null without a pin, as online events and older LANs are.
+    # Null without a pin, as for every online event.
     lat: float | None
     long: float | None
     pinIsApproximate: bool

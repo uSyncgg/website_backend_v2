@@ -8,8 +8,8 @@ Home repo spec #172, ticket #286. Nominatim allows 1 request a second from all o
 servers and the sweeper take turns through this table's only row. The app creates the row on first
 use, so nothing is seeded.
 
-The sweeper_ columns are for #288: when the sweeper may next look a city up, and how many of its
-tries in a row have failed. Nothing uses them yet.
+The sweeper_ columns are for the job that looks up cities entered by hand (#288): when it may next
+look one up, and how many of its tries in a row have failed.
 
 RLS is on with no policies. c4a1d7e09b52 already stopped new tables from giving the API roles any
 privileges (ADR 0001).
