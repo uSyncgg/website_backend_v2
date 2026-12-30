@@ -27,6 +27,7 @@ from app.services.event_identity import facts_of
 
 MAX_LENGTH = 500
 MAX_MESSAGES_PER_CHAT = 1000
+STAFF_NAME = "uSync Staff"
 RATE_LIMITS = ((10, 5), (60, 20))  # (seconds, messages) per member per chat
 
 profanity.load_censor_words()
@@ -75,11 +76,23 @@ def mask(text: str) -> tuple[str, str | None]:
     return masked, (text if masked != text else None)
 
 
-def message_out(message: ChatMessages, sender: Profiles | None) -> ChatMessageView:
+def message_out(
+    message: ChatMessages, sender: Profiles | None, chatting_as_staff: Collection[uuid.UUID]
+) -> ChatMessageView:
+    """::param chatting_as_staff from event_permissions.profiles_chatting_as_staff"""
+
+    if message.sender_profile_id in chatting_as_staff:
+        return _message_view(message, None, STAFF_NAME)
+    return _message_view(message, message.sender_profile_id, sender.username if sender else None)
+
+
+def _message_view(
+    message: ChatMessages, sender_profile_id: uuid.UUID | None, sender_name: str | None
+) -> ChatMessageView:
     return {
         "id": message.id,
-        "senderProfileId": str(message.sender_profile_id) if message.sender_profile_id else None,
-        "senderName": sender.username if sender else None,
+        "senderProfileId": str(sender_profile_id) if sender_profile_id else None,
+        "senderName": sender_name,
         "senderRole": message.sender_role,
         "body": message.body,
         "createdAt": message.created_at.isoformat(),
@@ -130,7 +143,8 @@ async def post(
     await db.flush()
     if sender:
         sender.last_read_message_id = message.id
-    out = message_out(message, sender_profile)
+    as_staff = await permissions.profiles_chatting_as_staff(chat_id, db) if sender else ()
+    out = message_out(message, sender_profile, as_staff)
     chat_broadcast.queue(db, chat_id, "message", {"message": out})
     return out
 
@@ -207,7 +221,8 @@ async def messages(
         .tuples()
         .all()
     )
-    return [message_out(m, p) for m, p in rows]
+    as_staff = await permissions.profiles_chatting_as_staff(chat_id, db)
+    return [message_out(message, sender, as_staff) for message, sender in rows]
 
 
 async def mark_read(

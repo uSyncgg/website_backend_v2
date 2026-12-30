@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 import pytest
 
+from app.core import clock
 from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.address_search import (
@@ -47,9 +48,11 @@ from tests.support.hosted_events import (
     add_event_admin,
     create_event,
     discover,
+    entry_ids,
     event_page,
     hosted_events,
     posted,
+    seed_and_publish,
 )
 from tests.support.information_pages import LAN_PAGE
 from tests.support.listed_brackets import create_bracket
@@ -587,21 +590,55 @@ async def test_staff_move_a_listed_lan_that_has_started_to_another_timezone(
     assert await start_of(client, host, event_id) == start + timedelta(hours=1)
 
 
-async def test_staff_cant_move_a_hosted_lan_that_has_started_to_another_timezone(
+async def test_only_staff_move_a_hosted_lan_whose_start_has_passed_to_another_timezone(
     client: httpx.AsyncClient,
 ):
     host = await create_account("host")
     event_id = await published(client, host, HOSTED_LAN)
     await start_in(event_id, timedelta(minutes=-30))
-    staff = await create_staff()
-    reference = await reference_to(client, staff, ADDRESS)
+    start = await start_of(client, host, event_id)
+    reference = await reference_to(client, host, ADDRESS)
 
-    refused = await change_address(client, staff, event_id, ADDRESS, reference)
-
+    refused = await change_address(client, host, event_id, ADDRESS, reference)
     assert_refused(
         refused,
         409,
         "This event's start has passed, so it can't move to another timezone. Delay it first.",
+    )
+    json_object(await change_address(client, await create_staff(), event_id, ADDRESS, reference))
+
+    assert await start_of(client, host, event_id) == start + timedelta(hours=1)
+
+
+async def test_only_staff_move_a_live_hosted_lan_to_another_timezone(client: httpx.AsyncClient):
+    """Even where it would already have started: it's being played, so that's no surprise."""
+
+    event = await create_event(event_type="lan", starts_at=clock.now() + timedelta(minutes=30))
+    entries = await add_entries(event, 2)
+    in_chicago = await reference_to(client, event.host, ADDRESS)
+    json_object(await change_address(client, event.host, event.public_id, ADDRESS, in_chicago))
+    await seed_and_publish(client, event, entry_ids(entries), event.host)
+    start = await start_of(client, event.host, event.public_id)
+    in_columbus = await reference_to(client, event.host, CONVENTION_CENTER_ADDRESS)
+    move = (event.public_id, CONVENTION_CENTER_ADDRESS, in_columbus)
+
+    assert_refused(
+        await change_address(client, event.host, *move),
+        409,
+        "The bracket is live, so only uSync can move this event to another timezone. Contact uSync "
+        "support.",
+    )
+    json_object(await change_address(client, await create_staff(), *move))
+
+    moved_to = start - timedelta(hours=1)
+    assert await start_of(client, event.host, event.public_id) == moved_to
+    player = entries[0].team.captain
+    everything = json_list(await client.get("/notifications", headers=player.headers))
+    # Newest first.
+    told = next(each["data"] for each in everything if each["type"] == "event_moved")
+    assert (told["location"], datetime.fromisoformat(told["starts_at"])) == (
+        "Columbus, OH",
+        moved_to,
     )
 
 

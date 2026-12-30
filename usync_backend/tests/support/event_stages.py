@@ -250,6 +250,7 @@ ACTIONS: dict[str, Action] = {
     "reopen_signups": Action(_edit_request({"registrationOpen": True})),
     "delay": _named("delay"),
     "move_to_another_timezone": _named("move_to_another_timezone"),
+    "move_any_to_another_timezone": _named("move_to_another_timezone", "usync_staff"),
     "remove_entrant": _named("remove_entrant"),
     "save_draft": _named("save_draft"),
     "publish": _named("publish"),

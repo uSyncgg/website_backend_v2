@@ -436,8 +436,10 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "move_listed_lan_to_canada": _every_stage(),
     # Its start can also have passed before it's Live: require_on_whole.
     "move_hosted_start": _until_live(
-        "The bracket is live, so this event can't move to another timezone."
+        "The bracket is live, so only uSync can move this event to another timezone. Contact uSync "
+        "support."
     ),
+    "move_any_hosted_start": _read_only(),
     "see_listed_details": _every_stage(),
     # Once underway, a "start time moved" notice would mislead everyone entered. A listed LAN's own
     # stage decides instead (LISTED_STAGE_RULES), and staff delay it by delay_any_lan.
@@ -535,6 +537,7 @@ WholeEventAction = Literal[
     "move_listed_start",
     "move_any_listed_start",
     "move_hosted_start",
+    "move_any_hosted_start",
     "see_listed_details",
     "cancel_event",
     "cancel_any_event",
@@ -643,8 +646,8 @@ async def require_on_whole(
 ) -> bool:
     """
     _apply for a listed or hosted event. Its owner also can't delete one that was cancelled only
-    after it had begun, whoever cancelled it. A hosted event's start can't move with its timezone
-    once it has passed.
+    after it had begun, whoever cancelled it. Those who run a hosted event can't move its
+    start with its timezone once it has passed.
 
     ::param lock row-lock the bracket, as the caller has the event
     """
@@ -665,6 +668,16 @@ async def require_on_whole(
             "This event's start has passed, so it can't move to another timezone. Delay it first."
         )
     return allowed.no_op
+
+
+async def has_begun(target: EventAndBracket, db: AsyncSession) -> bool:
+    """Whether its start has passed or, for a hosted event, its bracket went Live before that."""
+
+    if _start_passed(target.event):
+        return True
+    if target.event.hosting == "listed" or target.bracket is None:
+        return False
+    return bracket_published(await bracket_of(target.bracket.id, db))
 
 
 def _start_passed(event: Events) -> bool:

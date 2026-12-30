@@ -280,6 +280,7 @@ RULES: dict[Action, Rule] = {
     # As the form's own type refuses a province.
     "move_listed_lan_to_canada": Rule(STAFF, Refusal(Invalid, "Pick a state, such as OH.")),
     "move_hosted_start": _managing(),
+    "move_any_hosted_start": Rule(STAFF, EVENT_NOT_FOUND),
     "see_listed_details": Rule(STAFF, STAFF_ONLY),
     "delay": _managing(),
     # Staff delay hosted events as their event admins do (delay).
@@ -641,18 +642,22 @@ def editing_details(actor: Actor, target: EventAndBracket) -> lifecycle.WholeEve
     return "edit_any_listed_details" if as_staff else "edit_listed_details"
 
 
-async def require_moving_start(acting: ActingOnWhole, db: AsyncSession) -> None:
+async def require_moving_start(acting: ActingOnWhole, db: AsyncSession) -> bool:
     """
     For an edit of the whole event, already allowed and with the event locked, that moves a LAN to
     another timezone, or changes when it starts: whether the account may still move its start.
+
+    ::return whether the event has begun already, which only uSync staff get past
     """
 
     moving: dict[lifecycle.WholeEventAction, lifecycle.WholeEventAction] = {
-        "edit_details": "move_hosted_start",
+        # Staff who run the event themselves are its host here, as in the rest of the edit.
+        "edit_details": "move_any_hosted_start" if acting.only_as_staff else "move_hosted_start",
         "edit_listed_details": "move_listed_start",
         "edit_any_listed_details": "move_any_listed_start",
     }
     await require_on_whole(acting.actor, acting.target, moving[acting.action], db, lock=True)
+    return await lifecycle.has_begun(acting.target, db)
 
 
 async def whole_event_for_action(
@@ -1279,6 +1284,33 @@ async def chatting_profile(
     if acting is not None or actor.account_id is None:
         return acting
     return await _oldest_profile(actor.account_id, db)
+
+
+async def profiles_chatting_as_staff(chat_id: uuid.UUID, db: AsyncSession) -> frozenset[uuid.UUID]:
+    """
+    The profiles in a match chat whose account is there only as uSync staff. The chat never says who
+    they are, so people contact uSync and not that person.
+    """
+
+    joined = (
+        (
+            await db.execute(
+                select(ChatMembers, BracketEvents)
+                .join(MatchChats, MatchChats.chat_id == ChatMembers.chat_id)
+                .join(BracketEvents, BracketEvents.id == MatchChats.event_id)
+                .where(ChatMembers.chat_id == chat_id, ChatMembers.role == "admin")
+            )
+        )
+        .tuples()
+        .all()
+    )
+    as_staff: set[uuid.UUID] = set()
+    for member, event in joined:
+        actor = await actor_for(str(member.account_id), event, db)
+        # An event admin removed since isn't staff, and may do nothing here any more.
+        if _allowed_as(actor, "join_match_chat") and only_as_staff(actor, "join_match_chat"):
+            as_staff.add(member.profile_id)
+    return frozenset(as_staff)
 
 
 async def _oldest_profile(account_id: str, db: AsyncSession) -> uuid.UUID | None:

@@ -38,6 +38,9 @@ Action = Literal[
     # Checked inside edit_details, which goes on once the event is Live: moving a LAN to another
     # timezone moves its start.
     "move_hosted_start",
+    # Split from move_hosted_start because uSync staff can also correct the timezone of one that has
+    # begun.
+    "move_any_hosted_start",
     # What there is to edit, which is more than its page shows. Allowed when editing isn't.
     "see_listed_details",
     "delay",
