@@ -176,8 +176,7 @@ async def adminListingToEdit(
 ) -> ListingToEditOut:
     """
     A listed event as it is now, in the fields PATCH /events/{event_id} takes, with how many passes
-    people have paid for. At any stage, cancelled included. 409 for a hosted event, or for a league,
-    which can't be edited yet.
+    people have paid for. At any stage, cancelled included. 409 for a hosted event.
     """
 
     return await listing_to_edit(claims["sub"], event_id, db)

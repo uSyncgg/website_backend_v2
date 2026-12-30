@@ -890,7 +890,7 @@
           "Events"
         ],
         "summary": "Edit Listed Event",
-        "description": "Changes a listed LAN, convention or tournament, for its owner until it's over, and for uSync staff\nat any stage but cancelled. Everyone else gets a 404. A field that isn't sent stays as it is, and\nnull empties it. A 422 lists every problem in `errors`, each with the field it's on, and changes\nnothing.\n\nOnly staff can set `verified` (of an event with no host), `seoTitle` and `seoDescription`, and\nonly they can move the start once the event has begun, or to a time that has passed. The game and\nteam size can't change once uSync staff have built a LAN's bracket.\n\nTo move a LAN, send `address` with the `reference` of the match picked for it, or with its\n`city`, `state` and `timezone`. The start stays the same local time: 7 PM stays 7 PM, unless\n`startsAt` is sent too, even if it's the same moment as before. A 409 if the LAN has started and\nanyone but staff moves it to another timezone.\n503 if the address search is down.\n\n::param event_id the event's own id, or its bracket's public id",
+        "description": "Changes a listed LAN, convention, tournament or league, for its owner until it's over, and for\nuSync staff at any stage but cancelled. Everyone else gets a 404. A field that isn't sent stays as it is, and\nnull empties it. A 422 lists every problem in `errors`, each with the field it's on, and changes\nnothing.\n\nOnly staff can set `verified` (of an event with no host), `seoTitle`, `seoDescription` and\n`leagueParent`, and only they can move the start once the event has begun, or to a time that has passed. The game and\nteam size can't change once uSync staff have built a LAN's bracket.\n\nA league has a `startDate` instead of `startsAt`. Between seasons, its owner can't change what\nwould bring last season's start back, such as a later `endDate`, without the next `startDate`.\n\nTo move a LAN, send `address` with the `reference` of the match picked for it, or with its\n`city`, `state` and `timezone`. The start stays the same local time: 7 PM stays 7 PM, unless\n`startsAt` is sent too, even if it's the same moment as before. A 409 if the LAN has started and\nanyone but staff moves it to another timezone.\n503 if the address search is down.\n\n::param event_id the event's own id, or its bracket's public id",
         "operationId": "edit_listed_event_events__event_id__patch",
         "security": [
           {
@@ -2328,7 +2328,7 @@
           "Admin"
         ],
         "summary": "Adminlistingtoedit",
-        "description": "A listed event as it is now, in the fields PATCH /events/{event_id} takes, with how many passes\npeople have paid for. At any stage, cancelled included. 409 for a hosted event, or for a league,\nwhich can't be edited yet.",
+        "description": "A listed event as it is now, in the fields PATCH /events/{event_id} takes, with how many passes\npeople have paid for. At any stage, cancelled included. 409 for a hosted event.",
         "operationId": "adminListingToEdit_admin_events__event_id__get",
         "security": [
           {
