@@ -6,12 +6,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import Conflict
 from app.models.admin import MoneyRecord
 from app.models.games import GameModes, Games, GameTitles
-from app.models.host_data import Events, EventType, LanEvents, TournamentEvents
+from app.models.host_data import (
+    Events,
+    EventType,
+    LanEvents,
+    LeagueEvents,
+    LeagueParentEvents,
+    TournamentEvents,
+)
 from app.schemas.event_drafts import DraftEventType
 from app.schemas.listing_edits import ListingValues
+from app.services.event_dates import first_day
 from app.services.event_identity import team_size_label
 from app.services.lan_address import entered_place
+from app.services.league_parents import league_type_of
 from app.services.listed_lans import is_convention
+from app.services.listed_leagues import in_year_order
 
 # A listed event as its form would have it now: what an edit starts from (listed_editing), what the
 # audit log says of it before and after, and what uSync staff see before they edit it
@@ -35,9 +45,6 @@ def require_editable(event: Events) -> None:
 
     if event.hosting != "listed":
         raise Conflict("uSync hosts this event, so it isn't edited as a listed one.")
-    # Until #324, which needs their seasons, dates and region in ListingValues first.
-    if event.event_type == "league":
-        raise Conflict("Leagues can't be edited yet.")
 
 
 async def listing_values(event_id: uuid.UUID, db: AsyncSession) -> ListingValues:
@@ -46,7 +53,7 @@ async def listing_values(event_id: uuid.UUID, db: AsyncSession) -> ListingValues
         session has changed
     """
 
-    event, is_verified, game, title, mode, lan, tournament = (
+    event, is_verified, game, title, mode, lan, tournament, league, league_parent = (
         (
             await db.execute(
                 select(
@@ -57,12 +64,16 @@ async def listing_values(event_id: uuid.UUID, db: AsyncSession) -> ListingValues
                     GameModes.key,
                     LanEvents,
                     TournamentEvents,
+                    LeagueEvents,
+                    LeagueParentEvents.id,
                 )
                 .outerjoin(Games, Games.id == Events.game_id)
                 .outerjoin(LanEvents, LanEvents.event_id == Events.id)
                 .outerjoin(TournamentEvents, TournamentEvents.event_id == Events.id)
                 .outerjoin(GameTitles, GameTitles.id == TournamentEvents.game_title_id)
                 .outerjoin(GameModes, GameModes.id == TournamentEvents.game_mode_id)
+                .outerjoin(LeagueEvents, LeagueEvents.event_id == Events.id)
+                .outerjoin(LeagueParentEvents, LeagueParentEvents.name == LeagueEvents.group)
                 .where(Events.id == event_id)
                 .execution_options(populate_existing=True)
             )
@@ -73,15 +84,19 @@ async def listing_values(event_id: uuid.UUID, db: AsyncSession) -> ListingValues
     # An outer join gives None for these, which their types don't say.
     own_lan: LanEvents | None = lan
     own_tournament: TournamentEvents | None = tournament
+    own_league: LeagueEvents | None = league
     place = entered_place(own_lan) if own_lan else None
+    team_size = team_size_label(event.team_size) if event.team_size else None
+    if own_league and team_size is None:
+        team_size = own_league.team_size or None
     return ListingValues(
         name=event.name,
         description=event.description,
-        starts_at=event.starts_at,
+        starts_at=None if own_league else event.starts_at,
         end_date=event.end_date,
         timezone=event.timezone,
         game=game,
-        team_size=team_size_label(event.team_size) if event.team_size else None,
+        team_size=team_size,
         external_url=event.external_url,
         entry_fee_cents=event.entry_fee_cents,
         prize_cents=event.prize_cents,
@@ -102,6 +117,12 @@ async def listing_values(event_id: uuid.UUID, db: AsyncSession) -> ListingValues
         best_of=own_tournament.best_of if own_tournament else None,
         regions=own_tournament.regions if own_tournament else [],
         skills=own_tournament.skills if own_tournament else [],
+        seasons=in_year_order(own_league.seasons) if own_league else [],
+        season_text=own_league.seasonality if own_league else None,
+        start_date=first_day(event) if own_league else None,
+        region=own_league.region if own_league else None,
+        league_type=league_type_of(own_league) if own_league else None,
+        league_parent=league_parent,
     )
 
 

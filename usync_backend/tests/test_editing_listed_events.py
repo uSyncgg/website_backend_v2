@@ -266,12 +266,6 @@ async def test_the_type_and_url_cant_change(client: httpx.AsyncClient, host: Acc
     assert await as_it_is(client, event_id) == before
 
 
-async def test_a_league_cant_be_edited_yet(client: httpx.AsyncClient):
-    refused = await edit_listing(client, await create_staff(), await autumn_league(), name="New")
-
-    assert_refused(refused, 409, "Leagues can't be edited yet.")
-
-
 # ---- what's refused ----------------------------------------------------------------------
 
 
@@ -1076,6 +1070,12 @@ async def test_staff_read_what_they_can_edit(client: httpx.AsyncClient):
         "bestOf": None,
         "regions": [],
         "skills": [],
+        "seasons": [],
+        "seasonText": None,
+        "startDate": None,
+        "region": None,
+        "leagueType": None,
+        "leagueParent": None,
         "bannerImg": None,
         "headerImg": None,
         "hasOwner": False,

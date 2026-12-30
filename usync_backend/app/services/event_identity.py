@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
+from app.core.errors import InvalidFields
 from app.models.brackets import BracketEvents
 from app.models.games import Games
 from app.models.host_data import (
@@ -334,7 +335,7 @@ async def add_listed_lan_bracket(
 
 async def league_paths(game: str, db: AsyncSession) -> set[str]:
     """
-    The paths a new league parent can't have: those of the game's leagues, listed or hosted, and of
+    The paths a new league parent, or a league moving to the game, can't have: those of the game's leagues, listed or hosted, and of
     its league parents. All in lower case, with a leading slash.
 
     ::param game one of uSync's games, by its name
@@ -347,6 +348,26 @@ async def league_paths(game: str, db: AsyncSession) -> set[str]:
         )
     )
     return {path.lower() for path in leagues} | await _league_parent_paths(game_id, db)
+
+
+async def require_league_path_free(
+    path: str, game: str, moving: Literal["league", "league parent"], db: AsyncSession
+) -> None:
+    """
+    Refuses moving a league or league parent to a game where its URL is taken. A league's URL has
+    its game in it, so its path only has to be free there.
+
+    ::param game the one it moves to, by its name
+    """
+
+    if f"/{path.strip('/').lower()}" in await league_paths(game, db):
+        raise league_path_taken(moving)
+
+
+def league_path_taken(moving: Literal["league", "league parent"]) -> InvalidFields:
+    return InvalidFields.one(
+        "game", f"Another league in this game already has this {moving}'s URL."
+    )
 
 
 async def _league_parent_paths(game_id: int, db: AsyncSession) -> set[str]:

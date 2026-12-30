@@ -1,19 +1,21 @@
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import FieldProblems, required
+from app.core import clock
+from app.core.errors import FieldProblems, InvalidFields, required
 from app.models.host_data import Season
 from app.schemas.brackets import ONE_TEAM_SIZE
 from app.schemas.leagues import LeagueFields
 from app.services import event_posting, league_parents, lookups
-from app.services.event_dates import DEFAULT_TIMEZONE, start_of_day
+from app.services.event_dates import DEFAULT_TIMEZONE, is_after_last_day, start_of_day
 from app.services.listed_leagues import in_year_order
 
-# What a listed league needs that other events don't, worked out from its whole form. Whoever posts
-# or edits it is up to the caller.
+# What a listed league needs that other events don't. Posting one checks its whole form
+# (check_league), and editing one only the facts that change (listed_editing), as in listed_rules.
+# Whoever posts or edits it is up to the caller.
 
 
 class LeagueColumns(TypedDict):
@@ -44,10 +46,20 @@ class LeagueDetails:
 
 
 @dataclass(frozen=True)
-class _Dates:
+class LeagueDates:
     starts_at: datetime | None
     end_date: date | None
     timezone: str | None
+
+
+class LeagueTeamSize(NamedTuple):
+    """
+    ::param players_per_side the 4 of a "4v4", kept on its event
+    ::param other_sizes the text of a size that isn't one number, kept on the league
+    """
+
+    players_per_side: int | None
+    other_sizes: str | None
 
 
 async def check_league(form: LeagueFields, db: AsyncSession) -> LeagueDetails:
@@ -60,15 +72,11 @@ async def check_league(form: LeagueFields, db: AsyncSession) -> LeagueDetails:
     with problems.gathering():
         game = await lookups.game_by_key(form.game, db)
     with problems.gathering():
-        one_size, other_sizes = _team_size(form.team_size)
+        size = team_size(form.team_size)
     with problems.gathering():
-        dates = _dates(form)
+        dates = _dates_of(form)
     with problems.gathering():
-        region = required(
-            form.region or None,
-            "region",
-            "Add where the league's players can be from, such as North America.",
-        )
+        players_from = region(form.region)
     with problems.gathering():
         league_type = league_parents.league_type_columns(form.league_type)
     group = None
@@ -78,49 +86,94 @@ async def check_league(form: LeagueFields, db: AsyncSession) -> LeagueDetails:
     problems.raise_if_any()
     return LeagueDetails(
         game_id=game.id,
-        team_size=one_size,
+        team_size=size.players_per_side,
         starts_at=dates.starts_at,
         end_date=dates.end_date,
         timezone=dates.timezone,
         own={
             "seasons": in_year_order(form.seasons or []),
-            "region": region,
-            "team_size": other_sizes,
+            "region": players_from,
+            "team_size": size.other_sizes,
             "group": group,
             **league_type,
         },
     )
 
 
-def starts_at(form: LeagueFields) -> datetime | None:
+def region(text: str | None) -> str:
+    return required(
+        text or None,
+        "region",
+        "Add where the league's players can be from, such as North America.",
+    )
+
+
+def starts_at(start_date: date | None, timezone: str | None) -> datetime | None:
     """The start of its first day, as a league has no time of day. None without a start date."""
 
-    if form.start_date is None:
+    if start_date is None:
         return None
-    return start_of_day(form.start_date, form.timezone or DEFAULT_TIMEZONE)
+    return start_of_day(start_date, timezone or DEFAULT_TIMEZONE)
 
 
-def _dates(form: LeagueFields) -> _Dates:
+def refuse_past_start_date(start_date: date, timezone: str | None) -> None:
+    """Today hasn't passed until the day is over, though the league counts as started all day."""
+
+    if is_after_last_day(start_date, timezone or DEFAULT_TIMEZONE, clock.now()):
+        raise InvalidFields.one(
+            "startDate", "This start date has already passed. Pick a later one."
+        )
+
+
+def dates(
+    seasons: list[Season],
+    start_date: date | None,
+    end_date: date | None,
+    timezone: str | None,
+    *,
+    has_season_text: bool = False,
+) -> LeagueDates:
+    """
+    Refuses a league that doesn't say when it runs, or whose dates can't be right.
+
+    ::param has_season_text it keeps its old season text, which says so instead of seasons or a start
+    """
+
+    if start_date is None:
+        if end_date is not None:
+            raise InvalidFields.one(
+                "startDate", "Add the league's start date, or leave out its last day."
+            )
+        if not seasons and not has_season_text:
+            raise InvalidFields.one(
+                "seasons", "Pick the seasons the league runs in, or add its start date."
+            )
+    elif end_date is not None and end_date < start_date:
+        raise InvalidFields.one("endDate", "The league can't end before the day it starts.")
+    timezone = timezone or (DEFAULT_TIMEZONE if start_date else None)
+    return LeagueDates(starts_at(start_date, timezone), end_date, timezone)
+
+
+def refuse_start_time(start_time: datetime | None) -> None:
+    if start_time is not None:
+        raise InvalidFields.one(
+            "startsAt", "A league has no start time. Give its startDate instead."
+        )
+
+
+def _dates_of(form: LeagueFields) -> LeagueDates:
     problems = FieldProblems()
-    if form.starts_at is not None:
-        problems.add("startsAt", "A league has no start time. Give its startDate instead.")
-    if form.start_date is None:
-        if form.end_date is not None:
-            problems.add("startDate", "Add the league's start date, or leave out its last day.")
-        elif not form.seasons:
-            problems.add("seasons", "Pick the seasons the league runs in, or add its start date.")
-    elif form.end_date is not None and form.end_date < form.start_date:
-        problems.add("endDate", "The league can't end before the day it starts.")
+    with problems.gathering():
+        refuse_start_time(form.starts_at)
+    with problems.gathering():
+        checked = dates(form.seasons or [], form.start_date, form.end_date, form.timezone)
     problems.raise_if_any()
-    timezone = form.timezone or (DEFAULT_TIMEZONE if form.start_date else None)
-    return _Dates(starts_at(form), form.end_date, timezone)
+    return checked
 
 
-def _team_size(team_size: str | None) -> tuple[int | None, str | None]:
-    """The 4 of a "4v4", or else the text of a size that isn't one number."""
-
-    if team_size is None:
-        return None, None
-    if ONE_TEAM_SIZE.fullmatch(team_size):
-        return event_posting.players_per_side(team_size), None
-    return None, team_size
+def team_size(text: str | None) -> LeagueTeamSize:
+    if text is None:
+        return LeagueTeamSize(None, None)
+    if ONE_TEAM_SIZE.fullmatch(text):
+        return LeagueTeamSize(event_posting.players_per_side(text), None)
+    return LeagueTeamSize(None, text)

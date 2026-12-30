@@ -1,6 +1,6 @@
 import uuid
 from collections.abc import Collection
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from fastapi import UploadFile
 from openai import AsyncOpenAI
@@ -18,7 +18,7 @@ from app.schemas.league_parents import LeagueParentForm, LeagueParentOut, League
 from app.services import event_images, lookups
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action, old_and_new
-from app.services.event_identity import league_paths
+from app.services.event_identity import league_paths, require_league_path_free
 from app.services.event_images import ChangedImages, EventImage
 from app.services.event_paths import candidate_paths
 
@@ -130,12 +130,19 @@ async def delete_league_parent(
     await event_images.delete_files(files, after_commit.supabase)
 
 
-async def parent_to_join(parent_id: uuid.UUID, game: str | None, db: AsyncSession) -> str:
+async def parent_to_join(
+    parent_id: uuid.UUID,
+    game: str | None,
+    db: AsyncSession,
+    *,
+    mismatch_on: Literal["leagueParent", "game"] = "leagueParent",
+) -> str:
     """
-    What a new division's `group` has to be: the name of its League Parent, which can't be renamed,
+    What a division's `group` has to be: the name of its League Parent, which can't be renamed,
     moved to another game or deleted until the transaction ends.
 
     ::param game the division's, by its key. None if it's missing, which the caller reports
+    ::param mismatch_on the field to report if the games differ: the one that was changed
     """
 
     parent = (
@@ -150,7 +157,7 @@ async def parent_to_join(parent_id: uuid.UUID, game: str | None, db: AsyncSessio
         raise InvalidFields.one("leagueParent", "There's no league parent with this id.")
     if game is not None and parent.key != game:
         raise InvalidFields.one(
-            "leagueParent",
+            mismatch_on,
             f'"{parent.name}" is a {parent.game} league parent, so its divisions have to be'
             f" {parent.game} leagues too.",
         )
@@ -294,11 +301,7 @@ async def _require_can_move(parent: LeagueParentEvents, game: str, db: AsyncSess
         raise InvalidFields.one(
             "game", "This league parent has divisions, so its game can't change."
         )
-    # A league's URL has its game in it, so its path only has to be free there.
-    if f"/{parent.path.strip('/').lower()}" in await league_paths(game, db):
-        raise InvalidFields.one(
-            "game", "Another league in this game already has this league parent's URL."
-        )
+    await require_league_path_free(parent.path, game, "league parent", db)
 
 
 def _free_path(name: str, taken: Collection[str]) -> str:
@@ -334,10 +337,10 @@ async def _rename(parent: LeagueParentEvents, name: str, db: AsyncSession) -> No
     )
 
 
-def _league_type(parent: LeagueParentEvents) -> LeagueType:
-    if parent.is_college:
+def league_type_of(league: LeagueParentEvents | LeagueEvents) -> LeagueType:
+    if league.is_college:
         return "collegiate"
-    return "high_school" if parent.is_hs else "standard"
+    return "high_school" if league.is_hs else "standard"
 
 
 def _about(parent: LeagueParentEvents) -> dict[str, str]:
@@ -353,7 +356,7 @@ def _recorded(parent: LeagueParentEvents) -> dict[str, str | int | None]:
     return {
         "name": parent.name,
         "game": parent.game,
-        "league_type": _league_type(parent),
+        "league_type": league_type_of(parent),
         "verified": parent.verified,
         "seo_title": parent.seo_title,
         "seo_description": parent.seo_description,
@@ -377,7 +380,7 @@ def _view(parent: LeagueParentEvents) -> LeagueParentOut:
         id=parent.id,
         name=parent.name,
         game=parent.game,
-        league_type=_league_type(parent),
+        league_type=league_type_of(parent),
         verified=parent.verified,
         path=parent.path,
         seo_title=parent.seo_title,
