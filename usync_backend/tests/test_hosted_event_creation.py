@@ -78,10 +78,10 @@ async def test_events_posted_at_once_cant_pass_the_event_limit(
     monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_ACCOUNT", 1)
     host = await create_account("host")
 
-    async with asyncio.TaskGroup() as requests:
-        async with rows_held(select(UsersParent).where(UsersParent.id == host.id)):
-            tries = [requests.create_task(post_event(client, host)) for _ in range(2)]
-            await requests_waiting(2)
+    account = select(UsersParent).where(UsersParent.id == host.id)
+    async with asyncio.TaskGroup() as requests, rows_held(account):
+        tries = [requests.create_task(post_event(client, host)) for _ in range(2)]
+        await requests_waiting(2)
 
     assert sorted(each.result().status_code for each in tries) == [200, 409]
 

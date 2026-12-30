@@ -383,10 +383,10 @@ async def test_a_hosted_lans_page_has_the_timezone_of_its_address(client: httpx.
     host = await create_account("host")
     await published(client, host, HOSTED_LAN | IN_CHICAGO)
     [lan] = await hosted_events(client, host)
-    without_address = await posted(client, host, eventType="lan", venue="The old arcade")
+    lan_without_address = await posted(client, host, eventType="lan", venue="The old arcade")
 
     assert (await event_page(client, lan["id"]))["timezone"] == "America/Chicago"
-    assert (await event_page(client, without_address))["timezone"] is None
+    assert (await event_page(client, lan_without_address))["timezone"] is None
 
 
 async def test_a_hosted_lan_has_a_pin_but_isnt_among_the_listed_lans(client: httpx.AsyncClient):
