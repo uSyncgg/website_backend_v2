@@ -34,7 +34,7 @@ async def create_league(
     event_id = uuid.uuid4()
     own_fields = {
         name: fields.pop(name)
-        for name in ("seasonality", "region", "group", "is_hs", "is_college")
+        for name in ("seasons", "seasonality", "region", "group", "is_hs", "is_college")
         if name in fields
     }
     team_size = fields.pop("team_size")
