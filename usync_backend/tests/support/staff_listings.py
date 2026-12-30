@@ -12,6 +12,7 @@ from tests.support.event_drafts import (
     LISTED_LAN,
     LISTED_TOURNAMENT,
 )
+from tests.support.listings import AUTUMN_LEAGUE_PAGE
 from tests.support.responses import json_object
 
 
@@ -57,6 +58,22 @@ async def posted_listing(
 
     reference = await reference_to(client, staff, form["address"], search=search_address_as_staff)
     return json_object(await post_listing(client, staff, form | {"reference": reference}), 201)
+
+
+async def posted_league(
+    client: httpx.AsyncClient, staff: Account, **fields: object
+) -> dict[str, Any]:
+    """
+    The Autumn League, at AUTUMN_LEAGUE_PAGE.
+
+    ::param fields any that differ from STAFF_LEAGUE, as the API names them
+    """
+
+    return json_object(await post_listing(client, staff, STAFF_LEAGUE | fields), 201)
+
+
+async def league_page(client: httpx.AsyncClient) -> dict[str, Any]:
+    return json_object(await client.get(AUTUMN_LEAGUE_PAGE))
 
 
 async def edit_listing(

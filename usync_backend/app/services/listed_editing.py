@@ -5,20 +5,37 @@ from functools import cached_property
 from typing import TypedDict
 
 from openai import AsyncOpenAI
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit
 from app.core.errors import FieldProblems, InvalidFields, required
-from app.models.host_data import PrizeBasis, Region, TournamentEvents
+from app.models.host_data import LeagueEvents, PrizeBasis, Region, Season, TournamentEvents
 from app.schemas.addresses import STATES, PickedMatch
 from app.schemas.brackets import DEFAULT_PLATFORM
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.listing_edits import ListingEditForm, ListingValues, PickedPlaceFields
+from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
-from app.services import event_posting, lan_address, listed_rules, lookups, staff_changes
+from app.services import (
+    event_posting,
+    lan_address,
+    league_details,
+    league_parents,
+    listed_rules,
+    lookups,
+    staff_changes,
+)
 from app.services.event_editing import countries_for
-from app.services.event_identity import PublishedEventView, published_view
+from app.services.event_identity import (
+    PublishedEventView,
+    league_path_taken,
+    path_of,
+    published_view,
+    require_league_path_free,
+)
 from app.services.lan_address import LanAddress
+from app.services.listed_leagues import in_year_order
 from app.services.listed_publishing import refuse_unfitting_fields
 from app.services.listing_values import (
     as_record,
@@ -29,11 +46,12 @@ from app.services.listing_values import (
 from app.services.naming import name_refusal
 
 # Changing a listed event's details once it's posted, for its owner and uSync staff alike. What each
-# fact has to follow is posting's (listed_rules). Only the facts an edit changes are checked, as an
+# fact has to follow is posting's (listed_rules, league_details). Only the facts an edit changes are checked, as an
 # older event can have others that break today's rules.
 
 # uSync writes the text search results show, and verifies events itself.
 _ONLY_STAFF_CHANGE = ("verified", "seo_title", "seo_description")
+_ONLY_STAFF = "Only uSync staff can change this."
 _PLACE = ("address", "city", "state", "timezone")
 
 
@@ -42,11 +60,11 @@ class _EventColumns(TypedDict, total=False):
 
     name: str
     description: str
-    starts_at: datetime
+    starts_at: datetime | None
     end_date: date | None
     timezone: str | None
     game_id: int
-    team_size: int
+    team_size: int | None
     external_url: str
     entry_fee_cents: int | None
     prize_cents: int | None
@@ -67,12 +85,23 @@ class _TournamentColumns(TypedDict, total=False):
     skills: list[str]
 
 
+class _LeagueColumns(TypedDict, total=False):
+    seasons: list[Season]
+    seasonality: None
+    region: str
+    team_size: str | None
+    group: str | None
+    is_hs: bool
+    is_college: bool
+
+
 @dataclass
 class _Changes:
     """What to save, once nothing is wrong with it."""
 
     event: _EventColumns = field(default_factory=_EventColumns)
     tournament: _TournamentColumns = field(default_factory=_TournamentColumns)
+    league: _LeagueColumns = field(default_factory=_LeagueColumns)
     address: LanAddress | None = None
 
 
@@ -100,9 +129,11 @@ class _Edit:
             name: getattr(self.form, name)
             for name in self.form.model_fields_set & ListingValues.model_fields.keys()
         }
-        for name in ("description", "details", "fee_details", "regions", "skills"):
+        for name in ("description", "details", "fee_details", "regions", "skills", "seasons"):
             if name in sent and sent[name] is None:
                 sent[name] = "" if name == "description" else []
+        if self.form.seasons:
+            sent["seasons"] = in_year_order(self.form.seasons)
         return self.now.model_copy(update=sent)
 
     def changes(self, *names: str) -> bool:
@@ -154,7 +185,14 @@ async def edit_listing(
     require_editable(event)
     now = await listing_values(event.id, db)
     changes = await _checked(_Edit(locked, form, now, match, problems), db)
-    await _save(event.id, changes, locked, db)
+    try:
+        await _save(event.id, changes, locked, db)
+        await db.flush()
+    except IntegrityError as error:
+        # Another league took its URL in the new game since that was checked.
+        if "uq_events_league_game_path" in str(error.orig):
+            raise league_path_taken("league") from error
+        raise
     after = await listing_values(event.id, db)
     await staff_changes.record_edit(locked, as_record(now), as_record(after), db)
     await db.commit()
@@ -177,6 +215,10 @@ async def _save(
         tournament = await db.get_one(TournamentEvents, event_id)
         for column, value in changes.tournament.items():
             setattr(tournament, column, value)
+    if changes.league:
+        league = await db.get_one(LeagueEvents, event_id)
+        for column, value in changes.league.items():
+            setattr(league, column, value)
 
 
 async def _checked(edit: _Edit, db: AsyncSession) -> _Changes:
@@ -184,10 +226,13 @@ async def _checked(edit: _Edit, db: AsyncSession) -> _Changes:
     listed_type = type_in_form(event)
     changes = _Changes()
     refuse_unfitting_fields(listed_type, edit.form, problems)
-    await _check_moving_start(edit, db)
+    if listed_type != "league":
+        await _check_moving_start(edit, db)
     _check_shared(edit, changes)
     if listed_type == "tournament":
         await _check_tournament(edit, changes, db)
+    elif listed_type == "league":
+        await _check_league(edit, changes, db)
     else:
         await _check_lan(edit, changes, db)
     problems.raise_if_any()
@@ -197,15 +242,19 @@ async def _checked(edit: _Edit, db: AsyncSession) -> _Changes:
 async def _check_moving_start(edit: _Edit, db: AsyncSession) -> None:
     """Staff can always move it. Its owner can't once it has begun, or to a time that has passed."""
 
-    acting, starts_at = edit.acting, edit.wanted.starts_at
-    if acting.only_as_staff or not edit.changes("starts_at"):
+    starts_at = edit.wanted.starts_at
+    if edit.acting.only_as_staff or not edit.changes("starts_at"):
         return
-    await permissions.require_on_whole(
-        acting.actor, acting.target, "move_listed_start", db, lock=True
-    )
+    await _require_can_move_start(edit, db)
     if starts_at is not None:
         with edit.problems.gathering():
             event_posting.refuse_past_start(starts_at)
+
+
+async def _require_can_move_start(edit: _Edit, db: AsyncSession) -> None:
+    await permissions.require_on_whole(
+        edit.acting.actor, edit.acting.target, "move_listed_start", db, lock=True
+    )
 
 
 def _check_shared(edit: _Edit, changes: _Changes) -> None:
@@ -242,7 +291,7 @@ def _check_what_only_staff_change(edit: _Edit, event: _EventColumns) -> None:
     changed = [name for name in _ONLY_STAFF_CHANGE if edit.changes(name)]
     if not edit.acting.only_as_staff:
         for name in changed:
-            problems.add(_key(name), "Only uSync staff can change this.")
+            problems.add(_key(name), _ONLY_STAFF)
         return
     event["seo_title"] = wanted.seo_title or None
     event["seo_description"] = wanted.seo_description or None
@@ -288,6 +337,100 @@ async def _check_tournament(edit: _Edit, changes: _Changes, db: AsyncSession) ->
         with problems.gathering():
             listed_rules.check_optional_last_day(wanted.end_date, wanted.timezone, wanted.starts_at)
             event["end_date"], event["timezone"] = wanted.end_date, wanted.timezone
+
+
+async def _check_league(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
+    problems, wanted = edit.problems, edit.wanted
+    event, league = changes.event, changes.league
+    if edit.changes("team_size"):
+        with problems.gathering():
+            size = league_details.team_size(wanted.team_size)
+            event["team_size"], league["team_size"] = size.players_per_side, size.other_sizes
+    if edit.changes("region"):
+        with problems.gathering():
+            league["region"] = league_details.region(wanted.region)
+    if edit.changes("league_type"):
+        with problems.gathering():
+            league_type = league_parents.league_type_columns(wanted.league_type)
+            league["is_hs"], league["is_college"] = league_type["is_hs"], league_type["is_college"]
+    with problems.gathering():
+        league_details.refuse_start_time(wanted.starts_at)
+    if edit.changes("seasons", "start_date", "end_date", "timezone"):
+        await _check_when_league_runs(edit, changes, db)
+    await _check_moving_league(edit, changes, db)
+
+
+async def _check_when_league_runs(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
+    problems, wanted, event = edit.problems, edit.wanted, edit.acting.target.event
+    picks_seasons_or_start = (edit.changes("seasons") and bool(wanted.seasons)) or (
+        edit.changes("start_date") and wanted.start_date is not None
+    )
+    keeps_text = wanted.season_text is not None and not picks_seasons_or_start
+    if not keeps_text:
+        changes.league["seasonality"] = None
+    changes.league["seasons"] = wanted.seasons
+    starts_at = league_details.starts_at(wanted.start_date, wanted.timezone)
+    # The day can stay and still start at another moment, in another timezone.
+    if edit.changes("start_date", "timezone") and starts_at != event.starts_at:
+        changes.event["starts_at"] = starts_at
+        if not edit.acting.only_as_staff:
+            await _require_can_move_start(edit, db)
+            if wanted.start_date is not None and edit.changes("start_date"):
+                with problems.gathering():
+                    league_details.refuse_past_start_date(wanted.start_date, wanted.timezone)
+    with problems.gathering():
+        dates = league_details.dates(
+            wanted.seasons,
+            wanted.start_date,
+            None if _is_last_seasons_end(edit) else wanted.end_date,
+            wanted.timezone,
+            has_season_text=keeps_text,
+        )
+        changes.event["end_date"], changes.event["timezone"] = dates.end_date, dates.timezone
+
+
+def _is_last_seasons_end(edit: _Edit) -> bool:
+    """
+    Whether the last day is one the league's page stopped showing, from before the next season's
+    start. Whoever sets that start can't see it, so they aren't asked to change it.
+    """
+
+    start_date, end_date = edit.wanted.start_date, edit.now.end_date
+    return (
+        "end_date" not in edit.form.model_fields_set
+        and edit.changes("start_date")
+        and end_date is not None
+        and (start_date is None or end_date < start_date)
+        and lifecycle.between_seasons(edit.acting.target.event)
+    )
+
+
+async def _check_moving_league(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
+    """To another game, League Parent or both, which have to match."""
+
+    problems, wanted = edit.problems, edit.wanted
+    changes_parent = edit.changes("league_parent")
+    if changes_parent and not edit.acting.only_as_staff:
+        problems.add("leagueParent", _ONLY_STAFF)
+        changes_parent = False
+    changes_game = edit.changes("game")
+    if changes_game:
+        with problems.gathering():
+            game = await lookups.game_by_key(wanted.game, db)
+            changes.event["game_id"] = game.id
+            path = path_of(edit.acting.target.event)
+            await require_league_path_free(path, game.name, "league", db)
+    parent_id = wanted.league_parent if changes_parent else edit.now.league_parent
+    if changes_parent and parent_id is None:
+        changes.league["group"] = None
+    elif parent_id is not None and (changes_parent or changes_game):
+        with problems.gathering():
+            changes.league["group"] = await league_parents.parent_to_join(
+                parent_id,
+                wanted.game,
+                db,
+                mismatch_on="leagueParent" if changes_parent else "game",
+            )
 
 
 async def _check_lan(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:

@@ -14875,6 +14875,84 @@
             "type": "array",
             "title": "Skills"
           },
+          "seasons": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "spring",
+                "summer",
+                "fall",
+                "winter"
+              ]
+            },
+            "type": "array",
+            "title": "Seasons"
+          },
+          "seasonText": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seasontext",
+            "description": "An older league's text for when it runs. Picking seasons or a start date removes it"
+          },
+          "startDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startdate",
+            "description": "A seasonal league's last season's too, which its page no longer shows"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "leagueType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "high_school",
+                  "collegiate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaguetype"
+          },
+          "leagueParent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leagueparent",
+            "description": "Only uSync staff can change it"
+          },
           "bannerImg": {
             "anyOf": [
               {
@@ -14976,6 +15054,12 @@
           "bestOf",
           "regions",
           "skills",
+          "seasons",
+          "seasonText",
+          "startDate",
+          "region",
+          "leagueType",
+          "leagueParent",
           "id",
           "eventType",
           "path",
