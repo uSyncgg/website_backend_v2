@@ -264,7 +264,7 @@ async def test_everything_goes_back_after_the_app_created_and_changed_events(
             "name": "New Cup",
             "event_type": "lan",
             "host_profile_id": host.profile_id,
-            "game_id": games["Rocket League"],
+            "game_id": games["Call of Duty"],
             "team_size": 3,
             "starts_at": datetime(2030, 1, 1, 18, tzinfo=UTC),
             "description": "New.",
