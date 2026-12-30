@@ -49,6 +49,11 @@ CONVENTION = LAN | {
 LEAGUE: dict[str, Any] = {
     "name": "Ladder League",
     "seasonality": "Fall 2026",
+    "seasons": [],
+    "season_text": "Fall 2026",
+    "start_date": None,
+    "end_date": None,
+    "timezone": None,
     "details": ["8 week season", "Playoffs for the top 8"],
     "region": "NA",
     "team_size": "4v4",
@@ -144,6 +149,16 @@ async def list_lan(*, past: bool = False, **fields: Any) -> dict[str, Any]:
     )
 
 
+def stored_league(league: dict[str, Any]) -> dict[str, Any]:
+    """A league with old season text as create_league takes it, from how its page shows it."""
+
+    return {
+        name: value
+        for name, value in league.items()
+        if name not in ("season_text", "start_date", "end_date", "timezone")
+    }
+
+
 async def list_league(**fields: Any) -> dict[str, Any]:
     """Lists a league with no start time, and returns how every page should show it."""
 
@@ -152,7 +167,7 @@ async def list_league(**fields: Any) -> dict[str, Any]:
         league
         | shown_header(league, OTHER_HEADER)
         | {
-            "event_id": str(await create_league(**league)),
+            "event_id": str(await create_league(**stored_league(league))),
             "stage": "upcoming",
         }
     )
@@ -388,8 +403,60 @@ async def test_a_division_has_its_own_page(visitor: httpx.AsyncClient):
     assert page == division
 
 
+@pytest.mark.parametrize(
+    ("seasons", "seasonality"),
+    [
+        (["summer"], "Annual Summer Season"),
+        (["spring", "fall"], "Annual Spring and Fall Seasons"),
+        # In the order of the year, however they were picked.
+        (["winter", "fall", "spring"], "Annual Spring, Fall, and Winter Seasons"),
+        (
+            ["spring", "summer", "fall", "winter"],
+            "Annual Spring, Summer, Fall, and Winter Seasons",
+        ),
+    ],
+)
+async def test_the_live_site_gets_a_leagues_seasons_as_text(
+    client: httpx.AsyncClient, seasons: list[str], seasonality: str
+):
+    await create_league(**stored_league(LEAGUE) | {"seasonality": None, "seasons": seasons})
+
+    page = await get(client, "/events/leagues/Halo/ladder-league/information")
+
+    assert (page["seasonality"], page["season_text"]) == (seasonality, None)
+    year = ["spring", "summer", "fall", "winter"]
+    assert page["seasons"] == sorted(seasons, key=year.index)
+
+
+@pytest.mark.parametrize(
+    ("dates", "seasonality"),
+    [
+        ({"starts_at": datetime(2030, 3, 1, 5, tzinfo=UTC)}, "March 1, 2030"),
+        (
+            {
+                # Still February in Eastern.
+                "starts_at": datetime(2030, 2, 28, 10, tzinfo=UTC),
+                "end_date": date(2030, 4, 5),
+                "timezone": "Pacific/Kiritimati",
+            },
+            "March 1 - April 5, 2030",
+        ),
+    ],
+    ids=["only a start", "start and end"],
+)
+async def test_the_live_site_gets_the_dates_of_a_league_without_seasons(
+    client: httpx.AsyncClient, dates: dict[str, Any], seasonality: str
+):
+    await create_league(**stored_league(LEAGUE) | {"seasonality": None} | dates)
+
+    page = await get(client, "/events/leagues/Halo/ladder-league/information")
+
+    assert (page["seasonality"], page["season_text"], page["seasons"]) == (seasonality, None, [])
+    assert page["start_date"] == "2030-03-01"
+
+
 async def test_a_listed_league_can_be_claimed(client: httpx.AsyncClient):
-    league_id = await create_league(**LEAGUE)
+    league_id = await create_league(**stored_league(LEAGUE))
     host = await create_account("host")
     client.headers.update(host.headers)
 
@@ -404,7 +471,7 @@ async def test_a_listed_league_can_be_claimed(client: httpx.AsyncClient):
 
 async def test_a_hosted_league_isnt_shown_or_claimed_as_a_listing(client: httpx.AsyncClient):
     staff = await create_staff(can_manage_money=False)
-    league_id = await create_league(**LEAGUE | {"verified": True})
+    league_id = await create_league(**stored_league(LEAGUE | {"verified": True}))
     await make_league_hosted(league_id)
     client.headers.update(staff.headers)
 
@@ -541,8 +608,8 @@ async def test_the_sitemap_has_every_listings_page_and_when_it_was_updated(
     visitor: httpx.AsyncClient,
 ):
     await create_league_parent(**LEAGUE_PARENT, updated_at=datetime(2026, 1, 1, 9))
-    await create_league(**DIVISION, updated_at=datetime(2026, 1, 2, 9))
-    await create_league(**LEAGUE, updated_at=datetime(2026, 1, 3, 9))
+    await create_league(**stored_league(DIVISION), updated_at=datetime(2026, 1, 2, 9))
+    await create_league(**stored_league(LEAGUE), updated_at=datetime(2026, 1, 3, 9))
     await create_wager(**PLATFORM, updated_at=datetime(2026, 1, 4, 9))
     await create_head_to_head(
         **PLATFORM | {"path": "/scrims", "game": "Call of Duty"},
@@ -587,7 +654,7 @@ async def test_the_staff_events_list_has_every_listing_latest_update_first(
     staff = await create_staff(can_manage_money=False)
     owner = await create_account("host")
     parent_id = await create_league_parent(**LEAGUE_PARENT, updated_at=datetime(2026, 1, 1, 9))
-    division_id = await create_league(**DIVISION, updated_at=datetime(2026, 1, 6, 9))
+    division_id = await create_league(**stored_league(DIVISION), updated_at=datetime(2026, 1, 6, 9))
     wager_id = await create_wager(**PLATFORM, updated_at=datetime(2026, 1, 3, 9))
     head_to_head_id = await create_head_to_head(**PLATFORM, updated_at=datetime(2026, 1, 4, 9))
     lan = await create_lan(

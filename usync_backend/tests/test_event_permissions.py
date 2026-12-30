@@ -9,12 +9,14 @@ from tests.support.event_permissions import (
     ALLOWED,
     EVENT_KINDS,
     ROLES,
+    EnteredStaff,
     EventKind,
     Outcome,
     Reconciles,
     Refused,
     Role,
     Shows,
+    StaffRole,
     act,
     matches,
     row,
@@ -55,6 +57,9 @@ LAN_STARTED = Refused(409, "This event has started, so only uSync can delay it."
 CANCEL_FIRST = Refused(409, "Cancel this event first, then delete it.")
 STAFF_BUILT = Refused(409, "uSync staff built this event's bracket, so only uSync can delete it.")
 STAFF_ONLY = Refused(403, "Admins only")
+ENTERED_STAFF = Refused(
+    403, "You're entered in this event, so you can't act on it as uSync staff. Ask another"
+)
 MONEY_STAFF_ONLY = Refused(403, "Only admins allowed to manage money can do this.")
 NOT_A_LISTED_BRACKET = Refused(404, "No listed LAN bracket has this id.")
 HOST_PROFILE_ONLY = Refused(403, "Post events from a host profile.")
@@ -359,13 +364,11 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             event_owner=Shows(True, True),
             accepted_event_admin=Shows(True, False),
         ),
-        # Same answer as the event page: staff manage a listed LAN bracket (#32).
+        # Staff only have it in a list when they're entered in it, so can't act on it (#326).
         "listed": row(
             Shows(False, False),
             event_owner=Shows(True, True),
             accepted_event_admin=Shows(True, False),
-            usync_staff=Shows(True, False),
-            money_staff=Shows(True, False),
         ),
     },
     # Staff build a listed LAN's bracket from its paid pass orders, which only they see.
@@ -502,3 +505,79 @@ async def test_who_may_act_on_an_event(
     observed = await act(client, fake_stripe, action, kind, role)
 
     assert matches(expected, observed), f"expected {expected}, got {observed}"
+
+
+# ---- staff who are entered in the event ----------------------------------------------
+# Worked out from the table, so a row that lets staff do more bars entered staff without its own.
+
+ENTERED_STAFF_ROLES = (
+    EnteredStaff("usync_staff", "picked_player"),
+    EnteredStaff("usync_staff", "team_owner"),
+    EnteredStaff("usync_staff", "team_captain"),
+    EnteredStaff("money_staff", "picked_player"),
+)
+
+
+def staff_can_more_than_strangers(action: str, kind: EventKind, role: StaffRole) -> bool:
+    outcomes = PERMISSIONS[action][kind]
+    return outcomes[role] != outcomes["stranger"]
+
+
+def entered_staff_outcome(action: str, kind: EventKind, staff: EnteredStaff) -> Outcome:
+    outcomes = PERMISSIONS[action][kind]
+    if action == "staff_create_listed_bracket":
+        # Of another LAN, which they aren't entered in.
+        return outcomes[staff.role]
+    if outcomes[staff.role] == NOT_A_LISTED_BRACKET:
+        # The route has no such event, whoever asks.
+        return NOT_A_LISTED_BRACKET
+    if isinstance(outcomes[staff.role], Shows | Reconciles):
+        # A view isn't refused: it shows them what it shows any player.
+        return outcomes[staff.entered_as]
+    return ENTERED_STAFF
+
+
+@pytest.mark.parametrize(
+    ("action", "kind", "staff"),
+    [
+        pytest.param(action, kind, staff, id=f"{action}-{kind}-{staff}")
+        for action, kinds in PERMISSIONS.items()
+        for kind in kinds
+        for staff in ENTERED_STAFF_ROLES
+        if staff_can_more_than_strangers(action, kind, staff.role)
+    ],
+)
+async def test_staff_cant_act_as_staff_on_an_event_theyre_entered_in(
+    client: httpx.AsyncClient,
+    fake_realtime: None,
+    fake_stripe: FakeStripe,
+    action: str,
+    kind: EventKind,
+    staff: EnteredStaff,
+):
+    expected = entered_staff_outcome(action, kind, staff)
+
+    observed = await act(client, fake_stripe, action, kind, staff)
+
+    assert matches(expected, observed), f"expected {expected}, got {observed}"
+
+
+@pytest.mark.parametrize(
+    ("action", "staff"),
+    [
+        pytest.param(action, staff, id=f"{action}-{staff}")
+        for action, kinds in PERMISSIONS.items()
+        for staff in ENTERED_STAFF_ROLES
+        if "hosted" in kinds
+        and kinds["hosted"][staff.entered_as] == ALLOWED
+        and kinds["hosted"]["stranger"] != ALLOWED
+    ],
+)
+async def test_staff_can_do_what_any_player_can_on_an_event_theyre_entered_in(
+    client: httpx.AsyncClient,
+    fake_realtime: None,
+    fake_stripe: FakeStripe,
+    action: str,
+    staff: EnteredStaff,
+):
+    assert await act(client, fake_stripe, action, "hosted", staff) == ALLOWED

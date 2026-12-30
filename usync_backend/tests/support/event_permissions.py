@@ -32,6 +32,7 @@ from tests.support.accounts import (
     add_profile,
     create_account,
     create_staff,
+    make_staff,
     turn_off_bracket_hosting,
 )
 from tests.support.converting import conversion_form, convert, listed_tournament, starting_values
@@ -91,6 +92,20 @@ Role = Literal[
     "money_staff",
 ]
 ROLES: tuple[Role, ...] = get_args(Role)
+
+StaffRole = Literal["usync_staff", "money_staff"]
+EntrantRole = Literal["team_owner", "team_captain", "picked_player"]
+
+
+@dataclass(frozen=True)
+class EnteredStaff:
+    """uSync staff entered in the world's event: `role` on staff, `entered_as` in the event."""
+
+    role: StaffRole
+    entered_as: EntrantRole
+
+    def __str__(self) -> str:
+        return f"{self.role}_entered_as_{self.entered_as}"
 
 
 # ---- outcomes ----------------------------------------------------------------------
@@ -454,6 +469,37 @@ async def account_for(world: World, role: Role) -> Account:
             return await create_staff(can_manage_money=True)
 
 
+async def add_picked_player(world: World, entry_id: uuid.UUID, player: Account) -> None:
+    """Writes the player onto the entry's roster, whether or not a request could put them there."""
+
+    async with AsyncSessionLocal.begin() as db:
+        entry = await db.get_one(BracketEntries, entry_id)
+        db.add(
+            BracketEntryPlayers(
+                event_id=world.event_id,
+                entry_id=entry_id,
+                team_id=entry.team_id,
+                profile_id=player.profile_id,
+            )
+        )
+
+
+async def account_for_entered_staff(world: World, staff: EnteredStaff) -> Account:
+    """
+    The team's account with that role, made uSync staff. A listed LAN's bracket has no entrant
+    linked to an account, so one is first linked to the team, with its picked player.
+    """
+
+    if world.kind == "listed":
+        async with AsyncSessionLocal.begin() as db:
+            entry = await db.get_one(BracketEntries, world.rival_ids[0])
+            entry.team_id = world.team.id
+        await add_picked_player(world, world.rival_ids[0], world.picked_player)
+    account = await account_for(world, staff.entered_as)
+    await make_staff(account, can_manage_money=staff.role == "money_staff")
+    return account
+
+
 # ---- actions -----------------------------------------------------------------------
 
 Perform = Callable[[httpx.AsyncClient, World, Account], Awaitable[Outcome]]
@@ -597,17 +643,7 @@ async def _event_lists(client: httpx.AsyncClient, world: World, actor: Account) 
 
     shown = await _listed_as(client, world, actor)
     if shown is None:
-        entry_id = world.rival_ids[0]
-        async with AsyncSessionLocal.begin() as db:
-            entry = await db.get_one(BracketEntries, entry_id)
-            db.add(
-                BracketEntryPlayers(
-                    event_id=world.event_id,
-                    entry_id=entry_id,
-                    team_id=entry.team_id,
-                    profile_id=actor.profile_id,
-                )
-            )
+        await add_picked_player(world, world.rival_ids[0], actor)
         shown = await _listed_as(client, world, actor)
     assert shown is not None, "The event is in neither of the account's lists."
     return shown
@@ -684,15 +720,7 @@ async def _accept_once_signed_up(
 
     if world.entry_id is None:
         raise ValueError("Signing the pending admin up needs the team entered.")
-    async with AsyncSessionLocal.begin() as db:
-        db.add(
-            BracketEntryPlayers(
-                event_id=world.event_id,
-                entry_id=world.entry_id,
-                team_id=world.team.id,
-                profile_id=world.pending_admin.profile_id,
-            )
-        )
+    await add_picked_player(world, world.entry_id, world.pending_admin)
     response = await client.post(
         f"/brackets/admin-invites/{world.pending_admin_row}",
         json={"accept": True},
@@ -1108,7 +1136,11 @@ ACTIONS: dict[str, Action] = {
 
 
 async def act(
-    client: httpx.AsyncClient, fake_stripe: FakeStripe, name: str, kind: EventKind, role: Role
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    name: str,
+    kind: EventKind,
+    role: Role | EnteredStaff,
 ) -> Outcome:
     """Builds the action's world, then has the role's account do it."""
 
@@ -1123,5 +1155,9 @@ async def act(
     )
     world.extra["invitee"] = await create_account()
     world.extra["fake_stripe"] = fake_stripe
-    actor = await account_for(world, role)
+    actor = (
+        await account_for_entered_staff(world, role)
+        if isinstance(role, EnteredStaff)
+        else await account_for(world, role)
+    )
     return await action.perform(client, world, actor)

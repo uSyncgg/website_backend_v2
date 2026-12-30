@@ -5,7 +5,19 @@ from app.core.errors import Invalid
 from app.models.host_data import Events
 
 # For an event that doesn't say where it is. In UTC, an American evening would be the next day.
-DEFAULT_TIMEZONE = ZoneInfo("America/New_York")
+DEFAULT_TIMEZONE = "America/New_York"
+
+
+def event_timezone(event: Events) -> str:
+    return event.timezone or DEFAULT_TIMEZONE
+
+
+def first_day(event: Events) -> date | None:
+    """The day an event starts, where it is. None if it has no start."""
+
+    if event.starts_at is None:
+        return None
+    return event.starts_at.astimezone(ZoneInfo(event_timezone(event))).date()
 
 
 def venue_dates(starts_at: datetime, end_date: date, timezone: str) -> str:
@@ -20,14 +32,14 @@ def venue_dates(starts_at: datetime, end_date: date, timezone: str) -> str:
     ::return the dates
     """
 
-    first_day = starts_at.astimezone(ZoneInfo(timezone)).date()
-    if first_day == end_date:
+    start_date = starts_at.astimezone(ZoneInfo(timezone)).date()
+    if start_date == end_date:
         return _day(end_date)
-    if first_day.year != end_date.year:
-        return f"{_day(first_day)} - {_day(end_date)}"
-    if first_day.month != end_date.month:
-        return f"{first_day:%B} {first_day.day} - {_day(end_date)}"
-    return f"{first_day:%B} {first_day.day} - {end_date.day}, {end_date.year}"
+    if start_date.year != end_date.year:
+        return f"{_day(start_date)} - {_day(end_date)}"
+    if start_date.month != end_date.month:
+        return f"{start_date:%B} {start_date.day} - {_day(end_date)}"
+    return f"{start_date:%B} {start_date.day} - {end_date.day}, {end_date.year}"
 
 
 def is_after_last_day(end_date: date, timezone: str, at: datetime) -> bool:
@@ -57,11 +69,11 @@ def event_dates(event: Events) -> str | None:
     has no dates.
     """
 
-    if event.starts_at is None:
+    start_date = first_day(event)
+    if event.starts_at is None or start_date is None:
         return None
     if event.end_date is None or event.timezone is None:
-        timezone = ZoneInfo(event.timezone) if event.timezone else DEFAULT_TIMEZONE
-        return _day(event.starts_at.astimezone(timezone).date())
+        return _day(start_date)
     return venue_dates(event.starts_at, event.end_date, event.timezone)
 
 
