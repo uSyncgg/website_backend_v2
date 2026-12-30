@@ -11,7 +11,7 @@ from app.models.games import Games
 from app.models.host_data import Events, LeagueEvents, Season
 from app.schemas.events import LeaguesOut
 from app.services import event_lifecycle as lifecycle
-from app.services.event_dates import event_dates, event_timezone, first_day
+from app.services.event_dates import event_dates, local_day
 from app.services.event_images import shown_images
 from app.services.listed_lans import description_lines
 from app.services.seo_text import seo_text
@@ -118,10 +118,11 @@ def _seasons_text(seasons: list[Season]) -> str:
 
 
 def _dates(event: Events) -> _LeagueDates:
-    if event.starts_at is None or lifecycle.between_seasons(event):
+    dates = lifecycle.shown_dates(event)
+    if dates is None:
         return {"start_date": None, "end_date": None, "timezone": None}
     return {
-        "start_date": first_day(event),
-        "end_date": event.end_date,
-        "timezone": event_timezone(event),
+        "start_date": local_day(dates.starts_at, dates.timezone),
+        "end_date": dates.end_date,
+        "timezone": dates.timezone,
     }

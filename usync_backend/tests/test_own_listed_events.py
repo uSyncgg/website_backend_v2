@@ -25,6 +25,7 @@ from tests.support.whole_events import cancel
 
 OWN_LISTED = "/events/listed"
 DAY = timedelta(days=1)
+EVENT_ID = uuid.uuid5(uuid.NAMESPACE_URL, "event")
 
 
 async def own_listed(
@@ -260,10 +261,10 @@ async def test_listing_own_events_needs_a_login(client: httpx.AsyncClient):
     "cursor",
     [
         "nonsense",
-        f"2|2030-01-01T00:00:00+00:00|{uuid.uuid5(uuid.NAMESPACE_URL, 'event')}",
-        f"1|yesterday|{uuid.uuid5(uuid.NAMESPACE_URL, 'event')}",
+        f"2|2030-01-01T00:00:00+00:00|{EVENT_ID}",
+        f"1|yesterday|{EVENT_ID}",
         "1|2030-01-01T00:00:00+00:00|event",
-        f"1|2030-01-01T00:00:00|{uuid.uuid5(uuid.NAMESPACE_URL, 'event')}",
+        f"1|2030-01-01T00:00:00|{EVENT_ID}",
     ],
     ids=["no parts", "unknown group", "no time", "no id", "time without an offset"],
 )

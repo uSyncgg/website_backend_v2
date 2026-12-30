@@ -1,8 +1,12 @@
+import asyncio
 from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import select
 
+from app.models.host_data import Events
+from app.models.users import UsersParent
 from app.services import event_limit
 from tests.support.accounts import add_player_profile, create_account, turn_off_bracket_hosting
 from tests.support.event_drafts import (
@@ -23,6 +27,7 @@ from tests.support.event_drafts import (
 )
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.hosted_events import GUARANTEED, admin_invites, hosted_events
+from tests.support.locks import requests_waiting, rows_held, table_held
 from tests.support.money import fund_wallet
 from tests.support.responses import assert_refused, json_list, json_object
 from tests.support.tournaments import CALL_OF_DUTY
@@ -214,6 +219,29 @@ async def test_a_refused_name_or_a_short_wallet_only_shows_up_when_publishing(
     assert (await publish_draft(client, host, draft_id)).status_code == 422
     fake_openai.flags_everything = False
     assert (await publish_draft(client, host, draft_id)).status_code == 409
+
+
+async def test_a_check_doesnt_wait_for_whoever_has_the_account_locked(client: httpx.AsyncClient):
+    host = await create_account("host")
+    draft_id = await draft_of(client, host, LISTED_TOURNAMENT)
+
+    # As publishing does, for as long as moderation takes.
+    async with rows_held(select(UsersParent).where(UsersParent.id == host.id)):
+        async with asyncio.timeout(5):
+            assert await draft_problems(client, host, draft_id) == NOTHING_WRONG
+
+
+async def test_a_draft_that_goes_during_its_check_isnt_described(client: httpx.AsyncClient):
+    host = await create_account("host")
+    draft_id = await draft_of(client, host, LISTED_TOURNAMENT)
+
+    async with asyncio.TaskGroup() as requests, table_held(Events):
+        check = requests.create_task(check_draft(client, host, draft_id))
+        await requests_waiting(1)
+        deleted = await client.delete(f"/event-drafts/{draft_id}", headers=host.headers)
+        assert deleted.status_code == 204, deleted.text
+
+    assert_refused(check.result(), 404, "Draft event not found.")
 
 
 async def test_another_account_cant_check_a_draft(client: httpx.AsyncClient):

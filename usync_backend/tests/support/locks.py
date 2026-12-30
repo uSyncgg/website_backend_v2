@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import Select, text
 
 from app.core.db import AsyncSessionLocal
+from app.models.base import Base
 
 
 @asynccontextmanager
@@ -17,6 +18,15 @@ async def rows_held(rows: Select[Any]) -> AsyncIterator[None]:
 
     async with AsyncSessionLocal.begin() as db:
         await db.execute(rows.with_for_update())
+        yield
+
+
+@asynccontextmanager
+async def table_held(table: type[Base]) -> AsyncIterator[None]:
+    """rows_held, but for requests that only read the table too."""
+
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(text(f"LOCK TABLE {table.__table__} IN ACCESS EXCLUSIVE MODE"))
         yield
 
 

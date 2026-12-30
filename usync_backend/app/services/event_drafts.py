@@ -28,8 +28,8 @@ from app.core.errors import (
     Conflict,
     FieldError,
     FieldProblems,
-    InvalidFields,
     NotFound,
+    ProblemsFound,
 )
 from app.models.host_data import EventDrafts
 from app.schemas.addresses import AddressPickIn, PickedAddressFields
@@ -233,12 +233,14 @@ async def find_problems(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> 
     """
 
     draft = await _own_draft(user_id, draft_id, db)
-    problems = AllProblems()
     try:
-        await _check(user_id, draft, db, problems)
-    except InvalidFields as refused:
-        return {"errors": refused.errors, "refusals": problems.refusals}
-    return {"errors": [], "refusals": []}
+        await _checked_creator(user_id, draft, db, AllProblems())
+        found: DraftProblemsView = {"errors": [], "refusals": []}
+    except ProblemsFound as problems:
+        found = {"errors": problems.errors, "refusals": problems.refusals}
+    # If the draft was published meanwhile, its event may have counted toward the event limit.
+    await _own_draft(user_id, draft_id, db)
+    return found
 
 
 async def publish(
@@ -253,11 +255,11 @@ async def publish(
     created and the draft stays as it was.
     """
 
-    # The event limit needs this lock too, but lock_account has to come before the draft's.
+    # For the event limit. Before the draft's lock, as lock_account says.
     await lock_account(uuid.UUID(user_id), db)
     # Locked, so publishing it twice at once can't make two events.
     draft = await _lock_draft(user_id, draft_id, db)
-    create = await _check(user_id, draft, db, FieldProblems())
+    create = await _checked_creator(user_id, draft, db, FieldProblems())
     created = await create(openai)
     event_images.set_images(created.event, _images_of(draft))
     await db.delete(draft)
@@ -270,7 +272,7 @@ async def publish(
     return published
 
 
-async def _check(
+async def _checked_creator(
     user_id: str, draft: EventDrafts, db: AsyncSession, problems: FieldProblems
 ) -> Callable[[AsyncOpenAI], Awaitable[EventAndBracket]]:
     """
@@ -289,7 +291,7 @@ async def _check(
 
         async def create_listed(openai: AsyncOpenAI) -> EventAndBracket:
             event = await listed_publishing.publish_listed_event(
-                listed_form, listed, db, openai, event_id=draft.id
+                listed, db, openai, event_id=draft.id
             )
             return EventAndBracket(event, None)
 
@@ -300,7 +302,7 @@ async def _check(
 
         async def create_hosted(openai: AsyncOpenAI) -> EventAndBracket:
             bracket = await brackets.publish_hosted_event(
-                hosted_form, hosted, db, openai, event_id=draft.id, registration_open=True
+                hosted, db, openai, event_id=draft.id, registration_open=True
             )
             return EventAndBracket(bracket.event, bracket)
 

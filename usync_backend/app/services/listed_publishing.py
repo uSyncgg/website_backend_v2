@@ -90,7 +90,7 @@ class _MatchSettings:
 
 async def check_listed_event(
     user_id: str, form: ListedDraftFields, db: AsyncSession, *, problems: FieldProblems
-) -> CheckedEvent[ListedDetails]:
+) -> CheckedEvent[ListedDraftFields, ListedDetails]:
     """
     event_posting.check_new_event for a host's listed event.
 
@@ -108,23 +108,22 @@ async def check_listed_event(
 
 
 async def publish_listed_event(
-    form: ListedDraftFields,
-    checked: CheckedEvent[ListedDetails],
+    checked: CheckedEvent[ListedDraftFields, ListedDetails],
     db: AsyncSession,
     openai: AsyncOpenAI,
     *,
     event_id: uuid.UUID,
 ) -> Events:
     """
-    Creates the listed event a host's form describes, unless its name is refused. The caller commits.
+    Creates the listed event a host's checked form describes, unless its name is refused. The caller commits.
 
-    ::param checked from check_listed_event, for the same form and in the same transaction
+    ::param checked from check_listed_event, in the same transaction
     ::param event_id the new event's id
     """
 
     await event_posting.refuse_moderated_name(checked, openai)
     facts = replace(
-        new_facts(event_id, form, checked),
+        new_facts(event_id, checked.form, checked),
         user_id=checked.owner_id,
         host_profile_id=checked.host.id,
     )
