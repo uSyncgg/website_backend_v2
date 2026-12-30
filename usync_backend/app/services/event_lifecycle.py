@@ -388,6 +388,7 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "manage_league_parent": _every_stage(),
     "post_unowned_event": _every_stage(),
     "search_addresses_as_staff": _every_stage(),
+    "find_listed_events": _every_stage(),
     "reconcile_listed_bracket_entrants": _every_stage(),
     "edit_best_of": _read_only(),
     # Live and Completed drop the frozen fields and refuse reopening: allowed_edits.
@@ -396,7 +397,9 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "change_hosts_money": _every_stage(),
     # Only a listed event's (LISTED_STAGE_RULES).
     "edit_listed_details": _every_stage(),
-    "edit_unowned_details": _every_stage(),
+    "edit_any_listed_details": _every_stage(),
+    "move_listed_start": _every_stage(),
+    "see_listed_details": _every_stage(),
     # Once underway, a "start time moved" notice would mislead everyone entered. A listed LAN's own
     # stage decides instead (LISTED_STAGE_RULES), and staff delay it by delay_any_lan.
     "delay": _until_live("The bracket is live, so the start can't be delayed."),
@@ -485,11 +488,13 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
 
 # Actions on a whole event, listed or hosted, rather than on its bracket.
 WholeEventAction = Literal[
-    # A hosted event's, a listed one's, and one with no owner's: event_permissions.editing_details
-    # and changing_images pick.
+    # A hosted event's, and a listed one's by its owner or by staff: event_permissions.editing_details
+    # picks.
     "edit_details",
     "edit_listed_details",
-    "edit_unowned_details",
+    "edit_any_listed_details",
+    "move_listed_start",
+    "see_listed_details",
     "cancel_event",
     "cancel_any_event",
     "convert_event",
@@ -500,6 +505,7 @@ WholeEventAction = Literal[
     "create_listed_bracket",
 ]
 
+_OVER = "This event is over, so it can't be changed."
 _STARTED_CANT_DELAY = "This event has started, so only uSync can delay it. Contact uSync support."
 
 _STARTED_CONTACT_USYNC = (
@@ -509,11 +515,18 @@ _STARTED_CANT_DELETE = "This event has started, so only uSync can delete it. Con
 
 # When a listed event allows an action, by its own stage. A listed LAN's bracket has no say.
 LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
-    "edit_listed_details": StageRule(
-        {"complete": "This event is over, so it can't be changed.", "cancelled": CANCELLED}
-    ),
+    "edit_listed_details": StageRule({"complete": _OVER, "cancelled": CANCELLED}),
     # Past ones too, as their pages stay up.
-    "edit_unowned_details": StageRule({"cancelled": CANCELLED}),
+    "edit_any_listed_details": StageRule({"cancelled": CANCELLED}),
+    "move_listed_start": StageRule(
+        {
+            "underway": "This event has started, so only uSync can move its start. Contact uSync "
+            "support.",
+            "complete": _OVER,
+            "cancelled": CANCELLED,
+        }
+    ),
+    "see_listed_details": StageRule({}),
     # Once it has started, a later start would make it Upcoming again, when its owner can cancel
     # and delete it and team passes are on sale.
     "delay": StageRule(

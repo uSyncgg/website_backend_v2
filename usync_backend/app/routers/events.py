@@ -20,6 +20,7 @@ from app.core.limiter import MODERATE, STRICT_ADDRESS_SEARCH, STRICT_IMAGE_UPLOA
 from app.models.host_data import WagerEvents, XpEvents
 from app.schemas.addresses import AddressPickIn, EventAddressOut
 from app.schemas.event_conversion import ConversionStartOut, ConvertedEventOut, SentConversionForm
+from app.schemas.event_drafts import PublishedEventOut
 from app.schemas.event_images import OwnImagesOut
 from app.schemas.events import (
     LanBracketOut,
@@ -31,6 +32,7 @@ from app.schemas.events import (
     WagersOut,
     XpsOut,
 )
+from app.schemas.listing_edits import SentListingEdit
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
 from app.services.event_converting import (
     ConversionStartView,
@@ -40,6 +42,7 @@ from app.services.event_converting import (
 )
 from app.services.event_deleting import delete_event as delete_whole_event
 from app.services.event_editing import change_address, remove_image, upload_image
+from app.services.event_identity import PublishedEventView
 from app.services.event_images import EventImage
 from app.services.event_pages import lan_information_page, tournament_information_page
 from app.services.events import (
@@ -63,6 +66,7 @@ from app.services.events import (
     league_parent_page,
 )
 from app.services.listed_brackets import published_bracket
+from app.services.listed_editing import edit_listing
 from app.services.published_address import EventAddressView, published_address
 
 router = APIRouter(prefix="/events", tags=["Events"])
@@ -340,6 +344,38 @@ async def change_event_address(
     return await change_address(claims["sub"], event_id, body, db, after_commit)
 
 
+@router.patch("/{event_id}", response_model=PublishedEventOut)
+@limiter.limit(STRICT_ADDRESS_SEARCH)
+async def edit_listed_event(
+    request: Request,
+    response: Response,
+    event_id: str,
+    body: SentListingEdit,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    openai: AsyncOpenAI = Depends(get_openai),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> PublishedEventView:
+    """
+    Changes a listed LAN, convention or tournament, for its owner until it's over, and for uSync staff
+    at any stage but cancelled. Everyone else gets a 404. A field that isn't sent stays as it is, and
+    null empties it. A 422 lists every problem in `errors`, each with the field it's on, and changes
+    nothing.
+
+    Only staff can set `verified` (of an event with no host), `seoTitle` and `seoDescription`, and
+    only they can move the start once the event has begun, or to a time that has passed. The game and
+    team size can't change once uSync staff have built a LAN's bracket.
+
+    To move a LAN, send `address` with the `reference` of the match picked for it, or with its
+    `city`, `state` and `timezone`. Unless `startsAt` is sent too, the start stays the same moment.
+    503 if the address search is down.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await edit_listing(claims["sub"], event_id, body, db, openai, after_commit)
+
+
 @router.get("/{event_id}/conversion", response_model=ConversionStartOut)
 async def conversion_starting_values(
     event_id: str,
@@ -397,9 +433,9 @@ async def upload_event_image(
 ) -> OwnImagesOut:
     """
     Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed
-    event's owner can, until it's over. A hosted event's owner, event admins and uSync staff can,
-    until it has paid out. uSync staff can change those of a listed event with no owner too, even
-    once it's over. Nobody can once it's cancelled. Returns both of the event's own images.
+    event's owner can, until it's over, and uSync staff can even then. A hosted event's owner, event
+    admins and uSync staff can, until it has paid out. Nobody can once it's cancelled. Returns both of
+    the event's own images.
 
     ::param event_id the event's own id, or its bracket's public id
     """

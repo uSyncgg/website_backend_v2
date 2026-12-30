@@ -21,8 +21,13 @@ Action = Literal[
     "change_hosts_money",
     # Split from edit_details because that one, on a listed LAN, is about its staff-built bracket.
     "edit_listed_details",
-    # Split from edit_listed_details because a listed event nobody has claimed is uSync's to change.
-    "edit_unowned_details",
+    # Split from edit_listed_details because staff can also fix one that's over.
+    "edit_any_listed_details",
+    # Checked inside edit_listed_details, which goes on once the event has begun: moving its start
+    # then could bring a finished event back.
+    "move_listed_start",
+    # What there is to edit, which is more than its page shows. Allowed when editing isn't.
+    "see_listed_details",
     "delay",
     "delay_any_lan",
     "remove_entrant",
@@ -63,6 +68,8 @@ Action = Literal[
     "post_unowned_event",
     # The search that also finds Canadian addresses. Hosts' own needs only a login.
     "search_addresses_as_staff",
+    # Past and Cancelled Events too, which listings leave out.
+    "find_listed_events",
     # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
     "side_action",
     "register",

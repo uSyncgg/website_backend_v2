@@ -6,7 +6,7 @@ import pytest
 
 from tests.support.accounts import Account, create_account, create_staff, make_staff
 from tests.support.address_search import change_address, reference_to
-from tests.support.audit_log import staff_actions_logged
+from tests.support.audit_log import logged_details, staff_actions_logged
 from tests.support.event_images import remove_event_image, uploaded_to_event
 from tests.support.event_issues import event_issue_queue
 from tests.support.event_permissions import ACTIONS, ALLOWED, World, build_world
@@ -25,7 +25,7 @@ from tests.support.hosted_events import (
     rule,
     save_draft_bracket,
 )
-from tests.support.notifications import about_event, notifications
+from tests.support.notifications import about_event, notifications, told_of_staff
 from tests.support.responses import assert_refused, json_list, json_object
 from tests.support.whole_events import cancel
 
@@ -68,22 +68,6 @@ each_action = pytest.mark.parametrize("action", STAFF_ACTIONS, ids=lambda action
 
 async def world_for(client: httpx.AsyncClient, action: StaffAction) -> World:
     return await build_world(client, "hosted", ACTIONS[action.name].stage, entered=True)
-
-
-async def told_of_staff(client: httpx.AsyncClient, account: Account) -> list[dict[str, Any]]:
-    """What the account was told uSync staff did, newest first."""
-
-    listed = json_list(await client.get("/notifications", headers=account.headers))
-    return [told["data"] for told in listed if told["type"] == "staff_changed_event"]
-
-
-async def logged_details(action: str, staff: Account) -> dict[str, object]:
-    """What the audit log says of the one time it was done, which the staff member did."""
-
-    [(email, details)] = await staff_actions_logged(action)
-    assert email == staff.email
-    assert isinstance(details, dict)
-    return details
 
 
 def edit(client: httpx.AsyncClient, event: HostedEvent, account: Account, **changes: Any) -> Any:
@@ -398,7 +382,7 @@ async def test_the_owner_is_told_staff_reset_their_published_bracket(client: htt
 async def test_running_a_listed_lans_bracket_isnt_logged_or_told(client: httpx.AsyncClient):
     world = await build_world(client, "listed", "open", entered=False)
 
-    for name in ("save_draft", "publish", "rule_on_match", "delay"):
+    for name in ("save_draft", "publish", "rule_on_match"):
         assert await ACTIONS[name].perform(client, world, world.manager) == ALLOWED, name
 
     assert await told_of_staff(client, world.owner) == []

@@ -46,3 +46,10 @@ async def backdate_notifications(account: Account, by: timedelta) -> None:
                 read_at=Notifications.read_at - by,
             )
         )
+
+
+async def told_of_staff(client: httpx.AsyncClient, account: Account) -> list[dict[str, Any]]:
+    """What the account was told uSync staff did, newest first."""
+
+    listed = json_list(await client.get("/notifications", headers=account.headers))
+    return [told["data"] for told in listed if told["type"] == "staff_changed_event"]

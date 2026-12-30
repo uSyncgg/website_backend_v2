@@ -1,12 +1,9 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.errors import FieldProblems, InvalidFields, required
 from app.models.host_data import PrizeBasis, Region
 from app.schemas.event_drafts import DraftEventType
-from app.services import event_posting, lookups
 from app.services.event_dates import is_after_last_day
 
 # What each fact of a listed event has to follow. Posting one checks them all (listed_publishing),
@@ -79,15 +76,6 @@ def check_optional_last_day(
         return
     timezone = required(timezone, "timezone", "Pick the timezone the last day is in.")
     refuse_end_before_start(end_date, timezone, starts_at)
-
-
-async def tournament_game(
-    game: str | None, title: str | None, mode: str | None, db: AsyncSession
-) -> lookups.PickedGame:
-    """What a listed tournament is played on, from the keys picked."""
-
-    event_posting.check_tournament_game("tournament", game)
-    return await lookups.resolve_listed_game(game, title, mode, db)
 
 
 def regions(picked: list[Region] | None) -> list[Region]:

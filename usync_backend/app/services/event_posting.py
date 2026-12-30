@@ -172,7 +172,7 @@ def _check_shared(form: NewEventForm, rules: PostingRules) -> _SharedFacts:
     starts_at = None
     if form.event_type != "league" or "league" not in rules.types:
         with problems.gathering():
-            starts_at = required(form.starts_at, "startsAt", "Add when the event starts.")
+            starts_at = required_start(form.starts_at)
             if not rules.can_have_started:
                 refuse_past_start(starts_at)
     with problems.gathering():
@@ -202,6 +202,10 @@ def check_tournament_game(event_type: str | None, game: str | None) -> None:
 
     if event_type == "tournament" and game not in (None, "call_of_duty"):
         raise InvalidFields.one("game", "Only Call of Duty tournaments can be posted for now.")
+
+
+def required_start(starts_at: datetime | None) -> datetime:
+    return required(starts_at, "startsAt", "Add when the event starts.")
 
 
 def refuse_past_start(starts_at: datetime) -> None:

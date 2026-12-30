@@ -199,7 +199,8 @@ def _place(form: PickedListedFields, starts_at: datetime | None) -> _Place:
 async def _match_settings(form: PickedListedFields, db: AsyncSession) -> _MatchSettings:
     problems = FieldProblems()
     with problems.gathering():
-        picked = await listed_rules.tournament_game(form.game, form.game_title, form.game_mode, db)
+        event_posting.check_tournament_game(form.event_type, form.game)
+        picked = await lookups.resolve_listed_game(form.game, form.game_title, form.game_mode, db)
     with problems.gathering():
         best_of = event_posting.odd_best_of(form.best_of)
     with problems.gathering():

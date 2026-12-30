@@ -20,6 +20,7 @@ from app.schemas.addresses import AddressMatchesOut, AddressMatchOut, AddressSea
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
 from app.schemas.bracket_responses import EventOut
 from app.schemas.event_drafts import PublishedEventOut
+from app.schemas.listing_edits import FoundListingsOut, ListingSearch, ListingToEditOut
 from app.schemas.staff_listings import SentStaffListing
 from app.schemas.staff_passes import (
     StaffPassBracket,
@@ -72,7 +73,12 @@ from app.services.listed_brackets import (
 )
 from app.services.lookups import format_options
 from app.services.playoff_seeding import check_playoff, playoff_preview
-from app.services.staff_listings import post_listing, search_addresses
+from app.services.staff_listings import (
+    find_listings,
+    listing_to_edit,
+    post_listing,
+    search_addresses,
+)
 from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
@@ -139,6 +145,42 @@ async def adminPostListing(
     """
 
     return await post_listing(claims, body, db, after_commit)
+
+
+# Before /events/{event_id}, which would take "search" for an id.
+@router.get("/events/search", response_model=FoundListingsOut)
+@limiter.limit(MODERATE)
+async def adminFindListings(
+    request: Request,
+    response: Response,
+    name: Annotated[ListingSearch, Query(description="Any part of the event's name")],
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> FoundListingsOut:
+    """
+    Up to 50 listed events with this in their name: tournaments, LANs, conventions and leagues, Past
+    and Cancelled ones included. The latest to start come first.
+    """
+
+    return await find_listings(claims["sub"], name, db)
+
+
+@router.get("/events/{event_id}", response_model=ListingToEditOut)
+@limiter.limit(MODERATE)
+async def adminListingToEdit(
+    request: Request,
+    response: Response,
+    event_id: str,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> ListingToEditOut:
+    """
+    A listed event as it is now, in the fields PATCH /events/{event_id} takes, with how many passes
+    people have paid for. At any stage, cancelled included. 409 for a hosted event, or for a league,
+    which can't be edited yet.
+    """
+
+    return await listing_to_edit(claims["sub"], event_id, db)
 
 
 # A POST for the same reason as POST /addresses/search.

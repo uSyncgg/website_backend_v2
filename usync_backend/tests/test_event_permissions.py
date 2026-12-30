@@ -54,6 +54,8 @@ NOT_IN_MATCH = Refused(403, "Only a player in this match can do that.")
 NOT_IN_CHAT = Refused(403, "You're not in this chat.")
 NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
 LAN_STARTED = Refused(409, "This event has started, so only uSync can delay it.")
+CANT_MOVE_START = Refused(409, "This event has started, so only uSync can move its start.")
+HOSTED_NOT_LISTED = Refused(409, "uSync hosts this event, so it isn't edited as a listed one.")
 CANCEL_FIRST = Refused(409, "Cancel this event first, then delete it.")
 STAFF_BUILT = Refused(409, "uSync staff built this event's bracket, so only uSync can delete it.")
 STAFF_ONLY = Refused(403, "Admins only")
@@ -131,6 +133,8 @@ def staff_route(hosted: Refused | None = None) -> dict[EventKind, dict[Role, Out
     return {"hosted": row(STAFF_ONLY, usync_staff=hosted, money_staff=hosted), "listed": listed}
 
 
+OWNER_OR_STAFF = row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED)
+
 PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     # ---- managing the event ----
     "edit_best_of": managing(),
@@ -139,17 +143,26 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "edit_other_details": changing_its_hosts_money(),
     # Opening them can take a guaranteed prize from the host's wallet.
     "open_sign_ups": changing_its_hosts_money(),
-    # Of the whole event. A listed one's event admins and staff only run its bracket.
+    # Of the whole event. A listed one's event admins only run its bracket.
     "change_images": {
         "hosted": managers(NOT_FOUND, ALLOWED),
-        "listed": row(NOT_FOUND, event_owner=ALLOWED),
+        "listed": OWNER_OR_STAFF,
     },
-    # A listed event with no owner is uSync's. A hosted one is still run by its event admins and
-    # staff.
     "change_images_of_unowned_event": {
         "hosted": managers(NOT_FOUND, ALLOWED) | {"event_owner": NOT_FOUND},
         "listed": row(NOT_FOUND, usync_staff=ALLOWED, money_staff=ALLOWED),
     },
+    # A hosted event's details change with its bracket's settings.
+    "edit_listed_event": {
+        "hosted": managers(NOT_FOUND, HOSTED_NOT_LISTED),
+        "listed": OWNER_OR_STAFF,
+    },
+    "move_listed_start": {"listed": OWNER_OR_STAFF},
+    # Only staff can move the start of a listed event that has begun.
+    "move_listed_start_once_started": {
+        "listed": OWNER_OR_STAFF | {"event_owner": CANT_MOVE_START},
+    },
+    "see_listed_details": staff_route(hosted=HOSTED_NOT_LISTED),
     "delay": managing(),
     # Only staff can move the start of a LAN that has already started.
     "delay_once_its_lan_started": {
@@ -206,6 +219,7 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     # One with no owner, from no profile.
     "post_unowned_event": staff_route(),
     "search_addresses_as_staff": staff_route(),
+    "find_listed_events": staff_route(),
     # Once its owner has cancelled it, before it began.
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
@@ -451,8 +465,14 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
         "change_images_of_unowned_event",
     ),
     "change_hosts_money": ("edit_other_details", "open_sign_ups"),
-    "edit_listed_details": ("change_images",),
-    "edit_unowned_details": ("change_images_of_unowned_event",),
+    "edit_listed_details": ("change_images", "edit_listed_event"),
+    "edit_any_listed_details": (
+        "change_images",
+        "change_images_of_unowned_event",
+        "edit_listed_event",
+        "move_listed_start_once_started",
+    ),
+    "move_listed_start": ("move_listed_start", "move_listed_start_once_started"),
     "delay_any_lan": ("delay", "delay_once_its_lan_started"),
     "post_hosted_event": (
         "post_hosted_event",
@@ -561,6 +581,7 @@ def entered_staff_outcome(action: str, kind: EventKind, staff: EnteredStaff) -> 
         "post_unowned_event",
         "manage_league_parent",
         "search_addresses_as_staff",
+        "find_listed_events",
     ):
         # Of another LAN, a new event, or no event at all, so not one they're entered in.
         return outcomes[staff.role]

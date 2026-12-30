@@ -8,10 +8,10 @@ from app.models.admin import MoneyRecord
 from app.models.users import UsersParent
 from app.services import bracket_access as access
 from app.services import event_permissions as permissions
-from app.services.admin_audit import log_staff_action
+from app.services.admin_audit import log_staff_action, old_and_new
 from app.services.event_actions import Action
 from app.services.event_identity import EventAndBracket
-from app.services.event_permissions import ActingOn, Actor
+from app.services.event_permissions import ActingOn, ActingOnWhole, Actor
 from app.services.notifications import notify
 
 # What uSync staff change on someone's event: each change is in the admin audit log under whoever
@@ -72,6 +72,20 @@ async def record(
         tell_owner(target, change, actor.account_id, db)
 
 
+async def record_edit(
+    acting: ActingOnWhole, before: MoneyRecord, after: MoneyRecord, db: AsyncSession
+) -> None:
+    """
+    record, for an edit of a whole event's details: with what it changed, unless it changed nothing.
+
+    ::param before the same fields as `after`, as they were
+    """
+
+    changes = old_and_new(before, after)
+    if changes:
+        await record(acting.actor, acting.action, acting.target, "event_edit", db, changes)
+
+
 async def record_on_bracket(
     acting: ActingOn,
     action: Action,
@@ -81,7 +95,7 @@ async def record_on_bracket(
 ) -> None:
     """
     record, for a hosted event's bracket and entrants. A listed LAN's bracket is uSync staff's own
-    work, so running it isn't recorded.
+    work, so running it isn't recorded. Its start is its LAN's, so moving that is (record).
     """
 
     if not access.is_listed_lan_bracket(acting.event):

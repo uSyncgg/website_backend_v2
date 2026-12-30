@@ -1661,9 +1661,11 @@ async def delay_start(
             "reason": body.reason.strip(),
         },
     )
-    await staff_changes.record_on_bracket(
-        acting,
-        "delay",
+    # Not record_on_bracket: the start of a listed LAN's bracket is the LAN's own.
+    await staff_changes.record(
+        acting.actor,
+        permissions.delaying(acting.actor),
+        EventAndBracket(event.event, event),
         "event_delay",
         db,
         {
