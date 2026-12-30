@@ -39,14 +39,17 @@ Each run builds its own database on `127.0.0.1:54322` from this branch's migrati
 few seconds, and drops it at the end. So:
 
 - Your own local database is never touched, and the local backend can stay up.
-- Any number of runs can go at once, on any branches.
+- Runs can go at the same time, on any branches. With `-n 4`, two at most.
 - `.env` and database settings in your shell are ignored.
 - A killed run's database is dropped by the next run.
 
-`-n 4` runs tests in four parallel workers, each with a copy of the run's database. Don't go above
-4: Postgres allows 100 connections, and each worker can use 10. Starting workers takes a while, so
-a few tests are quicker without them. Test names have to be the same in every worker, so don't
-parametrize on random values.
+`-n 4` runs tests in four parallel workers, each with a copy of the run's database. Locally, don't
+go above 4 workers, or two `-n 4` runs at once. Postgres allows 100 connections and local Supabase
+holds about 25. A `-n 4` run usually peaks at about 20, but can use up to 45: 11 per worker, and one
+for the run.
+
+Starting workers takes a while, so a few tests are quicker without them. Test names have to be the
+same in every worker, so don't parametrize on random values.
 
 Which tests to run locally, and which to leave to CI, is in the home repo's
 [docs/TESTING.md](https://github.com/uSyncgg/home-repository/blob/staging/docs/TESTING.md).
