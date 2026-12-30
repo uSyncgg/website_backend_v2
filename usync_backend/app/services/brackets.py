@@ -1334,7 +1334,7 @@ async def _check_hosted_settings(
 
 async def check_hosted_event(
     user_id: str, form: HostedEventForm, db: AsyncSession, *, problems: FieldProblems
-) -> event_posting.CheckedEvent[_HostedDetails]:
+) -> event_posting.CheckedEvent[HostedEventForm, _HostedDetails]:
     """event_posting.check_new_event for a hosted event."""
 
     return await event_posting.check_new_event(
@@ -1348,8 +1348,7 @@ async def check_hosted_event(
 
 
 async def publish_hosted_event(
-    form: HostedEventForm,
-    checked: event_posting.CheckedEvent[_HostedDetails],
+    checked: event_posting.CheckedEvent[HostedEventForm, _HostedDetails],
     db: AsyncSession,
     openai: AsyncOpenAI,
     *,
@@ -1357,19 +1356,19 @@ async def publish_hosted_event(
     registration_open: bool,
 ) -> BracketEvents:
     """
-    Creates the hosted event a form describes, takes its guarantee if registration opens, and
+    Creates the hosted event a checked form describes, takes its guarantee if registration opens, and
     invites its admins. Refused if its name is, or if the wallet can't pay the guarantee. The caller
     commits.
 
-    ::param checked from check_hosted_event, for the same form and in the same transaction
+    ::param checked from check_hosted_event, in the same transaction
     ::param event_id the new event's id
     """
 
     await event_posting.refuse_moderated_name(checked, openai)
     settings = checked.details.settings
-    event = _new_bracket_event(form, settings)
+    event = _new_bracket_event(checked.form, settings)
     lifecycle.start_sign_ups(event, registration_open)
-    await event_identity.add_hosted_event(event, _new_event_facts(event_id, form, checked), db)
+    await event_identity.add_hosted_event(event, _new_event_facts(event_id, checked), db)
     await _start_hosting(event, settings, POSTING, db)
     return event
 
@@ -1448,8 +1447,7 @@ def _new_bracket_event(form: HostedEventForm, settings: _HostedSettings) -> Brac
 
 def _new_event_facts(
     event_id: uuid.UUID,
-    form: HostedEventForm,
-    checked: event_posting.CheckedEvent[_HostedDetails],
+    checked: event_posting.CheckedEvent[HostedEventForm, _HostedDetails],
 ) -> event_identity.NewEventFacts:
     return event_identity.NewEventFacts(
         id=event_id,
@@ -1460,7 +1458,7 @@ def _new_event_facts(
         game_id=checked.details.settings.picked.game.id,
         starts_at=checked.shared.starts_at,
         team_size=checked.details.settings.team_size,
-        description=form.description or "",
+        description=checked.form.description or "",
         venue=checked.details.venue,
         address=checked.details.address,
     )
@@ -1473,7 +1471,6 @@ async def create_event(
     # check refuses it.
     await lock_account_if_any(uuid.UUID(user_id), db)
     event = await publish_hosted_event(
-        body,
         await check_hosted_event(user_id, body, db, problems=FieldProblems()),
         db,
         openai,

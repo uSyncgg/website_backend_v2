@@ -81,9 +81,10 @@ class CheckedFacts[Details]:
 
 
 @dataclass(frozen=True)
-class CheckedEvent[Details](CheckedFacts[Details]):
+class CheckedEvent[Form: HostsForm, Details](CheckedFacts[Details]):
     """A host's new event nothing is wrong with, ready to be created."""
 
+    form: Form
     owner_id: uuid.UUID
     host: Profiles
 
@@ -109,15 +110,15 @@ async def check_facts[Details](
     return CheckedFacts(shared, details)
 
 
-async def check_new_event[Details](
+async def check_new_event[Form: HostsForm, Details](
     user_id: str,
-    form: HostsForm,
+    form: Form,
     action: Literal["post_listed_event", "post_hosted_event"],
     check_details: Callable[[], Awaitable[Details]],
     db: AsyncSession,
     *,
     problems: FieldProblems,
-) -> CheckedEvent[Details]:
+) -> CheckedEvent[Form, Details]:
     """
     Everything that has to pass before a host's event is posted, except refuse_moderated_name.
     Refused if the account may not post it or has too many events, and otherwise with every problem
@@ -137,11 +138,11 @@ async def check_new_event[Details](
     with problems.gathering():
         facts = await check_facts(form, check_details, POSTED_BY_HOSTS)
     problems.raise_if_any()
-    return CheckedEvent(facts.shared, facts.details, owner_id, host)
+    return CheckedEvent(facts.shared, facts.details, form, owner_id, host)
 
 
-async def refuse_moderated_name[Details](
-    checked: CheckedEvent[Details], openai: AsyncOpenAI
+async def refuse_moderated_name[Form: HostsForm, Details](
+    checked: CheckedEvent[Form, Details], openai: AsyncOpenAI
 ) -> None:
     """
     The last check before a host's event is created. Apart from check_new_event because it's a slow,
@@ -167,7 +168,7 @@ async def check_host(
     )
 
 
-def refusal_without_hosting(form: SharedDraftFields, problems: FieldProblems) -> InvalidFields:
+def refusal_without_hosting(form: SharedDraftFields, problems: FieldProblems) -> Exception:
     """
     Why a draft that's neither hosted nor listed yet can't be published, along with everything
     else that can already be said about it.
