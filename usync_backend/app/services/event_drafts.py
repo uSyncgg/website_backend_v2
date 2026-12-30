@@ -236,9 +236,12 @@ async def find_problems(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> 
     problems = AllProblems()
     try:
         await _check(user_id, draft, db, problems)
+        found: DraftProblemsView = {"errors": [], "refusals": []}
     except InvalidFields as refused:
-        return {"errors": refused.errors, "refusals": problems.refusals}
-    return {"errors": [], "refusals": []}
+        found = {"errors": refused.errors, "refusals": problems.refusals}
+    # If the draft was published meanwhile, its event may have counted toward the event limit.
+    await _own_draft(user_id, draft_id, db)
+    return found
 
 
 async def publish(
@@ -253,7 +256,7 @@ async def publish(
     created and the draft stays as it was.
     """
 
-    # The event limit needs this lock too, but lock_account has to come before the draft's.
+    # For the event limit. Before the draft's lock, as lock_account says.
     await lock_account(uuid.UUID(user_id), db)
     # Locked, so publishing it twice at once can't make two events.
     draft = await _lock_draft(user_id, draft_id, db)

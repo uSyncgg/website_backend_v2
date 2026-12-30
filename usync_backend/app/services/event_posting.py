@@ -121,7 +121,8 @@ async def check_new_event[Details](
     """
     Everything that has to pass before a host's event is posted, except refuse_moderated_name.
     Refused if the account may not post it or has too many events, and otherwise with every problem
-    at once. Locks the account, so create the event in the same transaction.
+    at once. To create the event, lock the account first and create it in the same transaction, as
+    check_event_limit says.
 
     ::param check_details as check_facts
     ::param problems what's already wrong with the form, reported along with the rest. AllProblems

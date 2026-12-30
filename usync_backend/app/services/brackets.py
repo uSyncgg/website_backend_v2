@@ -82,6 +82,7 @@ from app.services import event_lifecycle as lifecycle
 from app.services import event_money as money
 from app.services import event_permissions as permissions
 from app.services import matches as play
+from app.services.account_lock import lock_account_if_any
 from app.services.admin_audit import old_and_new
 from app.services.entries import (
     accounts_entered,
@@ -1490,6 +1491,9 @@ def _new_event_facts(
 async def create_event(
     user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI
 ) -> HostedEventView:
+    # For the event limit. An account that hasn't finished signing up has no host profile, so the
+    # check refuses it.
+    await lock_account_if_any(uuid.UUID(user_id), db)
     event = await publish_hosted_event(
         body,
         await check_hosted_event(user_id, body, db, problems=FieldProblems()),
