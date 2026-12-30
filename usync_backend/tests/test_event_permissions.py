@@ -529,8 +529,8 @@ def staff_can_more_than_strangers(action: str, kind: EventKind, role: StaffRole)
 
 def entered_staff_outcome(action: str, kind: EventKind, staff: EnteredStaff) -> Outcome:
     outcomes = PERMISSIONS[action][kind]
-    if action == "staff_create_listed_bracket":
-        # Of another LAN, which they aren't entered in.
+    if action in ("staff_create_listed_bracket", "post_unowned_event"):
+        # Of another LAN, or a new event, which they aren't entered in.
         return outcomes[staff.role]
     if outcomes[staff.role] == NOT_A_LISTED_BRACKET:
         # The route has no such event, whoever asks.
