@@ -15,9 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 # Tests delete everything in it. Never add an override for any of these (ADR backend-0004).
 HOST = "127.0.0.1"
 PORT = 54322
-RUN_ID = secrets.token_hex(7)
-DATABASE = f"usync_test_{RUN_ID}"
-RUN_DATABASE_NAME = re.compile(r"usync_test_([0-9a-f]{14})")
+DATABASE_ID = secrets.token_hex(7)
+DATABASE = f"usync_test_{DATABASE_ID}"
+TEST_DATABASE_NAME = re.compile(r"usync_test_([0-9a-f]{14})")
 APP_URL = f"postgresql+asyncpg://postgres:postgres@{HOST}:{PORT}/{DATABASE}"
 MIGRATIONS_URL = f"postgresql://postgres:postgres@{HOST}:{PORT}/{DATABASE}"
 
@@ -82,7 +82,7 @@ def require_test_database(url: URL) -> None:
     if (
         (url.host, url.port) != (HOST, PORT)
         or url.query
-        or not RUN_DATABASE_NAME.fullmatch(url.database or "")
+        or not TEST_DATABASE_NAME.fullmatch(url.database or "")
     ):
         raise NotTestDatabaseError(
             f"Tests only migrate or wipe a test run's database on {HOST}:{PORT},"
@@ -147,9 +147,9 @@ def run_database(copy_of: str | None = None) -> Iterator[None]:
         ) from error
     with closing(server):
         # Taken before the database exists, so another run can't mistake it for a leftover.
-        if not _take_lock(server, RUN_ID):
+        if not _take_lock(server, DATABASE_ID):
             raise DatabaseNotBuiltError(
-                f"Another run is already using {DATABASE}. Start this one again."
+                f"Another test process is already using {DATABASE}. Start this one again."
             )
         try:
             _drop_leftovers(server)
@@ -198,11 +198,11 @@ def _copy_supabase_schema() -> None:
     docker("exec", container, "sh", "-c", COPY_SUPABASE_SCHEMA, "sh", DATABASE)
 
 
-def _take_lock(server: psycopg2.extensions.connection, run_id: str) -> bool:
+def _take_lock(server: psycopg2.extensions.connection, database_id: str) -> bool:
     """Postgres frees it when the connection ends, even if the run is killed."""
 
     with server.cursor() as cursor:
-        cursor.execute("SELECT pg_try_advisory_lock(%s)", (int(run_id, 16),))
+        cursor.execute("SELECT pg_try_advisory_lock(%s)", (int(database_id, 16),))
         return cursor.fetchone() == (True,)
 
 
@@ -213,8 +213,8 @@ def _drop_leftovers(server: psycopg2.extensions.connection) -> None:
         cursor.execute("SELECT datname FROM pg_database")
         names = [name for (name,) in cursor.fetchall()]
     for name in names:
-        run = RUN_DATABASE_NAME.fullmatch(name)
-        if run and _take_lock(server, run[1]):
+        test_database = TEST_DATABASE_NAME.fullmatch(name)
+        if test_database and _take_lock(server, test_database[1]):
             _drop(server, name)
 
 
