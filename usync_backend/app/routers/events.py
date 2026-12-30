@@ -396,8 +396,8 @@ async def upload_event_image(
 ) -> OwnImagesOut:
     """
     Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed
-    event's owner can, until it's over, and a hosted event's owner and event admins, until it has
-    paid out. Neither can once it's cancelled. Returns both of the event's own images.
+    event's owner can, until it's over. A hosted event's owner, event admins and uSync staff can,
+    until it has paid out. None can once it's cancelled. Returns both of the event's own images.
 
     ::param event_id the event's own id, or its bracket's public id
     """

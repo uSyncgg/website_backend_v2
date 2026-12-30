@@ -109,12 +109,12 @@ from app.services.seo_text import seo_text
 #   'needs_players' until the captain picks someone else; entries still short at publishing are
 #   dropped. The team itself never freezes.
 # - The team must play the event's game (team_games).
-# - Bracket: a draft (seeds, previewed with the engine) the host and admins can see, then published
+# - Bracket: a draft (seeds, previewed with the engine), then published
 #   (match rows created; see bracket_sync and matches) and finally complete.
 # - uSync staff can run any event as its admins do, except for the host's money (event_permissions).
 #   Each change they make is audit logged and its owner told (staff_changes).
-# - Only the host, admins and uSync staff see an unpublished bracket, the payment setup, sign-up emails and
-#   answers; each entrant's own captain / player sees theirs.
+# - Only the host, admins and uSync staff see an unpublished bracket, the payment setup, sign-up
+#   emails and answers; each entrant's own captain / player sees theirs.
 # - Money (app.services.event_money): an entry fee is taken from the wallets as the entry is
 #   created, in the same transaction, and refunded when the entry leaves before the bracket is
 #   published (withdrawn, removed, dropped short of players, team deleted) or the event is
@@ -438,7 +438,7 @@ def _payments_out(
     payments: PaymentsData | None, can_manage: bool
 ) -> PaymentsData | PublicPaymentsView:
     """
-    The host and admins see the whole payment setup; everyone else only whether fees are
+    Those who can manage the event see the whole payment setup; everyone else only whether fees are
     collected and the passes on sale (never the host's notification email).
     """
 
