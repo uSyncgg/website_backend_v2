@@ -591,11 +591,7 @@ def _without_other(games: list[str] | None) -> list[str]:
 
 def _own_profile_summary(profile: Profiles) -> OwnProfileSummary:
     return OwnProfileSummary(
-        type=profile.type,
-        username=profile.username,
-        public_id=profile.public_id,
-        profile_picture=profile.profile_picture,
-        bracket_hosting=profile.bracket_hosting,
+        **profile_summary(profile).model_dump(), bracket_hosting=profile.bracket_hosting
     )
 
 
@@ -613,13 +609,18 @@ async def get_me(user_id: str, db: AsyncSession) -> Me:
 
     profiles = await _account_profiles(user_id, db)
     default = next(
-        (_own_profile_summary(p) for p in profiles if p.id == user.default_profile_id), None
+        (
+            _own_profile_summary(profile)
+            for profile in profiles
+            if profile.id == user.default_profile_id
+        ),
+        None,
     )
 
     return Me(
         verified=user.verified,
         default_profile=default,
-        profiles=[_own_profile_summary(p) for p in profiles],
+        profiles=[_own_profile_summary(profile) for profile in profiles],
     )
 
 
