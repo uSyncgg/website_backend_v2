@@ -43,7 +43,7 @@ from app.models.brackets import (
     SignupFormData,
 )
 from app.models.games import GameModes, Games, GameTitles, Rulesets
-from app.models.host_data import Events, EventType
+from app.models.host_data import Events, EventType, LanEvents
 from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.users import Profiles, ProfileType
 from app.models.wallet import LedgerAccounts
@@ -67,6 +67,7 @@ from app.services import bracket_sync as bsync
 from app.services import (
     event_cancelling,
     event_deleting,
+    event_editing,
     event_identity,
     event_posting,
     lan_address,
@@ -1553,7 +1554,7 @@ async def update_event(
         values["ruleset_id"] = ruleset.id if ruleset else None
     for field in money.MONEY_FIELDS:
         values.pop(field, None)
-    if not body.model_fields_set.isdisjoint(money.MONEY_FIELDS):
+    if money.changes_settings(body, event):
         await money.check_settings_editable(event, db)
         sells_passes = bool((event.payments or {}).get("enabled"))
         values.update(money.money_settings(body, event, sells_passes=sells_passes))
@@ -1579,14 +1580,21 @@ async def update_event(
     changes = old_and_new(before, await _edit_record(event, db))
     if changes:
         await staff_changes.record_on_bracket(acting, action, "event_edit", db, changes)
+    if "new_venue" in changes and event.event.event_type == "lan":
+        lan = await db.get_one(LanEvents, event.event_id)
+        await event_editing.tell_entrants_of_move(EventAndBracket(event.event, event), lan, db)
     await _refresh_and_notify(event, entries, db)
     await db.commit()
     return await _event_out(event, user_id, db)
 
 
 def _changes_hosts_money(body: EventUpdate, event: BracketEvents) -> bool:
+    """Whether the edit needs change_hosts_money. Sending what the event already has changes nothing."""
+
+    sends_new_prize = "prize" in body.model_fields_set and (body.prize or "").strip() != event.prize
     return (
-        not body.model_fields_set.isdisjoint({*money.MONEY_FIELDS, "prize"})
+        sends_new_prize
+        or money.changes_settings(body, event)
         # Closing them, or keeping them open, takes nothing.
         or (bool(body.registration_open) and not lifecycle.sign_ups_open(event))
     )

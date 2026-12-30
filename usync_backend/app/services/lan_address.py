@@ -118,6 +118,15 @@ def _city_and_state(lan: LanEvents) -> tuple[str, str]:
     return city, state
 
 
+def city_and_state(lan: LanEvents) -> str | None:
+    """
+    Such as "Chicago, IL". None for a place that's free text, which can be a whole address that
+    only those who run the event may see.
+    """
+
+    return lan.location if lan.typed_address is not None else None
+
+
 class EnteredPlace(TypedDict):
     """Where a published LAN is held, as its form has it. All None for an older one's free text."""
 

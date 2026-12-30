@@ -645,6 +645,43 @@ async def test_everyone_entered_in_a_hosted_lan_is_told_where_it_moved_but_not_i
     assert await moves_told_of(client, event.host) == []
 
 
+async def test_a_new_venue_as_free_text_tells_everyone_entered_but_not_what_it_says(
+    client: httpx.AsyncClient,
+):
+    """The text can be a full address, which only those who run the event may see."""
+
+    event = await create_event(event_type="lan", starts_at=datetime(2030, 1, 5, 0, tzinfo=UTC))
+    [entry] = await add_entries(event, 1)
+
+    for changes in (
+        {"venue": "New Arena, Chicago"},
+        {"venue": "New Arena, Chicago", "description": "Bring a pad."},
+    ):
+        edited = await client.patch(
+            f"/brackets/{event.public_id}", json=changes, headers=event.host.headers
+        )
+        assert json_object(edited)["venue"] == "New Arena, Chicago"
+
+    # Once: the second edit doesn't move it.
+    for player in entry.team.players:
+        assert await moves_told_of(client, player) == [
+            about_event(event)
+            | {"location": None, "starts_at": "2030-01-05T00:00:00+00:00", "timezone": None}
+        ]
+
+
+async def test_an_online_events_venue_isnt_a_move(client: httpx.AsyncClient):
+    event = await create_event()
+    [entry] = await add_entries(event, 1)
+
+    edited = await client.patch(
+        f"/brackets/{event.public_id}", json={"venue": "Discord"}, headers=event.host.headers
+    )
+
+    json_object(edited)
+    assert await moves_told_of(client, entry.team.captain) == []
+
+
 async def test_a_refused_move_tells_nobody(client: httpx.AsyncClient):
     event = await create_event(event_type="lan")
     [entry] = await add_entries(event, 1)

@@ -114,7 +114,7 @@ async def change_address(
     after = _address_record(event, changed)
     await staff_changes.record_edit(locked, before, after, db)
     if after != before:
-        await _tell_entrants(locked.target, lan, address.timezone, db)
+        await tell_entrants_of_move(locked.target, lan, db)
     await db.commit()
     after_commit.listing_caches.clear()
     return changed
@@ -127,10 +127,11 @@ def countries_for(acting: permissions.ActingOnWhole) -> Collection[Country]:
     return STAFF_COUNTRIES if is_listed and acting.only_as_staff else HOSTS_COUNTRIES
 
 
-async def _tell_entrants(
-    target: EventAndBracket, lan: LanEvents, timezone: str, db: AsyncSession
-) -> None:
-    """A listed LAN's bracket has entrants too, but they entered by buying its passes."""
+async def tell_entrants_of_move(target: EventAndBracket, lan: LanEvents, db: AsyncSession) -> None:
+    """
+    Tells everyone entered in a hosted LAN that its place changed. A listed LAN's bracket has
+    entrants too, but they entered by buying its passes.
+    """
 
     event = target.event
     if event.hosting != "hosted" or target.bracket is None or event.starts_at is None:
@@ -143,9 +144,9 @@ async def _tell_entrants(
             "event_id": target.public_id,
             "event_name": target.name,
             # Never the address, which they aren't allowed to see.
-            "location": lan.location,
+            "location": lan_address.city_and_state(lan),
             "starts_at": event.starts_at.isoformat(),
-            "timezone": timezone,
+            "timezone": event.timezone,
         },
     )
 

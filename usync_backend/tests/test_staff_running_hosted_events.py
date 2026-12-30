@@ -257,6 +257,42 @@ async def test_only_money_staff_change_the_entry_fee_and_prize(
     json_object(await edit(client, event, await create_staff(), **changes))
 
 
+@pytest.mark.parametrize(
+    "unchanged",
+    [
+        {"prize": " $100 "},
+        {
+            "entryFeeCents": 300,
+            "prizeFunding": "entry_funded",
+            "payoutStructure": [10_000],
+            "hostCutBps": 0,
+        },
+    ],
+    ids=["prize text", "entry fee and payouts"],
+)
+@pytest.mark.parametrize("entrants", [0, 1])
+async def test_any_staff_can_send_the_entry_fee_and_prize_back_as_they_are(
+    client: httpx.AsyncClient, unchanged: dict[str, Any], entrants: int
+):
+    event = await create_event(entry_fee_cents=300, prize="$100")
+    await add_entries(event, entrants)
+    staff = await create_staff(can_manage_money=False)
+
+    edited = json_object(await edit(client, event, staff, description="New text", **unchanged))
+
+    assert edited["description"] == "New text"
+    details = await logged_details("event_edit", staff)
+    assert {key for key in details if key.startswith("new_")} == {"new_description"}
+
+
+async def test_any_staff_can_send_a_free_events_entry_fee_back(client: httpx.AsyncClient):
+    event, staff = await create_event(), await create_staff(can_manage_money=False)
+
+    json_object(await edit(client, event, staff, entryFeeCents=0, prizeFunding=None, prize=""))
+
+    assert await staff_actions_logged("event_edit") == []
+
+
 async def test_only_money_staff_open_sign_ups(
     client: httpx.AsyncClient,
 ):
