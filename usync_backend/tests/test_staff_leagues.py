@@ -440,7 +440,7 @@ async def test_a_post_is_in_the_audit_log(client: httpx.AsyncClient, staff: Acco
 async def test_staff_upload_a_leagues_images(
     client: httpx.AsyncClient, staff: Account, storage: FakeSupabase
 ):
-    posted = await posted_league(client, staff)
+    posted = await posted_league(client, staff, verified=True)
 
     uploads = [await uploaded_to_event(client, staff, posted["id"], image) for image in IMAGES]
 
