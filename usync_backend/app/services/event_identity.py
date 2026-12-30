@@ -66,15 +66,15 @@ class NewListedFacts:
     # None for one uSync staff post, until someone claims it.
     user_id: uuid.UUID | None = None
     host_profile_id: uuid.UUID | None = None
-    event_type: Literal["lan", "tournament"]
+    event_type: Literal["lan", "tournament", "league"]
     name: str
     external_url: str
-    starts_at: datetime
+    starts_at: datetime | None  # Only a league can have none.
     entry_fee_cents: int | None  # Per player. None if nobody knows it.
     prize_cents: int | None
     prize_basis: PrizeBasis | None
     description: str
-    game_id: int | None = None  # Only a convention has no game or team size.
+    game_id: int | None = None  # Only a convention has none.
     team_size: int | None = None
     end_date: date | None = None  # A LAN's last day, in its timezone.
     timezone: str | None = None
@@ -230,9 +230,7 @@ async def add_hosted_event(bracket: BracketEvents, facts: NewEventFacts, db: Asy
         "description": facts.description,
         "timezone": facts.address.timezone if facts.address else None,
     }
-    # Only a league shares its game's URLs with league parents. Those are looked up first.
-    taken = await _league_parent_paths(facts.game_id, db) if facts.event_type == "league" else ()
-    await _add_at_free_path(values, facts, db, taken=taken)
+    await _add_at_free_path(values, facts, db)
     if facts.address:
         db.add(facts.address.new_lan(facts.id))
     elif facts.event_type == "lan":
@@ -294,9 +292,11 @@ async def _add_at_free_path(
     values: dict[str, object],
     facts: NewEventFacts | NewListedFacts,
     db: AsyncSession,
-    *,
-    taken: Collection[str] = (),
 ) -> None:
+    taken: Collection[str] = ()
+    # Only a league shares its game's URLs with league parents.
+    if facts.event_type == "league" and facts.game_id is not None:
+        taken = await _league_parent_paths(facts.game_id, db)
     for path in candidate_paths(facts.name, facts.event_type):
         if path in taken:
             continue

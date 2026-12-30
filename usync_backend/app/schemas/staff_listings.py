@@ -4,14 +4,15 @@ from fastapi import Body
 from pydantic import Field, PlainValidator, StringConstraints
 
 from app.schemas.addresses import MatchReference, StateOrProvince
-from app.schemas.event_drafts import ListedEventFields, PickedListedFields
+from app.schemas.event_drafts import PickedListedFields
 from app.schemas.form_reading import ReadForm, RefusesUnknownKeys, read_form
+from app.schemas.leagues import LeagueFields
 
 Bullet = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 Bullets = Annotated[list[Bullet], Field(max_length=20)]
 
 
-class StaffListingFields(ListedEventFields):
+class StaffListingFields(LeagueFields):
     """What uSync staff fill in to post a listed event. Unset fields are missing."""
 
     reference: MatchReference | None = Field(
@@ -27,7 +28,8 @@ class StaffListingFields(ListedEventFields):
     )
     fee_details: Bullets | None = Field(
         default=None,
-        description="Shown instead of the entry fee and prize. Needed if there's no entry fee",
+        description="Shown instead of the entry fee and prize. Needed for a league, or if there's no"
+        " entry fee",
     )
     verified: bool | None = Field(default=None, description="Not verified unless it's true")
     seo_title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = (
@@ -42,7 +44,8 @@ class StaffListingFields(ListedEventFields):
     )
 
 
-# StaffListingFields comes first, so its state wins and can be a province.
+# StaffListingFields comes first, so its state wins and can be a province, and its team size
+# wins and can be a league's.
 class PickedStaffListingFields(StaffListingFields, PickedListedFields):
     """StaffListingFields with the match looked up by its reference."""
 

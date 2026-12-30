@@ -8,18 +8,27 @@ from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import FieldProblems, InvalidFields, required
-from app.models.host_data import Events, LanEvents, PrizeBasis, Region, TournamentEvents
+from app.models.host_data import (
+    Events,
+    LanEvents,
+    LeagueEvents,
+    PrizeBasis,
+    Region,
+    TournamentEvents,
+)
 from app.schemas.brackets import DEFAULT_PLATFORM
 from app.schemas.event_drafts import DraftEventType, ListedDraftFields, PickedListedFields
-from app.services import event_identity, event_posting, lan_address, lookups
+from app.schemas.leagues import LeagueFields
+from app.services import event_identity, event_posting, lan_address, league_details, lookups
 from app.services.event_dates import is_after_last_day
 from app.services.event_identity import NewListedFacts
 from app.services.event_posting import CheckedFacts
 from app.services.lan_address import LanAddress
 
-# Listed events: tournaments, LANs and conventions that are run somewhere else, live as soon as
-# they're posted. Publishing a host's Draft Event as one is here, and so is what every listed event
-# needs whoever posts it (check_details, new_facts, create), which staff_listings uses too.
+# Listed events: tournaments, LANs, conventions and leagues that are run somewhere else, live as
+# soon as they're posted. Publishing a host's Draft Event as one is here, and so is what every
+# listed event needs whoever posts it (check_details, new_facts, create), which staff_listings uses
+# too.
 #
 # Each type is an entry in _TYPES: its form fields, and the check that turns them into TypeDetails.
 
@@ -30,10 +39,12 @@ class TypeDetails:
     What a listed event's type decides, once nothing is wrong with it.
 
     ::param new_row makes the row of the type's own table, from the event's id
+    ::param first_day_starts_at only for a league, which starts on a day instead of at a time
     """
 
-    event_type: Literal["lan", "tournament"]
-    new_row: Callable[[uuid.UUID], LanEvents | TournamentEvents]
+    event_type: Literal["lan", "tournament", "league"]
+    new_row: Callable[[uuid.UUID], LanEvents | TournamentEvents | LeagueEvents]
+    first_day_starts_at: datetime | None = None
     game_id: int | None = None
     team_size: int | None = None
     end_date: date | None = None
@@ -121,7 +132,10 @@ async def check_details(
         external_url = required(
             form.external_url, "externalUrl", "Add the link to where the event is run."
         )
-    if form.entry_fee_cents is None and not fee_bullets:
+    if form.event_type == "league" and fee_bullets is not None:
+        if not fee_bullets:
+            problems.add("feeDetails", "Add at least one fee bullet.")
+    elif form.entry_fee_cents is None and not fee_bullets:
         problems.add(
             "entryFeeCents",
             "Add the entry fee per player, or 0 if it's free."
@@ -152,7 +166,11 @@ def new_facts(
         description=form.description or "",
         game_id=of_type.game_id,
         team_size=of_type.team_size,
-        starts_at=checked.shared.starts_at,
+        starts_at=(
+            of_type.first_day_starts_at
+            if of_type.event_type == "league"
+            else checked.shared.starts_at
+        ),
         end_date=of_type.end_date,
         timezone=of_type.timezone,
         external_url=details.external_url,
@@ -262,6 +280,22 @@ async def _check_tournament(form: PickedListedFields, db: AsyncSession) -> TypeD
     return TypeDetails("tournament", new_row, game_id=picked.game.id, team_size=team_size)
 
 
+async def _check_league(form: PickedListedFields, db: AsyncSession) -> TypeDetails:
+    if not isinstance(form, LeagueFields):
+        # A host's form, and check_facts says that hosts can't post one.
+        raise FieldProblems().refusal()
+    league = await league_details.check_league(form, db)
+    return TypeDetails(
+        "league",
+        lambda event_id: LeagueEvents(event_id=event_id, **league.own),
+        first_day_starts_at=league.starts_at,
+        game_id=league.game_id,
+        team_size=league.team_size,
+        end_date=league.end_date,
+        timezone=league.timezone,
+    )
+
+
 @dataclass(frozen=True)
 class _ListedType:
     """
@@ -283,6 +317,11 @@ _TYPES: dict[DraftEventType | None, _ListedType] = {
     "lan": _ListedType(_PLAYED | _IN_PERSON, _check_lan),
     # A convention is a LAN with no game and no team size.
     "convention": _ListedType(_IN_PERSON, _check_convention),
+    "league": _ListedType(
+        _PLAYED
+        | {"seasons", "startDate", "endDate", "timezone", "region", "leagueType", "leagueParent"},
+        _check_league,
+    ),
 }
 _FIELDS_OF_SOME_TYPES = frozenset[str]().union(*(each.fields for each in _TYPES.values()))
 

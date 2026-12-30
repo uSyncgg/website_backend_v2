@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import date, datetime
 from typing import Annotated, Literal
@@ -66,7 +67,8 @@ EventName = Annotated[str, Field(min_length=1, max_length=80)]
 GameKey = Annotated[str, Field(min_length=1, max_length=60)]
 GameDetailKey = Annotated[str, Field(max_length=80)]
 FormatKey = Annotated[str, Field(min_length=1, max_length=40)]
-TeamSizeText = Annotated[str, Field(pattern="^([1-9]|10)v([1-9]|10)$")]
+ONE_TEAM_SIZE = re.compile("^([1-9]|10)v([1-9]|10)$")
+TeamSizeText = Annotated[str, Field(pattern=ONE_TEAM_SIZE.pattern)]
 BestOf = Annotated[int, Field(ge=1, le=9)]
 EntrantLimit = Annotated[int, Field(ge=2, le=1024)]
 PlatformKey = Annotated[str, Field(pattern="^(pc_allowed|console_only)$")]

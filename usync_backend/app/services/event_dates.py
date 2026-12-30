@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 from app.core.errors import Invalid
@@ -18,6 +18,12 @@ def first_day(event: Events) -> date | None:
     if event.starts_at is None:
         return None
     return event.starts_at.astimezone(ZoneInfo(event_timezone(event))).date()
+
+
+def start_of_day(day: date, timezone: str) -> datetime:
+    """When a day starts there: midnight, or just after it on a day whose midnight is skipped."""
+
+    return datetime.combine(day, time(), ZoneInfo(timezone))
 
 
 def venue_dates(starts_at: datetime, end_date: date, timezone: str) -> str:

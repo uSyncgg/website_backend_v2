@@ -13,7 +13,13 @@ from app.schemas.addresses import PickedMatch
 from app.schemas.event_drafts import DraftEventType
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.staff_listings import PickedStaffListingFields, StaffListingForm
-from app.services import address_lookup, event_posting, lan_address, listed_publishing
+from app.services import (
+    address_lookup,
+    event_posting,
+    lan_address,
+    league_details,
+    listed_publishing,
+)
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account
@@ -123,6 +129,9 @@ def _refuse_unfitting_fields(form: PickedStaffListingFields, problems: FieldProb
 
 
 def _refuse_if_over(form: PickedStaffListingFields) -> None:
+    if form.event_type == "league":
+        _refuse_if_league_over(form)
+        return
     timezone = lan_address.timezone_of(form)
     if form.starts_at is None or form.end_date is None or timezone is None:
         return
@@ -130,6 +139,25 @@ def _refuse_if_over(form: PickedStaffListingFields) -> None:
     dates = Events(starts_at=form.starts_at, end_date=form.end_date, timezone=timezone)
     if lifecycle.is_past_listed_event(dates):
         raise InvalidFields.one("endDate", "This event is already over.")
+
+
+def _refuse_if_league_over(form: PickedStaffListingFields) -> None:
+    # A Seasonal League is never over, and is_seasonal can't say so of one that isn't stored.
+    if form.seasons:
+        return
+    dates = Events(
+        event_type="league",
+        starts_at=league_details.starts_at(form),
+        end_date=form.end_date,
+        timezone=form.timezone,
+    )
+    if not lifecycle.is_past_listed_event(dates):
+        return
+    if form.end_date is not None:
+        raise InvalidFields.one("endDate", "This league is already over.")
+    raise InvalidFields.one(
+        "startDate", "This league is already over. If it isn't, add its last day or its seasons."
+    )
 
 
 async def _refuse_duplicate(form: PickedStaffListingFields, db: AsyncSession) -> None:

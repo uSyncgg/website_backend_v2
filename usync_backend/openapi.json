@@ -16507,13 +16507,15 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^([1-9]|10)v([1-9]|10)$"
+                "maxLength": 40,
+                "minLength": 1
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Teamsize"
+            "title": "Teamsize",
+            "description": "Such as \"4v4\". A league's can be more than one size, such as \"1v1 - 5v5\""
           },
           "bestOf": {
             "anyOf": [
@@ -16751,6 +16753,83 @@
             ],
             "title": "Enddate"
           },
+          "seasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "spring",
+                    "summer",
+                    "fall",
+                    "winter"
+                  ]
+                },
+                "type": "array",
+                "maxItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seasons",
+            "description": "A league needs these or a start date, and can have both"
+          },
+          "startDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startdate",
+            "description": "Only for a league, instead of `startsAt`. Its dates are Eastern unless there's a `timezone`"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region",
+            "description": "Where a league's players can be from, as text, such as \"North America\""
+          },
+          "leagueType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "high_school",
+                  "collegiate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaguetype"
+          },
+          "leagueParent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leagueparent",
+            "description": "The id of the league parent this is a division of, if it is one"
+          },
           "reference": {
             "anyOf": [
               {
@@ -16799,7 +16878,7 @@
               }
             ],
             "title": "Feedetails",
-            "description": "Shown instead of the entry fee and prize. Needed if there's no entry fee"
+            "description": "Shown instead of the entry fee and prize. Needed for a league, or if there's no entry fee"
           },
           "verified": {
             "anyOf": [
