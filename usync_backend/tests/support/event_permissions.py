@@ -869,23 +869,19 @@ def _once_its_lan_started(perform: Perform) -> Perform:
 async def _move_to_another_timezone(
     client: httpx.AsyncClient, world: World, actor: Account
 ) -> Outcome:
-    """From wherever it is to Columbus."""
+    """From Los Angeles to Columbus."""
 
     event_id = await _whole_event_id(world)
-    if world.kind == "hosted":
-        await _hold_in_los_angeles(event_id)
+    async with AsyncSessionLocal.begin() as db:
+        event = await db.get_one(Events, event_id)
+        event.timezone = "America/Los_Angeles"
+        if world.kind == "hosted":
+            # The hosted world's event is an online tournament.
+            event.event_type = "lan"
+            db.add(LanEvents(event_id=event_id, location="Los Angeles, CA"))
     address = CONVENTION_CENTER_ADDRESS
     reference = await reference_to(client, world.owner, address)
     return outcome_of(await change_address(client, actor, event_id, address, reference))
-
-
-async def _hold_in_los_angeles(event_id: uuid.UUID) -> None:
-    """Makes the hosted world's event, which is an online tournament, a LAN with a timezone."""
-
-    async with AsyncSessionLocal.begin() as db:
-        event = await db.get_one(Events, event_id)
-        event.event_type, event.timezone = "lan", "America/Los_Angeles"
-        db.add(LanEvents(event_id=event_id, location="Los Angeles, CA"))
 
 
 async def _cancel_by_event_id(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
