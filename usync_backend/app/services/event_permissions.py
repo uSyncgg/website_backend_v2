@@ -835,17 +835,23 @@ def _profiles_of(account_id: str) -> Select[tuple[uuid.UUID]]:
 
 def owns_event(user_id: str | None, event: Events) -> bool:
     """
-    Whether the account owns the event. Every owner check goes through this or owned_by_clause,
-    so ownership can't drift between a check and a query.
+    Whether the account owns the event. Every owner check goes through this, owned_event_clause or
+    owned_by_clause, so ownership can't drift between a check and a query.
     """
 
     return user_id is not None and event.user_id == uuid.UUID(user_id)
 
 
-def owned_by_clause(user_id: str) -> ColumnElement[bool]:
-    """owns_event as a SQL condition on bracket_events, for queries."""
+def owned_event_clause(user_id: str) -> ColumnElement[bool]:
+    """owns_event as a SQL condition on Events, for queries."""
 
-    return BracketEvents.event.has(Events.user_id == uuid.UUID(user_id))
+    return Events.user_id == uuid.UUID(user_id)
+
+
+def owned_by_clause(user_id: str) -> ColumnElement[bool]:
+    """owned_event_clause, for queries on bracket_events."""
+
+    return BracketEvents.event.has(owned_event_clause(user_id))
 
 
 def managed_by_clause(user_id: str) -> ColumnElement[bool]:
