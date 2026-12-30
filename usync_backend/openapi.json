@@ -3308,6 +3308,331 @@
         }
       }
     },
+    "/admin/league-parents": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Create League Parent",
+        "description": "Creates a League Parent, live at once. uSync makes its URL from its name. It isn't verified\nunless the form says so. A 422 lists every problem in `errors`, each with the field it's on.\nAudit logged.",
+        "operationId": "create_league_parent_admin_league_parents_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeagueParentForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeagueParentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/admin/league-parents/{parent_id}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Get League Parent",
+        "description": "A League Parent's current values, to edit. GET /admin/events lists them with their ids.",
+        "operationId": "get_league_parent_admin_league_parents__parent_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "parent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Parent Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeagueParentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Edit League Parent",
+        "description": "Changes the fields sent and keeps the rest. Its divisions follow a new name. The URL never\nchanges, nor does the game while it has divisions. A null clears the SEO text. A 422 is as when\ncreating one. Audit logged with the old and new values.",
+        "operationId": "edit_league_parent_admin_league_parents__parent_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "parent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Parent Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeagueParentForm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeagueParentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Delete League Parent",
+        "description": "Deletes a League Parent for good. 409 while it has divisions, past and cancelled ones included.\nAudit logged.",
+        "operationId": "delete_league_parent_admin_league_parents__parent_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "parent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Parent Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/league-parents/{parent_id}/images/{image}": {
+      "put": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Upload League Parent Image",
+        "description": "Uploads or replaces a League Parent's Banner or Header Image, as on an event. Its header shows\neven if it isn't verified. Returns both of its own images. Audit logged.",
+        "operationId": "upload_league_parent_image_admin_league_parents__parent_id__images__image__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "parent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Parent Id"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "banner",
+                "header"
+              ],
+              "type": "string",
+              "title": "Image"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_league_parent_image_admin_league_parents__parent_id__images__image__put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnImagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Remove League Parent Image",
+        "description": "Removes the image, so uSync's default shows instead. Returns both of its own images. Audit\nlogged.",
+        "operationId": "remove_league_parent_image_admin_league_parents__parent_id__images__image__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "parent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Parent Id"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "banner",
+                "header"
+              ],
+              "type": "string",
+              "title": "Image"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnImagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/host/event-claims/events/{event_id}": {
       "get": {
         "tags": [
@@ -8097,6 +8422,20 @@
           "file"
         ],
         "title": "Body_upload_event_image_events__event_id__images__image__put"
+      },
+      "Body_upload_league_parent_image_admin_league_parents__parent_id__images__image__put": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_league_parent_image_admin_league_parents__parent_id__images__image__put"
       },
       "BracketOut": {
         "properties": {
@@ -13020,6 +13359,169 @@
         "title": "LansOut",
         "description": "Validation class for the response payload information related to the /events/lans endpoint."
       },
+      "LeagueParentForm": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "game": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game"
+          },
+          "leagueType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "high_school",
+                  "collegiate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaguetype"
+          },
+          "verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified"
+          },
+          "seoTitle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seotitle"
+          },
+          "seoDescription": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seodescription"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LeagueParentForm",
+        "description": "What uSync staff fill in for a League Parent. A new one needs a name, game and league type. An\nedit keeps what it doesn't send. A key it doesn't know is refused, so nobody thinks they changed\nthe URL."
+      },
+      "LeagueParentOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "game": {
+            "type": "string",
+            "title": "Game"
+          },
+          "leagueType": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "high_school",
+              "collegiate"
+            ],
+            "title": "Leaguetype"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "seoTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seotitle"
+          },
+          "seoDescription": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seodescription"
+          },
+          "bannerImg": {
+            "type": "string",
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "type": "string",
+            "title": "Headerimg"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "game",
+          "leagueType",
+          "verified",
+          "path",
+          "seoTitle",
+          "seoDescription",
+          "bannerImg",
+          "headerImg"
+        ],
+        "title": "LeagueParentOut"
+      },
       "LeagueParentsOut": {
         "properties": {
           "event_id": {
@@ -14777,6 +15279,27 @@
         "properties": {
           "_fields": {
             "$ref": "#/components/schemas/ConversionForm"
+          },
+          "_unusable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unusable",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "_fields"
+        ],
+        "title": "ReadForm",
+        "description": "::param _unusable the keys left out of the fields because their types refuse their values"
+      },
+      "ReadForm_LeagueParentForm_": {
+        "properties": {
+          "_fields": {
+            "$ref": "#/components/schemas/LeagueParentForm"
           },
           "_unusable": {
             "items": {

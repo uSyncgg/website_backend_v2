@@ -54,6 +54,8 @@ Action = Literal[
     # account that posted it. Split in two because only a hosted event needs bracket hosting on.
     "post_listed_event",
     "post_hosted_event",
+    # Create, edit and delete one, and change its images. It isn't an event, so it has no stages.
+    "manage_league_parent",
     # Split from post_listed_event because it's from no profile, so the event has no owner.
     "post_unowned_event",
     # Checked before every side action: staff enter a listed LAN's results, so its teams can't.

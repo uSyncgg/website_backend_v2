@@ -29,6 +29,7 @@ from app.routers import (
     event_drafts,
     events,
     healthcheck,
+    league_parents,
     pass_orders,
     sitemap,
     teams,
@@ -139,6 +140,7 @@ app.include_router(pass_orders.router)
 app.include_router(webhooks.router)
 app.include_router(users.router)
 app.include_router(admin.router)
+app.include_router(league_parents.router)
 app.include_router(event_claims.router)
 app.include_router(event_drafts.router)
 app.include_router(addresses.router)
