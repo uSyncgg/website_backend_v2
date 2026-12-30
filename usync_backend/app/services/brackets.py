@@ -1321,6 +1321,7 @@ async def _check_hosted_settings(
         bracket_format = await lookups.bracket_format(form.format, db, offered_to_hosts=True)
         format_min = bracket_format.min_entrants
     with problems.gathering():
+        event_posting.check_tournament_game(form)
         picked = await lookups.resolve_game(
             form.game, form.game_title, form.game_mode, form.ruleset, db
         )

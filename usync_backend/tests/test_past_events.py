@@ -1,3 +1,4 @@
+import uuid
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -12,7 +13,7 @@ from app.models.host_data import Events
 from app.services.sweeper import sweep_once
 from tests.support.accounts import create_account, create_staff
 from tests.support.completed_events import complete_event
-from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
+from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, published, start_draft
 from tests.support.hosted_events import (
     HostedEvent,
     add_entries,
@@ -25,6 +26,7 @@ from tests.support.hosted_events import (
     revert_decision,
     rule,
 )
+from tests.support.information_pages import TOURNAMENT_PAGE
 from tests.support.listings import create_league, create_league_parent
 from tests.support.passes import Lan, add_tier, create_lan
 from tests.support.responses import json_list, json_object
@@ -329,6 +331,26 @@ async def test_a_listed_tournaments_page_says_its_stage(client: httpx.AsyncClien
     assert await stage_once(starts_at=clock.now() + HOUR) == "upcoming"
     assert await stage_once(starts_at=clock.now() - HOUR) == "complete"
     assert await stage_once(cancelled_at=clock.now()) == "cancelled"
+
+
+@pytest.mark.parametrize("timezone", [HONOLULU, KIRITIMATI])
+async def test_a_listed_tournament_is_underway_until_its_last_day_ends(
+    client: httpx.AsyncClient, timezone: str
+):
+    host = await create_account("host")
+    form = LISTED_TOURNAMENT | {"endDate": "2030-01-06", "timezone": timezone}
+    event_id = await published(client, host, form)
+    today = clock.now().astimezone(ZoneInfo(timezone)).date()
+
+    async def stage_with(last_day: date) -> str:
+        async with AsyncSessionLocal.begin() as db:
+            event = await db.get_one(Events, uuid.UUID(event_id))
+            event.starts_at, event.end_date = clock.now() - 3 * DAY, last_day
+        page = json_object(await client.get(TOURNAMENT_PAGE))
+        return page["stage"]
+
+    assert await stage_with(today) == "underway"
+    assert await stage_with(today - DAY) == "complete"
 
 
 # ---- the sitemap and staff's tabs ----------------------------------------------------

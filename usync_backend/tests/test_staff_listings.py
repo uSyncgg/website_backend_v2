@@ -22,6 +22,7 @@ from tests.support.event_images import (
     DEFAULT_BANNER,
     IMAGES,
     LAN_HEADER,
+    OTHER_HEADER,
     remove_event_image,
     uploaded_to_event,
 )
@@ -29,16 +30,18 @@ from tests.support.fake_nominatim import CONVENTION_CENTER_ADDRESS, FakeNominati
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import posted as posted_hosted
-from tests.support.information_pages import LAN_PAGE
+from tests.support.information_pages import LAN_PAGE, TOURNAMENT_PAGE
 from tests.support.passes import create_lan
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
 from tests.support.staff_listings import (
     BY_HAND,
     STAFF_CONVENTION,
     STAFF_LAN,
+    STAFF_TOURNAMENT,
     post_listing,
     posted_listing,
 )
+from tests.support.tournaments import ONLY_CALL_OF_DUTY
 from tests.support.whole_events import DAY, HONOLULU, KIRITIMATI, lan_starting, staff_cancel
 
 # uSync staff posting a listed event, which is live right away. It has no owner and no host
@@ -142,6 +145,104 @@ async def test_staff_can_write_the_search_text(client: httpx.AsyncClient):
     assert (page["seo_title"], page["seo_description"]) == ("Friday Cup LAN", "Ohio's biggest LAN.")
 
 
+# ---- tournaments -----------------------------------------------------------------------
+
+
+async def test_a_tournament_staff_post_shows_right_away(client: httpx.AsyncClient):
+    staff = await create_staff(can_manage_money=False)
+    form = STAFF_TOURNAMENT | {
+        "gameMode": "hardpoint",
+        "description": "Not shown, as there are bullets.",
+        "details": ["Double elimination"],
+        "feeDetails": ["Entry: a season pass"],
+        "entryFeeCents": None,
+        "endDate": "2030-01-05",
+        "timezone": "America/New_York",
+        "verified": True,
+        "seoTitle": "Friday Cup Online",
+    }
+
+    posted = json_object(await post_listing(client, staff, form), 201)
+
+    assert posted == {"id": posted["id"], "hosting": "listed", "path": "/friday-cup"}
+    assert json_object(await client.get(TOURNAMENT_PAGE)) == {
+        "event_id": posted["id"],
+        "hosting": "listed",
+        "bracket_public_id": None,
+        "name": "Friday Cup",
+        "description": "Not shown, as there are bullets.",
+        "details": ["Double elimination"],
+        "fee_details": ["Entry: a season pass"],
+        "host": None,
+        "game": "Call of Duty",
+        "game_title": "Black Ops 7",
+        "game_mode": "Hardpoint",
+        "platform": "pc_allowed",
+        "team_size": "3v3",
+        "best_of": 5,
+        "regions": ["NA", "EU"],
+        "skills": ["Amateur"],
+        "starts_at": "2030-01-05T03:00:00Z",
+        "end_date": "2030-01-05",
+        "timezone": "America/New_York",
+        "entry_fee_cents": None,
+        "entry_fee_text": None,
+        "prize_cents": None,
+        "prize_basis": None,
+        "prize_text": None,
+        "url": "https://example.gg/friday-cup",
+        "header_img": OTHER_HEADER,
+        "banner_img": DEFAULT_BANNER,
+        "header_img_is_default": True,
+        "verified": True,
+        "stage": "upcoming",
+        "path": "/friday-cup",
+        "seo_title": "Friday Cup Online",
+        "seo_description": "3v3 Call of Duty tournament, January 4 - 5, 2030."
+        " Not shown, as there are bullets.",
+    }
+
+
+async def test_every_wrong_field_of_a_tournament_is_reported_at_once(client: httpx.AsyncClient):
+    refused = await post_listing(
+        client,
+        await create_staff(),
+        STAFF_TOURNAMENT
+        | {
+            "game": "halo",
+            "skills": ["Amateur", "Pro"],
+            "endDate": "2030-01-06",
+            "address": CONVENTION_CENTER_ADDRESS,
+            "city": "Columbus",
+        },
+    )
+
+    assert_refused_for(
+        refused,
+        {
+            "game": ONLY_CALL_OF_DUTY,
+            "skills": "The skills you entered can't be used. Enter it again.",
+            "timezone": "Pick the timezone the last day is in.",
+            "address": "A tournament has no address. Leave it out.",
+            "city": "A tournament has no city. Leave it out.",
+        },
+    )
+
+
+async def test_a_tournament_is_only_a_duplicate_of_a_tournament(client: httpx.AsyncClient):
+    staff = await create_staff()
+    lan = STAFF_LAN | BY_HAND | {"game": "call_of_duty"}
+    json_object(await post_listing(client, staff, lan), 201)
+    json_object(await post_listing(client, staff, STAFF_TOURNAMENT), 201)
+
+    refused = await post_listing(client, staff, STAFF_TOURNAMENT)
+    intended = await post_listing(client, staff, STAFF_TOURNAMENT | {"allowDuplicate": True})
+
+    [problem] = json_object(refused, 422)["errors"]
+    assert problem["field"] == "allowDuplicate"
+    json_object(intended, 201)
+
+
 # ---- bullets ---------------------------------------------------------------------------
 
 WRITTEN = {"description": "Bring a pad.", "prizeCents": 100_000, "prizeBasis": "guaranteed"}
@@ -222,8 +323,19 @@ IN_PERSON_MISSING = MISSING | {
             | {"game": "Pick one of the supported games.", "teamSize": "Pick a team size."},
         ),
         ({"eventType": "convention", "feeDetails": []}, IN_PERSON_MISSING),
+        (
+            {"eventType": "tournament"},
+            MISSING
+            | {
+                "game": "Pick one of the supported games.",
+                "teamSize": "Pick a team size.",
+                "bestOf": "Pick a best of.",
+                "regions": "Pick at least one region.",
+                "skills": "Add at least one skill level.",
+            },
+        ),
     ],
-    ids=["no type", "LAN", "convention"],
+    ids=["no type", "LAN", "convention", "tournament"],
 )
 async def test_every_missing_field_is_reported_at_once(
     client: httpx.AsyncClient, form: dict[str, Any], problems: dict[str, str]
@@ -269,20 +381,11 @@ async def test_every_wrong_field_is_reported_at_once(client: httpx.AsyncClient):
     )
 
 
-@pytest.mark.parametrize(
-    ("event_type", "message"),
-    [
-        ("tournament", "Tournaments can't be posted yet."),
-        ("league", "Leagues can't be posted yet."),
-    ],
-)
-async def test_staff_only_post_lans_and_conventions(
-    client: httpx.AsyncClient, event_type: str, message: str
-):
-    refused = await post_listing(client, await create_staff(), {"eventType": event_type})
+async def test_staff_cant_post_a_league_yet(client: httpx.AsyncClient):
+    refused = await post_listing(client, await create_staff(), {"eventType": "league"})
 
     problems = {error["field"]: error["message"] for error in json_object(refused, 422)["errors"]}
-    assert problems["eventType"] == message
+    assert problems["eventType"] == "Leagues can't be posted yet."
 
 
 @pytest.mark.parametrize("field", ["hostProfile", "hosting", "path", "addressMatch"])
@@ -315,6 +418,33 @@ async def test_a_lan_can_be_posted_until_its_last_day_is_over_at_the_venue(
     assert json_object(await client.get(LAN_PAGE))["stage"] == "underway"
 
 
+@pytest.mark.parametrize("timezone", [HONOLULU, KIRITIMATI])
+async def test_a_tournament_can_be_posted_until_its_last_day_is_over(
+    client: httpx.AsyncClient, timezone: str
+):
+    staff = await create_staff()
+    today = clock.now().astimezone(ZoneInfo(timezone)).date()
+    form = STAFF_TOURNAMENT | {"timezone": timezone, "startsAt": _start(today - 2 * DAY)}
+
+    over = await post_listing(client, staff, form | {"endDate": str(today - DAY)})
+    underway = await post_listing(client, staff, form | {"endDate": str(today)})
+
+    assert_refused_for(over, {"endDate": "This event is already over."})
+    json_object(underway, 201)
+    assert json_object(await client.get(TOURNAMENT_PAGE))["stage"] == "underway"
+
+
+async def test_a_tournament_that_started_needs_its_last_day(client: httpx.AsyncClient):
+    form = STAFF_TOURNAMENT | {"startsAt": _start(clock.now().date() - DAY)}
+
+    refused = await post_listing(client, await create_staff(), form)
+
+    assert_refused_for(
+        refused,
+        {"endDate": "This tournament has already started. Add its last day if it isn't over yet."},
+    )
+
+
 def _start(day: date) -> str:
     return datetime(day.year, day.month, day.day, 12, tzinfo=UTC).isoformat()
 
@@ -343,7 +473,7 @@ async def test_a_duplicate_is_only_posted_if_its_intended(client: httpx.AsyncCli
 
 async def test_a_hosted_event_counts_as_a_duplicate(client: httpx.AsyncClient):
     host = await create_account("host")
-    await posted_hosted(client, host, name="Friday Cup", eventType="lan", venue="Columbus, OH")
+    await posted_hosted(client, host, name="Friday Cup", eventType="lan", game="rocket_league")
     form = STAFF_LAN | BY_HAND | {"game": "rocket_league"}
 
     refused = await post_listing(client, await create_staff(), form)

@@ -33,7 +33,7 @@ async def page_at(client: httpx.AsyncClient, url: str) -> dict[str, Any]:
 
 
 async def posted_lan(client: httpx.AsyncClient, host: Account, **settings: Any) -> str:
-    return await posted(client, host, eventType="lan", **settings)
+    return await posted(client, host, eventType="lan", **{"game": "rocket_league"} | settings)
 
 
 async def test_a_hosted_lan_has_an_information_page(client: httpx.AsyncClient):
@@ -112,8 +112,6 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
     public_id = await posted(
         client,
         host,
-        game="halo",
-        gameTitle="halo_combat_evolved",
         platform="console_only",
         description="Bring a pad.",
         **ENTRY_FUNDED,
@@ -133,15 +131,19 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
             "public_id": host.profile_public_id,
             "profile_picture": None,
         },
-        "game": "Halo",
-        "game_title": "Halo: Combat Evolved",
-        "game_mode": None,
+        "game": "Call of Duty",
+        "game_title": "Black Ops 7",
+        "game_mode": "Hardpoint",
         "platform": "console_only",
         "team_size": "4v4",
         "best_of": 3,
         "regions": [],
         "skills": [],
+        "details": ["Bring a pad.", "4v4"],
+        "fee_details": ["$5.00 per player", "Prize pool based on entrants"],
         "starts_at": "2030-01-01T18:00:00Z",
+        "end_date": None,
+        "timezone": None,
         "entry_fee_cents": 500,
         "entry_fee_text": None,
         "prize_text": None,
@@ -154,8 +156,8 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
         "verified": False,
         "stage": "registration",
         "path": "/friday-cup",
-        "seo_title": "Friday Cup - Halo",
-        "seo_description": "4v4 Halo tournament, January 1, 2030. Bring a pad.",
+        "seo_title": "Friday Cup - Call of Duty",
+        "seo_description": "4v4 Call of Duty tournament, January 1, 2030. Bring a pad.",
     }
 
 

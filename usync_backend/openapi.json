@@ -10613,11 +10613,17 @@
               {
                 "items": {
                   "type": "string",
-                  "maxLength": 60,
-                  "minLength": 1
+                  "enum": [
+                    "Novice",
+                    "Amateur",
+                    "Expert",
+                    "Agent",
+                    "Master",
+                    "Challenger"
+                  ]
                 },
                 "type": "array",
-                "maxItems": 20
+                "maxItems": 6
               },
               {
                 "type": "null"
@@ -10635,7 +10641,8 @@
                 "type": "null"
               }
             ],
-            "title": "Enddate"
+            "title": "Enddate",
+            "description": "Needed for a LAN or convention. A tournament without one is over once it starts, and one with it needs its `timezone` too"
           }
         },
         "additionalProperties": false,
@@ -15671,11 +15678,17 @@
               {
                 "items": {
                   "type": "string",
-                  "maxLength": 60,
-                  "minLength": 1
+                  "enum": [
+                    "Novice",
+                    "Amateur",
+                    "Expert",
+                    "Agent",
+                    "Master",
+                    "Challenger"
+                  ]
                 },
                 "type": "array",
-                "maxItems": 20
+                "maxItems": 6
               },
               {
                 "type": "null"
@@ -15693,7 +15706,8 @@
                 "type": "null"
               }
             ],
-            "title": "Enddate"
+            "title": "Enddate",
+            "description": "Needed for a LAN or convention. A tournament without one is over once it starts, and one with it needs its `timezone` too"
           },
           "addressMatch": {
             "anyOf": [
@@ -16151,11 +16165,17 @@
               {
                 "items": {
                   "type": "string",
-                  "maxLength": 60,
-                  "minLength": 1
+                  "enum": [
+                    "Novice",
+                    "Amateur",
+                    "Expert",
+                    "Agent",
+                    "Master",
+                    "Challenger"
+                  ]
                 },
                 "type": "array",
-                "maxItems": 20
+                "maxItems": 6
               },
               {
                 "type": "null"
@@ -16173,7 +16193,8 @@
                 "type": "null"
               }
             ],
-            "title": "Enddate"
+            "title": "Enddate",
+            "description": "Needed for a LAN or convention. A tournament without one is over once it starts, and one with it needs its `timezone` too"
           },
           "reference": {
             "anyOf": [
@@ -17823,10 +17844,50 @@
             "type": "array",
             "title": "Skills"
           },
+          "details": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Details",
+            "description": "What uSync wrote of a listed event, or else its description and team size"
+          },
+          "fee_details": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fee Details",
+            "description": "What uSync wrote of a listed event's cost, or else its entry fee and prize"
+          },
           "starts_at": {
             "type": "string",
             "format": "date-time",
             "title": "Starts At"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date",
+            "description": "Its last day, in `timezone`. Null if it doesn't say"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           },
           "entry_fee_cents": {
             "anyOf": [
@@ -17939,7 +18000,11 @@
           "best_of",
           "regions",
           "skills",
+          "details",
+          "fee_details",
           "starts_at",
+          "end_date",
+          "timezone",
           "entry_fee_cents",
           "prize_cents",
           "prize_basis",

@@ -29,6 +29,7 @@ from app.services.event_identity import NewEventFacts, add_hosted_event
 from tests.support.accounts import Account, create_account
 from tests.support.money import fund_wallet, write_to_ledger
 from tests.support.responses import as_object, json_list, json_object
+from tests.support.tournaments import with_game
 from tests.support.whole_events import staff_cancel
 
 EventAccount = Literal["event_pool", "event_guarantee"]
@@ -627,12 +628,11 @@ async def post_event(client: httpx.AsyncClient, host: Account, **settings: Any) 
         "hostProfile": host.profile_public_id,
         "name": "Friday Cup",
         "eventType": "tournament",
-        "game": "rocket_league",
         "format": "single_elim",
         "teamSize": "4v4",
         "bestOf": 3,
         "startsAt": "2030-01-01T18:00:00Z",
-    } | settings
+    } | with_game(settings)
     if body["eventType"] == "lan":
         body.setdefault("venue", "Columbus, OH")
     return await client.post("/brackets", json=body, headers=host.headers)

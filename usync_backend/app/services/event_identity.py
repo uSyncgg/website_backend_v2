@@ -76,7 +76,7 @@ class NewListedFacts:
     description: str
     game_id: int | None = None  # Only a convention has no game or team size.
     team_size: int | None = None
-    end_date: date | None = None  # A LAN's last day, in its timezone.
+    end_date: date | None = None  # The last day, in its timezone.
     timezone: str | None = None
     # Only uSync staff set the rest.
     details: list[str] = field(default_factory=list)
