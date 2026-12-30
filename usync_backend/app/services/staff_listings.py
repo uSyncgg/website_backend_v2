@@ -1,14 +1,14 @@
 import uuid
 from dataclasses import replace
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit, LoginClaims
 from app.core.errors import FieldProblems, InvalidFields
 from app.core.turns import take_turn
 from app.models.games import Games
-from app.models.host_data import Events, LanEvents
+from app.models.host_data import Events, EventType, LanEvents
 from app.schemas.addresses import PickedMatch
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.listing_edits import FoundListingOut, FoundListingsOut, ListingToEditOut
@@ -32,6 +32,8 @@ from app.services.event_identity import (
     path_of,
     published_view,
 )
+from app.services.event_lifecycle import ListedDates
+from app.services.listed_lans import convention_clause
 from app.services.listed_publishing import ListedDetails
 from app.services.listing_values import listing_values, require_editable, type_in_form
 from app.services.staff_passes import event_totals, get_pass_counts
@@ -140,10 +142,44 @@ async def listing_to_edit(staff_id: str, event_id: str, db: AsyncSession) -> Lis
     event = acting.target.event
     require_editable(event)
     values = await listing_values(event.id, db)
+    images = event_images.own_images(event)
     passes = event_totals((await get_pass_counts([event.id], db))[event.id])
     return ListingToEditOut(
-        **dict(values),
-        **event_images.images_out(event_images.own_images(event)).model_dump(),
+        name=values.name,
+        description=values.description,
+        starts_at=values.starts_at,
+        end_date=values.end_date,
+        timezone=values.timezone,
+        game=values.game,
+        team_size=values.team_size,
+        external_url=values.external_url,
+        entry_fee_cents=values.entry_fee_cents,
+        prize_cents=values.prize_cents,
+        prize_basis=values.prize_basis,
+        details=values.details,
+        fee_details=values.fee_details,
+        verified=values.verified,
+        seo_title=values.seo_title,
+        seo_description=values.seo_description,
+        address=values.address,
+        city=values.city,
+        state=values.state,
+        location=values.location,
+        matched_address=values.matched_address,
+        game_title=values.game_title,
+        game_mode=values.game_mode,
+        platform=values.platform,
+        best_of=values.best_of,
+        regions=values.regions,
+        skills=values.skills,
+        seasons=values.seasons,
+        season_text=values.season_text,
+        start_date=values.start_date,
+        region=values.region,
+        league_type=values.league_type,
+        league_parent=values.league_parent,
+        banner_img=images.get("banner"),
+        header_img=images.get("header"),
         id=event.id,
         event_type=type_in_form(event),
         path=path_of(event),
@@ -192,11 +228,11 @@ def _refuse_if_over(form: PickedStaffListingFields) -> None:
     if form.end_date is None and form.event_type != "tournament":
         # Its last day is missing, which is already a problem.
         return
-    if form.starts_at is None or (form.end_date is not None and timezone is None):
+    if form.end_date is not None and timezone is None:
         return
-    # Not stored: the lifecycle module decides from an event's dates.
-    dates = Events(starts_at=form.starts_at, end_date=form.end_date, timezone=timezone)
-    if lifecycle.is_past_listed_event(dates):
+    event_type: EventType = "tournament" if form.event_type == "tournament" else "lan"
+    dates = ListedDates(event_type, form.starts_at, form.end_date, timezone)
+    if lifecycle.is_over(dates, is_seasonal=False):
         raise InvalidFields.one(
             "endDate",
             "This event is already over."
@@ -206,16 +242,9 @@ def _refuse_if_over(form: PickedStaffListingFields) -> None:
 
 
 def _refuse_if_league_over(form: PickedStaffListingFields) -> None:
-    # A Seasonal League is never over, and is_seasonal can't say so of one that isn't stored.
-    if form.seasons:
-        return
-    dates = Events(
-        event_type="league",
-        starts_at=league_details.starts_at(form.start_date, form.timezone),
-        end_date=form.end_date,
-        timezone=form.timezone,
-    )
-    if not lifecycle.is_past_listed_event(dates):
+    starts_at = league_details.starts_at(form.start_date, form.timezone)
+    dates = ListedDates("league", starts_at, form.end_date, form.timezone)
+    if not lifecycle.is_over(dates, is_seasonal=bool(form.seasons)):
         return
     if form.end_date is not None:
         raise InvalidFields.one("endDate", "This league is already over.")
@@ -232,20 +261,21 @@ async def _refuse_duplicate(form: PickedStaffListingFields, db: AsyncSession) ->
 
     if form.event_type is None or not form.name:
         return
-    is_convention = form.event_type == "convention"
-    same_game = (
-        Events.game_id.is_(None)
-        if is_convention
-        else Events.game_id.in_(select(Games.id).where(Games.key == form.game))
+    same_type_and_game = (
+        convention_clause()
+        if form.event_type == "convention"
+        else and_(
+            Events.event_type == form.event_type,
+            Events.game_id.in_(select(Games.id).where(Games.key == form.game)),
+        )
     )
     name = func.lower(func.btrim(form.name))
     found = (
         await db.execute(
             select(Events.name, Events.path)
             .where(
-                Events.event_type == ("lan" if is_convention else form.event_type),
+                same_type_and_game,
                 func.lower(func.btrim(Events.name)) == name,
-                same_game,
                 lifecycle.unfinished_clause(),
             )
             .order_by(Events.starts_at, Events.id)

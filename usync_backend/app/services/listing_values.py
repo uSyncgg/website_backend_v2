@@ -49,8 +49,8 @@ def require_editable(event: Events) -> None:
 
 async def listing_values(event_id: uuid.UUID, db: AsyncSession) -> ListingValues:
     """
-    ::param event_id a listed event require_editable has passed. It's read again, with what this
-        session has changed
+    ::param event_id read again, with what this session has flushed. A hosted event's settings are on
+        its bracket, so this has only its shared facts and its address
     """
 
     event, is_verified, game, title, mode, lan, tournament, league, league_parent = (

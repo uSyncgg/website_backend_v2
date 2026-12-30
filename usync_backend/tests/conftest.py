@@ -14,6 +14,7 @@ from xdist.workermanage import WorkerController
 from app.core.db import engine
 from app.core.limiter import limiter
 from main import app
+from tests.support.accounts import Account, create_staff
 from tests.support.fake_nominatim import FakeNominatim
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.fake_realtime import FakeRealtime
@@ -125,6 +126,13 @@ def storage(outside_services: OutsideServices) -> FakeSupabase:
     supabase = FakeSupabase()
     outside_services.allow("supabase.invalid", supabase)
     return supabase
+
+
+@pytest.fixture
+async def staff() -> Account:
+    """uSync staff who can't manage money."""
+
+    return await create_staff(can_manage_money=False)
 
 
 @pytest.fixture

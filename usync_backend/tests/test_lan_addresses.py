@@ -56,7 +56,7 @@ from tests.support.listed_brackets import create_bracket
 from tests.support.notifications import about_event
 from tests.support.passes import add_tier, create_lan
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
-from tests.support.staff_listings import listing_to_edit
+from tests.support.staff_listings import as_it_is
 from tests.support.whole_events import cancel, lan_starting, start_in
 
 # A host picking the match for their LAN's address on a Draft Event, publishing with its pin, and
@@ -498,8 +498,7 @@ async def shown_place(client: httpx.AsyncClient) -> tuple[object, ...]:
 async def start_of(client: httpx.AsyncClient, host: Account, event_id: object) -> datetime:
     for hosted in await hosted_events(client, host):
         return datetime.fromisoformat(hosted["startsAt"])
-    listing = json_object(await listing_to_edit(client, await create_staff(), event_id))
-    return datetime.fromisoformat(listing["startsAt"])
+    return datetime.fromisoformat((await as_it_is(client, event_id))["startsAt"])
 
 
 @pytest.mark.parametrize(

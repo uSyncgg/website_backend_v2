@@ -59,7 +59,7 @@ ExternalUrl = Annotated[
     AfterValidator(_absolute_https),
 ]
 DraftStart = Annotated[AwareDatetime, AfterValidator(within_supported_years)]
-LastDay = Annotated[date, AfterValidator(within_supported_years)]
+EventDay = Annotated[date, AfterValidator(within_supported_years)]
 # What a listed event's money columns can hold. uSync never handles that money, so there's no cap.
 ListedCents = Annotated[int, Field(ge=0, le=2_147_483_647)]
 ProfilePublicId = Annotated[str, Field(min_length=1, max_length=64)]
@@ -147,7 +147,7 @@ class ListedFactFields(AddressFields, EventFactFields):
     prize_basis: PrizeBasis | None = None
     regions: list[Region] | None = Field(default=None, max_length=9)
     skills: list[SkillLevel] | None = Field(default=None, max_length=6)
-    end_date: LastDay | None = Field(
+    end_date: EventDay | None = Field(
         default=None,
         description="Needed for a LAN or convention. A tournament without one is over once it"
         " starts, and one with it needs its `timezone` too",

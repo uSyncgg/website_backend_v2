@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import Select, select
 
 from app.models.host_data import LeagueParentEvents
-from tests.support.accounts import Account, create_staff
+from tests.support.accounts import Account
 from tests.support.audit_log import staff_actions_logged
 from tests.support.event_images import DEFAULT_BANNER, IMAGES, uploaded_to_event
 from tests.support.fake_supabase import FakeSupabase
@@ -30,17 +30,10 @@ from tests.support.staff_listings import (
     post_listing,
     posted_league,
 )
-from tests.support.whole_events import DAY, HONOLULU, KIRITIMATI
+from tests.support.whole_events import DAY, EASTERN, HONOLULU, KIRITIMATI
 
 # uSync staff posting a league. What every listing they post has in common is in test_staff_listings,
 # and how a league completes is in test_past_events.
-
-EASTERN = "America/New_York"
-
-
-@pytest.fixture
-async def staff() -> Account:
-    return await create_staff(can_manage_money=False)
 
 
 async def assert_not_posted(client: httpx.AsyncClient) -> None:

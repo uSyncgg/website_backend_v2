@@ -179,6 +179,12 @@ def is_past_listed_event(event: Events) -> bool:
     return listed_stage_of(event) == "complete"
 
 
+def is_over(dates: ListedDates, *, is_seasonal: bool) -> bool:
+    """is_past_listed_event, for an event that isn't posted yet."""
+
+    return dates.over() and not is_seasonal
+
+
 def past_event_clause() -> ColumnElement[bool]:
     """
     A Past Event: a listed or free hosted event that's Completed, or a prize event that's Paid-Out.
@@ -421,6 +427,13 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "edit_listed_details": _every_stage(),
     "edit_any_listed_details": _every_stage(),
     "move_listed_start": _every_stage(),
+    "move_any_listed_start": _every_stage(),
+    # Checked inside editing a listed event's details, whose row decides when.
+    "set_past_listed_start": _every_stage(),
+    "verify_listed_event": _every_stage(),
+    "write_listed_search_text": _every_stage(),
+    "move_league_between_parents": _every_stage(),
+    "move_listed_lan_to_canada": _every_stage(),
     # Its start can also have passed before it's Live: require_on_whole.
     "move_hosted_start": _until_live(
         "The bracket is live, so this event can't move to another timezone."
@@ -520,6 +533,7 @@ WholeEventAction = Literal[
     "edit_listed_details",
     "edit_any_listed_details",
     "move_listed_start",
+    "move_any_listed_start",
     "move_hosted_start",
     "see_listed_details",
     "cancel_event",
@@ -553,6 +567,7 @@ LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
             "cancelled": CANCELLED,
         }
     ),
+    "move_any_listed_start": StageRule({"cancelled": CANCELLED}),
     "see_listed_details": StageRule({}),
     # Once it has started, a later start would make it Upcoming again, when its owner can cancel
     # and delete it and team passes are on sale.

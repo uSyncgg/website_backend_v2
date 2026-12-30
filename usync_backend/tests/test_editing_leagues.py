@@ -12,7 +12,7 @@ from app.core.db import AsyncSessionLocal
 from app.models.games import Games
 from app.models.host_data import Events, LeagueParentEvents
 from app.services.event_dates import start_of_day
-from tests.support.accounts import Account, create_account, create_staff
+from tests.support.accounts import Account, create_account
 from tests.support.audit_log import logged_details, staff_actions_logged
 from tests.support.league_parents import (
     delete_league_parent,
@@ -22,32 +22,25 @@ from tests.support.league_parents import (
 from tests.support.listings import (
     AUTUMN_LEAGUE_PAGE,
     autumn_league,
-    create_league,
     create_league_parent,
 )
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.notifications import told_of_staff
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
 from tests.support.staff_listings import (
+    ONLY_STAFF,
+    as_it_is,
     edit_listing,
     league_page,
-    listing_to_edit,
     posted_league,
 )
-from tests.support.whole_events import DAY, HONOLULU, KIRITIMATI, staff_cancel
+from tests.support.whole_events import DAY, EASTERN, HONOLULU, KIRITIMATI, staff_cancel
 
 # An event owner and uSync staff changing what only a listed league has. What every listed event has
 # in common is in test_editing_listed_events, and posting's rules are in test_staff_leagues.
 
-EASTERN = "America/New_York"
-ONLY_STAFF = "Only uSync staff can change this."
 NO_TIME = {"seasons": "Pick the seasons the league runs in, or add its start date."}
 URL_TAKEN = {"game": "Another league in this game already has this league's URL."}
-
-
-@pytest.fixture
-async def staff() -> Account:
-    return await create_staff(can_manage_money=False)
 
 
 @pytest.fixture
@@ -69,7 +62,7 @@ async def owned_league(
     **fields: Any,
 ) -> str:
     """
-    A Halo league at AUTUMN_LEAGUE_PAGE that someone has claimed.
+    An autumn_league that breaks none of today's rules, once it's given seasons or a start.
 
     ::param starts_in its first day, in days from today, and `ends_in` its last. Both are Eastern
     """
@@ -80,19 +73,11 @@ async def owned_league(
     if ends_in is not None:
         dates["end_date"] = in_days(ends_in)
     league: dict[str, Any] = {
-        "name": "Autumn League",
-        "path": "/autumn-league",
-        "game": "Halo",
-        "url": "https://example.com",
-        "team_size": "4v4",
+        "seasonality": None,
         "region": "North America",
         "fee_details": ["Team Fee: $100"],
     }
-    return str(await create_league(owner=owner, **league | dates | fields))
-
-
-async def as_it_is(client: httpx.AsyncClient, event_id: str) -> dict[str, Any]:
-    return json_object(await listing_to_edit(client, await create_staff(), event_id))
+    return str(await autumn_league(owner=owner, **league | dates | fields))
 
 
 # ---- what an owner changes ---------------------------------------------------------------

@@ -6,7 +6,7 @@ from typing import Literal, NamedTuple, NoReturn
 from sqlalchemy import ColumnElement, Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import Conflict, DomainError, NotAllowed, NotFound
+from app.core.errors import Conflict, DomainError, Invalid, NotAllowed, NotFound
 from app.models.admin import Admins
 from app.models.brackets import (
     BracketEntries,
@@ -223,6 +223,8 @@ ENTRANT_RULES: dict[Action, Rule] = {
 
 # Matches what require_admin answers everyone but staff, so the refusal reads the same either way.
 STAFF_ONLY = Refusal(NotAllowed, "Admins only")
+# For one field of a form its owner fills in too, reported with the form's other problems.
+STAFFS_FIELD = Refusal(Invalid, "Only uSync staff can change this.")
 # Staff can play, but would be ruling on their own matches, or refunding their own entry fee.
 ENTERED_STAFF = Refusal(
     NotAllowed,
@@ -267,6 +269,16 @@ RULES: dict[Action, Rule] = {
     "edit_listed_details": Rule(OWNER, EVENT_NOT_FOUND),
     "edit_any_listed_details": Rule(STAFF, EVENT_NOT_FOUND),
     "move_listed_start": Rule(OWNER, EVENT_NOT_FOUND),
+    "move_any_listed_start": Rule(STAFF, EVENT_NOT_FOUND),
+    # Its owner is told which start has passed instead: a time, a day or last season's.
+    "set_past_listed_start": Rule(
+        STAFF, Refusal(Invalid, "Only uSync staff can set a start that has passed.")
+    ),
+    "verify_listed_event": Rule(STAFF, STAFFS_FIELD),
+    "write_listed_search_text": Rule(STAFF, STAFFS_FIELD),
+    "move_league_between_parents": Rule(STAFF, STAFFS_FIELD),
+    # As the form's own type refuses a province.
+    "move_listed_lan_to_canada": Rule(STAFF, Refusal(Invalid, "Pick a state, such as OH.")),
     "move_hosted_start": _managing(),
     "see_listed_details": Rule(STAFF, STAFF_ONLY),
     "delay": _managing(),
@@ -402,6 +414,16 @@ def _raise(refusal: Refusal, name: str = "", host_profile_only: str = "") -> NoR
 
 def can(actor: Actor, action: Action) -> bool:
     return _refusal(actor, action) is None
+
+
+def why_refused(actor: Actor, action: Action) -> str | None:
+    """
+    What the action's refusal says, for a form that reports it on one of its fields. None if the
+    actor may do it.
+    """
+
+    refusal = _refusal(actor, action)
+    return refusal.message if refusal is not None else None
 
 
 def require(actor: Actor, action: Action) -> None:
@@ -620,16 +642,15 @@ def editing_details(actor: Actor, target: EventAndBracket) -> lifecycle.WholeEve
 async def require_moving_start(acting: ActingOnWhole, db: AsyncSession) -> None:
     """
     For an edit of the whole event, already allowed and with the event locked, that moves a LAN to
-    another timezone: whether the account may still move its start. uSync staff always may on a
-    listed event.
+    another timezone, or changes when it starts: whether the account may still move its start.
     """
 
     moving: dict[lifecycle.WholeEventAction, lifecycle.WholeEventAction] = {
         "edit_details": "move_hosted_start",
         "edit_listed_details": "move_listed_start",
+        "edit_any_listed_details": "move_any_listed_start",
     }
-    if acting.action in moving:
-        await require_on_whole(acting.actor, acting.target, moving[acting.action], db, lock=True)
+    await require_on_whole(acting.actor, acting.target, moving[acting.action], db, lock=True)
 
 
 async def whole_event_for_action(

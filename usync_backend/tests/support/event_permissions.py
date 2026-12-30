@@ -68,6 +68,7 @@ from tests.support.listed_brackets import (
     playoff_url,
     proposed_playoff,
 )
+from tests.support.listings import autumn_league, create_league_parent
 from tests.support.passes import Lan, add_tier, buy_pass, create_lan
 from tests.support.responses import json_object
 from tests.support.staff_listings import (
@@ -923,6 +924,42 @@ async def _move_listed_start(client: httpx.AsyncClient, world: World, actor: Acc
     )
 
 
+async def _set_past_start(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    event_id = await _whole_event_id(world)
+    return outcome_of(await edit_listing(client, actor, event_id, startsAt="2026-01-01T19:00:00Z"))
+
+
+async def _verify_listed(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """Once it has no host, as a host's own status counts instead."""
+
+    event_id = await _whole_event_id(world)
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(Events, event_id)).host_profile_id = None
+    return outcome_of(await edit_listing(client, actor, event_id, verified=True))
+
+
+async def _write_search_text(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    event_id = await _whole_event_id(world)
+    return outcome_of(await edit_listing(client, actor, event_id, seoTitle="Halo LAN"))
+
+
+async def _move_to_canada(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """In the same timezone, so its start stays."""
+
+    place = BY_HAND | {"address": "1 Main St", "city": "Windsor", "state": "ON"}
+    return outcome_of(await edit_listing(client, actor, await _whole_event_id(world), **place))
+
+
+async def _move_league_between_parents(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    """A league of the world's owner's."""
+
+    league = await autumn_league(owner=world.owner)
+    parent = await create_league_parent(name="Halo Leagues", game="Halo", path="/halo-leagues")
+    return outcome_of(await edit_listing(client, actor, league, leagueParent=str(parent)))
+
+
 async def _post_unowned(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
     return outcome_of(await post_listing(client, actor, STAFF_LAN | BY_HAND))
 
@@ -1027,6 +1064,11 @@ ACTIONS: dict[str, Action] = {
     "edit_listed_event": Action(_edit_listed),
     "move_listed_start": Action(_move_listed_start),
     "move_listed_start_once_started": Action(_once_its_lan_started(_move_listed_start)),
+    "set_past_listed_start": Action(_set_past_start),
+    "verify_listed_event": Action(_verify_listed),
+    "write_listed_search_text": Action(_write_search_text),
+    "move_listed_lan_to_canada": Action(_move_to_canada),
+    "move_league_between_parents": Action(_move_league_between_parents),
     "move_to_another_timezone": Action(_move_to_another_timezone),
     "move_to_another_timezone_once_started": Action(
         _once_its_lan_started(_move_to_another_timezone)
