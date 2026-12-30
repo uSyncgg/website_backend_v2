@@ -14,7 +14,7 @@ from app.core.errors import Conflict, FieldProblems, InvalidFields, required
 from app.models.host_data import Events, LanEvents, PinState
 from app.schemas.addresses import PickedAddressFields, PickedMatch
 from app.services import address_lookup
-from app.services.address_lookup import AddressMatch, Country
+from app.services.address_lookup import PROVINCES, AddressMatch, Country
 from app.services.event_dates import is_after_last_day, same_local_time
 
 # Where a LAN or convention is held, whether it's listed or hosted: picking the match for its
@@ -112,7 +112,7 @@ def _waiting_city(lan: LanEvents) -> WaitingCity | None:
 
 
 def _city_and_state(lan: LanEvents) -> tuple[str, str]:
-    """Only for a LAN with an address: an older one's place is free text."""
+    """An older LAN's place is free text, which may have neither."""
 
     city, _, state = lan.location.rpartition(_STATE_SEPARATOR)
     return city, state
@@ -125,6 +125,13 @@ def city_and_state(lan: LanEvents) -> str | None:
     """
 
     return lan.location if lan.typed_address is not None else None
+
+
+def is_in_canada(lan: LanEvents) -> bool:
+    """An older LAN's free text counts too: uSync wrote those as "Windsor, ON"."""
+
+    _, state = _city_and_state(lan)
+    return state in PROVINCES
 
 
 class EnteredPlace(TypedDict):
@@ -245,7 +252,7 @@ def require_in_person(event: Events) -> None:
 async def start_after_move(
     event: Events,
     address: LanAddress,
-    require_moving_start: Callable[[], Awaitable[None]],
+    require_moving_start: Callable[[], Awaitable[bool]],
     problems: FieldProblems,
     *,
     given_start: datetime | None = None,
@@ -256,20 +263,20 @@ async def start_after_move(
     whoever moves it gives another start. Adds to `problems` if it would already have started there
     or would end before the day it starts.
 
-    ::param require_moving_start refuses an account that can't move the start any more. Only
-        checked in another timezone. Two with the same time of day then, such as Detroit's and New
-        York's, count as one
+    ::param require_moving_start refuses an account that can't move the start any more, and returns
+        whether the event has begun. Only checked in another timezone. Two with the same time of
+        day then, such as Detroit's and New York's, count as one
     ::param keeps_last_day False if the last day or the start changes too. The caller then checks
         one against the other, as that isn't a problem with the address
     """
 
     same_local_start = start_in_timezone(event.starts_at, event.timezone, address.timezone)
     if same_local_start != event.starts_at:
-        await require_moving_start()
+        has_begun = await require_moving_start()
+        if given_start is None and not has_begun:
+            with problems.gathering():
+                _refuse_start_passed_there(same_local_start)
     starts_at = given_start or same_local_start
-    if given_start is None:
-        with problems.gathering():
-            _refuse_start_passed_there(event, same_local_start)
     if keeps_last_day:
         with problems.gathering():
             _refuse_end_before_start(event, address, starts_at)
@@ -305,14 +312,8 @@ def start_in_timezone(
     return same_local_time(starts_at, timezone, new_timezone)
 
 
-def _refuse_start_passed_there(event: Events, starts_at: datetime | None) -> None:
-    """
-    One that has started anyway can move: only uSync staff get that far
-    (event_permissions.require_moving_start).
-    """
-
-    now = clock.now()
-    if starts_at is not None and event.starts_at is not None and starts_at <= now < event.starts_at:
+def _refuse_start_passed_there(starts_at: datetime | None) -> None:
+    if starts_at is not None and starts_at <= clock.now():
         raise InvalidFields.one(
             "address", "In this address's timezone, the event's start has already passed."
         )

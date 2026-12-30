@@ -94,8 +94,9 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     # Flipped (#260): Live and Completed are refused.
     "delay": until_live(Refused(409, "The bracket is live, so the start can't be delayed.")),
     "move_to_another_timezone": until_live(
-        Refused(409, "The bracket is live, so this event can't move to another timezone.")
+        Refused(409, "The bracket is live, so only uSync can move this event to another timezone.")
     ),
+    "move_any_to_another_timezone": read_only(),
     "remove_entrant": until_live(ENTRANTS_LOCKED),
     "save_draft": until_live(ALREADY_LIVE),
     # Live and Completed are a 2xx that changes nothing (the spec's table says Seeding only; not
@@ -269,6 +270,7 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     # The stage worlds are LANs.
     "move_league_between_parents": ("edit_any_listed_details",),
     "move_hosted_start": ("move_to_another_timezone",),
+    "move_any_hosted_start": ("move_any_to_another_timezone",),
     "side_action": (
         "join_match_chat",
         "report_result",

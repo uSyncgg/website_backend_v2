@@ -55,6 +55,9 @@ NOT_IN_CHAT = Refused(403, "You're not in this chat.")
 NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
 LAN_STARTED = Refused(409, "This event has started, so only uSync can delay it.")
 CANT_MOVE_START = Refused(409, "This event has started, so only uSync can move its start.")
+HOSTED_START_PASSED = Refused(
+    409, "This event's start has passed, so it can't move to another timezone."
+)
 HOSTED_NOT_LISTED = Refused(409, "uSync hosts this event, so it isn't edited as a listed one.")
 CANCEL_FIRST = Refused(409, "Cancel this event first, then delete it.")
 STAFF_BUILT = Refused(409, "uSync staff built this event's bracket, so only uSync can delete it.")
@@ -180,6 +183,8 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "listed": OWNER_OR_STAFF,
     },
     "move_to_another_timezone_once_started": {
+        "hosted": managers(NOT_FOUND, HOSTED_START_PASSED)
+        | {"usync_staff": ALLOWED, "money_staff": ALLOWED},
         "listed": OWNER_OR_STAFF | {"event_owner": CANT_MOVE_START},
     },
     "see_listed_details": staff_route(hosted=HOSTED_NOT_LISTED),
@@ -503,7 +508,8 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
         "move_listed_start_once_started",
         "move_to_another_timezone_once_started",
     ),
-    "move_hosted_start": ("move_to_another_timezone",),
+    "move_hosted_start": ("move_to_another_timezone", "move_to_another_timezone_once_started"),
+    "move_any_hosted_start": ("move_to_another_timezone_once_started",),
     "delay_any_lan": ("delay", "delay_once_its_lan_started"),
     "post_hosted_event": (
         "post_hosted_event",

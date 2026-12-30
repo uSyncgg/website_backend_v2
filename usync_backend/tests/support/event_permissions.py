@@ -79,7 +79,7 @@ from tests.support.staff_listings import (
     listing_to_edit,
     post_listing,
 )
-from tests.support.whole_events import staff_cancel, start_lan
+from tests.support.whole_events import DAY, staff_cancel, start_in
 
 EventKind = Literal["hosted", "listed"]
 EVENT_KINDS: tuple[EventKind, ...] = get_args(EventKind)
@@ -855,13 +855,11 @@ async def _delay(client: httpx.AsyncClient, world: World, actor: Account) -> Out
     )
 
 
-def _once_its_lan_started(perform: Perform) -> Perform:
+def _once_started(perform: Perform) -> Perform:
     async def start_then_perform(
         client: httpx.AsyncClient, world: World, actor: Account
     ) -> Outcome:
-        if world.lan is None:
-            raise ValueError("Only a listed LAN bracket's world has a LAN to start.")
-        await start_lan(world.lan)
+        await start_in(await _whole_event_id(world), -DAY)
         return await perform(client, world, actor)
 
     return start_then_perform
@@ -1063,19 +1061,17 @@ ACTIONS: dict[str, Action] = {
     "change_images_of_unowned_event": Action(_change_images_of_unowned),
     "edit_listed_event": Action(_edit_listed),
     "move_listed_start": Action(_move_listed_start),
-    "move_listed_start_once_started": Action(_once_its_lan_started(_move_listed_start)),
+    "move_listed_start_once_started": Action(_once_started(_move_listed_start)),
     "set_past_listed_start": Action(_set_past_start),
     "verify_listed_event": Action(_verify_listed),
     "write_listed_search_text": Action(_write_search_text),
     "move_listed_lan_to_canada": Action(_move_to_canada),
     "move_league_between_parents": Action(_move_league_between_parents),
     "move_to_another_timezone": Action(_move_to_another_timezone),
-    "move_to_another_timezone_once_started": Action(
-        _once_its_lan_started(_move_to_another_timezone)
-    ),
+    "move_to_another_timezone_once_started": Action(_once_started(_move_to_another_timezone)),
     "see_listed_details": Action(_see_listed_details),
     "delay": Action(_delay),
-    "delay_once_its_lan_started": Action(_once_its_lan_started(_delay)),
+    "delay_once_its_lan_started": Action(_once_started(_delay)),
     "see_address": Action(_request("GET", lambda world: f"/events/{world.public_id}/address")),
     "remove_entrant": Action(
         _request("DELETE", lambda world: f"{world.url}/entrants/{_rival(world)}")

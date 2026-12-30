@@ -15,6 +15,7 @@ from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import (
     HostedEvent,
     add_entries,
+    add_event_admin,
     award,
     create_event,
     entry_ids,
@@ -380,13 +381,43 @@ async def test_staff_join_a_match_chat_once_and_talk_in_it(
 
     messages = f"/chats/{chat['id']}/messages"
     sent = await client.post(messages, json={"body": "How can I help?"}, headers=staff.headers)
-    assert sent.is_success, sent.text
-    seen = json_list(await client.get(messages, headers=entries[0].team.captain.headers))
-    assert [(message["senderRole"], message["body"]) for message in seen] == [
-        ("system", f"{staff.username} (uSync staff) joined the chat."),
-        ("admin", "How can I help?"),
+    player = entries[0].team.captain
+    json_object(await client.post(messages, json={"body": "Hi"}, headers=player.headers))
+    seen = json_list(await client.get(messages, headers=player.headers))
+    assert [
+        (message["senderRole"], message["senderName"], message["body"]) for message in seen
+    ] == [
+        ("system", None, "uSync Staff joined the chat."),
+        ("admin", "uSync Staff", "How can I help?"),
+        ("player", player.username, "Hi"),
     ]
+    # Nothing in it says which staff member it is, for players or in what's sent to them live.
+    assert seen[1]["senderProfileId"] is None
+    assert json_object(sent) == seen[1]
+    assert staff.username not in str(seen)
     assert len(await staff_actions_logged("event_chat_join")) == 1
+
+
+async def test_staff_who_help_run_the_event_chat_under_their_own_name(
+    client: httpx.AsyncClient, fake_realtime: None
+):
+    event, entries = await live_event(client)
+    staff = await add_event_admin(client, event)
+    await make_staff(staff)
+
+    chat = json_object(
+        await client.post(
+            f"/brackets/{event.public_id}/matches/r0m0/chat/join", headers=staff.headers
+        )
+    )
+    messages = f"/chats/{chat['id']}/messages"
+    json_object(await client.post(messages, json={"body": "Hello"}, headers=staff.headers))
+
+    seen = json_list(await client.get(messages, headers=entries[0].team.captain.headers))
+    assert [(message["senderName"], message["body"]) for message in seen] == [
+        (None, f"{staff.username} (Event Admin) joined the chat."),
+        (staff.username, "Hello"),
+    ]
 
 
 async def test_looking_at_the_queue_isnt_logged(client: httpx.AsyncClient):

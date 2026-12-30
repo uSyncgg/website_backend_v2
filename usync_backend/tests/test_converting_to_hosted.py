@@ -22,6 +22,7 @@ from tests.support.converting import (
     convert,
     listed_tournament,
     show_images,
+    starting_values,
 )
 from tests.support.event_drafts import LISTED_CONVENTION, LISTED_LAN
 from tests.support.event_records import stored_bracket
@@ -56,6 +57,7 @@ from tests.support.passes import (
     place_order,
 )
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
+from tests.support.staff_listings import edit_listing
 from tests.support.wallets import WalletBalances, freeze_wallet, wallet_balances
 from tests.support.whole_events import DAY, cached_listings_with, cancel, lan_starting
 
@@ -68,6 +70,7 @@ STAFF_BUILT = (
     "uSync staff built this event's bracket, so it can't be converted to hosted. Contact uSync "
     "support."
 )
+IN_CANADA = "uSync can't host events in Canada yet, so this one can't be converted to hosted."
 NOT_USABLE = "The {} you entered can't be used. Enter it again."
 
 
@@ -471,6 +474,28 @@ async def test_a_convention_cant_convert(client: httpx.AsyncClient):
     )
     assert json_object(await client.get(LAN_PAGE)) == listed
     assert await hosted_events(client, host) == []
+
+
+@pytest.mark.parametrize("looked_up", [True, False], ids=["looked up", "older free text"])
+async def test_a_canadian_lan_cant_convert(client: httpx.AsyncClient, looked_up: bool):
+    owner = await create_account("host")
+    lan = await create_lan(path="/friday-cup", owner=owner, location="Windsor, ON")
+    if looked_up:
+        place = {"address": "1 Main St", "city": "Windsor", "state": "ON"}
+        staff = await create_staff()
+        json_object(
+            await edit_listing(client, staff, lan.event_id, **place, timezone="America/Toronto")
+        )
+    listed = json_object(await client.get(LAN_PAGE))
+
+    for refused in (
+        await starting_values(client, lan.event_id, owner),
+        await convert(client, lan.event_id, owner, conversion_form(owner, **HALO_FORM)),
+    ):
+        assert_refused(refused, 409, IN_CANADA)
+
+    assert json_object(await client.get(LAN_PAGE)) == listed
+    assert await hosted_events(client, owner) == []
 
 
 @pytest.mark.parametrize("sold", ["nothing", "an unpaid pass", "a paid pass"])
