@@ -1,6 +1,7 @@
 from typing import TypedDict
 
 from app.models.host_data import Events
+from app.services import event_lifecycle as lifecycle
 from app.services.event_dates import event_dates
 from app.services.event_identity import team_size_label
 
@@ -49,7 +50,7 @@ def _summary(event: Events, game: str | None, location: str) -> str:
         kind = f"{size}{game} {event_type}"
     place = _one_line(location).strip(" ,.") if is_lan else ""
     what_and_where = f"{kind} in {place}" if place else kind
-    dates = event_dates(event)
+    dates = None if lifecycle.between_seasons(event) else event_dates(event)
     return f"{what_and_where}, {dates}." if dates else f"{what_and_where}."
 
 

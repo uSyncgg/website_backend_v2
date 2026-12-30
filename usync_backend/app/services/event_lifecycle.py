@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal, TypeGuard, get_args
 
 from sqlalchemy import (
@@ -33,7 +33,12 @@ from app.services import bracket_resets
 from app.services.bracket_access import bracket_event_of, bracket_of, is_listed_lan_bracket
 from app.services.entries import notify_sign_ups_closed
 from app.services.event_actions import Action
-from app.services.event_dates import is_after_last_day
+from app.services.event_dates import (
+    DEFAULT_TIMEZONE,
+    event_timezone,
+    first_day,
+    is_after_last_day,
+)
 from app.services.event_identity import EventAndBracket
 from app.services.stage_names import ListedStage, Stage
 
@@ -95,20 +100,49 @@ def stage_of_status(event: BracketEvents, bracket_status: BracketStatus | None) 
 
 def listed_stage_of(event: Events) -> ListedStage:
     """
-    A listed event's stage. It completes once its last day is over in its own timezone, or at its
-    start if it has no last day. Without a start (some leagues), it stays Upcoming.
+    A listed event's stage. It completes once its last day is over in its own timezone. With no last
+    day, a league's is the day after it starts, and any other event completes at its start. A
+    Seasonal League goes back to Upcoming instead. Without a start (some leagues), it's Upcoming.
     """
 
-    now = clock.now()
-    if is_cancelled(event):
-        return "cancelled"
-    if event.starts_at is None or event.starts_at > now:
+    return "cancelled" if is_cancelled(event) else _stage_by_dates(event, clock.now())
+
+
+def between_seasons(event: Events) -> bool:
+    """
+    Whether a Seasonal League's dates are over, so it's Upcoming again and they shouldn't be shown:
+    they're the last season's.
+    """
+
+    return event.is_seasonal and _dates_over(event, clock.now())
+
+
+def _stage_by_dates(event: Events, at: datetime) -> Literal["upcoming", "underway", "complete"]:
+    """What a listed event's stage is at a time, leaving out whether it's cancelled."""
+
+    if event.starts_at is None or event.starts_at > at:
         return "upcoming"
-    if event.end_date is None:
-        return "complete"
-    if event.timezone is None:
-        raise ValueError(f"Event {event.id} has a start and a last day but no timezone")
-    return "complete" if is_after_last_day(event.end_date, event.timezone, now) else "underway"
+    if not _dates_over(event, at):
+        return "underway"
+    return "upcoming" if event.is_seasonal else "complete"
+
+
+def _dates_over(event: Events, at: datetime) -> bool:
+    """_dates_over_clause, for a listed event already loaded."""
+
+    if event.starts_at is None or event.starts_at > at:
+        return False
+    last_day = _last_day(event)
+    return last_day is None or is_after_last_day(last_day, event_timezone(event), at)
+
+
+def _last_day(event: Events) -> date | None:
+    """The last day a listed event is Underway. None if it never is."""
+
+    start_date = first_day(event)
+    if event.end_date is None and event.event_type == "league" and start_date is not None:
+        return start_date + timedelta(days=1)
+    return event.end_date
 
 
 # ---- Past Events and listings ----------------------------------------------------------
@@ -185,13 +219,24 @@ def hosted_in_listings_clause() -> ColumnElement[bool]:
 def _listed_complete_clause() -> ColumnElement[bool]:
     """listed_stage_of's Completed as a SQL condition, for an event that isn't cancelled."""
 
+    return and_(_dates_over_clause(), ~Events.is_seasonal)
+
+
+def _dates_over_clause() -> ColumnElement[bool]:
+    """Whether a listed event has started and its last day is over, seasonal or not."""
+
     now = literal(clock.now(), DateTime(timezone=True))
-    day_at_event = cast(func.timezone(Events.timezone, now), Date)
+    timezone = func.coalesce(Events.timezone, DEFAULT_TIMEZONE)
+    day_after_start = cast(func.timezone(timezone, Events.starts_at), Date) + 1
     return and_(
         # Spelled out so the condition is false, not null, without a start: listings negate it.
         Events.starts_at.is_not(None),
         Events.starts_at <= now,
-        or_(Events.end_date.is_(None), day_at_event > Events.end_date),
+        or_(
+            and_(Events.end_date.is_(None), Events.event_type != "league"),
+            cast(func.timezone(timezone, now), Date)
+            > func.coalesce(Events.end_date, day_after_start),
+        ),
     )
 
 
@@ -556,9 +601,7 @@ async def require_on_whole(
 
 def _cancelled_after_start(event: Events) -> bool:
     return (
-        event.cancelled_at is not None
-        and event.starts_at is not None
-        and event.cancelled_at >= event.starts_at
+        event.cancelled_at is not None and _stage_by_dates(event, event.cancelled_at) != "upcoming"
     )
 
 

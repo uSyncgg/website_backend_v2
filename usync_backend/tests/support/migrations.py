@@ -83,8 +83,10 @@ class MigrationDatabase:
             raise FileNotFoundError(path)
         path.write_text(contents)
 
-    def upgrade(self, revision: str) -> None:
-        self._migrate("upgrade", revision)
+    def upgrade(self, revision: str) -> str:
+        """Returns what the migrations printed."""
+
+        return self._migrate("upgrade", revision)
 
     def downgrade(self, revision: str) -> None:
         self._migrate("downgrade", revision)
@@ -98,9 +100,10 @@ class MigrationDatabase:
         assert self.snapshot() == before
         return completed.stderr
 
-    def _migrate(self, direction: str, revision: str) -> None:
+    def _migrate(self, direction: str, revision: str) -> str:
         completed = run_alembic(direction, revision, config=self._scripts / "alembic.ini")
         assert completed.returncode == 0, completed.stderr
+        return completed.stdout
 
 
 @contextmanager

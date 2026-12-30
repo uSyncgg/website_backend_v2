@@ -1,15 +1,27 @@
 import uuid
+from collections.abc import Collection
+from datetime import date
+from typing import TypedDict, get_args
 
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.models.games import Games
-from app.models.host_data import Events, LeagueEvents
+from app.models.host_data import Events, LeagueEvents, Season
 from app.schemas.events import LeaguesOut
 from app.services import event_lifecycle as lifecycle
+from app.services.event_dates import event_dates, event_timezone, first_day
 from app.services.event_images import shown_images
 from app.services.seo_text import seo_text
+
+_SEASONS: tuple[Season, ...] = get_args(Season)
+
+
+class _LeagueDates(TypedDict):
+    start_date: date | None
+    end_date: date | None
+    timezone: str | None
 
 
 def listed_leagues() -> Select[tuple[LeagueEvents]]:
@@ -54,7 +66,10 @@ def league_page(league: LeagueEvents) -> LeaguesOut:
         {
             "event_id": league.event_id,
             "name": event.name,
-            "seasonality": league.seasonality,
+            "seasonality": _when_it_runs(league),
+            "seasons": _in_year_order(league.seasons),
+            "season_text": league.seasonality,
+            **_dates(event),
             "details": event.details,
             "region": league.region,
             "team_size": f"{size}v{size}" if size else league.team_size or "",
@@ -71,3 +86,40 @@ def league_page(league: LeagueEvents) -> LeaguesOut:
             **seo_text(event, game=game),
         }
     )
+
+
+def _in_year_order(seasons: Collection[Season]) -> list[Season]:
+    return [season for season in _SEASONS if season in seasons]
+
+
+def _when_it_runs(league: LeagueEvents) -> str:
+    """The one text the live site shows for when a league runs, whichever way it says so."""
+
+    if league.seasonality is not None:
+        return league.seasonality
+    if league.seasons:
+        return _seasons_text(_in_year_order(league.seasons))
+    dates = event_dates(league.event)
+    if dates is None:
+        raise ValueError(f"League {league.event_id} has no seasons, season text or start")
+    return dates
+
+
+def _seasons_text(seasons: list[Season]) -> str:
+    """Such as "Annual Spring, Summer, and Fall Seasons", which most leagues' old text said."""
+
+    *others, last = [season.capitalize() for season in seasons]
+    if not others:
+        return f"Annual {last} Season"
+    comma = "," if len(others) > 1 else ""
+    return f"Annual {', '.join(others)}{comma} and {last} Seasons"
+
+
+def _dates(event: Events) -> _LeagueDates:
+    if event.starts_at is None or lifecycle.between_seasons(event):
+        return {"start_date": None, "end_date": None, "timezone": None}
+    return {
+        "start_date": first_day(event),
+        "end_date": event.end_date,
+        "timezone": event_timezone(event),
+    }

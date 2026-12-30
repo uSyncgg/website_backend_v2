@@ -13081,7 +13081,72 @@
           },
           "seasonality": {
             "type": "string",
-            "title": "Seasonality"
+            "title": "Seasonality",
+            "description": "When the league runs, as one text: its old season text, or else its seasons, or else its dates."
+          },
+          "seasons": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "spring",
+                "summer",
+                "fall",
+                "winter"
+              ]
+            },
+            "type": "array",
+            "title": "Seasons",
+            "description": "The seasons it runs in, in the order of the year."
+          },
+          "season_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season Text",
+            "description": "Only for a league from before `seasons`, until someone gives it seasons or a start date."
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date",
+            "description": "Null if it has no start, or it's between seasons: the last season's dates aren't shown."
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date",
+            "description": "Its last day. Null if unknown, or as start_date is."
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone",
+            "description": "Which timezone its dates are in. Null without any."
           },
           "details": {
             "items": {
@@ -13175,6 +13240,11 @@
         "required": [
           "name",
           "seasonality",
+          "seasons",
+          "season_text",
+          "start_date",
+          "end_date",
+          "timezone",
           "details",
           "region",
           "team_size",

@@ -1,10 +1,10 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
-from app.models.host_data import Hosting, PrizeBasis, Region
+from app.models.host_data import Hosting, PrizeBasis, Region, Season
 from app.schemas.users import ProfileSummary
 from app.services.stage_names import ListedStage, Stage
 
@@ -20,7 +20,21 @@ class LeaguesOut(BaseModel):
     event_id: uuid.UUID | None = None
 
     name: str
-    seasonality: str
+    seasonality: str = Field(
+        description="When the league runs, as one text: its old season text, or else its seasons, or"
+        " else its dates."
+    )
+    seasons: list[Season] = Field(description="The seasons it runs in, in the order of the year.")
+    season_text: str | None = Field(
+        description="Only for a league from before `seasons`, until someone gives it seasons or a"
+        " start date."
+    )
+    start_date: date | None = Field(
+        description="Null if it has no start, or it's between seasons: the last season's dates"
+        " aren't shown."
+    )
+    end_date: date | None = Field(description="Its last day. Null if unknown, or as start_date is.")
+    timezone: str | None = Field(description="Which timezone its dates are in. Null without any.")
     details: list[str]
     region: str
     team_size: str
