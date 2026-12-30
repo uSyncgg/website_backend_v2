@@ -40,11 +40,12 @@ from tests.support.passes import Lan, add_tier, buy_pass, create_lan
 from tests.support.responses import assert_refused, assert_refused_for, json_object
 from tests.support.staff_listings import (
     BY_HAND,
+    ONLY_STAFF,
     STAFF_CONVENTION,
     STAFF_LAN,
     STAFF_TOURNAMENT,
+    as_it_is,
     edit_listing,
-    listing_to_edit,
     post_listing,
     posted_listing,
 )
@@ -61,7 +62,6 @@ from tests.support.whole_events import (
 # An event owner and uSync staff changing a listed event once it's posted. Who may, and in which
 # stage, is in the event permission and stage tables.
 
-ONLY_STAFF = "Only uSync staff can change this."
 NEW_ADDRESS = "1060 W Addison St"
 BULLETS = {"details": ["Double elimination"], "feeDetails": ["Venue Fee: $55"]}
 
@@ -72,10 +72,6 @@ async def lan_page(client: httpx.AsyncClient) -> dict[str, Any]:
 
 async def tournament_page(client: httpx.AsyncClient) -> dict[str, Any]:
     return json_object(await client.get(TOURNAMENT_PAGE))
-
-
-async def as_it_is(client: httpx.AsyncClient, event_id: object) -> dict[str, Any]:
-    return json_object(await listing_to_edit(client, await create_staff(), event_id))
 
 
 async def staff_posted(client: httpx.AsyncClient, form: dict[str, Any]) -> str:
@@ -789,6 +785,14 @@ async def test_an_owner_cant_give_a_lan_a_place_where_it_has_started_or_ended_to
     )
     assert_refused_for(ends_earlier, {"endDate": "The event can't end before the day it starts."})
     assert await as_it_is(client, event_id) == before
+    # Nuuk's clocks skip the last hour of March 30, so 11:30 PM there is already the 31st.
+    skipped = {"startsAt": "2030-03-31T04:30:00Z", "endDate": "2030-03-30"}
+    json_object(await edit_listing(client, host, event_id, **skipped))
+    kept_local_time = await edit_listing(client, host, event_id, timezone="America/Nuuk")
+    assert_refused_for(
+        kept_local_time,
+        {"address": "In this address's timezone, the event would end before the day it starts."},
+    )
     await start_in(event_id, timedelta(minutes=30))
     before = await as_it_is(client, event_id)
 
@@ -924,6 +928,38 @@ async def test_only_staff_move_a_lan_to_canada(
     json_object(await edit_listing(client, host, event_id, address="2 Main St", state="ON"))
 
 
+@pytest.mark.parametrize("was_picked", [True, False], ids=["picked", "by hand"])
+async def test_an_owner_moves_a_canadian_lan_only_to_the_united_states(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim, host: Account, was_picked: bool
+):
+    fake_nominatim.places[WINDSOR_ARENA_ADDRESS] = [WINDSOR_ARENA]
+    event_id, staff = await published(client, host, LISTED_LAN), await create_staff()
+    windsor = {"address": "1 Main St", "city": "Windsor", "state": "ON"}
+    windsor["timezone"] = "America/Toronto"
+    if was_picked:
+        reference = await reference_to(
+            client, staff, WINDSOR_ARENA_ADDRESS, search=search_address_as_staff
+        )
+        windsor = {"address": WINDSOR_ARENA_ADDRESS, "reference": reference}
+    await next_lookup_in(timedelta(0))
+    json_object(await edit_listing(client, staff, event_id, **windsor))
+    before = await as_it_is(client, event_id)
+
+    for place in ({"city": "Toronto"}, {"city": "Montreal", "state": "QC"}):
+        moved = {"address": "9 King St", "state": "ON", "timezone": "America/Toronto"} | place
+        assert_refused_for(
+            await edit_listing(client, host, event_id, **moved),
+            {"state": "Pick a state, such as OH."},
+        )
+    assert await as_it_is(client, event_id) == before
+
+    street = {"address": "2 Main St", "city": "Windsor", "state": "ON"}
+    json_object(await edit_listing(client, host, event_id, **street, timezone="America/Toronto"))
+    assert (await as_it_is(client, event_id))["location"] == "Windsor, ON"
+    json_object(await edit_listing(client, host, event_id, **CHICAGO))
+    assert (await as_it_is(client, event_id))["location"] == "Chicago, IL"
+
+
 # ---- while an edit waits -----------------------------------------------------------------
 
 
@@ -1039,8 +1075,14 @@ async def test_staff_changing_an_owned_listings_image_or_address_is_logged_and_t
                 "old_matched_address": "Greater Columbus Convention Center, 400, North High Street,"
                 " Columbus, Franklin County, Ohio, 43215, United States",
                 "new_matched_address": WRIGLEY_FIELD["display_name"],
-                "old_starts_at": "2030-01-05T03:00:00+00:00",
-                "new_starts_at": "2030-01-05T04:00:00+00:00",
+                "old_city": "Columbus",
+                "new_city": "Chicago",
+                "old_state": "OH",
+                "new_state": "IL",
+                "old_location": "Columbus, OH",
+                "new_location": "Chicago, IL",
+                "old_starts_at": "2030-01-05T03:00:00Z",
+                "new_starts_at": "2030-01-05T04:00:00Z",
                 "old_timezone": "America/New_York",
                 "new_timezone": "America/Chicago",
             },

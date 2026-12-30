@@ -19,7 +19,7 @@ from app.models.brackets import NotificationData, Notifications
 #   entry_dropped     { event_id, event_name, team_name }             the bracket was published while your entry was still short
 #   sign_ups_closed   { event_id, event_name, team_name? }            sign-ups closed and seeding started; team_name: your team still needs players
 #   event_delayed     { event_id, event_name, starts_at, reason }
-#   event_moved       { event_id, event_name, location, starts_at, timezone }   a LAN has a new address; location: only its city and state, as only those who run it see the address. The start can be earlier or later, or the same
+#   event_moved       { event_id, event_name, location, starts_at, timezone }   a LAN has a new place; location: only its city and state, as only those who run it see the address, or null if its place is only text; timezone: null if it isn't known. The start can be earlier or later, or the same
 #   match_ready       { event_id, event_name, match_id, opponent }    you have a match to play
 #   opponent_reported { event_id, event_name, match_id, opponent }    the other side reported a score - confirm yours
 #   score_disputed    { event_id, event_name, match_id, opponent }    the two reports disagree; the host decides

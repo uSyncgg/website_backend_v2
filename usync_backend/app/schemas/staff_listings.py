@@ -6,6 +6,7 @@ from pydantic import Field, PlainValidator, StringConstraints
 from app.schemas.addresses import MatchReference, StateOrProvince
 from app.schemas.event_drafts import PickedListedFields
 from app.schemas.form_reading import ReadForm, RefusesUnknownKeys, read_form
+from app.schemas.league_parents import SeoDescription, SeoTitle
 from app.schemas.leagues import LeagueFactFields, LeagueFields
 
 Bullet = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
@@ -32,12 +33,12 @@ class ListingFields(LeagueFactFields):
         " entry fee",
     )
     verified: bool | None = Field(default=None, description="Not verified unless it's true")
-    seo_title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = (
-        Field(default=None, description="Built from the event if it's blank")
+    seo_title: SeoTitle | None = Field(
+        default=None, description="Built from the event if it's blank"
     )
-    seo_description: (
-        Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None
-    ) = Field(default=None, description="Built from the event if it's blank")
+    seo_description: SeoDescription | None = Field(
+        default=None, description="Built from the event if it's blank"
+    )
 
 
 # ListingFields comes first, so its state wins and can be a province, and its team size wins and can

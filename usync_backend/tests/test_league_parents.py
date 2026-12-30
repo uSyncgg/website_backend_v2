@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models.host_data import LeagueParentEvents
-from tests.support.accounts import Account, create_account, create_staff
+from tests.support.accounts import Account, create_account
 from tests.support.audit_log import staff_actions_logged
 from tests.support.event_images import (
     BUCKET_URL,
@@ -46,11 +46,6 @@ HAS_DIVISIONS = (
     "This league parent has divisions, so it can't be deleted. Past and cancelled ones count too."
 )
 NAME_TAKEN = 'There\'s already a league parent called "Scholars League".'
-
-
-@pytest.fixture
-async def staff() -> Account:
-    return await create_staff(can_manage_money=False)
 
 
 async def add_division(

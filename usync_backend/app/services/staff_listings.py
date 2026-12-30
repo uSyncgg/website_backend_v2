@@ -1,20 +1,19 @@
 import uuid
 from dataclasses import replace
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit, LoginClaims
 from app.core.errors import FieldProblems, InvalidFields
+from app.core.turns import take_turn
 from app.models.games import Games
-from app.models.host_data import Events, LanEvents
+from app.models.host_data import Events, EventType
 from app.schemas.addresses import PickedMatch
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
-from app.schemas.listing_edits import FoundListingOut, FoundListingsOut, ListingToEditOut
 from app.schemas.staff_listings import PickedStaffListingFields, StaffListingForm
 from app.services import (
     address_lookup,
-    event_images,
     event_posting,
     lan_address,
     league_details,
@@ -22,26 +21,20 @@ from app.services import (
 )
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
-from app.services.account_lock import lock_account
 from app.services.address_lookup import STAFF_COUNTRIES, AddressMatch
 from app.services.admin_audit import log_staff_action
-from app.services.event_dates import event_dates
 from app.services.event_identity import (
-    EventAndBracket,
     PublishedEventView,
-    path_of,
     published_view,
 )
+from app.services.event_lifecycle import ListedDates
+from app.services.listed_lans import convention_clause
 from app.services.listed_publishing import ListedDetails
-from app.services.listing_values import listing_values, require_editable, type_in_form
-from app.services.staff_passes import event_totals, get_pass_counts
 
 # uSync staff posting a listed event in one request. It follows the rules of a host's
 # (listed_publishing), and what only staff may or have to do is here. It has no owner and no host
 # profile, so the real host can claim it (ADR backend-0007). Finding any listed event to edit
-# (listed_editing) is here too.
-
-MOST_FOUND = 50
+# is in finding_listings.
 
 
 async def search_addresses(staff_id: str, address: str, db: AsyncSession) -> list[AddressMatch]:
@@ -66,11 +59,12 @@ async def post_listing(
     await db.commit()
     problems = FieldProblems()
     form = await _with_picked_match(sent.fields_reporting(problems, UNUSABLE_VALUE), problems)
-    # So sending the same event twice at once can't get past the check for duplicates.
-    await lock_account(uuid.UUID(staff["sub"]), db)
+    # So the same event sent twice at once, by one person or two, can't get past the check for
+    # duplicates.
+    await take_turn("posting listings", db)
     with problems.gathering():
         checked = await event_posting.check_facts(
-            form, lambda: _check_details(form, db), event_posting.STAFF
+            form, lambda: _check_details(form, db), event_posting.POSTED_BY_STAFF
         )
     problems.raise_if_any()
     facts = replace(
@@ -91,67 +85,6 @@ async def post_listing(
     await db.commit()
     after_commit.listing_caches.clear()
     return posted
-
-
-async def find_listings(staff_id: str, name: str, db: AsyncSession) -> FoundListingsOut:
-    """
-    Listed events with this in their name, in any letter case, Past and Cancelled ones included.
-    The latest to start come first, and one with no start before those.
-    """
-
-    await permissions.require_staff_action(staff_id, "find_listed_events", db)
-    found = await db.execute(
-        select(Events, Games.name, LanEvents.location)
-        .outerjoin(Games, Games.id == Events.game_id)
-        .outerjoin(LanEvents, LanEvents.event_id == Events.id)
-        .where(Events.hosting == "listed", Events.name.icontains(name, autoescape=True))
-        .order_by(Events.starts_at.desc().nulls_first(), Events.name, Events.id)
-        .limit(MOST_FOUND)
-    )
-    return FoundListingsOut(
-        events=[
-            FoundListingOut(
-                id=event.id,
-                name=EventAndBracket(event, None).name,
-                event_type=type_in_form(event),
-                game=game,
-                path=path_of(event),
-                stage=lifecycle.listed_stage_of(event),
-                date=None if lifecycle.between_seasons(event) else event_dates(event),
-                location=location,
-                has_owner=event.user_id is not None,
-            )
-            for event, game, location in found.tuples()
-        ]
-    )
-
-
-async def listing_to_edit(staff_id: str, event_id: str, db: AsyncSession) -> ListingToEditOut:
-    """
-    What there is to edit of a listed event, and what to know before changing it.
-
-    ::param event_id the event's own id, or its bracket's public id
-    """
-
-    acting = await permissions.whole_event_for_action(
-        staff_id, event_id, "see_listed_details", db, lock=False
-    )
-    event = acting.target.event
-    require_editable(event)
-    values = await listing_values(event.id, db)
-    passes = event_totals((await get_pass_counts([event.id], db))[event.id])
-    return ListingToEditOut(
-        **dict(values),
-        **event_images.images_out(event_images.own_images(event)).model_dump(),
-        id=event.id,
-        event_type=type_in_form(event),
-        path=path_of(event),
-        stage=lifecycle.listed_stage_of(event),
-        has_owner=event.user_id is not None,
-        has_host=event.host_profile_id is not None,
-        has_staff_built_bracket=acting.target.bracket is not None,
-        paid_passes=passes["total_paid"],
-    )
 
 
 async def _with_picked_match(
@@ -191,11 +124,11 @@ def _refuse_if_over(form: PickedStaffListingFields) -> None:
     if form.end_date is None and form.event_type != "tournament":
         # Its last day is missing, which is already a problem.
         return
-    if form.starts_at is None or (form.end_date is not None and timezone is None):
+    if form.end_date is not None and timezone is None:
         return
-    # Not stored: the lifecycle module decides from an event's dates.
-    dates = Events(starts_at=form.starts_at, end_date=form.end_date, timezone=timezone)
-    if lifecycle.is_past_listed_event(dates):
+    event_type: EventType = "tournament" if form.event_type == "tournament" else "lan"
+    dates = ListedDates(event_type, form.starts_at, form.end_date, timezone)
+    if lifecycle.is_over(dates, is_seasonal=False):
         raise InvalidFields.one(
             "endDate",
             "This event is already over."
@@ -205,16 +138,9 @@ def _refuse_if_over(form: PickedStaffListingFields) -> None:
 
 
 def _refuse_if_league_over(form: PickedStaffListingFields) -> None:
-    # A Seasonal League is never over, and is_seasonal can't say so of one that isn't stored.
-    if form.seasons:
-        return
-    dates = Events(
-        event_type="league",
-        starts_at=league_details.starts_at(form.start_date, form.timezone),
-        end_date=form.end_date,
-        timezone=form.timezone,
-    )
-    if not lifecycle.is_past_listed_event(dates):
+    starts_at = league_details.starts_at(form.start_date, form.timezone)
+    dates = ListedDates("league", starts_at, form.end_date, form.timezone)
+    if not lifecycle.is_over(dates, is_seasonal=bool(form.seasons)):
         return
     if form.end_date is not None:
         raise InvalidFields.one("endDate", "This league is already over.")
@@ -231,20 +157,21 @@ async def _refuse_duplicate(form: PickedStaffListingFields, db: AsyncSession) ->
 
     if form.event_type is None or not form.name:
         return
-    is_convention = form.event_type == "convention"
-    same_game = (
-        Events.game_id.is_(None)
-        if is_convention
-        else Events.game_id.in_(select(Games.id).where(Games.key == form.game))
+    same_type_and_game = (
+        convention_clause()
+        if form.event_type == "convention"
+        else and_(
+            Events.event_type == form.event_type,
+            Events.game_id.in_(select(Games.id).where(Games.key == form.game)),
+        )
     )
     name = func.lower(func.btrim(form.name))
     found = (
         await db.execute(
             select(Events.name, Events.path)
             .where(
-                Events.event_type == ("lan" if is_convention else form.event_type),
+                same_type_and_game,
                 func.lower(func.btrim(Events.name)) == name,
-                same_game,
                 lifecycle.unfinished_clause(),
             )
             .order_by(Events.starts_at, Events.id)

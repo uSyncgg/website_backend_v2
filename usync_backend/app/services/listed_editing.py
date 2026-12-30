@@ -26,6 +26,7 @@ from app.services import (
     lookups,
     staff_changes,
 )
+from app.services.event_actions import Action
 from app.services.event_editing import countries_for
 from app.services.event_identity import (
     PublishedEventView,
@@ -49,9 +50,6 @@ from app.services.naming import name_refusal
 # fact has to follow is posting's (listed_rules, league_details). Only the facts an edit changes are checked, as an
 # older event can have others that break today's rules.
 
-# uSync writes the text search results show, and verifies events itself.
-_ONLY_STAFF_CHANGE = ("verified", "seo_title", "seo_description")
-_ONLY_STAFF = "Only uSync staff can change this."
 _PLACE = ("address", "city", "state", "timezone")
 
 
@@ -141,6 +139,17 @@ class _Edit:
 
         wanted = self.wanted
         return any(getattr(wanted, name) != getattr(self.now, name) for name in names)
+
+    def allows(self, action: Action, field: str) -> bool:
+        """
+        Whether the account may do an action that's checked inside the edit. If not, that's a
+        problem with the field, as the client names it.
+        """
+
+        refusal = permissions.why_refused(self.acting.actor, action)
+        if refusal is not None:
+            self.problems.add(field, refusal)
+        return refusal is None
 
 
 async def edit_listing(
@@ -240,21 +249,17 @@ async def _checked(edit: _Edit, db: AsyncSession) -> _Changes:
 
 
 async def _check_moving_start(edit: _Edit, db: AsyncSession) -> None:
-    """Staff can always move it. Its owner can't once it has begun, or to a time that has passed."""
-
-    starts_at = edit.wanted.starts_at
-    if edit.acting.only_as_staff or not edit.changes("starts_at"):
+    if not edit.changes("starts_at"):
         return
-    await _require_can_move_start(edit, db)
-    if starts_at is not None:
+    await permissions.require_moving_start(edit.acting, db)
+    starts_at = edit.wanted.starts_at
+    if starts_at is not None and not _may_set_past_start(edit):
         with edit.problems.gathering():
             event_posting.refuse_past_start(starts_at)
 
 
-async def _require_can_move_start(edit: _Edit, db: AsyncSession) -> None:
-    await permissions.require_on_whole(
-        edit.acting.actor, edit.acting.target, "move_listed_start", db, lock=True
-    )
+def _may_set_past_start(edit: _Edit) -> bool:
+    return permissions.can(edit.acting.actor, "set_past_listed_start")
 
 
 def _check_shared(edit: _Edit, changes: _Changes) -> None:
@@ -287,23 +292,22 @@ def _check_shared(edit: _Edit, changes: _Changes) -> None:
 
 
 def _check_what_only_staff_change(edit: _Edit, event: _EventColumns) -> None:
-    problems, wanted = edit.problems, edit.wanted
-    changed = [name for name in _ONLY_STAFF_CHANGE if edit.changes(name)]
-    if not edit.acting.only_as_staff:
-        for name in changed:
-            problems.add(_key(name), _ONLY_STAFF)
-        return
-    event["seo_title"] = wanted.seo_title or None
-    event["seo_description"] = wanted.seo_description or None
-    if "verified" not in changed:
-        return
-    if edit.acting.target.event.host_profile_id is not None:
-        problems.add("verified", "This event is verified if its host is. Leave it out.")
-        return
-    with problems.gathering():
-        event["verified"] = required(
-            edit.form.verified, "verified", "Say whether the event is verified."
-        )
+    wanted = edit.wanted
+    if edit.changes("verified") and edit.allows("verify_listed_event", "verified"):
+        with edit.problems.gathering():
+            if edit.acting.target.event.host_profile_id is not None:
+                raise InvalidFields.one(
+                    "verified", "This event is verified if its host is. Leave it out."
+                )
+            event["verified"] = required(
+                edit.form.verified, "verified", "Say whether the event is verified."
+            )
+    if edit.changes("seo_title") and edit.allows("write_listed_search_text", "seoTitle"):
+        event["seo_title"] = wanted.seo_title or None
+    if edit.changes("seo_description") and edit.allows(
+        "write_listed_search_text", "seoDescription"
+    ):
+        event["seo_description"] = wanted.seo_description or None
 
 
 async def _check_tournament(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
@@ -373,11 +377,11 @@ async def _check_when_league_runs(edit: _Edit, changes: _Changes, db: AsyncSessi
     # The day can stay and still start at another moment, in another timezone.
     if edit.changes("start_date", "timezone") and starts_at != event.starts_at:
         changes.event["starts_at"] = starts_at
-        if not edit.acting.only_as_staff:
-            await _require_can_move_start(edit, db)
-            if wanted.start_date is not None and edit.changes("start_date"):
-                with problems.gathering():
-                    league_details.refuse_past_start_date(wanted.start_date, wanted.timezone)
+        await permissions.require_moving_start(edit.acting, db)
+        moves_day = edit.changes("start_date") and not _may_set_past_start(edit)
+        if wanted.start_date is not None and moves_day:
+            with problems.gathering():
+                league_details.refuse_past_start_date(wanted.start_date, wanted.timezone)
     with problems.gathering():
         dates = league_details.dates(
             wanted.seasons,
@@ -387,6 +391,24 @@ async def _check_when_league_runs(edit: _Edit, changes: _Changes, db: AsyncSessi
             has_season_text=keeps_text,
         )
         changes.event["end_date"], changes.event["timezone"] = dates.end_date, dates.timezone
+        if not _may_set_past_start(edit):
+            _refuse_last_seasons_start(edit, dates)
+
+
+def _refuse_last_seasons_start(edit: _Edit, dates: league_details.LeagueDates) -> None:
+    """
+    Refuses an edit between seasons that keeps the last season's start and makes it current again,
+    whichever field does that. The league's owner couldn't move that start any more.
+    """
+
+    if dates.starts_at is None or edit.changes("start_date"):
+        return
+    would_run = lifecycle.ListedDates("league", dates.starts_at, dates.end_date, dates.timezone)
+    if lifecycle.between_seasons(edit.acting.target.event) and not would_run.over():
+        raise InvalidFields.one(
+            "startDate",
+            "This would bring last season's start back. Add the next season's start date too.",
+        )
 
 
 def _is_last_seasons_end(edit: _Edit) -> bool:
@@ -409,10 +431,9 @@ async def _check_moving_league(edit: _Edit, changes: _Changes, db: AsyncSession)
     """To another game, League Parent or both, which have to match."""
 
     problems, wanted = edit.problems, edit.wanted
-    changes_parent = edit.changes("league_parent")
-    if changes_parent and not edit.acting.only_as_staff:
-        problems.add("leagueParent", _ONLY_STAFF)
-        changes_parent = False
+    changes_parent = edit.changes("league_parent") and edit.allows(
+        "move_league_between_parents", "leagueParent"
+    )
     changes_game = edit.changes("game")
     if changes_game:
         with problems.gathering():
@@ -446,14 +467,22 @@ async def _check_lan(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
         with problems.gathering():
             _refuse_once_bracket_built(has_bracket, "teamSize", "team size")
             event["team_size"] = event_posting.players_per_side(wanted.team_size)
-    if edit.match is not None or edit.changes(*_PLACE):
+    if (edit.match is not None or edit.changes(*_PLACE)) and _may_move_there(edit):
         with problems.gathering():
             changes.address = _new_address(edit)
     dates_change = edit.changes("starts_at", "end_date")
     timezone = changes.address.timezone if changes.address else edit.now.timezone
     starts_at = wanted.starts_at
     if changes.address is not None:
-        starts_at = await _start_at_new_address(edit, changes.address, db)
+        # A start that's sent is an exact moment, even if it's the one the event had.
+        starts_at = await lan_address.start_after_move(
+            edit.acting.target.event,
+            changes.address,
+            lambda: permissions.require_moving_start(edit.acting, db),
+            problems,
+            given_start=starts_at if "starts_at" in edit.form.model_fields_set else None,
+            keeps_last_day=not dates_change,
+        )
         # Missing, it's already a problem (_check_shared).
         if starts_at is not None:
             event["starts_at"] = starts_at
@@ -463,26 +492,6 @@ async def _check_lan(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
             event["end_date"] = last_day
             if timezone is not None:
                 listed_rules.refuse_end_before_start(last_day, timezone, starts_at)
-    elif changes.address is not None:
-        with problems.gathering():
-            lan_address.require_same_days(edit.acting.target.event, changes.address, starts_at)
-
-
-async def _start_at_new_address(
-    edit: _Edit, address: LanAddress, db: AsyncSession
-) -> datetime | None:
-    """The same local time as now, unless a start was sent: that one is an exact moment."""
-
-    event = edit.acting.target.event
-    moves_start = lan_address.moves_start(event, address)
-    if moves_start:
-        await permissions.require_moving_start(edit.acting, db)
-    if "starts_at" in edit.form.model_fields_set:
-        return edit.wanted.starts_at
-    if moves_start:
-        with edit.problems.gathering():
-            lan_address.require_start_not_passed(event, address)
-    return lan_address.start_at(event, address)
 
 
 def _refuse_once_bracket_built(has_bracket: bool, key: str, words: str) -> None:
@@ -492,6 +501,16 @@ def _refuse_once_bracket_built(has_bracket: bool, key: str, words: str) -> None:
         )
 
 
+def _may_move_there(edit: _Edit) -> bool:
+    """Whoever edits a LAN staff put in Canada can correct its street address."""
+
+    wanted = edit.wanted
+    moves_town = edit.changes("state") or (edit.changes("city") and bool(wanted.city))
+    if not moves_town or wanted.state in STATES:
+        return True
+    return edit.allows("move_listed_lan_to_canada", "state")
+
+
 def _new_address(edit: _Edit) -> LanAddress:
     """
     Where the LAN moves to: the match picked, or a city, state and timezone entered by hand. A
@@ -499,8 +518,6 @@ def _new_address(edit: _Edit) -> LanAddress:
     """
 
     wanted, now = edit.wanted, edit.now
-    if not edit.acting.only_as_staff and edit.changes("state") and wanted.state not in STATES:
-        raise InvalidFields.one("state", "Pick a state, such as OH.")
     was_by_hand = now.address is not None and now.matched_address is None
     by_hand: ListingValues | ListingEditForm = wanted if was_by_hand else edit.form
     return lan_address.address_to_publish(
@@ -512,10 +529,3 @@ def _new_address(edit: _Edit) -> LanAddress:
             timezone=by_hand.timezone,
         )
     )
-
-
-def _key(name: str) -> str:
-    """The field as the client names it."""
-
-    alias = ListingEditForm.model_fields[name].alias
-    return alias or name

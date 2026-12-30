@@ -207,6 +207,10 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     "change_any_images": listed_stages(ALLOWED, cancelled=CANCELLED),
     "move_listed_start": UNTIL_OVER | {"underway": CANT_MOVE_STARTED},
     "move_any_listed_start": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "set_past_listed_start": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "verify_listed_event": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "write_listed_search_text": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "move_listed_lan_to_canada": listed_stages(ALLOWED, cancelled=CANCELLED),
     "move_to_another_timezone": UNTIL_OVER | {"underway": CANT_MOVE_STARTED},
     "move_any_to_another_timezone": listed_stages(ALLOWED, cancelled=CANCELLED),
     # Staff look at any of them, to cancel or delete it too.
@@ -261,6 +265,9 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
         "move_any_to_another_timezone",
     ),
     "move_listed_start": ("move_listed_start", "move_to_another_timezone"),
+    "move_any_listed_start": ("move_any_listed_start", "move_any_to_another_timezone"),
+    # The stage worlds are LANs.
+    "move_league_between_parents": ("edit_any_listed_details",),
     "move_hosted_start": ("move_to_another_timezone",),
     "side_action": (
         "join_match_chat",

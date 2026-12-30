@@ -64,19 +64,23 @@ async def create_league(
     return event_id
 
 
-async def autumn_league(*, owner: Account | None = None) -> uuid.UUID:
-    """A listed Halo league called Autumn League, at AUTUMN_LEAGUE_PAGE."""
+async def autumn_league(*, owner: Account | None = None, **fields: Any) -> uuid.UUID:
+    """
+    A listed Halo league called Autumn League, at AUTUMN_LEAGUE_PAGE.
 
-    return await create_league(
-        owner=owner,
-        name="Autumn League",
-        path="/autumn-league",
-        game="Halo",
-        url="https://example.com",
-        team_size="4v4",
-        seasonality="Fall",
-        region="NA",
-    )
+    ::param fields as create_league, for any that differ
+    """
+
+    league = {
+        "name": "Autumn League",
+        "path": "/autumn-league",
+        "game": "Halo",
+        "url": "https://example.com",
+        "team_size": "4v4",
+        "seasonality": "Fall",
+        "region": "NA",
+    }
+    return await create_league(owner=owner, **league | fields)
 
 
 async def make_league_hosted(league_id: uuid.UUID) -> None:

@@ -8,8 +8,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
 
-# What alert emails and the audit log say about a money action. Each action has its own labels.
-type MoneyRecord = Mapping[str, str | int | None]
+# What the audit log says about a staff action, and alert emails about a money one. Each action has its
+# own labels.
+type ActionDetails = Mapping[str, str | int | None]
 
 
 class Admins(Base):
@@ -45,7 +46,7 @@ class AdminAuditLog(Base):
     )
     admin_email: Mapped[str] = mapped_column()
     action: Mapped[str] = mapped_column()
-    details: Mapped[MoneyRecord | None] = mapped_column(JSONB, nullable=True)
+    details: Mapped[ActionDetails | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )

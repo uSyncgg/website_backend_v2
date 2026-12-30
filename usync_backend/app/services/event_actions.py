@@ -7,7 +7,7 @@ from typing import Literal
 Action = Literal[
     # One action backs canManage on the event page and in event lists, so they can't disagree.
     "manage_event",
-    # Backs isEventOwner and the staff audit log's skip, so "is this the owner" has one answer.
+    # Backs isEventOwner on the event page and in event lists.
     "act_as_event_owner",
     # What a host typed can be more than the public pin says, such as a unit number.
     "see_address",
@@ -26,6 +26,15 @@ Action = Literal[
     # Checked inside edit_listed_details, which goes on once the event has begun: moving its start
     # then could bring a finished event back.
     "move_listed_start",
+    # Split from move_listed_start because staff can also move the start of one that has begun.
+    "move_any_listed_start",
+    # The rest of what only uSync staff change of a listed event, each checked inside the edit
+    # (edit_any_listed_details), as the event's owner uses the same form.
+    "set_past_listed_start",
+    "verify_listed_event",
+    "write_listed_search_text",
+    "move_league_between_parents",
+    "move_listed_lan_to_canada",
     # Checked inside edit_details, which goes on once the event is Live: moving a LAN to another
     # timezone moves its start.
     "move_hosted_start",

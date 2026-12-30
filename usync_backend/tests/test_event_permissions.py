@@ -62,6 +62,7 @@ STAFF_ONLY = Refused(403, "Admins only")
 ENTERED_STAFF = Refused(
     403, "You're entered in this event, so you can't act on it as uSync staff. Ask another"
 )
+STAFFS_FIELD = "Only uSync staff can change this."
 MONEY_STAFF_ONLY = Refused(403, "Only admins allowed to manage money can do this.")
 HOSTS_MONEY = Refused(403, "Only uSync staff allowed to manage money can change this event's entry")
 NOT_A_LISTED_BRACKET = Refused(404, "No listed LAN bracket has this id.")
@@ -124,6 +125,12 @@ def changing_its_hosts_money() -> dict[EventKind, dict[Role, Outcome]]:
     }
 
 
+def only_staff_change(owners_problem: str) -> dict[EventKind, dict[Role, Outcome]]:
+    """A listed event's owner can edit it, but gets this problem on one of the form's fields."""
+
+    return {"listed": OWNER_OR_STAFF | {"event_owner": Refused(422, owners_problem)}}
+
+
 def staff_route(hosted: Refused | None = None) -> dict[EventKind, dict[Role, Outcome]]:
     """A uSync staff admin route: staff may; others 403. `hosted`: what staff get on one."""
 
@@ -162,6 +169,11 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "move_listed_start_once_started": {
         "listed": OWNER_OR_STAFF | {"event_owner": CANT_MOVE_START},
     },
+    "set_past_listed_start": only_staff_change("This start time has already passed."),
+    "verify_listed_event": only_staff_change(STAFFS_FIELD),
+    "write_listed_search_text": only_staff_change(STAFFS_FIELD),
+    "move_listed_lan_to_canada": only_staff_change("Pick a state, such as OH."),
+    "move_league_between_parents": only_staff_change(STAFFS_FIELD),
     # Which moves its start.
     "move_to_another_timezone": {
         "hosted": managers(NOT_FOUND, ALLOWED),
@@ -486,6 +498,11 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
         "move_listed_start_once_started",
         "move_to_another_timezone_once_started",
     ),
+    "move_any_listed_start": (
+        "move_listed_start",
+        "move_listed_start_once_started",
+        "move_to_another_timezone_once_started",
+    ),
     "move_hosted_start": ("move_to_another_timezone",),
     "delay_any_lan": ("delay", "delay_once_its_lan_started"),
     "post_hosted_event": (
@@ -596,8 +613,9 @@ def entered_staff_outcome(action: str, kind: EventKind, staff: EnteredStaff) -> 
         "manage_league_parent",
         "search_addresses_as_staff",
         "find_listed_events",
+        "move_league_between_parents",
     ):
-        # Of another LAN, a new event, or no event at all, so not one they're entered in.
+        # Of another LAN, a new event, a league, or no event at all, so not one they're entered in.
         return outcomes[staff.role]
     if outcomes[staff.role] == NOT_A_LISTED_BRACKET:
         # The route has no such event, whoever asks.

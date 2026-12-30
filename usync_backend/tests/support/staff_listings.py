@@ -4,7 +4,7 @@ from typing import Any
 
 import httpx
 
-from tests.support.accounts import Account
+from tests.support.accounts import Account, create_staff
 from tests.support.address_search import reference_to, search_address_as_staff
 from tests.support.event_drafts import (
     LISTED,
@@ -37,6 +37,8 @@ STAFF_LEAGUE: dict[str, Any] = {
     "feeDetails": ["Team Fee: $100"],
 }
 STAFF_TOURNAMENT = _as_staff_send(LISTED_TOURNAMENT)
+# On a field of the form that a listing's owner can't change.
+ONLY_STAFF = "Only uSync staff can change this."
 BY_HAND = {"city": "Columbus", "state": "OH", "timezone": "America/New_York"}
 
 
@@ -90,6 +92,12 @@ async def listing_to_edit(
     """What staff can edit of a listed event, as it is now."""
 
     return await client.get(f"/admin/events/{event_id}", headers=staff.headers)
+
+
+async def as_it_is(client: httpx.AsyncClient, event_id: object) -> dict[str, Any]:
+    """listing_to_edit, as staff made for it."""
+
+    return json_object(await listing_to_edit(client, await create_staff(), event_id))
 
 
 async def find_listings(client: httpx.AsyncClient, staff: Account, name: str) -> httpx.Response:

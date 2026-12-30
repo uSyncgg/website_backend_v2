@@ -16,6 +16,8 @@ DAY = timedelta(days=1)
 
 # Exactly 24 hours apart, so whenever a test runs, Honolulu's today is Kiritimati's yesterday.
 HONOLULU, KIRITIMATI = "Pacific/Honolulu", "Pacific/Kiritimati"
+# What an event with no timezone is in.
+EASTERN = "America/New_York"
 
 
 async def lan_starting(starts_in: timedelta, *, days: int = 1, **fields: Any) -> Lan:

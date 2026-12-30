@@ -8,7 +8,7 @@ from sqlalchemy import NotNullable, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
-from app.models.admin import MoneyRecord
+from app.models.admin import ActionDetails
 from app.models.brackets import (
     BracketEntries,
     BracketEvents,
@@ -552,18 +552,17 @@ async def _record_ruling(
 ) -> None:
     await staff_changes.record_on_bracket(
         acting,
-        "rule_on_match",
         "event_match_ruling",
         db,
         {"match": match.code, "ruling": ruling, **_result_change(before, match)},
     )
 
 
-def _result_change(before: ResultSnapshot, match: BracketMatches) -> MoneyRecord:
+def _result_change(before: ResultSnapshot, match: BracketMatches) -> ActionDetails:
     return old_and_new(_result_record(before), _result_record(_snapshot(match)))
 
 
-def _result_record(result: ResultSnapshot) -> MoneyRecord:
+def _result_record(result: ResultSnapshot) -> ActionDetails:
     winner = result.winner_entry_id
     return {
         "status": result.status,
@@ -638,7 +637,6 @@ async def revert(
     db.add(_decision(match, me, "revert", before, reverts=decision.id))
     await staff_changes.record_on_bracket(
         acting,
-        "revert_ruling",
         "event_ruling_revert",
         db,
         {"match": match.code, **_result_change(before, match)},

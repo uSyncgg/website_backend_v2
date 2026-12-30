@@ -28,16 +28,15 @@ from app.models.brackets import (
     BracketStatus,
     EventIssues,
 )
-from app.models.host_data import CancelReason, Events
+from app.models.host_data import CancelReason, Events, EventType
 from app.services import bracket_resets
 from app.services.bracket_access import bracket_event_of, bracket_of, is_listed_lan_bracket
 from app.services.entries import notify_sign_ups_closed
 from app.services.event_actions import Action
 from app.services.event_dates import (
     DEFAULT_TIMEZONE,
-    event_timezone,
-    first_day,
     is_after_last_day,
+    local_day,
 )
 from app.services.event_identity import EventAndBracket
 from app.services.stage_names import ListedStage, Stage
@@ -108,13 +107,55 @@ def listed_stage_of(event: Events) -> ListedStage:
     return "cancelled" if is_cancelled(event) else _stage_by_dates(event, clock.now())
 
 
+@dataclass(frozen=True)
+class ListedDates:
+    """
+    When a listed event runs, whether it's stored or only what a form would make of it.
+
+    ::param timezone None is Eastern
+    """
+
+    event_type: EventType
+    starts_at: datetime | None
+    end_date: date | None
+    timezone: str | None
+
+    def over(self, at: datetime | None = None) -> bool:
+        """
+        _dates_over_clause, for dates that aren't in a query.
+
+        ::param at None for now
+        """
+
+        at = at or clock.now()
+        if self.starts_at is None or self.starts_at > at:
+            return False
+        last_day = self._last_day(self.starts_at)
+        return last_day is None or is_after_last_day(last_day, self._timezone, at)
+
+    def _last_day(self, starts_at: datetime) -> date | None:
+        """The last day the event is Underway. None if it never is."""
+
+        if self.end_date is None and self.event_type == "league":
+            return local_day(starts_at, self._timezone) + timedelta(days=1)
+        return self.end_date
+
+    @property
+    def _timezone(self) -> str:
+        return self.timezone or DEFAULT_TIMEZONE
+
+
+def _dates_of(event: Events) -> ListedDates:
+    return ListedDates(event.event_type, event.starts_at, event.end_date, event.timezone)
+
+
 def between_seasons(event: Events) -> bool:
     """
     Whether a Seasonal League's dates are over, so it's Upcoming again and they shouldn't be shown:
     they're the last season's.
     """
 
-    return event.is_seasonal and _dates_over(event, clock.now())
+    return event.is_seasonal and _dates_of(event).over()
 
 
 def _stage_by_dates(event: Events, at: datetime) -> Literal["upcoming", "underway", "complete"]:
@@ -122,27 +163,9 @@ def _stage_by_dates(event: Events, at: datetime) -> Literal["upcoming", "underwa
 
     if event.starts_at is None or event.starts_at > at:
         return "upcoming"
-    if not _dates_over(event, at):
+    if not _dates_of(event).over(at):
         return "underway"
     return "upcoming" if event.is_seasonal else "complete"
-
-
-def _dates_over(event: Events, at: datetime) -> bool:
-    """_dates_over_clause, for a listed event already loaded."""
-
-    if event.starts_at is None or event.starts_at > at:
-        return False
-    last_day = _last_day(event)
-    return last_day is None or is_after_last_day(last_day, event_timezone(event), at)
-
-
-def _last_day(event: Events) -> date | None:
-    """The last day a listed event is Underway. None if it never is."""
-
-    start_date = first_day(event)
-    if event.end_date is None and event.event_type == "league" and start_date is not None:
-        return start_date + timedelta(days=1)
-    return event.end_date
 
 
 # ---- Past Events and listings ----------------------------------------------------------
@@ -154,6 +177,12 @@ def is_past_listed_event(event: Events) -> bool:
     """past_event_clause, for a listed event already loaded."""
 
     return listed_stage_of(event) == "complete"
+
+
+def is_over(dates: ListedDates, *, is_seasonal: bool) -> bool:
+    """is_past_listed_event, for an event that isn't posted yet."""
+
+    return dates.over() and not is_seasonal
 
 
 def past_event_clause() -> ColumnElement[bool]:
@@ -398,6 +427,13 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "edit_listed_details": _every_stage(),
     "edit_any_listed_details": _every_stage(),
     "move_listed_start": _every_stage(),
+    "move_any_listed_start": _every_stage(),
+    # Checked inside editing a listed event's details, whose row decides when.
+    "set_past_listed_start": _every_stage(),
+    "verify_listed_event": _every_stage(),
+    "write_listed_search_text": _every_stage(),
+    "move_league_between_parents": _every_stage(),
+    "move_listed_lan_to_canada": _every_stage(),
     # Its start can also have passed before it's Live: require_on_whole.
     "move_hosted_start": _until_live(
         "The bracket is live, so this event can't move to another timezone."
@@ -497,6 +533,7 @@ WholeEventAction = Literal[
     "edit_listed_details",
     "edit_any_listed_details",
     "move_listed_start",
+    "move_any_listed_start",
     "move_hosted_start",
     "see_listed_details",
     "cancel_event",
@@ -530,6 +567,7 @@ LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
             "cancelled": CANCELLED,
         }
     ),
+    "move_any_listed_start": StageRule({"cancelled": CANCELLED}),
     "see_listed_details": StageRule({}),
     # Once it has started, a later start would make it Upcoming again, when its owner can cancel
     # and delete it and team passes are on sale.

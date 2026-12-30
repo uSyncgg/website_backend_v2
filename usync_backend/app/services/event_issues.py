@@ -329,7 +329,7 @@ async def claim(
         await _refused(issue_id, db)
     _log(db, issue_id, me, "claim")
     await staff_changes.record_on_bracket(
-        acting, "claim_issue", "event_issue_claim", db, {"issue_id": str(issue_id)}
+        acting, "event_issue_claim", db, {"issue_id": str(issue_id)}
     )
     code = (
         (
@@ -367,7 +367,6 @@ async def dismiss(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSe
     _log(db, issue_id, me, "dismiss")
     await staff_changes.record_on_bracket(
         acting,
-        "dismiss_issue",
         "event_issue_dismiss",
         db,
         {"issue_id": str(issue_id), "issue_type": row[0]},

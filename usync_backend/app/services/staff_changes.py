@@ -4,7 +4,7 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.admin import MoneyRecord
+from app.models.admin import ActionDetails
 from app.models.users import UsersParent
 from app.services import bracket_access as access
 from app.services import event_permissions as permissions
@@ -59,7 +59,7 @@ async def record(
     target: EventAndBracket,
     change: StaffChange,
     db: AsyncSession,
-    details: MoneyRecord | None = None,
+    details: ActionDetails | None = None,
 ) -> None:
     """
     Audit logs the change and tells the event's owner, if the actor could only make it as staff.
@@ -73,7 +73,7 @@ async def record(
 
 
 async def record_edit(
-    acting: ActingOnWhole, before: MoneyRecord, after: MoneyRecord, db: AsyncSession
+    acting: ActingOnWhole, before: ActionDetails, after: ActionDetails, db: AsyncSession
 ) -> None:
     """
     record, for an edit of a whole event's details: with what it changed, unless it changed nothing.
@@ -88,10 +88,9 @@ async def record_edit(
 
 async def record_on_bracket(
     acting: ActingOn,
-    action: Action,
     change: StaffChange,
     db: AsyncSession,
-    details: MoneyRecord | None = None,
+    details: ActionDetails | None = None,
 ) -> None:
     """
     record, for a hosted event's bracket and entrants. A listed LAN's bracket is uSync staff's own
@@ -100,7 +99,7 @@ async def record_on_bracket(
 
     if not access.is_listed_lan_bracket(acting.event):
         target = EventAndBracket(acting.event.event, acting.event)
-        await record(acting.actor, action, target, change, db, details)
+        await record(acting.actor, acting.action, target, change, db, details)
 
 
 async def log(
@@ -109,7 +108,7 @@ async def log(
     target: EventAndBracket,
     logged_as: str,
     db: AsyncSession,
-    details: MoneyRecord | None = None,
+    details: ActionDetails | None = None,
 ) -> bool:
     """Record without telling the owner. Whether it was logged: the actor did it only as staff."""
 

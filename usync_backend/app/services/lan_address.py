@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TypedDict
@@ -118,6 +118,15 @@ def _city_and_state(lan: LanEvents) -> tuple[str, str]:
     return city, state
 
 
+def city_and_state(lan: LanEvents) -> str | None:
+    """
+    Such as "Chicago, IL". None for a place that's free text, which can be a whole address that
+    only those who run the event may see.
+    """
+
+    return lan.location if lan.typed_address is not None else None
+
+
 class EnteredPlace(TypedDict):
     """Where a published LAN is held, as its form has it. All None for an older one's free text."""
 
@@ -233,14 +242,48 @@ def require_in_person(event: Events) -> None:
         raise Conflict("Only a LAN or a convention has an address.")
 
 
+async def start_after_move(
+    event: Events,
+    address: LanAddress,
+    require_moving_start: Callable[[], Awaitable[None]],
+    problems: FieldProblems,
+    *,
+    given_start: datetime | None = None,
+    keeps_last_day: bool = True,
+) -> datetime | None:
+    """
+    When a published LAN starts at a new address, for change_address: at the same local time, unless
+    whoever moves it gives another start. Adds to `problems` if it would already have started there
+    or would end before the day it starts.
+
+    ::param require_moving_start refuses an account that can't move the start any more. Only
+        checked in another timezone. Two with the same time of day then, such as Detroit's and New
+        York's, count as one
+    ::param keeps_last_day False if the last day or the start changes too. The caller then checks
+        one against the other, as that isn't a problem with the address
+    """
+
+    same_local_start = start_in_timezone(event.starts_at, event.timezone, address.timezone)
+    if same_local_start != event.starts_at:
+        await require_moving_start()
+    starts_at = given_start or same_local_start
+    if given_start is None:
+        with problems.gathering():
+            _refuse_start_passed_there(event, same_local_start)
+    if keeps_last_day:
+        with problems.gathering():
+            _refuse_end_before_start(event, address, starts_at)
+    return starts_at
+
+
 async def change_address(
     event: Events, address: LanAddress, starts_at: datetime | None, db: AsyncSession
 ) -> LanEvents:
     """
-    Moves a published LAN to a new address, with its timezone. The caller has locked the event and
-    checked the start, and commits.
+    Moves a published LAN to a new address, with its timezone. The caller has locked the event, and
+    commits.
 
-    ::param starts_at when it starts there: start_at, unless whoever moves it gave another
+    ::param starts_at from start_after_move
     """
 
     event.starts_at = starts_at
@@ -249,18 +292,12 @@ async def change_address(
     return await db.merge(address.new_lan(event.id))
 
 
-def start_at(event: Events, address: LanAddress) -> datetime | None:
-    """When a LAN would start at a new address: at the same local time."""
-
-    return start_in_timezone(event.starts_at, event.timezone, address.timezone)
-
-
 def start_in_timezone(
     starts_at: datetime | None, timezone: str | None, new_timezone: str
 ) -> datetime | None:
     """
-    start_at, for a LAN that isn't published yet. A start whose timezone isn't known stays the same
-    moment, as nobody can say what time of day was meant.
+    When a LAN would start at an address in another timezone: at the same local time. A start whose
+    timezone isn't known stays the same moment, as nobody can say what time of day was meant.
     """
 
     if starts_at is None or timezone is None:
@@ -268,35 +305,22 @@ def start_in_timezone(
     return same_local_time(starts_at, timezone, new_timezone)
 
 
-def moves_start(event: Events, address: LanAddress) -> bool:
+def _refuse_start_passed_there(event: Events, starts_at: datetime | None) -> None:
     """
-    Whether the address is in another timezone for this LAN. Two with the same time of day then,
-    such as Detroit's and New York's, count as one.
-    """
-
-    return start_at(event, address) != event.starts_at
-
-
-def require_start_not_passed(event: Events, address: LanAddress) -> None:
-    """
-    Refuses an address where the LAN would already have started. One that has started anyway can
-    move: only uSync staff get that far (event_permissions.require_moving_start).
+    One that has started anyway can move: only uSync staff get that far
+    (event_permissions.require_moving_start).
     """
 
-    now, starts_at = clock.now(), start_at(event, address)
+    now = clock.now()
     if starts_at is not None and event.starts_at is not None and starts_at <= now < event.starts_at:
         raise InvalidFields.one(
             "address", "In this address's timezone, the event's start has already passed."
         )
 
 
-def require_same_days(event: Events, address: LanAddress, starts_at: datetime | None) -> None:
-    """
-    Refuses an address where the LAN would end before the day it starts.
-
-    ::param starts_at as change_address
-    """
-
+def _refuse_end_before_start(
+    event: Events, address: LanAddress, starts_at: datetime | None
+) -> None:
     if (
         starts_at is not None
         and event.end_date is not None

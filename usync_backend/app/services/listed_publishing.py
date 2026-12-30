@@ -52,12 +52,12 @@ class TypeDetails:
     What a listed event's type decides, once nothing is wrong with it.
 
     ::param new_row makes the row of the type's own table, from the event's id
-    ::param first_day_starts_at only for a league, which starts on a day instead of at a time
+    ::param starts_at None for a league without a start date
     """
 
     event_type: Literal["lan", "tournament", "league"]
     new_row: Callable[[uuid.UUID], LanEvents | TournamentEvents | LeagueEvents]
-    first_day_starts_at: datetime | None = None
+    starts_at: datetime | None
     game_id: int | None = None
     team_size: int | None = None
     end_date: date | None = None
@@ -162,11 +162,7 @@ def new_facts(
         description=form.description or "",
         game_id=of_type.game_id,
         team_size=of_type.team_size,
-        starts_at=(
-            of_type.first_day_starts_at
-            if of_type.event_type == "league"
-            else checked.shared.starts_at
-        ),
+        starts_at=of_type.starts_at,
         end_date=of_type.end_date,
         timezone=of_type.timezone,
         external_url=details.external_url,
@@ -230,7 +226,11 @@ async def _check_convention(form: PickedListedFields, db: AsyncSession) -> TypeD
 def _in_person(form: PickedListedFields) -> TypeDetails:
     place = _place(form, form.starts_at)
     return TypeDetails(
-        "lan", place.address.new_lan, end_date=place.end_date, timezone=place.address.timezone
+        "lan",
+        place.address.new_lan,
+        form.starts_at,
+        end_date=place.end_date,
+        timezone=place.address.timezone,
     )
 
 
@@ -259,6 +259,7 @@ async def _check_tournament(form: PickedListedFields, db: AsyncSession) -> TypeD
     return TypeDetails(
         "tournament",
         new_row,
+        form.starts_at,
         game_id=picked.game.id,
         team_size=team_size,
         end_date=form.end_date,
@@ -274,7 +275,7 @@ async def _check_league(form: PickedListedFields, db: AsyncSession) -> TypeDetai
     return TypeDetails(
         "league",
         lambda event_id: LeagueEvents(event_id=event_id, **league.own),
-        first_day_starts_at=league.starts_at,
+        starts_at=league.starts_at,
         game_id=league.game_id,
         team_size=league.team_size,
         end_date=league.end_date,

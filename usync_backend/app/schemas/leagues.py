@@ -1,15 +1,11 @@
 import uuid
-from datetime import date
 from typing import Annotated
 
-from pydantic import AfterValidator, Field, StringConstraints
+from pydantic import Field, StringConstraints
 
 from app.models.host_data import Season
-from app.schemas.brackets import within_supported_years
-from app.schemas.event_drafts import ListedEventFields, ListedFactFields
+from app.schemas.event_drafts import EventDay, ListedEventFields, ListedFactFields
 from app.schemas.league_parents import LeagueType
-
-FirstDay = Annotated[date, AfterValidator(within_supported_years)]
 
 
 class LeagueFactFields(ListedFactFields):
@@ -27,7 +23,7 @@ class LeagueFactFields(ListedFactFields):
     seasons: Annotated[list[Season], Field(max_length=4)] | None = Field(
         default=None, description="A league needs these or a start date, and can have both"
     )
-    start_date: FirstDay | None = Field(
+    start_date: EventDay | None = Field(
         default=None,
         description="Only for a league, instead of `startsAt`. Its dates are Eastern unless there's"
         " a `timezone`",

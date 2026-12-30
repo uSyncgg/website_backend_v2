@@ -39,8 +39,10 @@ class PostingRules:
     can_have_started: bool
 
 
-HOSTS = PostingRules(frozenset({"tournament", "lan", "convention"}), can_have_started=False)
-STAFF = PostingRules(
+POSTED_BY_HOSTS = PostingRules(
+    frozenset({"tournament", "lan", "convention"}), can_have_started=False
+)
+POSTED_BY_STAFF = PostingRules(
     frozenset({"tournament", "lan", "convention", "league"}), can_have_started=True
 )
 
@@ -54,7 +56,10 @@ _PLURALS: dict[str, str] = {
 
 @dataclass(frozen=True)
 class _SharedFacts:
-    """::param _starts_at None for a league, whose days are checked with its details"""
+    """
+    ::param _starts_at None for a league, whose days are checked with its details. Only hosted events
+        read it, and none is a league: a listed one's start is in its details
+    """
 
     name: str
     _starts_at: datetime | None
@@ -92,7 +97,7 @@ async def check_facts[Details](
     What's checked of every new event, whoever posts it. Refused with every problem at once.
 
     ::param check_details checks what only this kind of event needs, raising InvalidFields
-    ::param rules HOSTS or STAFF
+    ::param rules POSTED_BY_HOSTS or POSTED_BY_STAFF
     """
 
     problems = FieldProblems()
@@ -128,7 +133,7 @@ async def check_new_event[Details](
         host = await check_host(user_id, form, action, POSTING, db)
     await check_event_limit(owner_id, db)
     with problems.gathering():
-        facts = await check_facts(form, check_details, HOSTS)
+        facts = await check_facts(form, check_details, POSTED_BY_HOSTS)
     problems.raise_if_any()
     # Last, because it's a slow call to an outside service.
     refusal = await name_refusal(facts.shared.name, openai, "event name")
@@ -160,7 +165,7 @@ def refusal_without_hosting(form: SharedDraftFields, problems: FieldProblems) ->
     with problems.gathering():
         _host_profile(form.host_profile, POSTING)
     with problems.gathering():
-        _check_shared(form, HOSTS)
+        _check_shared(form, POSTED_BY_HOSTS)
     problems.add("hosting", "Pick whether uSync hosts this event or only lists it.")
     return problems.refusal()
 

@@ -140,6 +140,30 @@ def _stored_settings(event: BracketEvents | None) -> MoneyColumns:
     }
 
 
+def changes_settings(submitted: MoneySettings, current: BracketEvents) -> bool:
+    """Whether any money setting was sent that isn't what the event already has. 0 is none."""
+
+    stored = _stored_settings(current)
+    sent = submitted.model_fields_set
+    return (
+        (
+            "entry_fee_cents" in sent
+            and _differ(submitted.entry_fee_cents, stored["entry_fee_cents"])
+        )
+        or ("prize_funding" in sent and submitted.prize_funding != stored["prize_funding"])
+        or (
+            "guarantee_cents" in sent
+            and _differ(submitted.guarantee_cents, stored["guarantee_cents"])
+        )
+        or ("host_cut_bps" in sent and _differ(submitted.host_cut_bps, stored["host_cut_bps"]))
+        or ("payout_structure" in sent and submitted.payout_structure != stored["payout_structure"])
+    )
+
+
+def _differ(submitted: int | None, stored: int | None) -> bool:
+    return (submitted or None) != (stored or None)
+
+
 def money_settings(
     submitted: MoneySettings,
     current: BracketEvents | None = None,
