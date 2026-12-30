@@ -7,6 +7,7 @@ from app.models.brackets import (
     EventDelayData,
     IssueData,
     NotificationData,
+    NotificationType,
     PaymentsData,
     SignupFormData,
 )
@@ -278,7 +279,7 @@ class AdminInviteOut(Out):
 
 class NotificationOut(Out):
     id: str
-    type: str
+    type: NotificationType
     data: NotificationData
     read: bool
     created_at: datetime
