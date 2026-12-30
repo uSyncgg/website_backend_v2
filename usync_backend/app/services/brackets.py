@@ -83,6 +83,7 @@ from app.services import event_permissions as permissions
 from app.services import matches as play
 from app.services.admin_audit import old_and_new
 from app.services.entries import (
+    accounts_entered,
     entries_of,
     entry_accounts,
     entry_players,
@@ -1648,11 +1649,9 @@ async def delay_start(
         },
     ]
     await event_identity.change_facts(event, db, starts_at=body.starts_at)
-    entries = await entries_of(event.id, db)
-    accounts = await entry_accounts(entries, db)
     notify(
         db,
-        set().union(*accounts.values()) if accounts else set(),
+        await accounts_entered(event.id, db),
         "event_delayed",
         {
             "event_id": event.public_id,

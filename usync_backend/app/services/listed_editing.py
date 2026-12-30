@@ -172,7 +172,7 @@ async def _save(
     for column, value in changes.event.items():
         setattr(event, column, value)
     if changes.address is not None:
-        await lan_address.change_address(event, changes.address, db)
+        await lan_address.change_address(event, changes.address, event.starts_at, db)
     if changes.tournament:
         tournament = await db.get_one(TournamentEvents, event_id)
         for column, value in changes.tournament.items():
@@ -308,15 +308,38 @@ async def _check_lan(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
             changes.address = _new_address(edit)
     dates_change = edit.changes("starts_at", "end_date")
     timezone = changes.address.timezone if changes.address else edit.now.timezone
+    starts_at = wanted.starts_at
+    if changes.address is not None:
+        starts_at = await _start_at_new_address(edit, changes.address, db)
+        # Missing, it's already a problem (_check_shared).
+        if starts_at is not None:
+            event["starts_at"] = starts_at
     if dates_change:
         with problems.gathering():
             last_day = listed_rules.last_day_of_lan(wanted.end_date)
             event["end_date"] = last_day
             if timezone is not None:
-                listed_rules.refuse_end_before_start(last_day, timezone, wanted.starts_at)
+                listed_rules.refuse_end_before_start(last_day, timezone, starts_at)
     elif changes.address is not None:
         with problems.gathering():
-            lan_address.require_same_days(edit.acting.target.event, changes.address)
+            lan_address.require_same_days(edit.acting.target.event, changes.address, starts_at)
+
+
+async def _start_at_new_address(
+    edit: _Edit, address: LanAddress, db: AsyncSession
+) -> datetime | None:
+    """The same local time as now, unless a start was sent: that one is an exact moment."""
+
+    event = edit.acting.target.event
+    moves_start = lan_address.moves_start(event, address)
+    if moves_start:
+        await permissions.require_moving_start(edit.acting, db)
+    if "starts_at" in edit.form.model_fields_set:
+        return edit.wanted.starts_at
+    if moves_start:
+        with edit.problems.gathering():
+            lan_address.require_start_not_passed(event, address)
+    return lan_address.start_at(event, address)
 
 
 def _refuse_once_bracket_built(has_bracket: bool, key: str, words: str) -> None:

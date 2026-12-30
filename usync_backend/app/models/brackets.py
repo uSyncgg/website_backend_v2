@@ -90,6 +90,8 @@ NotificationData = TypedDict(
         "have": int,
         "need": int,
         "starts_at": str | None,
+        "timezone": str,
+        "location": str,
         "reason": str,
         "issue_type": str,
         "label": str,

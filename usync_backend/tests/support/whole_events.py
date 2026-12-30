@@ -52,9 +52,15 @@ async def lan_stage(client: httpx.AsyncClient, lan: Lan) -> str:
 
 
 async def start_lan(lan: Lan) -> None:
+    await start_in(lan.event_id, -DAY)
+
+
+async def start_in(event_id: object, wait: timedelta) -> None:
+    """Moves an event's start to that long from now, or ago. Its last day stays."""
+
     async with AsyncSessionLocal.begin() as db:
-        event = await db.get_one(Events, lan.event_id)
-        event.starts_at = clock.now() - DAY
+        event = await db.get_one(Events, event_id)
+        event.starts_at = clock.now() + wait
 
 
 async def cached_listings_with(client: httpx.AsyncClient, lan: Lan) -> set[str]:

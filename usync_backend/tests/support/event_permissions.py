@@ -25,7 +25,7 @@ from app.models.brackets import (
     EventIssues,
 )
 from app.models.games import Games
-from app.models.host_data import Events
+from app.models.host_data import Events, LanEvents
 from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.users import Profiles, ProfileType
 from tests.support.accounts import (
@@ -36,7 +36,7 @@ from tests.support.accounts import (
     make_staff,
     turn_off_bracket_hosting,
 )
-from tests.support.address_search import search_address_as_staff
+from tests.support.address_search import change_address, reference_to, search_address_as_staff
 from tests.support.converting import conversion_form, convert, listed_tournament, starting_values
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_images import remove_event_image
@@ -866,6 +866,28 @@ def _once_its_lan_started(perform: Perform) -> Perform:
     return start_then_perform
 
 
+async def _move_to_another_timezone(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    """From wherever it is to Columbus."""
+
+    event_id = await _whole_event_id(world)
+    if world.kind == "hosted":
+        await _hold_in_los_angeles(event_id)
+    address = CONVENTION_CENTER_ADDRESS
+    reference = await reference_to(client, world.owner, address)
+    return outcome_of(await change_address(client, actor, event_id, address, reference))
+
+
+async def _hold_in_los_angeles(event_id: uuid.UUID) -> None:
+    """Makes the hosted world's event, which is an online tournament, a LAN with a timezone."""
+
+    async with AsyncSessionLocal.begin() as db:
+        event = await db.get_one(Events, event_id)
+        event.event_type, event.timezone = "lan", "America/Los_Angeles"
+        db.add(LanEvents(event_id=event_id, location="Los Angeles, CA"))
+
+
 async def _cancel_by_event_id(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
     return outcome_of(
         await client.post(f"/events/{await _whole_event_id(world)}/cancel", headers=actor.headers)
@@ -1009,6 +1031,10 @@ ACTIONS: dict[str, Action] = {
     "edit_listed_event": Action(_edit_listed),
     "move_listed_start": Action(_move_listed_start),
     "move_listed_start_once_started": Action(_once_its_lan_started(_move_listed_start)),
+    "move_to_another_timezone": Action(_move_to_another_timezone),
+    "move_to_another_timezone_once_started": Action(
+        _once_its_lan_started(_move_to_another_timezone)
+    ),
     "see_listed_details": Action(_see_listed_details),
     "delay": Action(_delay),
     "delay_once_its_lan_started": Action(_once_its_lan_started(_delay)),

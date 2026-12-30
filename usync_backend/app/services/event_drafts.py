@@ -103,13 +103,20 @@ async def save_draft(
 ) -> DraftEventView:
     """
     Replaces the fields the form sets, clears the ones it sets to null and keeps the rest. A
-    changed address loses the match picked for the old one.
+    changed address loses the match picked for the old one, but keeps its timezone, which says what
+    local time the start is.
     """
 
     kept: SQLColumnExpression[dict[str, object]] = EventDrafts.form
     if "address" in form.model_fields_set:
         same_address = EventDrafts.form["address"].astext.is_not_distinct_from(form.address)
-        kept = case((same_address, kept), else_=kept.op("-")(cast(lan_address.MATCH_KEY, Text)))
+        match_timezone = func.jsonb_strip_nulls(
+            func.jsonb_build_object(
+                "timezone", EventDrafts.form[(lan_address.MATCH_KEY, "timezone")]
+            )
+        )
+        without_match = kept.op("-")(cast(lan_address.MATCH_KEY, Text)).op("||")(match_timezone)
+        kept = case((same_address, kept), else_=without_match)
     return await _merge(user_id, draft_id, _changes(form), db, onto=kept)
 
 
@@ -118,8 +125,8 @@ async def pick_address(
 ) -> DraftEventView:
     """
     Saves an address with the match picked for it, looked up again by its reference. It replaces a
-    city, state and timezone entered by hand. Refused if any of those changed during the lookup, as
-    the pick would undo that.
+    city, state and timezone entered by hand, and the start stays the same local time. Refused if
+    the address or any of those three changed during the lookup, as the pick would undo that.
     """
 
     # Before the lookup, so nobody spends uSync's turns on a draft that isn't theirs.
@@ -133,7 +140,14 @@ async def pick_address(
     fields = PickedAddressFields(
         address=picked.address, address_match=match, city=None, state=None, timezone=None
     )
-    return await _merge(user_id, draft_id, _changes(fields), db, onto=EventDrafts.form)
+    changes = _changes(fields)
+    saved = _readable(draft)
+    starts_at = lan_address.start_in_timezone(
+        saved.starts_at, lan_address.timezone_of(saved), match.timezone
+    )
+    if starts_at != saved.starts_at:
+        changes.filled_in.update(_changes(EventDraftForm(starts_at=starts_at)).filled_in)
+    return await _merge(user_id, draft_id, changes, db, onto=EventDrafts.form)
 
 
 async def upload_image(

@@ -1,5 +1,5 @@
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -33,9 +33,12 @@ from tests.support.event_drafts import (
     without_address,
 )
 from tests.support.event_images import remove_event_image
+from tests.support.event_records import stored_event
 from tests.support.fake_nominatim import (
+    COLUMBUS,
     CONVENTION_CENTER,
     CONVENTION_CENTER_ADDRESS,
+    STREET,
     WRIGLEY_FIELD,
     FakeNominatim,
 )
@@ -49,9 +52,12 @@ from tests.support.hosted_events import (
     posted,
 )
 from tests.support.information_pages import LAN_PAGE
-from tests.support.passes import create_lan
+from tests.support.listed_brackets import create_bracket
+from tests.support.notifications import about_event
+from tests.support.passes import add_tier, create_lan
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
-from tests.support.whole_events import cancel, lan_starting
+from tests.support.staff_listings import listing_to_edit
+from tests.support.whole_events import cancel, lan_starting, start_in
 
 # A host picking the match for their LAN's address on a Draft Event, publishing with its pin, and
 # changing the address afterwards.
@@ -69,6 +75,8 @@ MATCH = {
 # 11:30 PM on the 4th in Chicago, and already the 5th in Columbus.
 LATE = "2030-01-05T05:30:00Z"
 IN_CHICAGO: dict[str, Any] = {"address": ADDRESS, "startsAt": LATE, "endDate": "2030-01-04"}
+# Just after midnight on the 5th in Columbus, and still the 4th in Chicago.
+IN_COLUMBUS: dict[str, Any] = {"address": CONVENTION_CENTER_ADDRESS, "startsAt": LATE}
 
 
 @pytest.fixture(autouse=True)
@@ -95,6 +103,51 @@ async def test_picking_a_match_saves_it_on_the_draft(client: httpx.AsyncClient):
     expected = {"name": "Friday Cup", "address": ADDRESS, "addressMatch": MATCH}
     assert picked["form"] == expected
     assert await saved_form(client, host, draft_id) == expected
+
+
+@pytest.mark.parametrize("edited_first", [False, True], ids=["pick", "edit, then pick"])
+@LAN_KINDS
+async def test_a_drafts_start_keeps_its_local_time_when_a_match_in_another_timezone_is_picked(
+    client: httpx.AsyncClient, form: dict[str, Any], edited_first: bool
+):
+    host = await create_account("host")
+    draft_id = await draft_of(client, host, form | IN_COLUMBUS)
+    if edited_first:
+        # Which drops the old match, and its timezone with it.
+        json_object(await save(client, host, draft_id, address=ADDRESS))
+    reference = await reference_to(client, host, ADDRESS)
+
+    picked = json_object(await pick_address(client, host, draft_id, ADDRESS, reference))["form"]
+
+    assert datetime.fromisoformat(picked["startsAt"]) == datetime(2030, 1, 5, 6, 30, tzinfo=UTC)
+    assert picked.get("endDate") == form.get("endDate")
+    assert "timezone" not in picked
+
+
+async def test_a_drafts_start_follows_a_pick_from_the_timezone_entered_by_hand(
+    client: httpx.AsyncClient,
+):
+    host = await create_account("host")
+    draft_id = await start_draft(client, host, startsAt=LATE, timezone="America/Los_Angeles")
+    reference = await reference_to(client, host, ADDRESS)
+
+    picked = json_object(await pick_address(client, host, draft_id, ADDRESS, reference))["form"]
+
+    # 9:30 PM.
+    assert datetime.fromisoformat(picked["startsAt"]) == datetime(2030, 1, 5, 3, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("timezone", [None, "America/Chicago"])
+async def test_a_drafts_start_stays_if_its_timezone_wasnt_known_or_is_the_same(
+    client: httpx.AsyncClient, timezone: str | None
+):
+    host = await create_account("host")
+    draft_id = await start_draft(client, host, startsAt=LATE, timezone=timezone)
+    reference = await reference_to(client, host, ADDRESS)
+
+    picked = json_object(await pick_address(client, host, draft_id, ADDRESS, reference))["form"]
+
+    assert picked["startsAt"] == LATE
 
 
 async def test_the_picked_house_is_saved_not_another_on_its_street(
@@ -338,8 +391,9 @@ async def test_a_hosted_lan_has_a_pin_but_isnt_among_the_listed_lans(client: htt
 async def test_the_last_day_is_checked_in_the_addresss_timezone(client: httpx.AsyncClient):
     host = await create_account("host")
     in_columbus = LISTED_LAN | IN_CHICAGO | {"address": CONVENTION_CENTER_ADDRESS}
+    draft_id = await draft_of(client, host, in_columbus)
     # What the client says the timezone is makes no difference.
-    draft_id = await draft_of(client, host, in_columbus | {"timezone": "America/Chicago"})
+    json_object(await save(client, host, draft_id, timezone="America/Chicago"))
 
     refused = await publish_draft(client, host, draft_id)
 
@@ -435,38 +489,194 @@ async def test_a_lan_keeps_its_address_and_pin_when_it_converts_to_hosted(
 
 # ---- changing a published LAN's address --------------------------------------------------
 
-# Just after midnight on the 5th in Columbus, and still the 4th in Chicago.
-IN_COLUMBUS: dict[str, Any] = {"address": CONVENTION_CENTER_ADDRESS, "startsAt": LATE}
-
 
 async def shown_place(client: httpx.AsyncClient) -> tuple[object, ...]:
     page = json_object(await client.get(LAN_PAGE))
     return page["location"], page["lat"], page["long"], page["date"]
 
 
+async def start_of(client: httpx.AsyncClient, host: Account, event_id: object) -> datetime:
+    for hosted in await hosted_events(client, host):
+        return datetime.fromisoformat(hosted["startsAt"])
+    listing = json_object(await listing_to_edit(client, await create_staff(), event_id))
+    return datetime.fromisoformat(listing["startsAt"])
+
+
 @pytest.mark.parametrize(
-    ("form", "before", "after"),
+    ("form", "dates"),
     [
-        (LISTED_LAN, "January 5 - 6, 2030", "January 4 - 6, 2030"),
-        (LISTED_CONVENTION, "January 5 - 6, 2030", "January 4 - 6, 2030"),
-        (HOSTED_LAN, "January 5, 2030", "January 4, 2030"),
+        (LISTED_LAN, "January 5 - 6, 2030"),
+        (LISTED_CONVENTION, "January 5 - 6, 2030"),
+        (HOSTED_LAN, "January 5, 2030"),
     ],
     ids=["listed LAN", "convention", "hosted LAN"],
 )
-async def test_a_new_address_moves_the_pin_city_and_timezone_but_not_the_start(
-    client: httpx.AsyncClient, form: dict[str, Any], before: str, after: str
+async def test_a_new_address_moves_the_pin_city_and_timezone_and_keeps_the_local_start(
+    client: httpx.AsyncClient, form: dict[str, Any], dates: str
 ):
     host = await create_account("host")
     event_id = await published(client, host, form | IN_COLUMBUS)
-    assert await shown_place(client) == ("Columbus, OH", 39.9702, -83.0007, before)
+    assert await shown_place(client) == ("Columbus, OH", 39.9702, -83.0007, dates)
     reference = await reference_to(client, host, ADDRESS)
 
     changed = json_object(await change_address(client, host, event_id, f" {ADDRESS} ", reference))
 
     assert changed == {"address": ADDRESS, "matchedAddress": MATCH["address"]}
     assert await seen_address(client, host, event_id) == changed
-    assert await shown_place(client) == ("Chicago, IL", 41.9481, -87.6557, after)
+    assert await shown_place(client) == ("Chicago, IL", 41.9481, -87.6557, dates)
+    # Still half past midnight, now an hour later.
+    assert await start_of(client, host, event_id) == datetime(2030, 1, 5, 6, 30, tzinfo=UTC)
     assert "Addison" not in (await client.get(LAN_PAGE)).text
+
+
+@LAN_KINDS
+async def test_a_lan_whose_start_would_have_passed_at_the_new_address_isnt_moved(
+    client: httpx.AsyncClient, form: dict[str, Any]
+):
+    host = await create_account("host")
+    event_id = await published(client, host, form | {"address": ADDRESS})
+    await start_in(event_id, timedelta(minutes=30))
+    before = await shown_place(client), await start_of(client, host, event_id)
+    reference = await reference_to(client, host, CONVENTION_CENTER_ADDRESS)
+
+    for account in (host, await create_staff()):
+        refused = await change_address(
+            client, account, event_id, CONVENTION_CENTER_ADDRESS, reference
+        )
+        assert_refused_for(
+            refused,
+            {"address": "In this address's timezone, the event's start has already passed."},
+        )
+
+    assert (await shown_place(client), await start_of(client, host, event_id)) == before
+
+
+@LAN_KINDS
+async def test_once_a_lan_has_started_its_owner_only_moves_it_within_its_timezone(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim, form: dict[str, Any]
+):
+    fake_nominatim.places["Columbus"] = [COLUMBUS]
+    host = await create_account("host")
+    event_id = await published(client, host, form)
+    await start_in(event_id, timedelta(minutes=-30))
+    start = await start_of(client, host, event_id)
+    elsewhere = await reference_to(client, host, ADDRESS)
+    in_columbus = await reference_to(client, host, "Columbus")
+
+    refused = await change_address(client, host, event_id, ADDRESS, elsewhere)
+    assert refused.status_code == 409
+    assert (await seen_address(client, host, event_id))["address"] == CONVENTION_CENTER_ADDRESS
+    json_object(await change_address(client, host, event_id, "Columbus", in_columbus))
+
+    assert (await seen_address(client, host, event_id))["address"] == "Columbus"
+    assert await start_of(client, host, event_id) == start
+
+
+@pytest.mark.parametrize("started", [timedelta(minutes=30), timedelta(days=1)])
+async def test_staff_move_a_listed_lan_that_has_started_to_another_timezone(
+    client: httpx.AsyncClient, started: timedelta
+):
+    host = await create_account("host")
+    event_id = await published(client, host, LISTED_LAN)
+    await start_in(event_id, -started)
+    start = await start_of(client, host, event_id)
+    staff = await create_staff()
+    reference = await reference_to(client, staff, ADDRESS)
+
+    json_object(await change_address(client, staff, event_id, ADDRESS, reference))
+
+    assert await start_of(client, host, event_id) == start + timedelta(hours=1)
+
+
+async def test_staff_cant_move_a_hosted_lan_that_has_started_to_another_timezone(
+    client: httpx.AsyncClient,
+):
+    host = await create_account("host")
+    event_id = await published(client, host, HOSTED_LAN)
+    await start_in(event_id, timedelta(minutes=-30))
+    staff = await create_staff()
+    reference = await reference_to(client, staff, ADDRESS)
+
+    refused = await change_address(client, staff, event_id, ADDRESS, reference)
+
+    assert_refused(
+        refused,
+        409,
+        "This event's start has passed, so it can't move to another timezone. Delay it first.",
+    )
+
+
+async def moves_told_of(client: httpx.AsyncClient, account: Account) -> list[dict[str, Any]]:
+    """What the account was told about the event moving, newest first."""
+
+    told = json_list(await client.get("/notifications", headers=account.headers))
+    assert {notification["type"] for notification in told} <= {"event_moved"}
+    assert "Addison" not in str(told) and "High St" not in str(told)
+    return [notification["data"] for notification in told]
+
+
+async def test_everyone_entered_in_a_hosted_lan_is_told_where_it_moved_but_not_its_address(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    fake_nominatim.places["W Addison St"] = [STREET]
+    # It has no timezone until it's given an address, so its start stays the same moment then.
+    event = await create_event(event_type="lan", starts_at=datetime(2030, 1, 5, 0, tzinfo=UTC))
+    entries = await add_entries(event, 2)
+    about = about_event(event)
+    in_columbus = about | {
+        "location": "Columbus, OH",
+        "starts_at": "2030-01-05T00:00:00+00:00",
+        "timezone": "America/New_York",
+    }
+    in_chicago = about | {
+        "location": "Chicago, IL",
+        "starts_at": "2030-01-05T01:00:00+00:00",
+        "timezone": "America/Chicago",
+    }
+
+    for address in (CONVENTION_CENTER_ADDRESS, ADDRESS, "W Addison St", "W Addison St"):
+        reference = await reference_to(client, event.host, address)
+        json_object(await change_address(client, event.host, event.public_id, address, reference))
+
+    # Saving the address it already has isn't a move.
+    for entry in entries:
+        for player in entry.team.players:
+            assert await moves_told_of(client, player) == [in_chicago, in_chicago, in_columbus]
+    assert await moves_told_of(client, event.host) == []
+
+
+async def test_a_refused_move_tells_nobody(client: httpx.AsyncClient):
+    event = await create_event(event_type="lan")
+    [entry] = await add_entries(event, 1)
+    columbus = await reference_to(client, event.host, CONVENTION_CENTER_ADDRESS)
+    json_object(
+        await change_address(
+            client, event.host, event.public_id, CONVENTION_CENTER_ADDRESS, columbus
+        )
+    )
+    await start_in((await stored_event(event.public_id)).id, timedelta(minutes=-30))
+    chicago = await reference_to(client, event.host, ADDRESS)
+
+    refused = await change_address(client, event.host, event.public_id, ADDRESS, chicago)
+
+    assert refused.status_code == 409
+    assert len(await moves_told_of(client, entry.team.captain)) == 1
+
+
+async def test_a_staff_built_bracket_starts_with_its_lan_after_a_move(client: httpx.AsyncClient):
+    host, staff = await create_account("host"), await create_staff()
+    lan = await create_lan(host=host)
+    await add_tier(lan, requires_team=True, team_size=2)
+    bracket_id = json_object(await create_bracket(client, staff, lan), 201)["public_id"]
+    reference = await reference_to(client, host, ADDRESS)
+
+    json_object(await change_address(client, host, bracket_id, ADDRESS, reference))
+
+    # 1 PM in New York, then in Chicago.
+    page = await event_page(client, bracket_id)
+    assert datetime.fromisoformat(page["startsAt"]) == datetime(2030, 1, 1, 19, tzinfo=UTC)
+    assert page["delays"] == []
+    assert await start_of(client, host, lan.event_id) == datetime(2030, 1, 1, 19, tzinfo=UTC)
 
 
 async def test_a_listed_lan_from_before_addresses_can_be_given_one(client: httpx.AsyncClient):
@@ -553,21 +763,17 @@ async def test_a_new_address_that_isnt_found_or_picked_changes_nothing(
     assert (await shown_place(client), await seen_address(client, host, event_id)) == before
 
 
-async def test_an_address_where_the_event_would_end_before_it_starts_is_refused(
+async def test_a_start_late_on_the_last_day_stays_on_it_in_a_timezone_further_east(
     client: httpx.AsyncClient,
 ):
     host = await create_account("host")
     event_id = await published(client, host, LISTED_LAN | IN_CHICAGO)
-    before = await shown_place(client), await seen_address(client, host, event_id)
     reference = await reference_to(client, host, CONVENTION_CENTER_ADDRESS)
 
-    refused = await change_address(client, host, event_id, CONVENTION_CENTER_ADDRESS, reference)
+    json_object(await change_address(client, host, event_id, CONVENTION_CENTER_ADDRESS, reference))
 
-    assert_refused_for(
-        refused,
-        {"address": "In this address's timezone, the event would end before the day it starts."},
-    )
-    assert (await shown_place(client), await seen_address(client, host, event_id)) == before
+    assert await shown_place(client) == ("Columbus, OH", 39.9702, -83.0007, "January 4, 2030")
+    assert await start_of(client, host, event_id) == datetime(2030, 1, 5, 4, 30, tzinfo=UTC)
 
 
 async def test_a_looked_up_address_cant_be_changed_as_free_text(client: httpx.AsyncClient):

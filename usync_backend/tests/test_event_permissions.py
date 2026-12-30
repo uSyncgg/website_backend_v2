@@ -162,6 +162,14 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "move_listed_start_once_started": {
         "listed": OWNER_OR_STAFF | {"event_owner": CANT_MOVE_START},
     },
+    # Which moves its start.
+    "move_to_another_timezone": {
+        "hosted": managers(NOT_FOUND, ALLOWED),
+        "listed": OWNER_OR_STAFF,
+    },
+    "move_to_another_timezone_once_started": {
+        "listed": OWNER_OR_STAFF | {"event_owner": CANT_MOVE_START},
+    },
     "see_listed_details": staff_route(hosted=HOSTED_NOT_LISTED),
     "delay": managing(),
     # Only staff can move the start of a LAN that has already started.
@@ -471,8 +479,14 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
         "change_images_of_unowned_event",
         "edit_listed_event",
         "move_listed_start_once_started",
+        "move_to_another_timezone_once_started",
     ),
-    "move_listed_start": ("move_listed_start", "move_listed_start_once_started"),
+    "move_listed_start": (
+        "move_listed_start",
+        "move_listed_start_once_started",
+        "move_to_another_timezone_once_started",
+    ),
+    "move_hosted_start": ("move_to_another_timezone",),
     "delay_any_lan": ("delay", "delay_once_its_lan_started"),
     "post_hosted_event": (
         "post_hosted_event",

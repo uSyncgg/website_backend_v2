@@ -99,6 +99,13 @@ async def entry_accounts(
     return out
 
 
+async def accounts_entered(event_id: uuid.UUID, db: AsyncSession) -> set[str]:
+    """Everyone who hears about any of the event's entrants (entry_accounts)."""
+
+    accounts = await entry_accounts(await entries_of(event_id, db), db)
+    return set[str]().union(*accounts.values())
+
+
 async def leader_accounts(
     entries: list[BracketEntries], db: AsyncSession
 ) -> dict[uuid.UUID, set[str]]:
