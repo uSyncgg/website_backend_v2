@@ -11,7 +11,7 @@ from app.models.host_data import Events, PrizeBasis, TournamentEvents
 from app.models.users import Profiles
 from app.schemas.event_conversion import ConversionForm
 from app.schemas.event_drafts import HostedDraftFields
-from app.schemas.form_reading import ReadForm
+from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.services import brackets
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account
@@ -97,7 +97,7 @@ async def convert_to_hosted(
     await lock_account(uuid.UUID(user_id), db)
     event = (await _event_to_convert(user_id, event_id, db, lock=True)).event
     problems = FieldProblems()
-    form = sent.fields_reporting(problems, "The {field} you entered can't be used. Enter it again.")
+    form = sent.fields_reporting(problems, UNUSABLE_VALUE)
     bracket = await brackets.host_listed_event(
         user_id, event, await _hosted_form(form, event, db), db, problems=problems
     )
