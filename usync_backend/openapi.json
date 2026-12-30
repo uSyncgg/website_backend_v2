@@ -996,7 +996,7 @@
           "Events"
         ],
         "summary": "Upload Event Image",
-        "description": "Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed\nevent's owner can, until it's over. A hosted event's owner, event admins and uSync staff can,\nuntil it has paid out. None can once it's cancelled. Returns both of the event's own images.\n\n::param event_id the event's own id, or its bracket's public id",
+        "description": "Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed\nevent's owner can, until it's over. A hosted event's owner, event admins and uSync staff can,\nuntil it has paid out. uSync staff can change those of a listed event with no owner too, even\nonce it's over. Nobody can once it's cancelled. Returns both of the event's own images.\n\n::param event_id the event's own id, or its bracket's public id",
         "operationId": "upload_event_image_events__event_id__images__image__put",
         "security": [
           {
@@ -2166,6 +2166,51 @@
             "HTTPBearer": []
           }
         ]
+      },
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Adminpostlisting",
+        "description": "Posts a listed LAN or convention, live at once, with no owner and no host profile. It can\nalready be underway, but not over. Upload its images afterwards, with\nPUT /events/{event_id}/images/{image}. A 422 lists every problem in `errors`, each with the field\nit's on, and posts nothing; one on `allowDuplicate` names an event with the same name, game and\ntype. 503 if the address search is down. Audit logged.",
+        "operationId": "adminPostListing_admin_events_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffListingForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedEventOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/admin/accounts": {
@@ -3246,6 +3291,331 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminWithdrawalOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/league-parents": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Create League Parent",
+        "description": "Creates a League Parent, live at once. uSync makes its URL from its name. It isn't verified\nunless the form says so. A 422 lists every problem in `errors`, each with the field it's on.\nAudit logged.",
+        "operationId": "create_league_parent_admin_league_parents_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeagueParentForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeagueParentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/admin/league-parents/{parent_id}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Get League Parent",
+        "description": "A League Parent's current values, to edit. GET /admin/events lists them with their ids.",
+        "operationId": "get_league_parent_admin_league_parents__parent_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "parent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Parent Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeagueParentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Edit League Parent",
+        "description": "Changes the fields sent and keeps the rest. Its divisions follow a new name. The URL never\nchanges, nor does the game while it has divisions. A null clears the SEO text. A 422 is as when\ncreating one. Audit logged with the old and new values.",
+        "operationId": "edit_league_parent_admin_league_parents__parent_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "parent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Parent Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeagueParentForm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeagueParentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Delete League Parent",
+        "description": "Deletes a League Parent for good. 409 while it has divisions, past and cancelled ones included.\nAudit logged.",
+        "operationId": "delete_league_parent_admin_league_parents__parent_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "parent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Parent Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/league-parents/{parent_id}/images/{image}": {
+      "put": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Upload League Parent Image",
+        "description": "Uploads or replaces a League Parent's Banner or Header Image, as on an event. Its header shows\neven if it isn't verified. Returns both of its own images. Audit logged.",
+        "operationId": "upload_league_parent_image_admin_league_parents__parent_id__images__image__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "parent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Parent Id"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "banner",
+                "header"
+              ],
+              "type": "string",
+              "title": "Image"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_league_parent_image_admin_league_parents__parent_id__images__image__put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnImagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Remove League Parent Image",
+        "description": "Removes the image, so uSync's default shows instead. Returns both of its own images. Audit\nlogged.",
+        "operationId": "remove_league_parent_image_admin_league_parents__parent_id__images__image__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "parent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Parent Id"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "banner",
+                "header"
+              ],
+              "type": "string",
+              "title": "Image"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnImagesOut"
                 }
               }
             }
@@ -8053,6 +8423,20 @@
         ],
         "title": "Body_upload_event_image_events__event_id__images__image__put"
       },
+      "Body_upload_league_parent_image_admin_league_parents__parent_id__images__image__put": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_league_parent_image_admin_league_parents__parent_id__images__image__put"
+      },
       "BracketOut": {
         "properties": {
           "status": {
@@ -8834,19 +9218,6 @@
       },
       "ConversionForm": {
         "properties": {
-          "hostProfile": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hostprofile"
-          },
           "gameTitle": {
             "anyOf": [
               {
@@ -8907,6 +9278,19 @@
               }
             ],
             "title": "Bestof"
+          },
+          "hostProfile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostprofile"
           },
           "entryFeeCents": {
             "anyOf": [
@@ -10071,19 +10455,6 @@
       },
       "EventDraftForm": {
         "properties": {
-          "hostProfile": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hostprofile"
-          },
           "gameTitle": {
             "anyOf": [
               {
@@ -10144,21 +10515,6 @@
               }
             ],
             "title": "Bestof"
-          },
-          "hosting": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "listed",
-                  "hosted"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hosting"
           },
           "eventType": {
             "anyOf": [
@@ -10226,6 +10582,34 @@
               }
             ],
             "title": "Startsat"
+          },
+          "hostProfile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostprofile"
+          },
+          "hosting": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "listed",
+                  "hosted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosting"
           },
           "entryFeeCents": {
             "anyOf": [
@@ -12973,6 +13357,169 @@
         "title": "LansOut",
         "description": "Validation class for the response payload information related to the /events/lans endpoint."
       },
+      "LeagueParentForm": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "game": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game"
+          },
+          "leagueType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "high_school",
+                  "collegiate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaguetype"
+          },
+          "verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified"
+          },
+          "seoTitle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seotitle"
+          },
+          "seoDescription": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seodescription"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LeagueParentForm",
+        "description": "What uSync staff fill in for a League Parent. A new one needs a name, game and league type. An\nedit keeps what it doesn't send. A key it doesn't know is refused, so nobody thinks they changed\nthe URL."
+      },
+      "LeagueParentOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "game": {
+            "type": "string",
+            "title": "Game"
+          },
+          "leagueType": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "high_school",
+              "collegiate"
+            ],
+            "title": "Leaguetype"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "seoTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seotitle"
+          },
+          "seoDescription": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seodescription"
+          },
+          "bannerImg": {
+            "type": "string",
+            "title": "Bannerimg"
+          },
+          "headerImg": {
+            "type": "string",
+            "title": "Headerimg"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "game",
+          "leagueType",
+          "verified",
+          "path",
+          "seoTitle",
+          "seoDescription",
+          "bannerImg",
+          "headerImg"
+        ],
+        "title": "LeagueParentOut"
+      },
       "LeagueParentsOut": {
         "properties": {
           "event_id": {
@@ -14747,6 +15294,48 @@
         "title": "ReadForm",
         "description": "::param _unusable the keys left out of the fields because their types refuse their values"
       },
+      "ReadForm_LeagueParentForm_": {
+        "properties": {
+          "_fields": {
+            "$ref": "#/components/schemas/LeagueParentForm"
+          },
+          "_unusable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unusable",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "_fields"
+        ],
+        "title": "ReadForm",
+        "description": "::param _unusable the keys left out of the fields because their types refuse their values"
+      },
+      "ReadForm_StaffListingForm_": {
+        "properties": {
+          "_fields": {
+            "$ref": "#/components/schemas/StaffListingForm"
+          },
+          "_unusable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unusable",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "_fields"
+        ],
+        "title": "ReadForm",
+        "description": "::param _unusable the keys left out of the fields because their types refuse their values"
+      },
       "ReceiptOut": {
         "properties": {
           "payment_status": {
@@ -15113,19 +15702,6 @@
       },
       "SavedDraftFields": {
         "properties": {
-          "hostProfile": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hostprofile"
-          },
           "gameTitle": {
             "anyOf": [
               {
@@ -15186,21 +15762,6 @@
               }
             ],
             "title": "Bestof"
-          },
-          "hosting": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "listed",
-                  "hosted"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hosting"
           },
           "eventType": {
             "anyOf": [
@@ -15268,6 +15829,34 @@
               }
             ],
             "title": "Startsat"
+          },
+          "hostProfile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostprofile"
+          },
+          "hosting": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "listed",
+                  "hosted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosting"
           },
           "entryFeeCents": {
             "anyOf": [
@@ -15828,6 +16417,397 @@
           "required"
         ],
         "title": "SignupQuestionData"
+      },
+      "StaffListingForm": {
+        "properties": {
+          "gameTitle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gametitle"
+          },
+          "gameMode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gamemode"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(pc_allowed|console_only)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "teamSize": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([1-9]|10)v([1-9]|10)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teamsize"
+          },
+          "bestOf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bestof"
+          },
+          "eventType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "league",
+                  "lan",
+                  "tournament",
+                  "convention"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eventtype"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "game": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game"
+          },
+          "startsAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startsat"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[^\\d,\\r\\n\\t]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "externalUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Externalurl"
+          },
+          "entryFeeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entryfeecents"
+          },
+          "prizeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizecents"
+          },
+          "prizeBasis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "guaranteed",
+                  "entrant_based"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizebasis"
+          },
+          "regions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "ALL",
+                    "NA",
+                    "USA",
+                    "EU",
+                    "UK",
+                    "APAC",
+                    "OCE",
+                    "SA",
+                    "ME"
+                  ]
+                },
+                "type": "array",
+                "maxItems": 9
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regions"
+          },
+          "skills": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skills"
+          },
+          "endDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enddate"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 601,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference",
+            "description": "The match picked for `address`, from POST /addresses/search. Without one, the city, state and timezone are entered by hand"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 300,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details",
+            "description": "Shown instead of the description and team size"
+          },
+          "feeDetails": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 300,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedetails",
+            "description": "Shown instead of the entry fee and prize. Needed if there's no entry fee"
+          },
+          "verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified",
+            "description": "Not verified unless it's true"
+          },
+          "seoTitle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seotitle",
+            "description": "Built from the event if it's blank"
+          },
+          "seoDescription": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seodescription",
+            "description": "Built from the event if it's blank"
+          },
+          "allowDuplicate": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowduplicate",
+            "description": "Post it even if an event with the same name, game and type is listed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StaffListingForm",
+        "description": "A key it doesn't know is refused, so a typo can't leave something out of the event."
       },
       "StaffPassBracket": {
         "properties": {

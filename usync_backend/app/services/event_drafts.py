@@ -23,7 +23,7 @@ from supabase import AsyncClient
 from app.core import clock
 from app.core.dependencies import AfterCommit
 from app.core.errors import Conflict, FieldProblems, NotFound
-from app.models.host_data import EventDrafts, Events, Hosting
+from app.models.host_data import EventDrafts, Events
 from app.schemas.addresses import AddressPickIn, PickedAddressFields
 from app.schemas.event_drafts import (
     EventDraftForm,
@@ -43,7 +43,7 @@ from app.services import (
     listed_publishing,
 )
 from app.services.account_lock import lock_account
-from app.services.event_identity import path_of
+from app.services.event_identity import PublishedEventView, published_view
 from app.services.event_images import ChangedImages, EventFile, EventImage
 
 # Draft Events (GLOSSARY.md). Only the account that started a draft can see or change it, and
@@ -60,12 +60,6 @@ class DraftEventView(TypedDict):
     form: SavedDraftFields
     createdAt: datetime
     updatedAt: datetime
-
-
-class PublishedEventView(TypedDict):
-    id: uuid.UUID
-    hosting: Hosting
-    path: str
 
 
 async def start_draft(user_id: str, form: EventDraftForm, db: AsyncSession) -> DraftEventView:
@@ -219,7 +213,7 @@ async def publish(
     event = await _create_event(user_id, draft, db, openai)
     event_images.set_images(event, _images_of(draft))
     await db.delete(draft)
-    published = _published_view(event)
+    published = published_view(event)
     await db.commit()
     after_commit.listing_caches.clear()
     return published
@@ -384,12 +378,6 @@ def _view(draft: EventDrafts) -> DraftEventView:
         "createdAt": draft.created_at,
         "updatedAt": draft.updated_at,
     }
-
-
-def _published_view(event: Events) -> PublishedEventView:
-    if event.hosting is None:
-        raise ValueError(f"Event {event.id} was published with no hosting")
-    return {"id": event.id, "hosting": event.hosting, "path": path_of(event)}
 
 
 def _readable(draft: EventDrafts) -> SavedDraftFields:

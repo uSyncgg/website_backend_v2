@@ -265,6 +265,7 @@ RULES: dict[Action, Rule] = {
     ),
     # Only the owner's: a listed LAN's event admins and staff run its bracket, not its listing.
     "edit_listed_details": Rule(OWNER, EVENT_NOT_FOUND),
+    "edit_unowned_details": Rule(STAFF, EVENT_NOT_FOUND),
     "delay": _managing(),
     # Staff delay hosted events as their event admins do (delay).
     "delay_any_lan": Rule(frozenset(), EVENT_NOT_FOUND, STAFF),
@@ -333,6 +334,8 @@ RULES: dict[Action, Rule] = {
         barred=frozenset({"without_bracket_hosting"}),
         barred_refusal=Refusal(NotAllowed, "Bracket hosting is turned off for this profile."),
     ),
+    "manage_league_parent": Rule(STAFF, STAFF_ONLY),
+    "post_unowned_event": Rule(STAFF, STAFF_ONLY),
     **ENTRANT_RULES,
     "create_listed_bracket": Rule(STAFF, STAFF_ONLY),
     "see_listed_bracket_entrants": Rule(STAFF, STAFF_ONLY),
@@ -595,9 +598,17 @@ def deleting(actor: Actor) -> lifecycle.WholeEventAction:
 
 
 def editing_details(target: EventAndBracket) -> lifecycle.WholeEventAction:
-    """Which action changes the whole event's details, such as its images."""
+    """Which action changes the whole event's details, such as its address."""
 
     return "edit_listed_details" if target.event.hosting == "listed" else "edit_details"
+
+
+def changing_images(target: EventAndBracket) -> lifecycle.WholeEventAction:
+    """editing_details, for the event's images: uSync staff change those of a listing with no owner."""
+
+    if target.event.hosting == "listed" and target.event.user_id is None:
+        return "edit_unowned_details"
+    return editing_details(target)
 
 
 async def whole_event_for_action(
@@ -734,6 +745,15 @@ async def require_posting_as(
     if refusal is not None:
         _raise(refusal, host_profile_only=occasion.host_profile_only)
     return profile
+
+
+async def require_staff_action(
+    user_id: str, action: Literal["post_unowned_event", "manage_league_parent"], db: AsyncSession
+) -> None:
+    """For an action on no existing event, so being uSync staff is the only role that counts."""
+
+    staff_roles, money_access = await _staff(user_id, db)
+    require(Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=False), action)
 
 
 def is_own_host_profile(user_id: str, profile: Profiles) -> bool:

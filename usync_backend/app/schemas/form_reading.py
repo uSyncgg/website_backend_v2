@@ -12,6 +12,9 @@ from app.schemas.brackets import CamelModel
 # the service. Read here, a value its type refuses becomes one more problem for the service to
 # report, instead of hiding the problems it would have found.
 
+# For ReadForm.fields_reporting, when the form comes with the request rather than from a saved draft.
+UNUSABLE_VALUE = "The {field} you entered can't be used. Enter it again."
+
 
 @dataclass(frozen=True)
 class ReadForm[Fields: CamelModel]:

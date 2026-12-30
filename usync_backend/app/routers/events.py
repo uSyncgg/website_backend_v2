@@ -45,6 +45,7 @@ from app.services.event_pages import lan_information_page, tournament_informatio
 from app.services.events import (
     EventUnion,
     get_all_lans,
+    get_current_divisions,
     get_event_by_path,
     get_lans,
     get_league_children,
@@ -103,8 +104,8 @@ async def league_information(
     parent = await get_league_parent(path, game, db)
 
     if parent:
-        events = await get_league_children(game, parent.name, db)
-        return league_parent_page(parent, events)
+        divisions = await get_current_divisions(game, parent.name, db)
+        return league_parent_page(parent, divisions or [])
 
     return await get_league_information(path, game, db)
 
@@ -397,7 +398,8 @@ async def upload_event_image(
     """
     Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed
     event's owner can, until it's over. A hosted event's owner, event admins and uSync staff can,
-    until it has paid out. None can once it's cancelled. Returns both of the event's own images.
+    until it has paid out. uSync staff can change those of a listed event with no owner too, even
+    once it's over. Nobody can once it's cancelled. Returns both of the event's own images.
 
     ::param event_id the event's own id, or its bracket's public id
     """

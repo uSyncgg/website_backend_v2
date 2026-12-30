@@ -144,6 +144,12 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "hosted": managers(NOT_FOUND, ALLOWED),
         "listed": row(NOT_FOUND, event_owner=ALLOWED),
     },
+    # A listed event with no owner is uSync's. A hosted one is still run by its event admins and
+    # staff.
+    "change_images_of_unowned_event": {
+        "hosted": managers(NOT_FOUND, ALLOWED) | {"event_owner": NOT_FOUND},
+        "listed": row(NOT_FOUND, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
     "delay": managing(),
     # Only staff can move the start of a LAN that has already started.
     "delay_once_its_lan_started": {
@@ -193,6 +199,12 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "post_listed_event_with_bracket_hosting_off": {
         "hosted": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
     },
+    # Not an event, so the world's doesn't matter.
+    "manage_league_parent": {
+        "hosted": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
+    # One with no owner, from no profile.
+    "post_unowned_event": staff_route(),
     # Once its owner has cancelled it, before it began.
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
@@ -431,9 +443,15 @@ CASES = [
 ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "manage_event": ("event_page", "event_lists"),
     "act_as_event_owner": ("event_page", "event_lists"),
-    "edit_details": ("edit_description", "edit_other_details", "change_images"),
+    "edit_details": (
+        "edit_description",
+        "edit_other_details",
+        "change_images",
+        "change_images_of_unowned_event",
+    ),
     "change_hosts_money": ("edit_other_details", "open_sign_ups"),
     "edit_listed_details": ("change_images",),
+    "edit_unowned_details": ("change_images_of_unowned_event",),
     "delay_any_lan": ("delay", "delay_once_its_lan_started"),
     "post_hosted_event": (
         "post_hosted_event",
@@ -537,8 +555,8 @@ def staff_can_more_than_strangers(action: str, kind: EventKind, role: StaffRole)
 
 def entered_staff_outcome(action: str, kind: EventKind, staff: EnteredStaff) -> Outcome:
     outcomes = PERMISSIONS[action][kind]
-    if action == "staff_create_listed_bracket":
-        # Of another LAN, which they aren't entered in.
+    if action in ("staff_create_listed_bracket", "post_unowned_event", "manage_league_parent"):
+        # Of another LAN, a new event, or no event at all, so not one they're entered in.
         return outcomes[staff.role]
     if outcomes[staff.role] == NOT_A_LISTED_BRACKET:
         # The route has no such event, whoever asks.

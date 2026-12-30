@@ -29,6 +29,7 @@ from app.schemas.event_drafts import (
 )
 from app.schemas.event_images import OwnImagesOut
 from app.services import event_drafts
+from app.services.event_identity import PublishedEventView
 from app.services.event_images import EventImage
 
 # Draft Events. A draft is its owner's alone, so anyone else gets a 404. Forms leave out what the
@@ -152,7 +153,7 @@ async def publishEventDraft(
     db: AsyncSession = Depends(get_db),
     openai: AsyncOpenAI = Depends(get_openai),
     after_commit: AfterCommit = Depends(get_after_commit),
-) -> event_drafts.PublishedEventView:
+) -> PublishedEventView:
     """
     Publishes the draft as an event with the same id, and deletes the draft. A 422 lists every
     problem with the draft in `errors`, each with the field it's on, and leaves the draft as it was.

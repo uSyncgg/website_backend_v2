@@ -11,13 +11,14 @@ from supabase import AsyncClient
 
 from app.core.dependencies import AfterCommit
 from app.core.settings import required_setting
-from app.models.host_data import Events
+from app.models.host_data import Events, LeagueParentEvents
 from app.schemas.event_images import OwnImagesOut
 from app.services.images import moderate_image, read_image_upload, remove_images, store_image
 
-# Banner and Header Images (GLOSSARY.md), on Draft Events and published ones. An event's uploads are
-# in a folder named by its id, which a Draft Event keeps when it's published. Listings uSync wrote
-# can link to files elsewhere in the bucket, which they share, so those are never deleted.
+# Banner and Header Images (GLOSSARY.md), on Draft Events, published ones and League Parents. Each
+# one's uploads are in a folder named by its id, which a Draft Event keeps when it's published.
+# Listings uSync wrote can link to files elsewhere in the bucket, which they share, so those are
+# never deleted.
 
 EventImage = Literal["banner", "header"]
 # The path of a file in its event's own folder. Only own_files makes one, so nothing else can be
@@ -52,9 +53,12 @@ class ChangedImages:
     is_published: bool
 
 
-class ShownImages(TypedDict):
+class ShownParentImages(TypedDict):
     banner_img: str
     header_img: str
+
+
+class ShownImages(ShownParentImages):
     header_img_is_default: bool
 
 
@@ -72,7 +76,20 @@ def shown_images(event: Events) -> ShownImages:
     }
 
 
-def own_images(event: Events) -> dict[EventImage, str]:
+def shown_parent_images(parent: LeagueParentEvents) -> ShownParentImages:
+    """
+    shown_images for a League Parent. Its own header shows even if it isn't verified, as only uSync
+    staff can give it one.
+    """
+
+    own = own_images(parent)
+    return {
+        "banner_img": own.get("banner") or _public_url(_DEFAULT_BANNER),
+        "header_img": own.get("header") or _public_url(_DEFAULT_HEADER),
+    }
+
+
+def own_images(event: Events | LeagueParentEvents) -> dict[EventImage, str]:
     """
     The images the event has instead of uSync's defaults, uploaded or linked by uSync. A header is
     included even if the event isn't verified, so doesn't show it.
@@ -149,9 +166,11 @@ async def _follow_up(changed: ChangedImages, after_commit: AfterCommit) -> None:
     await delete_files(changed.unused, after_commit.supabase)
 
 
-def set_images(event: Events, images: Mapping[EventImage, str | None]) -> ChangedImages:
+def set_images(
+    event: Events | LeagueParentEvents, images: Mapping[EventImage, str | None]
+) -> ChangedImages:
     """
-    Changes a published event's images, None being no image, and leaves the rest. The caller has
+    Changes a published event's or League Parent's images, None being no image, and leaves the rest. The caller has
     locked the event, and commits.
     """
 
