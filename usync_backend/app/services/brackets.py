@@ -275,6 +275,7 @@ class HostedEventView(EventImagesView, event_identity.PlaceView):
     platform: str
     restrictions: list[str]
     startsAt: str
+    timezone: str | None
     locationType: str
     entryFee: str
     prize: str
@@ -737,6 +738,7 @@ async def _event_out(
         "platform": event.platform,
         "restrictions": event.restrictions or [],
         "startsAt": _iso(facts.starts_at),
+        "timezone": event.event.timezone,
         "locationType": event.location_type,
         **place,
         "entryFee": event.entry_fee,
