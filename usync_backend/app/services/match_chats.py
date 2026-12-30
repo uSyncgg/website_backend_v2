@@ -20,10 +20,9 @@ from app.models.brackets import (
 from app.models.chat import ChatMembers, Chats, MatchChats
 from app.models.users import Profiles
 from app.services import bracket_access as access
-from app.services import chats
+from app.services import chats, staff_changes
 from app.services import event_issues as issues
 from app.services import event_permissions as permissions
-from app.services import staff_changes
 
 # Match chats (GLOSSARY.md "Match Chat"): one per bracket match, between the picked players of
 # both sides, which the event's host, its accepted admins and uSync staff can join.

@@ -26,8 +26,8 @@ from app.services.notifications import notify
 # The per-event admin queue. Anything that needs the host or an admin - a disputed score, a
 # one-sided report nobody answered for 5 minutes, a no-show, a dispute after a team advanced, a
 # match nobody has reported for an hour (a week in leagues) -
-# goes in as an issue, oldest first, and the host and admins are notified. Only they
-# and uSync staff see it.
+# goes in as an issue, oldest first, and the host and admins are notified. Only they and uSync
+# staff see it.
 #
 # Every state change is one conditional UPDATE, so concurrent clicks can't both win:
 # - claim ("go to issue") only takes an OPEN issue;

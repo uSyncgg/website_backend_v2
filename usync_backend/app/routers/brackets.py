@@ -52,7 +52,8 @@ from app.services.sitemap import invalidate_sitemap_cache
 
 # Bracket hosting. Event routes return the event as the bracket pages use it (EventOut), with
 # canManage / viewerEntrantId / viewerCanAct and the viewer's view of each match filled in for
-# the signed in account. Host / admin routes also let uSync staff in, and 404 for anyone else. Lists are pages of summaries.
+# the signed in account. Host / admin routes also let uSync staff in, and 404 for anyone else.
+# Lists are pages of summaries.
 router = APIRouter(prefix="/brackets", tags=["Brackets"])
 notifications_router = APIRouter(prefix="/notifications", tags=["Notifications"])
 
