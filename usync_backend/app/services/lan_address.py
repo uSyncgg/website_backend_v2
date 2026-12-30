@@ -183,6 +183,12 @@ def address_to_publish(form: PickedAddressFields) -> LanAddress:
     return LanAddress(typed, place)
 
 
+def timezone_of(form: PickedAddressFields) -> str | None:
+    """The timezone an event with this form would have, if the form has one yet."""
+
+    return form.address_match.timezone if form.address_match else form.timezone
+
+
 def _city_by_hand(form: PickedAddressFields) -> _CityByHand:
     problems = FieldProblems()
     with problems.gathering():

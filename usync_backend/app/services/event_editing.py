@@ -26,7 +26,7 @@ async def upload_image(
     """::param event_id the event's own id, or its bracket's public id"""
 
     acting = await permissions.whole_event_for_action(
-        user_id, event_id, permissions.editing_details, db, lock=False
+        user_id, event_id, permissions.changing_images, db, lock=False
     )
     own_id = acting.target.event.id
 
@@ -58,7 +58,7 @@ async def set_image(
     """
 
     acting = await permissions.whole_event_for_action(
-        user_id, event_id, permissions.editing_details, db
+        user_id, event_id, permissions.changing_images, db
     )
     return event_images.set_images(acting.target.event, {image: url})
 

@@ -69,7 +69,6 @@ SkillLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=
 class EventSetupFields(EventFields):
     """What every form that posts or converts an event has, each field checked on its own."""
 
-    host_profile: ProfilePublicId | None = None
     game_title: GameDetailKey | None = None
     game_mode: GameDetailKey | None = None
     platform: PlatformKey | None = None
@@ -77,7 +76,13 @@ class EventSetupFields(EventFields):
     best_of: BestOf | None = None
 
 
-class HostedSetupFields(MoneySettings, EventSetupFields):
+class HostProfileFields(EventFields):
+    """Who an event is posted or converted by. One uSync staff post has no host profile."""
+
+    host_profile: ProfilePublicId | None = None
+
+
+class HostedSetupFields(MoneySettings, HostProfileFields, EventSetupFields):
     """What a host settles for uSync to run their event, whether they publish or convert it."""
 
     # Looser than what a hosted event may charge, which publishing and converting check: the form
@@ -96,7 +101,18 @@ class HostedSetupFields(MoneySettings, EventSetupFields):
     signup_form: SignupForm | None = None
 
 
-class SharedDraftFields(EventSetupFields):
+class SharedEventFields(EventSetupFields):
+    """What a form has for a new event of any kind, listed or hosted. Unset fields are missing."""
+
+    event_type: DraftEventType | None = None
+    name: EventName | None = None
+    description: EventDescription | None = None
+    game: GameKey | None = None
+    # Needs its UTC offset, or publishing couldn't tell whether it has passed.
+    starts_at: DraftStart | None = None
+
+
+class SharedDraftFields(HostProfileFields, SharedEventFields):
     """
     The fields of a Draft Event's form that both listed and hosted events use, each checked on its
     own. Unset fields aren't filled in yet. Keys it doesn't have are ignored, so an old draft can
@@ -104,12 +120,6 @@ class SharedDraftFields(EventSetupFields):
     """
 
     hosting: Hosting | None = None
-    event_type: DraftEventType | None = None
-    name: EventName | None = None
-    description: EventDescription | None = None
-    game: GameKey | None = None
-    # Needs its UTC offset, or publishing couldn't tell whether it has passed.
-    starts_at: DraftStart | None = None
 
 
 class HostedFormFields(AddressFields, HostedSetupFields, SharedDraftFields):
@@ -122,8 +132,8 @@ class HostedDraftFields(PickedAddressFields, HostedFormFields):
     """What publishing a hosted event reads from a draft."""
 
 
-class ListedFormFields(AddressFields, SharedDraftFields):
-    """What a host fills in for a listed event."""
+class ListedEventFields(AddressFields, SharedEventFields):
+    """What a listed event's form has, whether a host or uSync staff fill it in."""
 
     external_url: ExternalUrl | None = None
     entry_fee_cents: ListedCents | None = None
@@ -134,7 +144,15 @@ class ListedFormFields(AddressFields, SharedDraftFields):
     end_date: LastDay | None = None
 
 
-class ListedDraftFields(PickedAddressFields, ListedFormFields):
+class ListedFormFields(ListedEventFields, SharedDraftFields):
+    """What a host fills in for a listed event."""
+
+
+class PickedListedFields(PickedAddressFields, ListedEventFields):
+    """ListedEventFields with the match picked for the address: what posting a listed event reads."""
+
+
+class ListedDraftFields(PickedListedFields, ListedFormFields):
     """What publishing a listed event reads from a draft."""
 
 

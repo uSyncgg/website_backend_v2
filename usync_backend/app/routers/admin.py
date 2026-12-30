@@ -18,6 +18,8 @@ from app.core.dependencies import (
 from app.core.limiter import MODERATE, limiter
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
 from app.schemas.bracket_responses import EventOut
+from app.schemas.event_drafts import PublishedEventOut
+from app.schemas.staff_listings import SentStaffListing
 from app.schemas.staff_passes import (
     StaffPassBracket,
     StaffPassBracketCreate,
@@ -59,6 +61,7 @@ from app.services.brackets import (
     reset_playoff,
 )
 from app.services.event_cancelling import CancelledEvent, cancel_as_staff
+from app.services.event_identity import PublishedEventView
 from app.services.listed_brackets import (
     add_entrant,
     change_entrant,
@@ -68,6 +71,7 @@ from app.services.listed_brackets import (
 )
 from app.services.lookups import format_options
 from app.services.playoff_seeding import check_playoff, playoff_preview
+from app.services.staff_listings import post_listing
 from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
@@ -113,6 +117,27 @@ async def adminEvents(
     """
 
     return await get_admin_events(db)
+
+
+@router.post("/events", response_model=PublishedEventOut, status_code=status.HTTP_201_CREATED)
+@limiter.limit(MODERATE)
+async def adminPostListing(
+    request: Request,
+    response: Response,
+    body: SentStaffListing,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> PublishedEventView:
+    """
+    Posts a listed LAN or convention, live at once, with no owner and no host profile. It can
+    already be underway, but not over. Upload its images afterwards, with
+    PUT /events/{event_id}/images/{image}. A 422 lists every problem in `errors`, each with the field
+    it's on, and posts nothing; one on `allowDuplicate` names an event with the same name, game and
+    type. 503 if the address search is down. Audit logged.
+    """
+
+    return await post_listing(claims, body, db, after_commit)
 
 
 @router.get("/accounts", response_model=AdminAccountsOut)

@@ -73,6 +73,12 @@ class AddressMatchesOut(BaseModel):
     matches: list[AddressMatchOut]
 
 
+# An AddressMatchOut's.
+MatchReference = Annotated[
+    str, Field(min_length=1, max_length=longest_reference(MAX_ADDRESS_LENGTH))
+]
+
+
 class AddressPickIn(EventFields):
     """
     The match a host picked for an address. Anything else is refused, coordinates and timezone
@@ -82,10 +88,8 @@ class AddressPickIn(EventFields):
     model_config = ConfigDict(extra="forbid")
 
     address: TypedAddress = Field(description="What the host typed and searched for")
-    reference: str = Field(
-        min_length=1,
-        max_length=longest_reference(MAX_ADDRESS_LENGTH),
-        description="The picked match's `reference`, from POST /addresses/search",
+    reference: MatchReference = Field(
+        description="The picked match's `reference`, from POST /addresses/search"
     )
 
 

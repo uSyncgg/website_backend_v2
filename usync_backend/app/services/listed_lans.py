@@ -100,22 +100,8 @@ async def lan_or_404(lans: Select[tuple[LanEvents]], path: str, db: AsyncSession
     return lan
 
 
-def _is_host_posted(event: Events) -> bool:
-    """
-    Whether a listing was published from a Draft Event, so its page has to be written from what
-    its host filled in. Listings uSync wrote already say it all in their details.
-    """
-
-    # Publishing always stores an entry fee, 0 if it's free, and nothing else sets a listed
-    # event's. Its owner and host profile can't tell: claiming a listing gives it an owner, and
-    # deleting the account or profile takes them away.
-    return event.entry_fee_cents is not None
-
-
 def _details(event: Events) -> list[str]:
-    if not _is_host_posted(event):
-        return event.details
-    return host_written_details(event)
+    return event.details or host_written_details(event)
 
 
 def host_written_details(event: Events) -> list[str]:
@@ -128,11 +114,13 @@ def host_written_details(event: Events) -> list[str]:
 
 
 def _fee_details(event: Events) -> list[str]:
-    if not _is_host_posted(event):
+    if event.fee_details:
         return event.fee_details
-    lines = [
-        entry_fee_line(event.entry_fee_cents, payer="person" if is_convention(event) else "player")
-    ]
+    lines: list[str] = []
+    # Older listings can have neither bullets nor an entry fee, which doesn't make them free.
+    if event.entry_fee_cents is not None:
+        payer = "person" if is_convention(event) else "player"
+        lines.append(entry_fee_line(event.entry_fee_cents, payer=payer))
     if event.prize_cents:
         lines.append(prize_line(event.prize_cents, event.prize_basis))
     return lines
