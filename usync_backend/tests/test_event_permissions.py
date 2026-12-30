@@ -123,6 +123,11 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "hosted": managers(NOT_FOUND, ALLOWED, "hosted"),
         "listed": row(NOT_FOUND, event_owner=ALLOWED),
     },
+    # A listed event with no owner is uSync's. A hosted one is still run by its event admins.
+    "change_images_of_unowned_event": {
+        "hosted": row(NOT_FOUND, accepted_event_admin=ALLOWED),
+        "listed": row(NOT_FOUND, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
     "delay": managing(),
     # Only staff can move the start of a LAN that has already started.
     "delay_once_its_lan_started": {
@@ -175,6 +180,8 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "post_listed_event_with_bracket_hosting_off": {
         "hosted": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
     },
+    # One with no owner, from no profile.
+    "post_unowned_event": staff_route(),
     # Once its owner has cancelled it, before it began.
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
@@ -413,8 +420,9 @@ CASES = [
 ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "manage_event": ("event_page", "event_lists"),
     "act_as_event_owner": ("event_page", "event_lists"),
-    "edit_details": ("edit_other_details", "change_images"),
+    "edit_details": ("edit_other_details", "change_images", "change_images_of_unowned_event"),
     "edit_listed_details": ("change_images",),
+    "edit_unowned_details": ("change_images_of_unowned_event",),
     "delay_any_lan": ("delay", "delay_once_its_lan_started"),
     "post_hosted_event": (
         "post_hosted_event",

@@ -996,7 +996,7 @@
           "Events"
         ],
         "summary": "Upload Event Image",
-        "description": "Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed\nevent's owner can, until it's over, and a hosted event's owner and event admins, until it has\npaid out. Neither can once it's cancelled. Returns both of the event's own images.\n\n::param event_id the event's own id, or its bracket's public id",
+        "description": "Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed\nevent's owner can, until it's over, and a hosted event's owner and event admins, until it has\npaid out. uSync staff can change those of a listed event with no owner, even once it's over.\nNobody can once it's cancelled. Returns both of the event's own images.\n\n::param event_id the event's own id, or its bracket's public id",
         "operationId": "upload_event_image_events__event_id__images__image__put",
         "security": [
           {
@@ -2156,6 +2156,51 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminEventsOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Adminpostlisting",
+        "description": "Posts a listed LAN or convention, live at once, with no owner and no host profile. It can\nalready be underway, but not over. Upload its images afterwards, with\nPUT /events/{event_id}/images/{image}. A 422 lists every problem in `errors`, each with the field\nit's on, and posts nothing; one on `allowDuplicate` names an event with the same name, game and\ntype. 503 if the address search is down. Audit logged.",
+        "operationId": "adminPostListing_admin_events_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffListingForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedEventOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -8834,19 +8879,6 @@
       },
       "ConversionForm": {
         "properties": {
-          "hostProfile": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hostprofile"
-          },
           "gameTitle": {
             "anyOf": [
               {
@@ -8907,6 +8939,19 @@
               }
             ],
             "title": "Bestof"
+          },
+          "hostProfile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostprofile"
           },
           "entryFeeCents": {
             "anyOf": [
@@ -10071,19 +10116,6 @@
       },
       "EventDraftForm": {
         "properties": {
-          "hostProfile": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hostprofile"
-          },
           "gameTitle": {
             "anyOf": [
               {
@@ -10144,21 +10176,6 @@
               }
             ],
             "title": "Bestof"
-          },
-          "hosting": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "listed",
-                  "hosted"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hosting"
           },
           "eventType": {
             "anyOf": [
@@ -10226,6 +10243,34 @@
               }
             ],
             "title": "Startsat"
+          },
+          "hostProfile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostprofile"
+          },
+          "hosting": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "listed",
+                  "hosted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosting"
           },
           "entryFeeCents": {
             "anyOf": [
@@ -14672,6 +14717,27 @@
         "title": "ReadForm",
         "description": "::param _unusable the keys left out of the fields because their types refuse their values"
       },
+      "ReadForm_StaffListingForm_": {
+        "properties": {
+          "_fields": {
+            "$ref": "#/components/schemas/StaffListingForm"
+          },
+          "_unusable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unusable",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "_fields"
+        ],
+        "title": "ReadForm",
+        "description": "::param _unusable the keys left out of the fields because their types refuse their values"
+      },
       "ReceiptOut": {
         "properties": {
           "payment_status": {
@@ -15038,19 +15104,6 @@
       },
       "SavedDraftFields": {
         "properties": {
-          "hostProfile": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hostprofile"
-          },
           "gameTitle": {
             "anyOf": [
               {
@@ -15111,21 +15164,6 @@
               }
             ],
             "title": "Bestof"
-          },
-          "hosting": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "listed",
-                  "hosted"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hosting"
           },
           "eventType": {
             "anyOf": [
@@ -15193,6 +15231,34 @@
               }
             ],
             "title": "Startsat"
+          },
+          "hostProfile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostprofile"
+          },
+          "hosting": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "listed",
+                  "hosted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosting"
           },
           "entryFeeCents": {
             "anyOf": [
@@ -15753,6 +15819,397 @@
           "required"
         ],
         "title": "SignupQuestionData"
+      },
+      "StaffListingForm": {
+        "properties": {
+          "gameTitle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gametitle"
+          },
+          "gameMode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gamemode"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(pc_allowed|console_only)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "teamSize": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([1-9]|10)v([1-9]|10)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teamsize"
+          },
+          "bestOf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bestof"
+          },
+          "eventType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "league",
+                  "lan",
+                  "tournament",
+                  "convention"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eventtype"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "game": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game"
+          },
+          "startsAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startsat"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[^\\d,\\r\\n\\t]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "externalUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Externalurl"
+          },
+          "entryFeeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entryfeecents"
+          },
+          "prizeCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizecents"
+          },
+          "prizeBasis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "guaranteed",
+                  "entrant_based"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prizebasis"
+          },
+          "regions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "ALL",
+                    "NA",
+                    "USA",
+                    "EU",
+                    "UK",
+                    "APAC",
+                    "OCE",
+                    "SA",
+                    "ME"
+                  ]
+                },
+                "type": "array",
+                "maxItems": 9
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regions"
+          },
+          "skills": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skills"
+          },
+          "endDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enddate"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 601,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference",
+            "description": "The match picked for `address`, from POST /addresses/search. Without one, the city, state and timezone are entered by hand"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 300,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details",
+            "description": "Shown instead of the description and team size"
+          },
+          "feeDetails": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 300,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedetails",
+            "description": "Shown instead of the entry fee and prize. Needed if there's no entry fee"
+          },
+          "verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified",
+            "description": "Not verified unless it's true"
+          },
+          "seoTitle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seotitle",
+            "description": "Built from the event if it's blank"
+          },
+          "seoDescription": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seodescription",
+            "description": "Built from the event if it's blank"
+          },
+          "allowDuplicate": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowduplicate",
+            "description": "Post it even if an event with the same name, game and type is listed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StaffListingForm",
+        "description": "A key it doesn't know is refused, so a typo can't leave something out of the event."
       },
       "StaffPassBracket": {
         "properties": {
