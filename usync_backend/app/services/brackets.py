@@ -20,7 +20,7 @@ from app.core.errors import (
     NotFound,
     required,
 )
-from app.models.admin import MoneyRecord
+from app.models.admin import ActionDetails
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -1579,7 +1579,7 @@ async def update_event(
         await money.fund_guarantee(event, OPENING_SIGN_UPS, db)
     changes = old_and_new(before, await _edit_record(event, db))
     if changes:
-        await staff_changes.record_on_bracket(acting, action, "event_edit", db, changes)
+        await staff_changes.record_on_bracket(acting, "event_edit", db, changes)
     if "new_venue" in changes and event.event.event_type == "lan":
         lan = await db.get_one(LanEvents, event.event_id)
         await event_editing.tell_entrants_of_move(EventAndBracket(event.event, event), lan, db)
@@ -1600,7 +1600,7 @@ def _changes_hosts_money(body: EventUpdate, event: BracketEvents) -> bool:
     )
 
 
-async def _edit_record(event: BracketEvents, db: AsyncSession) -> MoneyRecord:
+async def _edit_record(event: BracketEvents, db: AsyncSession) -> ActionDetails:
     """Everything update_event can change, as the audit log says it."""
 
     return {
@@ -1671,7 +1671,7 @@ async def delay_start(
     # Not record_on_bracket: the start of a listed LAN's bracket is the LAN's own.
     await staff_changes.record(
         acting.actor,
-        permissions.delaying(acting.actor),
+        acting.action,
         EventAndBracket(event.event, event),
         "event_delay",
         db,
@@ -2136,7 +2136,7 @@ async def remove_entrant(
     if not entry or entry.event_id != event.id:
         raise HTTPException(status_code=404, detail="Entrant not found.")
     await staff_changes.record_on_bracket(
-        acting, "remove_entrant", "event_entrant_remove", db, {"entrant": entry.name}
+        acting, "event_entrant_remove", db, {"entrant": entry.name}
     )
     await _remove_entry(event, entry, db)
     return await _event_out(event, user_id, db)
@@ -2273,7 +2273,6 @@ async def save_draft(
     names = {str(entry.id): entry.name for entry in entries}
     await staff_changes.record_on_bracket(
         acting,
-        "save_draft",
         "event_draft_save",
         db,
         old_and_new(
@@ -2360,7 +2359,7 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
     ready = await bsync.create_matches(event, bracket, db)
     if not access.is_listed_lan_bracket(event):
         await play.notify_ready(db, event, ready)
-    await staff_changes.record_on_bracket(acting, "publish", "event_publish", db)
+    await staff_changes.record_on_bracket(acting, "event_publish", db)
     await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -2429,7 +2428,7 @@ async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> Hoste
 
     acting = await permissions.event_for_action(user_id, public_id, "reset_draft", db, lock=True)
     if acting.bracket:
-        await staff_changes.record_on_bracket(acting, "reset_draft", "event_draft_reset", db)
+        await staff_changes.record_on_bracket(acting, "event_draft_reset", db)
     await _throw_away_bracket(acting.event, acting.bracket, db, staff=None)
     return await _event_out(acting.event, user_id, db)
 

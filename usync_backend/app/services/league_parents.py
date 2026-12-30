@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.dependencies import AfterCommit, LoginClaims
 from app.core.errors import Conflict, FieldProblems, InvalidFields, NotFound, required
 from app.core.turns import take_turn
-from app.models.admin import MoneyRecord
+from app.models.admin import ActionDetails
 from app.models.games import Games
 from app.models.host_data import Events, LeagueEvents, LeagueParentEvents
 from app.schemas.event_images import OwnImagesOut
@@ -356,7 +356,7 @@ def _recorded(parent: LeagueParentEvents) -> dict[str, str | int | None]:
 
 
 def _log_edit(
-    staff: LoginClaims, parent: LeagueParentEvents, before: MoneyRecord, db: AsyncSession
+    staff: LoginClaims, parent: LeagueParentEvents, before: ActionDetails, db: AsyncSession
 ) -> None:
     """::param before _recorded, from before the edit. One that changed nothing isn't logged."""
 

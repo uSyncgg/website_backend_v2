@@ -13,7 +13,7 @@ from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.core.dependencies import LoginClaims
 from app.core.results import affected_rows
-from app.models.admin import MoneyRecord
+from app.models.admin import ActionDetails
 from app.models.brackets import BracketEvents
 from app.models.host_data import Events
 from app.models.users import UsersParent
@@ -631,7 +631,7 @@ async def manual_move(
     )
     await db.flush()
     await ledger.unfreeze_if_clear(wallet, db)
-    details: MoneyRecord = {
+    details: ActionDetails = {
         "account": str(user.id),
         "email": user.email,
         "amount_cents": amount_cents,
@@ -838,7 +838,7 @@ async def refund_deposit(
         reason=reason.strip() or None,
     )
     deposit.status = "refund_pending"
-    details: MoneyRecord = {
+    details: ActionDetails = {
         "deposit": str(deposit.id),
         "wallet": str(wallet.id),
         "amount_cents": deposit.amount_cents,

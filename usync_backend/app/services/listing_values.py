@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict
-from app.models.admin import MoneyRecord
+from app.models.admin import ActionDetails
 from app.models.games import GameModes, Games, GameTitles
 from app.models.host_data import (
     Events,
@@ -25,7 +25,7 @@ from app.services.listed_leagues import in_year_order
 
 # A listed event as its form would have it now: what an edit starts from (listed_editing), what the
 # audit log says of it before and after, and what uSync staff see before they edit it
-# (staff_listings).
+# (finding_listings).
 
 _FORM_TYPES: dict[EventType, DraftEventType] = {
     "league": "league",
@@ -126,7 +126,7 @@ async def listing_values(event_id: uuid.UUID, db: AsyncSession) -> ListingValues
     )
 
 
-def as_record(values: ListingValues) -> MoneyRecord:
+def as_record(values: ListingValues) -> ActionDetails:
     """The values as the audit log says them."""
 
     fields: dict[str, object] = values.model_dump(mode="json")

@@ -178,9 +178,7 @@ async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> cha
             "uSync staff" if permissions.only_as_staff(actor, "join_match_chat") else "Event Admin"
         )
         await chats.post(db, chat.id, f"{profile.username} ({joined_as}) joined the chat.")
-        await staff_changes.record_on_bracket(
-            acting, "join_match_chat", "event_chat_join", db, {"match": code}
-        )
+        await staff_changes.record_on_bracket(acting, "event_chat_join", db, {"match": code})
         await db.commit()
     return (await chats.my_chats(user_id, db, [chat.id]))[0]
 

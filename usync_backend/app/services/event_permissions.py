@@ -533,12 +533,14 @@ class ActingOn:
     The event, the signed in account acting on it, and its bracket, once both who
     (event_permissions) and when (event_lifecycle) allow the action.
 
+    ::param action the one that was allowed: a side action's own, not side_action
     ::param bracket None before a seeding is saved
     ::param no_op the stage allows the action, but it changes nothing there
     """
 
     event: BracketEvents
     actor: Actor
+    action: Action
     bracket: Brackets | None
     stage: Stage
     no_op: bool
@@ -750,7 +752,7 @@ async def _acting_on(
     event: BracketEvents, actor: Actor, when: Action, db: AsyncSession, *, lock: bool
 ) -> ActingOn:
     allowed = await lifecycle.require(when, event, db, lock=lock)
-    return ActingOn(event, actor, allowed.bracket, allowed.stage, allowed.no_op)
+    return ActingOn(event, actor, when, allowed.bracket, allowed.stage, allowed.no_op)
 
 
 async def require_on(
