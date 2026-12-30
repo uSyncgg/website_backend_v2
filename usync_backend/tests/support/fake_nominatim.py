@@ -92,6 +92,28 @@ COLUMBUS: Place = {
     },
 }
 
+# On the river across from Detroit, which is in another timezone.
+WINDSOR_ARENA_ADDRESS = "8787 McHugh St, Windsor, ON"
+WINDSOR_ARENA: Place = {
+    "osm_type": "way",
+    "osm_id": 41208843,
+    "place_rank": 30,
+    "category": "leisure",
+    "addresstype": "leisure",
+    "lat": "42.3178",
+    "lon": "-82.9242",
+    "display_name": "WFCU Centre, 8787, McHugh Street, Windsor, Ontario, N8S 0A1, Canada",
+    "address": {
+        "house_number": "8787",
+        "road": "McHugh Street",
+        "city": "Windsor",
+        "state": "Ontario",
+        "ISO3166-2-lvl4": "CA-ON",
+        "postcode": "N8S 0A1",
+        "country_code": "ca",
+    },
+}
+
 # West Addison Street itself, with no house number.
 STREET: Place = WRIGLEY_FIELD | {
     "place_rank": 26,

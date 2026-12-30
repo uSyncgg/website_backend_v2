@@ -13,6 +13,7 @@ from app.schemas.events import LeaguesOut
 from app.services import event_lifecycle as lifecycle
 from app.services.event_dates import event_dates, event_timezone, first_day
 from app.services.event_images import shown_images
+from app.services.listed_lans import description_lines
 from app.services.seo_text import seo_text
 
 _SEASONS: tuple[Season, ...] = get_args(Season)
@@ -67,10 +68,11 @@ def league_page(league: LeagueEvents) -> LeaguesOut:
             "event_id": league.event_id,
             "name": event.name,
             "seasonality": _when_it_runs(league),
-            "seasons": _in_year_order(league.seasons),
+            "seasons": in_year_order(league.seasons),
             "season_text": league.seasonality,
             **_dates(event),
-            "details": event.details,
+            # Not its team size, as a LAN's are without bullets: a league shows that on its own.
+            "details": event.details or description_lines(event),
             "region": league.region,
             "team_size": f"{size}v{size}" if size else league.team_size or "",
             "fee_details": event.fee_details,
@@ -88,7 +90,7 @@ def league_page(league: LeagueEvents) -> LeaguesOut:
     )
 
 
-def _in_year_order(seasons: Collection[Season]) -> list[Season]:
+def in_year_order(seasons: Collection[Season]) -> list[Season]:
     return [season for season in _SEASONS if season in seasons]
 
 
@@ -98,7 +100,7 @@ def _when_it_runs(league: LeagueEvents) -> str:
     if league.seasonality is not None:
         return league.seasonality
     if league.seasons:
-        return _seasons_text(_in_year_order(league.seasons))
+        return _seasons_text(in_year_order(league.seasons))
     dates = event_dates(league.event)
     if dates is None:
         raise ValueError(f"League {league.event_id} has no seasons, season text or start")

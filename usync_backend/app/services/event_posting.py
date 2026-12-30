@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import clock
 from app.core.errors import FieldProblems, InvalidFields, required
 from app.models.users import Profiles
-from app.schemas.brackets import EventCreate
+from app.schemas.brackets import ONE_TEAM_SIZE, EventCreate
 from app.schemas.event_drafts import SharedDraftFields, SharedEventFields
 from app.services import event_permissions as permissions
 from app.services.event_limit import check_event_limit
@@ -40,7 +40,9 @@ class PostingRules:
 
 
 HOSTS = PostingRules(frozenset({"tournament", "lan", "convention"}), can_have_started=False)
-STAFF = PostingRules(frozenset({"lan", "convention"}), can_have_started=True)
+STAFF = PostingRules(
+    frozenset({"tournament", "lan", "convention", "league"}), can_have_started=True
+)
 
 _PLURALS: dict[str, str] = {
     "league": "Leagues",
@@ -52,9 +54,17 @@ _PLURALS: dict[str, str] = {
 
 @dataclass(frozen=True)
 class _SharedFacts:
+    """::param _starts_at None for a league, whose days are checked with its details"""
+
     name: str
-    starts_at: datetime
+    _starts_at: datetime | None
     event_type: str
+
+    @property
+    def starts_at(self) -> datetime:
+        if self._starts_at is None:
+            raise ValueError(f'The start of the league "{self.name}" is in its details')
+        return self._starts_at
 
 
 @dataclass(frozen=True)
@@ -159,10 +169,12 @@ def _check_shared(form: NewEventForm, rules: PostingRules) -> _SharedFacts:
     problems = FieldProblems()
     with problems.gathering():
         name = event_name(form.name)
-    with problems.gathering():
-        starts_at = required(form.starts_at, "startsAt", "Add when the event starts.")
-        if not rules.can_have_started:
-            _refuse_past_start(starts_at)
+    starts_at = None
+    if form.event_type != "league" or "league" not in rules.types:
+        with problems.gathering():
+            starts_at = required(form.starts_at, "startsAt", "Add when the event starts.")
+            if not rules.can_have_started:
+                _refuse_past_start(starts_at)
     with problems.gathering():
         event_type = _event_type(form.event_type, rules)
     problems.raise_if_any()
@@ -185,6 +197,13 @@ def _event_type(event_type: str | None, rules: PostingRules) -> str:
     return event_type
 
 
+def check_tournament_game(form: NewEventForm) -> None:
+    """Refuses a tournament for a game uSync has no tournaments section for."""
+
+    if form.event_type == "tournament" and form.game not in (None, "call_of_duty"):
+        raise InvalidFields.one("game", "Only Call of Duty tournaments can be posted for now.")
+
+
 def _refuse_past_start(starts_at: datetime) -> None:
     now = clock.now()
     if starts_at.tzinfo is None:
@@ -197,7 +216,11 @@ def _refuse_past_start(starts_at: datetime) -> None:
 def players_per_side(team_size: str | None) -> int:
     """The 4 of a "4v4"."""
 
-    side, other_side = required(team_size, "teamSize", "Pick a team size.").split("v")
+    team_size = required(team_size, "teamSize", "Pick a team size.")
+    if not ONE_TEAM_SIZE.fullmatch(team_size):
+        # Only uSync staff's form takes these, for leagues.
+        raise InvalidFields.one("teamSize", "Give one team size, such as 4v4.")
+    side, other_side = team_size.split("v")
     if side != other_side:
         raise InvalidFields.one("teamSize", "Both sides need the same team size.")
     return int(side)

@@ -6,6 +6,7 @@ import pytest
 
 from tests.support.accounts import Account, create_account
 from tests.support.hosted_events import hosted_events
+from tests.support.tournaments import CALL_OF_DUTY
 
 
 async def create_event_selling(
@@ -15,9 +16,9 @@ async def create_event_selling(
         "/brackets",
         json={
             "hostProfile": host.profile_public_id,
-            "name": "Rocket Night",
+            "name": "Hardpoint Night",
             "eventType": "tournament",
-            "game": "rocket_league",
+            **CALL_OF_DUTY,
             "format": "single_elim",
             "teamSize": "2v2",
             "bestOf": 3,

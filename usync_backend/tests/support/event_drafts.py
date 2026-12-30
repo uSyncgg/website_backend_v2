@@ -25,7 +25,8 @@ LISTED: dict[str, Any] = {
 }
 LISTED_TOURNAMENT: dict[str, Any] = LISTED | {
     "eventType": "tournament",
-    "game": "rocket_league",
+    "game": "call_of_duty",
+    "gameTitle": "black_ops_7",
     "teamSize": "3v3",
     "bestOf": 5,
     "regions": ["NA", "EU"],

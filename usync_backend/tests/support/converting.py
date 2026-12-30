@@ -10,10 +10,14 @@ from app.models.host_data import Events
 from tests.support.accounts import Account
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.responses import json_object
+from tests.support.tournaments import CALL_OF_DUTY
+
+# The game itself comes from the listing.
+HOSTED_CALL_OF_DUTY = {key: value for key, value in CALL_OF_DUTY.items() if key != "game"}
 
 
 async def listed_tournament(client: httpx.AsyncClient, host: Account, **fields: Any) -> str:
-    """The id of a free Rocket League tournament at /friday-cup, unless told otherwise."""
+    """The id of a free Call of Duty tournament at /friday-cup, unless told otherwise."""
 
     form = LISTED_TOURNAMENT | {"hostProfile": host.profile_public_id} | fields
     draft_id = await start_draft(client, host, **form)
@@ -21,13 +25,15 @@ async def listed_tournament(client: httpx.AsyncClient, host: Account, **fields: 
 
 
 def conversion_form(host: Account, **fields: Any) -> dict[str, Any]:
-    """Everything a Rocket League event needs to be hosted, unless told otherwise."""
+    """Everything a Call of Duty event needs to be hosted, or another game's with its gameTitle."""
 
+    game = {} if "gameTitle" in fields else HOSTED_CALL_OF_DUTY
     return {
         "hostProfile": host.profile_public_id,
         "teamSize": "2v2",
         "format": "single_elim",
         "bestOf": 3,
+        **game,
     } | fields
 
 

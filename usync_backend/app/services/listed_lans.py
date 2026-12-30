@@ -100,20 +100,28 @@ async def lan_or_404(lans: Select[tuple[LanEvents]], path: str, db: AsyncSession
     return lan
 
 
-def _details(event: Events) -> list[str]:
+def shown_details(event: Events) -> list[str]:
+    """A listed event's detail bullets, or else what they're written from."""
+
     return event.details or host_written_details(event)
+
+
+def description_lines(event: Events) -> list[str]:
+    return [line.strip() for line in event.description.splitlines() if line.strip()]
 
 
 def host_written_details(event: Events) -> list[str]:
     """An event's details, written from what its host filled in."""
 
-    lines = [line.strip() for line in event.description.splitlines() if line.strip()]
+    lines = description_lines(event)
     if event.team_size:
         lines.append(team_size_label(event.team_size))
     return lines
 
 
-def _fee_details(event: Events) -> list[str]:
+def shown_fee_details(event: Events) -> list[str]:
+    """A listed event's fee bullets, or else its entry fee and prize."""
+
     if event.fee_details:
         return event.fee_details
     lines: list[str] = []
@@ -173,8 +181,8 @@ def lan_page(lan: LanEvents) -> LansOut:
     return LansOut.model_validate(
         lan_facts(lan)
         | {
-            "details": _details(event),
-            "fee_details": _fee_details(event),
+            "details": shown_details(event),
+            "fee_details": shown_fee_details(event),
             "url": event.external_url,
             "stage": lifecycle.listed_stage_of(event),
             "archived": lifecycle.is_past_listed_event(event),

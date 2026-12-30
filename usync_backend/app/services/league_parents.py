@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.dependencies import AfterCommit, LoginClaims
 from app.core.errors import Conflict, FieldProblems, InvalidFields, NotFound, required
 from app.models.admin import MoneyRecord
+from app.models.games import Games
 from app.models.host_data import Events, LeagueEvents, LeagueParentEvents
 from app.schemas.event_images import OwnImagesOut
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
@@ -26,6 +27,13 @@ from app.services.event_paths import candidate_paths
 
 # Any number no other pg_advisory_xact_lock call uses.
 _NAMES_LOCK = 321_173
+
+
+class LeagueTypeColumns(TypedDict):
+    """A League Type, as leagues and League Parents store it."""
+
+    is_hs: bool
+    is_college: bool
 
 
 class _Facts(TypedDict, total=False):
@@ -120,6 +128,39 @@ async def delete_league_parent(
     await db.commit()
     after_commit.listing_caches.clear()
     await event_images.delete_files(files, after_commit.supabase)
+
+
+async def parent_to_join(parent_id: uuid.UUID, game: str | None, db: AsyncSession) -> str:
+    """
+    What a new division's `group` has to be: the name of its League Parent, which can't be renamed,
+    moved to another game or deleted until the transaction ends.
+
+    ::param game the division's, by its key. None if it's missing, which the caller reports
+    """
+
+    parent = (
+        await db.execute(
+            select(LeagueParentEvents.name, LeagueParentEvents.game, Games.key)
+            .outerjoin(Games, Games.name == LeagueParentEvents.game)
+            .where(LeagueParentEvents.id == parent_id)
+            .with_for_update(of=LeagueParentEvents, read=True, key_share=True)
+        )
+    ).first()
+    if parent is None:
+        raise InvalidFields.one("leagueParent", "There's no league parent with this id.")
+    if game is not None and parent.key != game:
+        raise InvalidFields.one(
+            "leagueParent",
+            f'"{parent.name}" is a {parent.game} league parent, so its divisions have to be'
+            f" {parent.game} leagues too.",
+        )
+    name: str = parent.name
+    return name
+
+
+def league_type_columns(league_type: LeagueType | None) -> LeagueTypeColumns:
+    league_type = required(league_type, "leagueType", "Pick a league type.")
+    return {"is_hs": league_type == "high_school", "is_college": league_type == "collegiate"}
 
 
 async def upload_image(
@@ -218,9 +259,8 @@ async def _checked(
                 await _require_can_move(parent, facts["game"], db)
     if parent is None or "league_type" in given:
         with problems.gathering():
-            league_type = required(form.league_type, "leagueType", "Pick a league type.")
-            facts["is_hs"] = league_type == "high_school"
-            facts["is_college"] = league_type == "collegiate"
+            league_type = league_type_columns(form.league_type)
+            facts["is_hs"], facts["is_college"] = league_type["is_hs"], league_type["is_college"]
     if "verified" in given:
         with problems.gathering():
             facts["verified"] = required(

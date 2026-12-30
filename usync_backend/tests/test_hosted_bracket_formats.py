@@ -16,9 +16,14 @@ from tests.support.responses import json_object
 # Groups + Double Elimination (#160).
 
 
-async def post_halo_event(client: httpx.AsyncClient, host: Account, format_: str) -> httpx.Response:
+async def post_halo_lan(client: httpx.AsyncClient, host: Account, format_: str) -> httpx.Response:
     return await post_event(
-        client, host, game="halo", gameTitle="halo_combat_evolved", format=format_
+        client,
+        host,
+        eventType="lan",
+        game="halo",
+        gameTitle="halo_combat_evolved",
+        format=format_,
     )
 
 
@@ -36,8 +41,8 @@ async def test_hosts_format_list_leaves_out_listed_only_formats(client: httpx.As
 async def test_hosts_cant_create_an_event_with_a_listed_only_format(client: httpx.AsyncClient):
     host = await create_account("host")
 
-    refused = await post_halo_event(client, host, "groups_double_elim")
-    allowed = await post_halo_event(client, host, "double_elim")
+    refused = await post_halo_lan(client, host, "groups_double_elim")
+    allowed = await post_halo_lan(client, host, "double_elim")
 
     assert refused.status_code == 422, refused.text
     assert json_object(allowed)["format"] == "double_elim"

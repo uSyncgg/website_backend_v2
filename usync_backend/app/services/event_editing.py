@@ -10,6 +10,7 @@ from app.schemas.event_images import OwnImagesOut
 from app.services import event_images, lan_address, staff_changes
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
+from app.services.address_lookup import HOSTS_COUNTRIES
 from app.services.admin_audit import old_and_new
 from app.services.event_images import ChangedImages, EventImage
 from app.services.published_address import EventAddressView, address_view
@@ -93,7 +94,7 @@ async def change_address(
     lan_address.require_in_person(event)
     # So no transaction stays open during the lookup.
     await db.commit()
-    match = await lan_address.pick(picked.reference)
+    match = await lan_address.pick(picked.reference, HOSTS_COUNTRIES)
     # Again, as the event can be cancelled or change hands meanwhile.
     locked = await permissions.whole_event_for_action(
         user_id, str(event.id), permissions.editing_details, db

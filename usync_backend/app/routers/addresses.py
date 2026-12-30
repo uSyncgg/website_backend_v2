@@ -22,5 +22,5 @@ async def searchAddresses(
     means the search is down. For a find button, not search-as-you-type.
     """
 
-    matches = await address_lookup.search(body.address)
+    matches = await address_lookup.search(body.address, address_lookup.HOSTS_COUNTRIES)
     return AddressMatchesOut(matches=[AddressMatchOut.model_validate(match) for match in matches])
