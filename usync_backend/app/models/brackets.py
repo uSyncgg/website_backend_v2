@@ -100,14 +100,15 @@ NotificationType = Literal[
     "match_ready",
     # { event_id, event_name, match_id, opponent }: the other side reported a score - confirm yours
     "opponent_reported",
-    # { event_id, event_name, match_id, opponent }: the two reports disagree; the host decides
+    # { event_id, event_name, match_id, opponent }: the two reports disagree; the host or an event
+    # admin decides
     "score_disputed",
     # { event_id, event_name, match_id, opponent }: you were reported as a no-show
     "no_show_reported",
-    # { event_id, event_name, issue_type, label, match_id, summary }: host / admins: something's in
-    # the queue
+    # { event_id, event_name, issue_type, label, match_id, summary }: host and event admins:
+    # something's in the Event Issue Queue
     "issue_opened",
-    # { event_id, event_name, player }: your admin invite was accepted
+    # { event_id, event_name, player }: your event admin invite was accepted
     "admin_joined",
     # { team_id, team_name }: you now own a team
     "team_ownership",
