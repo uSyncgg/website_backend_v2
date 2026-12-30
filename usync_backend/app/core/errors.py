@@ -108,6 +108,30 @@ class FieldProblems:
         return InvalidFields(self._errors)
 
 
+class AllProblems(FieldProblems):
+    """
+    For finding out everything that's wrong without doing anything: also keeps the refusals that
+    aren't about a field, which FieldProblems lets through as soon as they're raised.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.refusals: list[str] = []
+
+    @contextmanager
+    def gathering(self) -> Iterator[None]:
+        try:
+            with super().gathering():
+                yield
+        except (NotAllowed, Conflict) as refused:
+            self.refusals.append(refused.message)
+
+    def raise_if_any(self) -> None:
+        if self.refusals:
+            raise self.refusal()
+        super().raise_if_any()
+
+
 def required[Value](value: Value | None, field: str, message: str) -> Value:
     """The field's value, refused with the message if it hasn't been given."""
 

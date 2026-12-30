@@ -65,7 +65,12 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
 
     published = json_object(await publish_draft(client, host, draft_id))
 
-    assert published == {"id": draft_id, "hosting": "listed", "path": "/friday-cup"}
+    assert published == {
+        "id": draft_id,
+        "hosting": "listed",
+        "path": "/friday-cup",
+        "bracketPublicId": None,
+    }
     page = json_object(await client.get("/events/tournaments/friday-cup/information"))
     assert page == {
         "event_id": draft_id,

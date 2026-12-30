@@ -61,9 +61,14 @@ async def test_a_published_hosted_draft_becomes_an_event_taking_registrations(
 
     published = json_object(await publish_draft(client, host, draft_id))
 
-    assert published == {"id": draft_id, "hosting": "hosted", "path": "/friday-cup"}
     [event] = await hosted_events(client, host)
-    page = await event_page(client, event["id"])
+    assert published == {
+        "id": draft_id,
+        "hosting": "hosted",
+        "path": "/friday-cup",
+        "bracketPublicId": event["id"],
+    }
+    page = await event_page(client, published["bracketPublicId"])
     assert (page["name"], page["description"], page["stage"], page["startsAt"]) == (
         "Friday Cup",
         "Bring a pad.",

@@ -115,31 +115,41 @@ async def check_new_event[Details](
     action: Literal["post_listed_event", "post_hosted_event"],
     check_details: Callable[[], Awaitable[Details]],
     db: AsyncSession,
-    openai: AsyncOpenAI,
     *,
     problems: FieldProblems,
 ) -> CheckedEvent[Details]:
     """
-    Everything that has to pass before a host's event is posted. Refused if the account may not post it
-    or has too many events, and otherwise with every problem at once. Locks the account, so create
-    the event in the same transaction.
+    Everything that has to pass before a host's event is posted, except refuse_moderated_name.
+    Refused if the account may not post it or has too many events, and otherwise with every problem
+    at once. Locks the account, so create the event in the same transaction.
 
     ::param check_details as check_facts
-    ::param problems what's already wrong with the form, reported along with the rest
+    ::param problems what's already wrong with the form, reported along with the rest. AllProblems
+        also keeps why the account may not post it, instead of stopping there
     """
 
     owner_id = uuid.UUID(user_id)
     with problems.gathering():
         host = await check_host(user_id, form, action, POSTING, db)
-    await check_event_limit(owner_id, db)
+    with problems.gathering():
+        await check_event_limit(owner_id, db)
     with problems.gathering():
         facts = await check_facts(form, check_details, POSTED_BY_HOSTS)
     problems.raise_if_any()
-    # Last, because it's a slow call to an outside service.
-    refusal = await name_refusal(facts.shared.name, openai, "event name")
+    return CheckedEvent(facts.shared, facts.details, owner_id, host)
+
+
+async def refuse_moderated_name[Details](
+    checked: CheckedEvent[Details], openai: AsyncOpenAI
+) -> None:
+    """
+    The last check before a host's event is created. Apart from check_new_event because it's a slow,
+    paid call to an outside service, so it's only for an event that's really being posted.
+    """
+
+    refusal = await name_refusal(checked.shared.name, openai, "event name")
     if refusal is not None:
         raise InvalidFields.one("name", refusal)
-    return CheckedEvent(facts.shared, facts.details, owner_id, host)
 
 
 async def check_host(

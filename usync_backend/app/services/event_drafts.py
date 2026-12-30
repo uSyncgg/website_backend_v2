@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import NamedTuple, TypedDict
 
@@ -22,8 +23,15 @@ from supabase import AsyncClient
 
 from app.core import clock
 from app.core.dependencies import AfterCommit
-from app.core.errors import Conflict, FieldProblems, NotFound
-from app.models.host_data import EventDrafts, Events
+from app.core.errors import (
+    AllProblems,
+    Conflict,
+    FieldError,
+    FieldProblems,
+    InvalidFields,
+    NotFound,
+)
+from app.models.host_data import EventDrafts
 from app.schemas.addresses import AddressPickIn, PickedAddressFields
 from app.schemas.event_drafts import (
     EventDraftForm,
@@ -44,7 +52,7 @@ from app.services import (
 )
 from app.services.account_lock import lock_account
 from app.services.address_lookup import HOSTS_COUNTRIES
-from app.services.event_identity import PublishedEventView, published_view
+from app.services.event_identity import EventAndBracket, PublishedEventView, published_view
 from app.services.event_images import ChangedImages, EventFile, EventImage
 
 # Draft Events (GLOSSARY.md). Only the account that started a draft can see or change it, and
@@ -61,6 +69,15 @@ class DraftEventView(TypedDict):
     form: SavedDraftFields
     createdAt: datetime
     updatedAt: datetime
+
+
+class DraftProblemsView(TypedDict):
+    errors: list[FieldError]
+    refusals: list[str]
+
+
+class PublishedDraftView(PublishedEventView):
+    bracketPublicId: str | None
 
 
 async def start_draft(user_id: str, form: EventDraftForm, db: AsyncSession) -> DraftEventView:
@@ -209,13 +226,28 @@ async def delete_all(user_id: uuid.UUID, db: AsyncSession) -> list[EventFile]:
     return (await _delete(EventDrafts.user_id == user_id, db)).files
 
 
+async def find_problems(user_id: str, draft_id: uuid.UUID, db: AsyncSession) -> DraftProblemsView:
+    """
+    Everything that would stop the draft from being published now, except a name refused by
+    moderation, or a wallet that can't pay its guarantee.
+    """
+
+    draft = await _own_draft(user_id, draft_id, db)
+    problems = AllProblems()
+    try:
+        await _check(user_id, draft, db, problems)
+    except InvalidFields as refused:
+        return {"errors": refused.errors, "refusals": problems.refusals}
+    return {"errors": [], "refusals": []}
+
+
 async def publish(
     user_id: str,
     draft_id: uuid.UUID,
     db: AsyncSession,
     openai: AsyncOpenAI,
     after_commit: AfterCommit,
-) -> PublishedEventView:
+) -> PublishedDraftView:
     """
     Turns the draft into an event with the same id. If anything about it is refused, nothing is
     created and the draft stays as it was.
@@ -225,40 +257,54 @@ async def publish(
     await lock_account(uuid.UUID(user_id), db)
     # Locked, so publishing it twice at once can't make two events.
     draft = await _lock_draft(user_id, draft_id, db)
-    event = await _create_event(user_id, draft, db, openai)
-    event_images.set_images(event, _images_of(draft))
+    create = await _check(user_id, draft, db, FieldProblems())
+    created = await create(openai)
+    event_images.set_images(created.event, _images_of(draft))
     await db.delete(draft)
-    published = published_view(event)
+    published: PublishedDraftView = {
+        **published_view(created.event),
+        "bracketPublicId": created.bracket.public_id if created.bracket else None,
+    }
     await db.commit()
     after_commit.listing_caches.clear()
     return published
 
 
-async def _create_event(
-    user_id: str, draft: EventDrafts, db: AsyncSession, openai: AsyncOpenAI
-) -> Events:
+async def _check(
+    user_id: str, draft: EventDrafts, db: AsyncSession, problems: FieldProblems
+) -> Callable[[AsyncOpenAI], Awaitable[EventAndBracket]]:
+    """
+    Refuses a draft that can't be published. Creates nothing itself, so that finding a draft's
+    problems and publishing it can't check different things.
+
+    ::return creates the draft's event, in the same transaction
+    """
+
     form = draft.form
-    problems = FieldProblems()
     if form.get("hosting") == "listed":
-        return await listed_publishing.publish_listed_event(
-            user_id,
-            _usable(ListedDraftFields, listed_publishing.fitting_fields(form), problems),
-            db,
-            openai,
-            event_id=draft.id,
-            problems=problems,
+        listed_form = _usable(ListedDraftFields, listed_publishing.fitting_fields(form), problems)
+        listed = await listed_publishing.check_listed_event(
+            user_id, listed_form, db, problems=problems
         )
+
+        async def create_listed(openai: AsyncOpenAI) -> EventAndBracket:
+            event = await listed_publishing.publish_listed_event(
+                listed_form, listed, db, openai, event_id=draft.id
+            )
+            return EventAndBracket(event, None)
+
+        return create_listed
     if form.get("hosting") == "hosted":
-        hosted = await brackets.publish_hosted_event(
-            user_id,
-            _usable(HostedDraftFields, brackets.fitting_fields(form), problems),
-            db,
-            openai,
-            event_id=draft.id,
-            problems=problems,
-            registration_open=True,
-        )
-        return hosted.event
+        hosted_form = _usable(HostedDraftFields, brackets.fitting_fields(form), problems)
+        hosted = await brackets.check_hosted_event(user_id, hosted_form, db, problems=problems)
+
+        async def create_hosted(openai: AsyncOpenAI) -> EventAndBracket:
+            bracket = await brackets.publish_hosted_event(
+                hosted_form, hosted, db, openai, event_id=draft.id, registration_open=True
+            )
+            return EventAndBracket(bracket.event, bracket)
+
+        return create_hosted
     raise event_posting.refusal_without_hosting(
         _usable(SharedDraftFields, form, problems), problems
     )
