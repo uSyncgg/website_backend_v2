@@ -593,6 +593,22 @@ async def test_staff_change_the_images_of_a_listing_with_no_owner(
     assert storage.files == {}
 
 
+async def test_changing_an_image_of_a_listing_with_no_owner_is_logged(
+    client: httpx.AsyncClient, storage: FakeSupabase
+):
+    staff = await create_staff(can_manage_money=False)
+    posted = await posted_listing(client, staff, STAFF_LAN)
+    event = {"event_id": posted["id"], "event_name": "Friday Cup"}
+
+    banner = await uploaded_to_event(client, staff, posted["id"], "banner")
+    json_object(await remove_event_image(client, staff, posted["id"], "banner"))
+
+    assert await staff_actions_logged("event_edit") == [
+        (staff.email, event | {"old_banner": None, "new_banner": banner}),
+        (staff.email, event | {"old_banner": banner, "new_banner": None}),
+    ]
+
+
 async def test_staff_cant_change_the_address_or_an_owned_listings_images_yet(
     client: httpx.AsyncClient, storage: FakeSupabase
 ):

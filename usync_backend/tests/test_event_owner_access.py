@@ -160,7 +160,7 @@ async def test_an_owner_can_delete_their_event_once_its_host_profile_is_gone(
     assert await is_stored(event_id, event.public_id) == (False, False)
 
 
-@pytest.mark.parametrize("who", ["shown host", "staff", "stranger"])
+@pytest.mark.parametrize("who", ["shown host", "stranger"])
 async def test_an_account_that_isnt_the_owner_cant_run_the_event(
     client: httpx.AsyncClient, who: str
 ):
@@ -168,8 +168,7 @@ async def test_an_account_that_isnt_the_owner_cant_run_the_event(
     await give_to(event, owner)
     invited = await invite(client, event.public_id, owner, await create_account())
     admin_id = invited.json()["admins"][0]["id"]
-    accounts = {"shown host": event.host, "staff": await create_staff()}
-    account = accounts.get(who) or await create_account("host")
+    account = event.host if who == "shown host" else await create_account("host")
     public_id = event.public_id
 
     assert await access_shown(client, public_id, account) == (False, False)
@@ -181,10 +180,8 @@ async def test_an_account_that_isnt_the_owner_cant_run_the_event(
         await invite(client, public_id, account, admin),
         await remove_admin(client, public_id, account, admin_id),
         await cancel(client, public_id, account),
+        await delete(client, public_id, account),
     ]
-    # Staff can delete any event that never held money.
-    if who != "staff":
-        refused.append(await delete(client, public_id, account))
     assert {response.status_code for response in refused} == {404}
     page = await event_page(client, public_id, owner)
     assert (page["bestOf"], page["stage"]) == (3, "registration")

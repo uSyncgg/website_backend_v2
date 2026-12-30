@@ -996,7 +996,7 @@
           "Events"
         ],
         "summary": "Upload Event Image",
-        "description": "Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed\nevent's owner can, until it's over, and a hosted event's owner and event admins, until it has\npaid out. uSync staff can change those of a listed event with no owner, even once it's over.\nNobody can once it's cancelled. Returns both of the event's own images.\n\n::param event_id the event's own id, or its bracket's public id",
+        "description": "Uploads or replaces a published event's Banner or Header Image, as on a Draft Event. A listed\nevent's owner can, until it's over. A hosted event's owner, event admins and uSync staff can,\nuntil it has paid out. uSync staff can change those of a listed event with no owner too, even\nonce it's over. Nobody can once it's cancelled. Returns both of the event's own images.\n\n::param event_id the event's own id, or its bracket's public id",
         "operationId": "upload_event_image_events__event_id__images__image__put",
         "security": [
           {
@@ -11471,6 +11471,10 @@
             "type": "boolean",
             "title": "Canmanage"
           },
+          "canChangeHostsMoney": {
+            "type": "boolean",
+            "title": "Canchangehostsmoney"
+          },
           "canDelete": {
             "type": "boolean",
             "title": "Candelete"
@@ -11587,6 +11591,7 @@
           "standings",
           "entrants",
           "canManage",
+          "canChangeHostsMoney",
           "canDelete",
           "isEventOwner",
           "admins",
