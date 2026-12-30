@@ -270,13 +270,9 @@ async def test_every_wrong_field_is_reported_at_once(client: httpx.AsyncClient):
 
 
 @pytest.mark.parametrize(
-    ("event_type", "message"),
-    [
-        ("tournament", "Tournaments can't be posted yet."),
-        ("league", "Leagues can't be posted yet."),
-    ],
+    ("event_type", "message"), [("tournament", "Tournaments can't be posted yet.")]
 )
-async def test_staff_only_post_lans_and_conventions(
+async def test_staff_cant_post_tournaments_yet(
     client: httpx.AsyncClient, event_type: str, message: str
 ):
     refused = await post_listing(client, await create_staff(), {"eventType": event_type})

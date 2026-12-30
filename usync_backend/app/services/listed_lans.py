@@ -104,10 +104,14 @@ def _details(event: Events) -> list[str]:
     return event.details or host_written_details(event)
 
 
+def description_lines(event: Events) -> list[str]:
+    return [line.strip() for line in event.description.splitlines() if line.strip()]
+
+
 def host_written_details(event: Events) -> list[str]:
     """An event's details, written from what its host filled in."""
 
-    lines = [line.strip() for line in event.description.splitlines() if line.strip()]
+    lines = description_lines(event)
     if event.team_size:
         lines.append(team_size_label(event.team_size))
     return lines
