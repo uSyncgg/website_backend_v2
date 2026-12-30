@@ -20,6 +20,7 @@ from app.core.errors import (
     NotFound,
     required,
 )
+from app.models.admin import MoneyRecord
 from app.models.brackets import (
     BracketEntries,
     BracketEntryPlayers,
@@ -44,7 +45,7 @@ from app.models.brackets import (
 from app.models.games import GameModes, Games, GameTitles, Rulesets
 from app.models.host_data import Events, EventType
 from app.models.teams import TeamGames, TeamMembers, Teams
-from app.models.users import Profiles, ProfileType, UsersParent
+from app.models.users import Profiles, ProfileType
 from app.models.wallet import LedgerAccounts
 from app.schemas.brackets import (
     DEFAULT_ENTRY_FEE_TEXT,
@@ -73,13 +74,14 @@ from app.services import (
     lookups,
     match_chats,
     playoff_seeding,
+    staff_changes,
 )
 from app.services import event_issues as issues
 from app.services import event_lifecycle as lifecycle
 from app.services import event_money as money
 from app.services import event_permissions as permissions
 from app.services import matches as play
-from app.services.admin_audit import log_staff_action
+from app.services.admin_audit import old_and_new
 from app.services.entries import (
     entries_of,
     entry_accounts,
@@ -87,7 +89,7 @@ from app.services.entries import (
     player_accounts,
 )
 from app.services.event_actions import Action
-from app.services.event_identity import facts_of
+from app.services.event_identity import EventAndBracket, facts_of
 from app.services.event_images import shown_images
 from app.services.event_occasions import CONVERTING, OPENING_SIGN_UPS, POSTING, HostingOccasion
 from app.services.lan_address import LanAddress
@@ -109,7 +111,9 @@ from app.services.seo_text import seo_text
 # - The team must play the event's game (team_games).
 # - Bracket: a draft (seeds, previewed with the engine) the host and admins can see, then published
 #   (match rows created; see bracket_sync and matches) and finally complete.
-# - Only the host and admins see an unpublished bracket, the payment setup, sign-up emails and
+# - uSync staff can run any event as its admins do, except for the host's money (event_permissions).
+#   Each change they make is audit logged and its owner told (staff_changes).
+# - Only the host, admins and uSync staff see an unpublished bracket, the payment setup, sign-up emails and
 #   answers; each entrant's own captain / player sees theirs.
 # - Money (app.services.event_money): an entry fee is taken from the wallets as the entry is
 #   created, in the same transaction, and refunded when the entry leaves before the bracket is
@@ -288,6 +292,7 @@ class HostedEventView(EventImagesView, event_identity.PlaceView):
     standings: list[StandingView]
     entrants: list[EntrantView]
     canManage: bool
+    canChangeHostsMoney: bool
     canDelete: bool
     isEventOwner: bool
     admins: list[EventAdminView]
@@ -755,6 +760,7 @@ async def _event_out(
         ],
         "entrants": entrants,
         "canManage": can_manage,
+        "canChangeHostsMoney": permissions.can(actor, "change_hosts_money"),
         "canDelete": await event_deleting.can_delete(actor, event, db),
         "isEventOwner": is_event_owner,
         "admins": [
@@ -1503,14 +1509,14 @@ async def update_event(
         event_posting.event_name(values["name"])
         # Before taking the row lock: the moderation call is slow.
         await moderate_name(values["name"], openai, "event name")
-    acting = await permissions.event_for_action(
-        user_id,
-        public_id,
-        "edit_best_of" if LISTED_LAN_BRACKET_EDITS.issuperset(values) else "edit_details",
-        db,
-        lock=True,
+    action: Action = (
+        "edit_best_of" if LISTED_LAN_BRACKET_EDITS.issuperset(values) else "edit_details"
     )
+    acting = await permissions.event_for_action(user_id, public_id, action, db, lock=True)
     event = acting.event
+    if _changes_hosts_money(body, event):
+        permissions.require(acting.actor, "change_hosts_money")
+    before = await _edit_record(event, db)
     entries = await entries_of(event.id, db, lock=True)
     values = lifecycle.allowed_edits(acting.stage, values)
     bracket_format = await lookups.bracket_format(event.format, db)
@@ -1568,36 +1574,45 @@ async def update_event(
     await db.flush()
     if lifecycle.sign_ups_open(event):
         await money.fund_guarantee(event, OPENING_SIGN_UPS, db)
+    changes = old_and_new(before, await _edit_record(event, db))
+    if changes:
+        await staff_changes.record_on_bracket(acting, action, "event_edit", db, changes)
     await _refresh_and_notify(event, entries, db)
     await db.commit()
     return await _event_out(event, user_id, db)
 
 
-async def _log_if_staff(
-    actor: permissions.Actor,
-    event: BracketEvents,
-    action: str,
-    db: AsyncSession,
-    player: str | None = None,
-) -> None:
-    """
-    Writes a change only an event's owner or uSync staff can make to the admin audit log, unless
-    its owner made it. The caller has checked access, and commits.
+def _changes_hosts_money(body: EventUpdate, event: BracketEvents) -> bool:
+    return (
+        not body.model_fields_set.isdisjoint({*money.MONEY_FIELDS, "prize"})
+        # Closing them, or keeping them open, takes nothing.
+        or (bool(body.registration_open) and not lifecycle.sign_ups_open(event))
+    )
 
-    ::param action what they did, such as "event_admin_invite"
-    ::param player whose admin role or invite it changed
-    """
 
-    if permissions.can(actor, "act_as_event_owner") or actor.account_id is None:
-        return
-    user_id = actor.account_id
-    email = (
-        await db.execute(select(UsersParent.email).where(UsersParent.id == uuid.UUID(user_id)))
-    ).scalar_one()
-    details = {"event_id": event.public_id, "event_name": event_identity.facts_of(event).name}
-    if player is not None:
-        details["player"] = player
-    log_staff_action(db, {"sub": user_id, "email": email}, action, details)
+async def _edit_record(event: BracketEvents, db: AsyncSession) -> MoneyRecord:
+    """Everything update_event can change, as the audit log says it."""
+
+    return {
+        "name": facts_of(event).name,
+        "description": event.event.description,
+        "venue": (await event_identity.places_of([event], db))[event.id]["venue"],
+        "ruleset_id": event.ruleset_id,
+        "best_of": event.best_of,
+        "final_best_of": event.final_best_of,
+        "max_entrants": event.max_entrants,
+        "min_entrants": event.min_entrants,
+        "platform": event.platform,
+        "restrictions": "; ".join(event.restrictions or []),
+        "no_show_minutes": event.no_show_minutes,
+        "registration_open": event.registration_open,
+        "prize": event.prize,
+        "entry_fee_cents": event.entry_fee_cents,
+        "prize_funding": event.prize_funding,
+        "guarantee_cents": event.guarantee_cents,
+        "host_cut_bps": event.host_cut_bps,
+        "payout_structure": ", ".join(map(str, event.payout_structure or [])),
+    }
 
 
 async def cancel_event(
@@ -1621,10 +1636,11 @@ async def delay_start(
         user_id, public_id, permissions.delaying, db, lock=True
     )
     event = acting.event
+    old_start = facts_of(event).starts_at
     event.delays = [
         *(event.delays or []),
         {
-            "from": _iso(facts_of(event).starts_at),
+            "from": _iso(old_start),
             "to": _iso(body.starts_at),
             "reason": body.reason.strip(),
             "at": _iso(clock.now()),
@@ -1641,6 +1657,16 @@ async def delay_start(
             "event_id": event.public_id,
             "event_name": facts_of(event).name,
             "starts_at": _iso(body.starts_at),
+            "reason": body.reason.strip(),
+        },
+    )
+    await staff_changes.record_on_bracket(
+        acting,
+        "delay",
+        "event_delay",
+        db,
+        {
+            **old_and_new({"starts_at": _iso(old_start)}, {"starts_at": _iso(body.starts_at)}),
             "reason": body.reason.strip(),
         },
     )
@@ -2099,6 +2125,9 @@ async def remove_entrant(
     entry = await db.get(BracketEntries, entrant_id)
     if not entry or entry.event_id != event.id:
         raise HTTPException(status_code=404, detail="Entrant not found.")
+    await staff_changes.record_on_bracket(
+        acting, "remove_entrant", "event_entrant_remove", db, {"entrant": entry.name}
+    )
     await _remove_entry(event, entry, db)
     return await _event_out(event, user_id, db)
 
@@ -2226,12 +2255,28 @@ async def save_draft(
             status_code=422,
             detail=f"You need at least {fmt.min_entrants} entrants to build a bracket.",
         )
+    old_seeds = await bsync.seeds_of(bracket, db) if bracket else []
     bracket = await lifecycle.save_draft(
         event, bracket, await permissions.acting_profile(acting.actor, event, db), db
     )
     await _write_seeds(bracket, seeds, db)
+    names = {str(entry.id): entry.name for entry in entries}
+    await staff_changes.record_on_bracket(
+        acting,
+        "save_draft",
+        "event_draft_save",
+        db,
+        old_and_new(
+            {"seeds": _seeds_record(old_seeds, names)}, {"seeds": _seeds_record(seeds, names)}
+        ),
+    )
     await db.commit()
     return await _event_out(event, user_id, db)
+
+
+def _seeds_record(seeds: list[str], names: Mapping[str, str]) -> str:
+    # An entrant can have been removed since it was seeded.
+    return "; ".join(names.get(seed, "a removed entrant") for seed in seeds)
 
 
 async def _write_seeds(bracket: Brackets, seeds: list[str], db: AsyncSession) -> None:
@@ -2305,6 +2350,7 @@ async def publish(user_id: str, public_id: str, db: AsyncSession) -> HostedEvent
     ready = await bsync.create_matches(event, bracket, db)
     if not access.is_listed_lan_bracket(event):
         await play.notify_ready(db, event, ready)
+    await staff_changes.record_on_bracket(acting, "publish", "event_publish", db)
     await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -2367,11 +2413,13 @@ async def _throw_away_bracket(
 
 async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
     """
-    Throws the draft seeding away so the event can be reseeded. Once the bracket is published the
-    host and admins can't reset it; only uSync staff can (admin_reset_bracket).
+    Throws the draft seeding away so the event can be reseeded. Once the bracket is published,
+    only admin_reset_bracket can.
     """
 
     acting = await permissions.event_for_action(user_id, public_id, "reset_draft", db, lock=True)
+    if acting.bracket:
+        await staff_changes.record_on_bracket(acting, "reset_draft", "event_draft_reset", db)
     await _throw_away_bracket(acting.event, acting.bracket, db, staff=None)
     return await _event_out(acting.event, user_id, db)
 
@@ -2405,6 +2453,11 @@ async def admin_reset_bracket(staff: LoginClaims, public_id: str, db: AsyncSessi
         raise HTTPException(
             status_code=409,
             detail="A match in this bracket already has a result, so it can't be reset.",
+        )
+    if not access.is_listed_lan_bracket(event):
+        # The reset itself writes the audit log (bracket_resets).
+        staff_changes.tell_owner(
+            EventAndBracket(event.event, event), "event_bracket_reset", staff["sub"], db
         )
     await _throw_away_bracket(event, bracket, db, staff=staff)
 
@@ -2491,7 +2544,14 @@ async def invite_admin(
     )
     event = acting.event
     player = await _invite_admin(event, body.profile, db)
-    await _log_if_staff(acting.actor, event, "event_admin_invite", db, player)
+    await staff_changes.log(
+        acting.actor,
+        "invite_event_admin",
+        EventAndBracket(event.event, event),
+        "event_admin_invite",
+        db,
+        {"player": player},
+    )
     await db.commit()
     return await _event_out(event, user_id, db)
 
@@ -2509,7 +2569,14 @@ async def remove_admin(
     await lifecycle.require(action, event, db, lock=True)
     if action == "remove_event_admin":
         player = (await db.get_one(Profiles, admin.profile_id)).username
-        await _log_if_staff(actor, event, "event_admin_remove", db, player)
+        await staff_changes.log(
+            actor,
+            action,
+            EventAndBracket(event.event, event),
+            "event_admin_remove",
+            db,
+            {"player": player},
+        )
     await db.delete(admin)
     await db.commit()
     return await _event_out(event, user_id, db)

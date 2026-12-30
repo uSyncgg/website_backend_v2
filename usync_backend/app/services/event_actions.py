@@ -16,6 +16,9 @@ Action = Literal[
     "edit_best_of",
     # Split from edit_best_of because a listed LAN's bracket only lets its best of change.
     "edit_details",
+    # Checked inside edit_details, as few staff may: its entry fee, prize and payout settings, and
+    # opening sign-ups, which can take a guaranteed prize from the host's wallet.
+    "change_hosts_money",
     # Split from edit_details because that one, on a listed LAN, is about its staff-built bracket.
     "edit_listed_details",
     "delay",

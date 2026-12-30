@@ -23,9 +23,10 @@ from app.services import bracket_access as access
 from app.services import chats
 from app.services import event_issues as issues
 from app.services import event_permissions as permissions
+from app.services import staff_changes
 
 # Match chats (GLOSSARY.md "Match Chat"): one per bracket match, between the picked players of
-# both sides, which the event's host and accepted admins can join.
+# both sides, which the event's host, its accepted admins and uSync staff can join.
 #
 # - Opens when both sides are known (the match becomes ready). Byes and empty matches never get
 #   one. If a ruling changes who plays a match whose chat is open, that chat was for a pairing
@@ -152,7 +153,7 @@ async def _match_and_chat(
 
 async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> chats.ChatView:
     """
-    The host or an accepted event admin joins a match chat, seeing its whole history.
+    The host, an accepted event admin or uSync staff joins a match chat, seeing its whole history.
     """
 
     acting = await permissions.event_for_action(
@@ -162,11 +163,9 @@ async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> cha
     permissions.require(actor, "join_match_chat")
     _, _, chat = await _match_and_chat(public_id, code, db, event)
     await chats.open_chat(chat.id, db, lock=True)
-    profile_id = await permissions.acting_profile(actor, event, db)
+    profile_id = await permissions.chatting_profile(actor, event, db)
     if profile_id is None:
-        raise HTTPException(
-            status_code=403, detail="Only the host or an event admin can join a match chat."
-        )
+        raise HTTPException(status_code=403, detail="Add a profile to join a match chat.")
     already = await db.get(ChatMembers, (chat.id, profile_id))
     if already is None:
         profile = await db.get_one(Profiles, profile_id)
@@ -176,7 +175,13 @@ async def join(user_id: str, public_id: str, code: str, db: AsyncSession) -> cha
             )
         )
         await db.flush()
-        await chats.post(db, chat.id, f"{profile.username} (Event Admin) joined the chat.")
+        joined_as = (
+            "uSync staff" if permissions.only_as_staff(actor, "join_match_chat") else "Event Admin"
+        )
+        await chats.post(db, chat.id, f"{profile.username} ({joined_as}) joined the chat.")
+        await staff_changes.record_on_bracket(
+            acting, "join_match_chat", "event_chat_join", db, {"match": code}
+        )
         await db.commit()
     return (await chats.my_chats(user_id, db, [chat.id]))[0]
 

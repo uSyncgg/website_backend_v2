@@ -344,10 +344,12 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "edit_best_of": _read_only(),
     # Live and Completed drop the frozen fields and refuse reopening: allowed_edits.
     "edit_details": _read_only(),
+    # Checked inside editing its details, whose row decides when.
+    "change_hosts_money": _every_stage(),
     # Only a listed event's (LISTED_STAGE_RULES).
     "edit_listed_details": _every_stage(),
     # Once underway, a "start time moved" notice would mislead everyone entered. A listed LAN's own
-    # stage decides instead (LISTED_STAGE_RULES), and staff only delay those.
+    # stage decides instead (LISTED_STAGE_RULES), and staff delay it by delay_any_lan.
     "delay": _until_live("The bracket is live, so the start can't be delayed."),
     "delay_any_lan": _every_stage(),
     "remove_entrant": _until_live("The bracket is live, so the entrant list is locked."),

@@ -19,20 +19,22 @@ from app.models.brackets import (
 from app.models.users import Profiles
 from app.services import bracket_access as access
 from app.services import event_permissions as permissions
+from app.services import staff_changes
 from app.services.event_identity import facts_of
 from app.services.notifications import notify
 
 # The per-event admin queue. Anything that needs the host or an admin - a disputed score, a
 # one-sided report nobody answered for 5 minutes, a no-show, a dispute after a team advanced, a
 # match nobody has reported for an hour (a week in leagues) -
-# goes in as an issue, oldest first, and the host and admins are notified. Only they see it.
+# goes in as an issue, oldest first, and the host and admins are notified. Only they and uSync staff see it.
 #
 # Every state change is one conditional UPDATE, so concurrent clicks can't both win:
 # - claim ("go to issue") only takes an OPEN issue;
 # - dismiss takes an open OR claimed issue - dismissal always beats a claim;
 # - a claim not closed within 10 minutes goes back to open;
 # - an issue whose match has since been decided closes itself (resolved by the system).
-# Each change is logged in event_issue_actions with who and when (no one = the system).
+# Each change is logged in event_issue_actions with who and when. No one is the system, or uSync
+# staff, who are in the admin audit log instead.
 
 CLAIM_MINUTES = 10
 LABELS = {
@@ -138,10 +140,14 @@ async def resolve_for_match(
     match: BracketMatches,
     profile_id: uuid.UUID | None,
     types: tuple[str, ...] | None = None,
+    *,
+    ruled: bool,
 ) -> None:
     """
-    Closes the match's open or claimed issues because someone acted on the match (a ruling, or the
-    players agreeing). profile_id None means the system did it.
+    Closes the match's open or claimed issues because someone acted on the match.
+
+    ::param profile_id who ruled on the match, None for uSync staff
+    ::param ruled whether a ruling did it, rather than the players agreeing
     """
 
     query = (
@@ -157,7 +163,7 @@ async def resolve_for_match(
             profile_id,
             clock.now(),
         )
-        _log(db, issue.id, profile_id, "resolve" if profile_id else "auto_resolve")
+        _log(db, issue.id, profile_id, "resolve" if ruled else "auto_resolve")
 
 
 async def housekeep(db: AsyncSession, event_id: uuid.UUID | None = None) -> None:
@@ -220,7 +226,7 @@ def _issue_out(
 
 async def queue(user_id: str, public_id: str, db: AsyncSession) -> QueueView:
     """
-    The event's queue for the host and admins: open and claimed issues oldest first, then the 20
+    The event's queue for the host, admins and uSync staff: open and claimed issues oldest first, then the 20
     most recently closed.
     """
 
@@ -321,6 +327,9 @@ async def claim(
         await db.rollback()
         await _refused(issue_id, db)
     _log(db, issue_id, me, "claim")
+    await staff_changes.record_on_bracket(
+        acting, "claim_issue", "event_issue_claim", db, {"issue_id": str(issue_id)}
+    )
     code = (
         (
             await db.execute(select(BracketMatches.code).where(BracketMatches.id == claimed[0]))
@@ -355,6 +364,13 @@ async def dismiss(user_id: str, public_id: str, issue_id: uuid.UUID, db: AsyncSe
         await db.rollback()
         await _refused(issue_id, db)
     _log(db, issue_id, me, "dismiss")
+    await staff_changes.record_on_bracket(
+        acting,
+        "dismiss_issue",
+        "event_issue_dismiss",
+        db,
+        {"issue_id": str(issue_id), "issue_type": row[0]},
+    )
     if row[0] == "post_advancement_dispute" and row[1]:
         await unlock_after(db, row[1])
     await db.commit()

@@ -8,6 +8,7 @@ from sqlalchemy import NotNullable, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
+from app.models.admin import MoneyRecord
 from app.models.brackets import (
     BracketEntries,
     BracketEvents,
@@ -26,7 +27,8 @@ from app.services import bracket_sync as bsync
 from app.services import event_issues as issues
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
-from app.services import match_chats
+from app.services import match_chats, staff_changes
+from app.services.admin_audit import old_and_new
 from app.services.entries import entries_of, entry_accounts
 from app.services.event_identity import facts_of
 from app.services.notifications import notify
@@ -47,7 +49,7 @@ from app.services.notifications import notify
 #   it fed hasn't been reported, each side can dispute it once. That freezes reporting on the next
 #   match and goes in the queue. Rulings are final and can't be disputed.
 #
-# Rulings (host / admins): award a result (optionally as a forfeit), clear a match so it's played
+# Rulings (host / admins / uSync staff): award a result (optionally as a forfeit), clear a match so it's played
 # or reported again, uphold a result after a dispute, or revert an earlier ruling. A ruling can't
 # change a match whose next match has already been played - clear that one first. Each ruling is
 # logged in match_decisions with the result before and after.
@@ -282,13 +284,13 @@ async def report(
 
     if theirs and (theirs.score_a > theirs.score_b) == (body.score_a > body.score_b):
         _set_result(match, theirs.score_a, theirs.score_b, forfeit=False, ruled=False)
-        await issues.resolve_for_match(db, match, None, ("one_sided_report",))
+        await issues.resolve_for_match(db, match, None, ("one_sided_report",), ruled=False)
         await _settle(db, event, bracket, rows)
     elif theirs:
         players = await entry_accounts([me, opponent], db)
         for side, other in ((me, opponent), (opponent, me)):
             notify(db, players.get(side.id, ()), "score_disputed", {**data, "opponent": other.name})
-        await issues.resolve_for_match(db, match, None, ("one_sided_report",))
+        await issues.resolve_for_match(db, match, None, ("one_sided_report",), ruled=False)
         side_a, side_b = (me, opponent) if me.id == match.entry_a_id else (opponent, me)
         await issues.open_issue(
             db,
@@ -481,7 +483,7 @@ async def rule(
     user_id: str, public_id: str, code: str, body: Ruling, db: AsyncSession
 ) -> BracketEvents:
     """
-    A host or admin ruling on a match: 'award' (with the score; forfeit for a no-show), 'clear'
+    A host, admin or uSync staff ruling on a match: 'award' (with the score; forfeit for a no-show), 'clear'
     (play / report it again), or 'uphold' (a post-advancement dispute was wrong: keep the result
     and unlock the next match). Rulings are final and close the match's queue items.
     """
@@ -497,9 +499,10 @@ async def rule(
     if body.action == "uphold":
         if match.status != "complete":
             raise HTTPException(status_code=409, detail="Only a decided match can be upheld.")
-        await issues.resolve_for_match(db, match, me, ("post_advancement_dispute",))
+        await issues.resolve_for_match(db, match, me, ("post_advancement_dispute",), ruled=True)
         await issues.unlock_after(db, match.id)
         db.add(_decision(match, me, "uphold", before))
+        await _record_ruling(acting, match, body.action, before, db)
         await db.commit()
         return event
 
@@ -527,16 +530,47 @@ async def rule(
         raise HTTPException(status_code=422, detail="Unknown ruling.")
 
     await db.execute(delete(MatchReports).where(MatchReports.match_id == match.id))
-    await issues.resolve_for_match(db, match, me)
+    await issues.resolve_for_match(db, match, me, ruled=True)
     await _unlock_following(db, match, rows)
     db.add(
         _decision(
             match, me, "forfeit" if body.action == "award" and body.forfeit else body.action, before
         )
     )
+    await _record_ruling(acting, match, body.action, before, db)
     await _settle(db, event, bracket, rows)
     await db.commit()
     return event
+
+
+async def _record_ruling(
+    acting: permissions.ActingOn,
+    match: BracketMatches,
+    ruling: str,
+    before: ResultSnapshot,
+    db: AsyncSession,
+) -> None:
+    await staff_changes.record_on_bracket(
+        acting,
+        "rule_on_match",
+        "event_match_ruling",
+        db,
+        {"match": match.code, "ruling": ruling, **_result_change(before, match)},
+    )
+
+
+def _result_change(before: ResultSnapshot, match: BracketMatches) -> MoneyRecord:
+    return old_and_new(_result_record(before), _result_record(_snapshot(match)))
+
+
+def _result_record(result: ResultSnapshot) -> MoneyRecord:
+    winner = result.winner_entry_id
+    return {
+        "status": result.status,
+        "score_a": result.score_a,
+        "score_b": result.score_b,
+        "winner": str(winner) if winner else None,
+    }
 
 
 async def _unlock_following(
@@ -602,6 +636,13 @@ async def revert(
         match.completed_at = None
     await db.execute(delete(MatchReports).where(MatchReports.match_id == match.id))
     db.add(_decision(match, me, "revert", before, reverts=decision.id))
+    await staff_changes.record_on_bracket(
+        acting,
+        "revert_ruling",
+        "event_ruling_revert",
+        db,
+        {"match": match.code, **_result_change(before, match)},
+    )
     await _settle(db, event, bracket, rows)
     await db.commit()
     return event

@@ -930,6 +930,14 @@ async def _cancel_as_staff_once_it_held_money(
 ACTIONS: dict[str, Action] = {
     # ---- managing the event ----
     "edit_best_of": Action(_request("PATCH", lambda world: world.url, lambda world: {"bestOf": 5})),
+    "edit_description": Action(
+        _request("PATCH", lambda world: world.url, lambda world: {"description": "Bring a mouse."})
+    ),
+    "open_sign_ups": Action(
+        _request("PATCH", lambda world: world.url, lambda world: {"registrationOpen": True}),
+        # Saving a draft closed them.
+        stage="drafted",
+    ),
     "edit_other_details": Action(
         _request("PATCH", lambda world: world.url, lambda world: {"prize": "A trophy"})
     ),

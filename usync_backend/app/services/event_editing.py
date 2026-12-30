@@ -3,10 +3,13 @@ from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit
+from app.models.admin import MoneyRecord
+from app.models.host_data import LanEvents
 from app.schemas.addresses import AddressPickIn
 from app.schemas.event_images import OwnImagesOut
-from app.services import event_images, lan_address
+from app.services import event_images, lan_address, staff_changes
 from app.services import event_permissions as permissions
+from app.services.admin_audit import old_and_new
 from app.services.event_images import ChangedImages, EventImage
 from app.services.published_address import EventAddressView, address_view
 
@@ -60,7 +63,11 @@ async def set_image(
     acting = await permissions.whole_event_for_action(
         user_id, event_id, permissions.editing_details, db
     )
-    return event_images.set_images(acting.target.event, {image: url})
+    event = acting.target.event
+    before = event_images.own_images(event).get(image)
+    changed = event_images.set_images(event, {image: url})
+    await _record_if_changed(acting, {image: before}, {image: url}, db)
+    return changed
 
 
 async def change_address(
@@ -89,8 +96,31 @@ async def change_address(
     locked = await permissions.whole_event_for_action(
         user_id, str(event.id), permissions.editing_details, db
     )
+    before = address_view(await db.get(LanEvents, event.id))
     lan = await lan_address.change_address(locked.target.event, picked.address, match, db)
     changed = address_view(lan)
+    await _record_if_changed(locked, _address_record(before), _address_record(changed), db)
     await db.commit()
     after_commit.listing_caches.clear()
     return changed
+
+
+def _address_record(address: EventAddressView) -> MoneyRecord:
+    return {"address": address["address"], "matched_address": address["matchedAddress"]}
+
+
+async def _record_if_changed(
+    acting: permissions.ActingOnWhole, before: MoneyRecord, after: MoneyRecord, db: AsyncSession
+) -> None:
+    """Records a staff edit, with what it changed, unless it changed nothing."""
+
+    changes = old_and_new(before, after)
+    if changes:
+        await staff_changes.record(
+            acting.actor,
+            permissions.editing_details(acting.target),
+            acting.target,
+            "event_edit",
+            db,
+            changes,
+        )
