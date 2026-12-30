@@ -16,7 +16,7 @@ class SeoText(TypedDict):
 def seo_text(event: Events, *, game: str | None, location: str = "") -> SeoText:
     """
     What search results and shared links say of an event: the text uSync wrote for it, or else, field
-    by field, text built from what its host entered. Never store it, or it would go stale.
+    by field, text built from the rest of the event. Never store it, or it would go stale.
 
     ::param game the name of the event's game, None for a convention
     ::param location where the event is held, only shown for a LAN: an online event can have one too
@@ -33,8 +33,19 @@ def seo_text(event: Events, *, game: str | None, location: str = "") -> SeoText:
 
 def _description(event: Events, game: str | None, location: str) -> str:
     summary = _cut(_summary(event, game, location), _DESCRIPTION_LENGTH)
-    start = _cut(_one_line(event.description), _DESCRIPTION_LENGTH - len(summary) - 1)
+    start = _cut(
+        _one_line(event.description) or _bullets(event), _DESCRIPTION_LENGTH - len(summary) - 1
+    )
     return f"{summary} {start}" if start else summary
+
+
+def _bullets(event: Events) -> str:
+    """The detail bullets, as sentences. A hosted event's page doesn't show any it had as a listing."""
+
+    if event.hosting != "listed":
+        return ""
+    bullets = [bullet for bullet in map(_one_line, event.details) if bullet]
+    return " ".join(bullet if bullet[-1] in ".!?" else f"{bullet}." for bullet in bullets)
 
 
 def _summary(event: Events, game: str | None, location: str) -> str:
