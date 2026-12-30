@@ -263,6 +263,7 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
         "post_listed_event",
         "post_hosted_event",
         "post_unowned_event",
+        "search_addresses_as_staff",
         # Only on a listed LAN's bracket, in any stage of either.
         "reconcile_listed_bracket_entrants",
         "preview_playoff",

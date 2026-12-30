@@ -1,10 +1,10 @@
 import asyncio
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import httpx
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -18,7 +18,7 @@ from app.models.address_lookup import AddressLookupSchedule
 
 logger = logging.getLogger(__name__)
 
-# United States addresses, found through OpenStreetMap's Nominatim. Nothing outside this module
+# United States and Canadian addresses, found through OpenStreetMap's Nominatim. Nothing outside this module
 # knows that, so the service can be swapped.
 #
 # Its usage policy is binding: https://operations.osmfoundation.org/policies/nominatim/
@@ -30,6 +30,28 @@ CONTACT_VARIABLE = "NOMINATIM_CONTACT"
 # The policy asks that uSync can move to another server without a release.
 URL_VARIABLE = "NOMINATIM_URL"
 PUBLIC_SERVER = "https://nominatim.openstreetmap.org"
+
+Country = Literal["us", "ca"]
+HOSTS_COUNTRIES: tuple[Country, ...] = ("us",)
+STAFF_COUNTRIES: tuple[Country, ...] = ("us", "ca")
+
+# Canada's provinces and territories. None shares its two letters with a state, so they tell the
+# country too.
+PROVINCES = {
+    "AB": "Alberta",
+    "BC": "British Columbia",
+    "MB": "Manitoba",
+    "NB": "New Brunswick",
+    "NL": "Newfoundland and Labrador",
+    "NS": "Nova Scotia",
+    "NT": "Northwest Territories",
+    "NU": "Nunavut",
+    "ON": "Ontario",
+    "PE": "Prince Edward Island",
+    "QC": "Quebec",
+    "SK": "Saskatchewan",
+    "YT": "Yukon",
+}
 
 MAX_MATCHES = 5
 REQUEST_TIMEOUT_SECONDS = 8.0
@@ -111,7 +133,7 @@ class AddressMatch:
     """
     ::param reference identifies this match to fetch(). Opaque to everyone else
     ::param address the full address, as the map has it
-    ::param state two letters, such as "OH"
+    ::param state two letters, such as "OH", or a province's, such as "ON"
     ::param exact whether it's a building or venue, not a street, postcode or whole city
     """
 
@@ -124,25 +146,29 @@ class AddressMatch:
     longitude: float
 
 
-async def search(address: str) -> list[AddressMatch]:
+async def search(address: str, countries: Collection[Country]) -> list[AddressMatch]:
     """
     The best matches for an address, or none if nothing was found, even without its unit.
+
+    ::param countries the only ones to look in: HOSTS_COUNTRIES or STAFF_COUNTRIES
 
     Raises AddressSearchDown.
     """
 
-    if matches := await _matches(address):
+    if matches := await _matches(address, countries):
         return matches
     without_unit = UNIT.sub("", address).strip(" ,")
     if not without_unit or without_unit == address:
         return []
-    return await _matches(without_unit)
+    return await _matches(without_unit, countries)
 
 
-async def fetch(reference: str) -> AddressMatch | None:
+async def fetch(reference: str, countries: Collection[Country]) -> AddressMatch | None:
     """
     The match a search gave this reference to, asked for again. None if there's no such match, or
     not any more.
+
+    ::param countries the ones that search looked in. A match in any other isn't found
 
     Raises AddressSearchDown.
     """
@@ -150,7 +176,7 @@ async def fetch(reference: str) -> AddressMatch | None:
     _, _, searched_for = reference.partition(REFERENCE_SEPARATOR)
     if not searched_for:
         return None
-    matches = await _matches(searched_for)
+    matches = await _matches(searched_for, countries)
     return next((match for match in matches if match.reference == reference), None)
 
 
@@ -161,14 +187,16 @@ async def find_city(city: str, state: str) -> AddressMatch | None:
     Only for a background job. Every server together gets one of these lookups each CITY_INTERVAL,
     and fewer while the search is down: they raise AddressSearchDown the rest of the time.
 
-    ::param state two letters, such as "OH"
+    ::param state two letters, such as "OH", or a province's, such as "ON"
 
     Raises AddressSearchDown.
     """
 
+    state = state.upper()
+    country: Country = "ca" if state in PROVINCES else "us"
     failures = await _claim_city_lookup()
     try:
-        found = await _settlements(f"{city}, {state}", state.upper())
+        found = await _settlements(f"{city}, {PROVINCES.get(state, state)}", state, country)
     except AddressSearchDown:
         await _wait_longer(failures)
         raise
@@ -198,8 +226,9 @@ class _Place(BaseModel):
 _places = TypeAdapter(list[_Place])
 
 
-async def _matches(text: str) -> list[AddressMatch]:
-    found = (_match(place, text) for place in await _ask_nominatim(text))
+async def _matches(text: str, countries: Collection[Country]) -> list[AddressMatch]:
+    places = await _ask_nominatim(text, countries)
+    found = (_match(place, text, countries) for place in places)
     return [match for match in found if match is not None]
 
 
@@ -208,20 +237,20 @@ class _Settlement(NamedTuple):
     match: AddressMatch
 
 
-async def _settlements(text: str, state: str) -> list[_Settlement]:
+async def _settlements(text: str, state: str, country: Country) -> list[_Settlement]:
     """The state's cities, towns and villages among the results, best first."""
 
-    places = await _ask_nominatim(text, {"featureType": "settlement"})
+    places = await _ask_nominatim(text, [country], {"featureType": "settlement"})
     return [
         _Settlement(place.address.get(place.addresstype, ""), match)
         for place in places
         if place.addresstype in SETTLEMENTS
-        and (match := _match(place, text)) is not None
+        and (match := _match(place, text, [country])) is not None
         and match.state == state
     ]
 
 
-def _match(place: _Place, searched_for: str) -> AddressMatch | None:
+def _match(place: _Place, searched_for: str, countries: Collection[Country]) -> AddressMatch | None:
     """None for a place uSync couldn't show as a city and state, or couldn't tell apart later."""
 
     parts = place.address
@@ -234,7 +263,7 @@ def _match(place: _Place, searched_for: str) -> AddressMatch | None:
         None,
     )
     country, _, state = parts.get("ISO3166-2-lvl4", "").partition("-")
-    if city is None or country != "US" or not state:
+    if city is None or country.lower() not in countries or not state:
         return None
     if place.osm_type is not None and place.osm_id is not None:
         place_id = f"{place.osm_type}/{place.osm_id}"
@@ -269,12 +298,14 @@ def _server() -> str:
     return setting_or(URL_VARIABLE, PUBLIC_SERVER).rstrip("/")
 
 
-async def _ask_nominatim(text: str, filters: Mapping[str, str] | None = None) -> list[_Place]:
+async def _ask_nominatim(
+    text: str, countries: Collection[Country], filters: Mapping[str, str] | None = None
+) -> list[_Place]:
     parameters = {
         "q": text,
         "format": "jsonv2",
         "addressdetails": "1",
-        "countrycodes": "us",
+        "countrycodes": ",".join(countries),
         "limit": str(MAX_MATCHES),
         "accept-language": "en",
         **(filters or {}),

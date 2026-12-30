@@ -15,7 +15,8 @@ from app.core.dependencies import (
     require_admin,
     require_money_admin,
 )
-from app.core.limiter import MODERATE, limiter
+from app.core.limiter import MODERATE, STRICT_ADDRESS_SEARCH, limiter
+from app.schemas.addresses import AddressMatchesOut, AddressMatchOut, AddressSearchIn
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
 from app.schemas.bracket_responses import EventOut
 from app.schemas.event_drafts import PublishedEventOut
@@ -71,7 +72,7 @@ from app.services.listed_brackets import (
 )
 from app.services.lookups import format_options
 from app.services.playoff_seeding import check_playoff, playoff_preview
-from app.services.staff_listings import post_listing
+from app.services.staff_listings import post_listing, search_addresses
 from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
@@ -138,6 +139,25 @@ async def adminPostListing(
     """
 
     return await post_listing(claims, body, db, after_commit)
+
+
+# A POST for the same reason as POST /addresses/search.
+@router.post("/addresses/search", response_model=AddressMatchesOut)
+@limiter.limit(STRICT_ADDRESS_SEARCH)
+async def adminSearchAddresses(
+    request: Request,
+    response: Response,
+    body: AddressSearchIn,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> AddressMatchesOut:
+    """
+    POST /addresses/search for posting a listing: up to 5 matches in the United States and Canada,
+    where `state` is the province's two letters.
+    """
+
+    matches = await search_addresses(claims["sub"], body.address, db)
+    return AddressMatchesOut(matches=[AddressMatchOut.model_validate(match) for match in matches])
 
 
 @router.get("/accounts", response_model=AdminAccountsOut)

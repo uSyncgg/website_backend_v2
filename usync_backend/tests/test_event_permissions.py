@@ -187,6 +187,7 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     },
     # One with no owner, from no profile.
     "post_unowned_event": staff_route(),
+    "search_addresses_as_staff": staff_route(),
     # Once its owner has cancelled it, before it began.
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
@@ -529,8 +530,12 @@ def staff_can_more_than_strangers(action: str, kind: EventKind, role: StaffRole)
 
 def entered_staff_outcome(action: str, kind: EventKind, staff: EnteredStaff) -> Outcome:
     outcomes = PERMISSIONS[action][kind]
-    if action in ("staff_create_listed_bracket", "post_unowned_event"):
-        # Of another LAN, or a new event, which they aren't entered in.
+    if action in (
+        "staff_create_listed_bracket",
+        "post_unowned_event",
+        "search_addresses_as_staff",
+    ):
+        # Of another LAN, a new event or no event, which they aren't entered in.
         return outcomes[staff.role]
     if outcomes[staff.role] == NOT_A_LISTED_BRACKET:
         # The route has no such event, whoever asks.

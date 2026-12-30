@@ -36,11 +36,13 @@ from tests.support.accounts import (
     make_staff,
     turn_off_bracket_hosting,
 )
+from tests.support.address_search import search_address_as_staff
 from tests.support.converting import conversion_form, convert, listed_tournament, starting_values
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_images import remove_event_image
 from tests.support.event_issues import let_no_shows_be_reported
 from tests.support.event_records import stored_event
+from tests.support.fake_nominatim import CONVENTION_CENTER_ADDRESS
 from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import (
     EventWithBracket,
@@ -876,6 +878,12 @@ async def _post_unowned(client: httpx.AsyncClient, world: World, actor: Account)
     return outcome_of(await post_listing(client, actor, STAFF_LAN | BY_HAND))
 
 
+async def _search_addresses_as_staff(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    return outcome_of(await search_address_as_staff(client, actor, CONVENTION_CENTER_ADDRESS))
+
+
 async def _convert(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
     event_id = await _whole_event_id(world)
     return outcome_of(await convert(client, event_id, actor, conversion_form(world.owner)))
@@ -1024,6 +1032,7 @@ ACTIONS: dict[str, Action] = {
         _post_with_bracket_hosting_off(_post_listed)
     ),
     "post_unowned_event": Action(_post_unowned),
+    "search_addresses_as_staff": Action(_search_addresses_as_staff),
     "delete_event": Action(_once_cancelled(_delete_by_bracket)),
     "delete_event_by_event_id": Action(_once_cancelled(_delete_by_event_id)),
     "delete_event_before_cancelling_it": Action(_delete_by_event_id),

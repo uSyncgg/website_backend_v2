@@ -324,6 +324,7 @@ RULES: dict[Action, Rule] = {
         barred_refusal=Refusal(NotAllowed, "Bracket hosting is turned off for this profile."),
     ),
     "post_unowned_event": Rule(STAFF, STAFF_ONLY),
+    "search_addresses_as_staff": Rule(STAFF, STAFF_ONLY),
     **ENTRANT_RULES,
     "create_listed_bracket": Rule(STAFF, STAFF_ONLY),
     "see_listed_bracket_entrants": Rule(STAFF, STAFF_ONLY),
@@ -692,12 +693,15 @@ async def require_on(
     return actor
 
 
-async def require_posting_as_staff(user_id: str, db: AsyncSession) -> None:
-    """Refuses anyone who may not post an event with no owner. There's no event yet to act on."""
+async def require_staff_action(
+    user_id: str,
+    action: Literal["post_unowned_event", "search_addresses_as_staff"],
+    db: AsyncSession,
+) -> None:
+    """For an action that isn't on one event, so being uSync staff is the only role that counts."""
 
     staff_roles, money_access = await _staff(user_id, db)
-    actor = Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=False)
-    require(actor, "post_unowned_event")
+    require(Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=False), action)
 
 
 async def require_posting_as(

@@ -56,6 +56,8 @@ Action = Literal[
     "post_hosted_event",
     # Split from post_listed_event because it's from no profile, so the event has no owner.
     "post_unowned_event",
+    # The search that also finds Canadian addresses. Hosts' own needs only a login.
+    "search_addresses_as_staff",
     # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
     "side_action",
     "register",

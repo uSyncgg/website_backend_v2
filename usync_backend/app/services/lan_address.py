@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from pydantic.alias_generators import to_camel
@@ -11,7 +11,7 @@ from app.core.errors import Conflict, FieldProblems, InvalidFields, required
 from app.models.host_data import Events, LanEvents, PinState
 from app.schemas.addresses import PickedAddressFields, PickedMatch
 from app.services import address_lookup
-from app.services.address_lookup import AddressMatch
+from app.services.address_lookup import AddressMatch, Country
 from app.services.event_dates import is_after_last_day
 
 # Where a LAN or convention is held, whether it's listed or hosted: picking the match for its
@@ -33,7 +33,7 @@ def same_entered(before: Mapping[str, object], now: Mapping[str, object]) -> boo
 
 @dataclass(frozen=True)
 class _CityByHand:
-    """What a host enters when their address can't be found."""
+    """What's entered when an address can't be found."""
 
     city: str
     state: str
@@ -132,15 +132,17 @@ def pin_is_approximate(lan: LanEvents) -> bool:
     return lan.pin_state in ("approximate_match", "city")
 
 
-async def pick(reference: str) -> PickedMatch:
+async def pick(reference: str, countries: Collection[Country]) -> PickedMatch:
     """
-    The match a host picked, with its timezone. Refused if it's not found any more. Commit or close
-    any database session first, as for any address lookup.
+    The match picked for an address, with its timezone. Refused if it's not found any more. Commit
+    or close any database session first, as for any address lookup.
+
+    ::param countries as address_lookup.fetch
 
     Raises AddressSearchDown.
     """
 
-    match = await address_lookup.fetch(reference)
+    match = await address_lookup.fetch(reference, countries)
     if match is None:
         raise InvalidFields.one(
             "reference", "That address can't be found any more. Search for it again."

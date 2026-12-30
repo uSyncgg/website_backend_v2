@@ -5,7 +5,7 @@ from typing import Any
 import httpx
 
 from tests.support.accounts import Account
-from tests.support.address_search import reference_to
+from tests.support.address_search import reference_to, search_address_as_staff
 from tests.support.event_drafts import LISTED_CONVENTION, LISTED_LAN
 from tests.support.responses import json_object
 
@@ -38,5 +38,5 @@ async def posted_listing(
 ) -> dict[str, Any]:
     """post_listing, for a form nothing is wrong with and the first match for its address."""
 
-    reference = await reference_to(client, staff, form["address"])
+    reference = await reference_to(client, staff, form["address"], search=search_address_as_staff)
     return json_object(await post_listing(client, staff, form | {"reference": reference}), 201)
