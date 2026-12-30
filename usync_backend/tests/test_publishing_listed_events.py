@@ -65,7 +65,12 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
 
     published = json_object(await publish_draft(client, host, draft_id))
 
-    assert published == {"id": draft_id, "hosting": "listed", "path": "/friday-cup"}
+    assert published == {
+        "id": draft_id,
+        "hosting": "listed",
+        "path": "/friday-cup",
+        "bracketPublicId": None,
+    }
     page = json_object(await client.get("/events/tournaments/friday-cup/information"))
     assert page == {
         "event_id": draft_id,
@@ -256,6 +261,9 @@ IN_PERSON_MISSING = LISTED_MISSING | {
     "address": "Add where the event is held.",
     "endDate": "Pick the event's last day.",
 }
+CONVENTION_MISSING = IN_PERSON_MISSING | {
+    "entryFeeCents": "Add the price per person, or 0 if it's free.",
+}
 PLAYED_MISSING = {"game": "Pick one of the supported games.", "teamSize": "Pick a team size."}
 
 
@@ -281,7 +289,7 @@ PLAYED_MISSING = {"game": "Pick one of the supported games.", "teamSize": "Pick 
             {"hosting": "listed", "eventType": "lan", "address": " "},
             IN_PERSON_MISSING | PLAYED_MISSING,
         ),
-        ({"hosting": "listed", "eventType": "convention"}, IN_PERSON_MISSING),
+        ({"hosting": "listed", "eventType": "convention"}, CONVENTION_MISSING),
     ],
     ids=["no type", "league", "tournament", "LAN", "convention"],
 )
@@ -418,6 +426,20 @@ async def test_a_listed_tournament_keeps_its_last_day_and_timezone(client: httpx
     page = json_object(await client.get(TOURNAMENT_PAGE))
     assert (page["end_date"], page["timezone"]) == ("2030-01-05", "America/New_York")
     assert page["seo_description"] == "3v3 Call of Duty tournament, January 4 - 5, 2030."
+
+
+@pytest.mark.parametrize(
+    "timezone", ["America/Indianapolis", "America/Louisville", "Asia/Calcutta", "Europe/Kiev"]
+)
+async def test_a_tournament_can_be_in_a_timezone_browsers_give_its_old_name(
+    client: httpx.AsyncClient, timezone: str
+):
+    host = await create_account("host")
+
+    await publish(client, host, LISTED_TOURNAMENT | {"endDate": "2030-01-05", "timezone": timezone})
+
+    page = json_object(await client.get(TOURNAMENT_PAGE))
+    assert (page["end_date"], page["timezone"]) == ("2030-01-05", timezone)
 
 
 async def test_a_listed_tournament_without_a_last_day_still_keeps_its_timezone(

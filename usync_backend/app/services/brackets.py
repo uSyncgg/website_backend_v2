@@ -82,6 +82,7 @@ from app.services import event_lifecycle as lifecycle
 from app.services import event_money as money
 from app.services import event_permissions as permissions
 from app.services import matches as play
+from app.services.account_lock import lock_account_if_any
 from app.services.admin_audit import old_and_new
 from app.services.entries import (
     accounts_entered,
@@ -97,6 +98,7 @@ from app.services.event_occasions import CONVERTING, OPENING_SIGN_UPS, POSTING, 
 from app.services.lan_address import LanAddress
 from app.services.naming import joined_names, moderate_name, new_public_id
 from app.services.notifications import notify
+from app.services.paging import StartAndId, read_page
 from app.services.seo_text import seo_text
 
 # Bracket hosting: events a host profile runs, their sign-ups and their brackets.
@@ -275,6 +277,7 @@ class HostedEventView(EventImagesView, event_identity.PlaceView):
     platform: str
     restrictions: list[str]
     startsAt: str
+    timezone: str | None
     locationType: str
     entryFee: str
     prize: str
@@ -737,6 +740,7 @@ async def _event_out(
         "platform": event.platform,
         "restrictions": event.restrictions or [],
         "startsAt": _iso(facts.starts_at),
+        "timezone": event.event.timezone,
         "locationType": event.location_type,
         **place,
         "entryFee": event.entry_fee,
@@ -808,23 +812,21 @@ async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> Ho
 
 
 def _cursor(event: BracketEvents) -> str:
-    return f"{_iso(event_identity.facts_of(event).starts_at)}|{event.id}"
+    return StartAndId(event_identity.facts_of(event).starts_at, event.id).cursor()
 
 
 def _after(cursor: str | None) -> ColumnElement[bool] | None:
     """
-    Keyset paging on (starts_at, id), latest first: the next page starts strictly after the last
-    row of the previous one, so pages never repeat or skip rows when events are added.
+    Keyset paging on (starts_at, id), latest first.
     """
 
     if not cursor:
         return None
-    try:
-        at_text, id_text = cursor.split("|", 1)
-        at, eid = datetime.fromisoformat(at_text), uuid.UUID(id_text)
-    except ValueError:
-        raise HTTPException(status_code=422, detail="Bad cursor.")
-    return or_(Events.starts_at < at, and_(Events.starts_at == at, BracketEvents.id < eid))
+    last = StartAndId.from_cursor(cursor)
+    return or_(
+        Events.starts_at < last.starts_at,
+        and_(Events.starts_at == last.starts_at, BracketEvents.id < last.id),
+    )
 
 
 def _with_events[*Columns](query: Select[tuple[*Columns]]) -> Select[tuple[*Columns]]:
@@ -850,20 +852,11 @@ async def _page(
     after = _after(cursor)
     if after is not None:
         query = query.where(after)
-    events = list(
-        (
-            await db.execute(
-                query.order_by(Events.starts_at.desc(), BracketEvents.id.desc()).limit(limit + 1)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    more = len(events) > limit
-    events = events[:limit]
+    query = query.order_by(Events.starts_at.desc(), BracketEvents.id.desc())
+    page = await read_page(query, limit, db)
     return {
-        "events": await _summaries(events, user_id, db),
-        "nextCursor": _cursor(events[-1]) if more and events else None,
+        "events": await _summaries([event for (event,) in page.rows], user_id, db),
+        "nextCursor": _cursor(page.last[0]) if page.last else None,
     }
 
 
@@ -1079,15 +1072,11 @@ def _after_soonest(cursor: str | None) -> ColumnElement[bool] | None:
 
     if not cursor:
         return None
-    try:
-        at_text, id_text = cursor.split("|", 1)
-        at, eid = datetime.fromisoformat(at_text), uuid.UUID(id_text)
-    except ValueError:
-        raise HTTPException(status_code=422, detail="Bad cursor.")
+    last = StartAndId.from_cursor(cursor)
     # Its own condition, not `>` or `==` inside the or_, so the index scan can start from it.
     return and_(
-        Events.starts_at >= at,
-        or_(Events.starts_at > at, BracketEvents.id > eid),
+        Events.starts_at >= last.starts_at,
+        or_(Events.starts_at > last.starts_at, BracketEvents.id > last.id),
     )
 
 
@@ -1123,21 +1112,13 @@ async def discover_events(
     after = _after_soonest(cursor)
     if after is not None:
         query = query.where(after)
-    rows = (
-        (
-            await db.execute(
-                query.order_by(Events.starts_at.asc(), BracketEvents.id.asc()).limit(limit + 1)
-            )
-        )
-        .tuples()
-        .all()
+    page = await read_page(
+        query.order_by(Events.starts_at.asc(), BracketEvents.id.asc()), limit, db
     )
-    more = len(rows) > limit
-    rows = rows[:limit]
-    if not rows:
+    if not page.rows:
         return {"events": [], "nextCursor": None}
 
-    events = [r[0] for r in rows]
+    events = [event for event, _ in page.rows]
     ids = [e.id for e in events]
     format_labels = dict(
         (await db.execute(select(BracketFormats.key, BracketFormats.label))).tuples().all()
@@ -1213,7 +1194,7 @@ async def discover_events(
     places = await event_identity.places_of(events, db)
 
     out: list[HostedEventCardView] = []
-    for event, bracket_status in rows:
+    for event, bracket_status in page.rows:
         facts = event_identity.facts_of(event)
         host_public_id, host_name = hosts.get(event.event.host_profile_id, (None, None))
         out.append(
@@ -1244,7 +1225,7 @@ async def discover_events(
                 "stage": lifecycle.stage_of_status(event, bracket_status),
             }
         )
-    return {"events": out, "nextCursor": _cursor(events[-1]) if more else None}
+    return {"events": out, "nextCursor": _cursor(page.last[0]) if page.last else None}
 
 
 # ---- host: the event --------------------------------------------------------------
@@ -1305,6 +1286,10 @@ async def _check_hosted_details(
         problems.add("eventType", "uSync can't host a convention. List it instead.")
     with problems.gathering():
         settings = await _check_hosted_settings(owner_id, form, db)
+    # POST /brackets still takes a missing entry fee as free, which the live site relies on (#345).
+    if not isinstance(form, EventCreate) and not _sells_passes(form):
+        with problems.gathering():
+            event_posting.require_entry_fee(form.event_type, form.entry_fee_cents)
     venue = ""
     address: LanAddress | None = None
     if form.event_type == "lan":
@@ -1316,6 +1301,10 @@ async def _check_hosted_details(
                 address = lan_address.address_to_publish(form)
     problems.raise_if_any()
     return _HostedDetails(settings, venue, address)
+
+
+def _sells_passes(form: HostedEventForm) -> bool:
+    return bool((form.payments or {}).get("enabled"))
 
 
 async def _check_hosted_settings(
@@ -1343,45 +1332,50 @@ async def _check_hosted_settings(
             format_min=format_min,
         )
     with problems.gathering():
-        sells_passes = bool((form.payments or {}).get("enabled"))
-        money_columns = money.money_settings(form, sells_passes=sells_passes)
+        money_columns = money.money_settings(form, sells_passes=_sells_passes(form))
     with problems.gathering():
         admins = await _check_new_admins(owner_id, form.admins or [], db)
     problems.raise_if_any()
     return _HostedSettings(bracket_format, picked, team_size, best_of, money_columns, admins)
 
 
-async def publish_hosted_event(
-    user_id: str,
-    form: HostedEventForm,
-    db: AsyncSession,
-    openai: AsyncOpenAI,
-    *,
-    event_id: uuid.UUID,
-    problems: FieldProblems,
-    registration_open: bool,
-) -> BracketEvents:
-    """
-    Creates the hosted event a form describes, takes its guarantee if registration opens, and
-    invites its admins. Refused with every problem at once. The caller commits.
+async def check_hosted_event(
+    user_id: str, form: HostedEventForm, db: AsyncSession, *, problems: FieldProblems
+) -> event_posting.CheckedEvent[HostedEventForm, _HostedDetails]:
+    """event_posting.check_new_event for a hosted event."""
 
-    ::param event_id the new event's id
-    ::param problems what's already wrong with the form, reported along with the rest
-    """
-
-    checked = await event_posting.check_new_event(
+    return await event_posting.check_new_event(
         user_id,
         form,
         "post_hosted_event",
         lambda: _check_hosted_details(uuid.UUID(user_id), form, db),
         db,
-        openai,
         problems=problems,
     )
+
+
+async def publish_hosted_event(
+    checked: event_posting.CheckedEvent[HostedEventForm, _HostedDetails],
+    db: AsyncSession,
+    openai: AsyncOpenAI,
+    *,
+    event_id: uuid.UUID,
+    registration_open: bool,
+) -> BracketEvents:
+    """
+    Creates the hosted event a checked form describes, takes its guarantee if registration opens, and
+    invites its admins. Refused if its name is, or if the wallet can't pay the guarantee. The caller
+    commits.
+
+    ::param checked from check_hosted_event, in the same transaction
+    ::param event_id the new event's id
+    """
+
+    await event_posting.refuse_moderated_name(checked, openai)
     settings = checked.details.settings
-    event = _new_bracket_event(form, settings)
+    event = _new_bracket_event(checked.form, settings)
     lifecycle.start_sign_ups(event, registration_open)
-    await event_identity.add_hosted_event(event, _new_event_facts(event_id, form, checked), db)
+    await event_identity.add_hosted_event(event, _new_event_facts(event_id, checked), db)
     await _start_hosting(event, settings, POSTING, db)
     return event
 
@@ -1395,9 +1389,9 @@ async def host_listed_event(
     problems: FieldProblems,
 ) -> BracketEvents:
     """
-    publish_hosted_event for a listed event, which becomes hosted with registration open. The event
-    limit and name moderation don't run again: it already counts, and keeps its name. The caller
-    has locked the event and checked that it can convert, and commits.
+    Checks a listed event's form like a hosted event's, and turns it into one with registration
+    open. The event limit and name moderation don't run again: it already counts, and keeps its
+    name. The caller has locked the event and checked that it can convert, and commits.
 
     ::param form the host's settings, with the event's own type and game
     ::param problems what's already wrong with the form, reported along with the rest
@@ -1460,8 +1454,7 @@ def _new_bracket_event(form: HostedEventForm, settings: _HostedSettings) -> Brac
 
 def _new_event_facts(
     event_id: uuid.UUID,
-    form: HostedEventForm,
-    checked: event_posting.CheckedEvent[_HostedDetails],
+    checked: event_posting.CheckedEvent[HostedEventForm, _HostedDetails],
 ) -> event_identity.NewEventFacts:
     return event_identity.NewEventFacts(
         id=event_id,
@@ -1472,7 +1465,7 @@ def _new_event_facts(
         game_id=checked.details.settings.picked.game.id,
         starts_at=checked.shared.starts_at,
         team_size=checked.details.settings.team_size,
-        description=form.description or "",
+        description=checked.form.description or "",
         venue=checked.details.venue,
         address=checked.details.address,
     )
@@ -1481,13 +1474,14 @@ def _new_event_facts(
 async def create_event(
     user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI
 ) -> HostedEventView:
+    # For the event limit. An account that hasn't finished signing up has no host profile, so the
+    # check refuses it.
+    await lock_account_if_any(uuid.UUID(user_id), db)
     event = await publish_hosted_event(
-        user_id,
-        body,
+        await check_hosted_event(user_id, body, db, problems=FieldProblems()),
         db,
         openai,
         event_id=uuid.uuid4(),
-        problems=FieldProblems(),
         registration_open=body.registration_open,
     )
     await db.commit()

@@ -81,9 +81,10 @@ class CheckedFacts[Details]:
 
 
 @dataclass(frozen=True)
-class CheckedEvent[Details](CheckedFacts[Details]):
+class CheckedEvent[Form: HostsForm, Details](CheckedFacts[Details]):
     """A host's new event nothing is wrong with, ready to be created."""
 
+    form: Form
     owner_id: uuid.UUID
     host: Profiles
 
@@ -109,37 +110,48 @@ async def check_facts[Details](
     return CheckedFacts(shared, details)
 
 
-async def check_new_event[Details](
+async def check_new_event[Form: HostsForm, Details](
     user_id: str,
-    form: HostsForm,
+    form: Form,
     action: Literal["post_listed_event", "post_hosted_event"],
     check_details: Callable[[], Awaitable[Details]],
     db: AsyncSession,
-    openai: AsyncOpenAI,
     *,
     problems: FieldProblems,
-) -> CheckedEvent[Details]:
+) -> CheckedEvent[Form, Details]:
     """
-    Everything that has to pass before a host's event is posted. Refused if the account may not post it
-    or has too many events, and otherwise with every problem at once. Locks the account, so create
-    the event in the same transaction.
+    Everything that has to pass before a host's event is posted, except refuse_moderated_name.
+    Refused if the account may not post it or has too many events, and otherwise with every problem
+    at once. To create the event, lock the account first and create it in the same transaction, as
+    check_event_limit says.
 
     ::param check_details as check_facts
-    ::param problems what's already wrong with the form, reported along with the rest
+    ::param problems what's already wrong with the form, reported along with the rest. AllProblems
+        also keeps why the account may not post it, instead of stopping there
     """
 
     owner_id = uuid.UUID(user_id)
     with problems.gathering():
         host = await check_host(user_id, form, action, POSTING, db)
-    await check_event_limit(owner_id, db)
+    with problems.gathering():
+        await check_event_limit(owner_id, db)
     with problems.gathering():
         facts = await check_facts(form, check_details, POSTED_BY_HOSTS)
     problems.raise_if_any()
-    # Last, because it's a slow call to an outside service.
-    refusal = await name_refusal(facts.shared.name, openai, "event name")
+    return CheckedEvent(facts.shared, facts.details, form, owner_id, host)
+
+
+async def refuse_moderated_name[Form: HostsForm, Details](
+    checked: CheckedEvent[Form, Details], openai: AsyncOpenAI
+) -> None:
+    """
+    The last check before a host's event is created. Apart from check_new_event because it's a slow,
+    paid call to an outside service, so it's only for an event that's really being posted.
+    """
+
+    refusal = await name_refusal(checked.shared.name, openai, "event name")
     if refusal is not None:
         raise InvalidFields.one("name", refusal)
-    return CheckedEvent(facts.shared, facts.details, owner_id, host)
 
 
 async def check_host(
@@ -156,7 +168,7 @@ async def check_host(
     )
 
 
-def refusal_without_hosting(form: SharedDraftFields, problems: FieldProblems) -> InvalidFields:
+def refusal_without_hosting(form: SharedDraftFields, problems: FieldProblems) -> Exception:
     """
     Why a draft that's neither hosted nor listed yet can't be published, along with everything
     else that can already be said about it.
@@ -207,6 +219,15 @@ def check_tournament_game(event_type: str | None, game: str | None) -> None:
 
     if event_type == "tournament" and game not in (None, "call_of_duty"):
         raise InvalidFields.one("game", "Only Call of Duty tournaments can be posted for now.")
+
+
+def require_entry_fee(event_type: str | None, entry_fee_cents: int | None) -> None:
+    """Refuses an event that doesn't say what it costs, or it would be posted as free by accident."""
+
+    if entry_fee_cents is None:
+        # Not everyone at a convention plays.
+        cost = "price per person" if event_type == "convention" else "entry fee per player"
+        raise InvalidFields.one("entryFeeCents", f"Add the {cost}, or 0 if it's free.")
 
 
 def required_start(starts_at: datetime | None) -> datetime:

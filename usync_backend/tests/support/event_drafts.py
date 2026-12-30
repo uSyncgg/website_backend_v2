@@ -53,6 +53,7 @@ HOSTED_LAN: dict[str, Any] = {
     "bestOf": 3,
     "address": CONVENTION_CENTER_ADDRESS,
     "startsAt": "2030-01-01T18:00:00Z",
+    "entryFeeCents": 0,
 }
 
 LAN_KINDS = pytest.mark.parametrize(
@@ -118,6 +119,16 @@ async def save(
 async def draft_ids(client: httpx.AsyncClient, host: Account) -> list[str]:
     drafts = json_list(await client.get("/event-drafts", headers=host.headers))
     return [draft["id"] for draft in drafts]
+
+
+async def check_draft(client: httpx.AsyncClient, host: Account, draft_id: str) -> httpx.Response:
+    return await client.get(f"/event-drafts/{draft_id}/problems", headers=host.headers)
+
+
+async def draft_problems(client: httpx.AsyncClient, host: Account, draft_id: str) -> dict[str, Any]:
+    """What stops the draft from being published: its `errors` by field, and other `refusals`."""
+
+    return json_object(await check_draft(client, host, draft_id))
 
 
 async def publish_draft(client: httpx.AsyncClient, host: Account, draft_id: str) -> httpx.Response:

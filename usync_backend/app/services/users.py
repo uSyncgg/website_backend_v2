@@ -34,6 +34,7 @@ from app.schemas.users import (
     OrgPublic,
     OrgSettings,
     OrgUpdate,
+    OwnProfileSummary,
     PlayerPublic,
     PlayerSettings,
     PlayerUpdate,
@@ -588,6 +589,12 @@ def _without_other(games: list[str] | None) -> list[str]:
     return [g for g in (games or []) if g != "Other"]
 
 
+def _own_profile_summary(profile: Profiles) -> OwnProfileSummary:
+    return OwnProfileSummary(
+        **profile_summary(profile).model_dump(), bracket_hosting=profile.bracket_hosting
+    )
+
+
 async def get_me(user_id: str, db: AsyncSession) -> Me:
     """
     The navbar's data: the default profile plus every profile on the account for the view
@@ -601,12 +608,19 @@ async def get_me(user_id: str, db: AsyncSession) -> Me:
         raise HTTPException(status_code=404, detail="Profile not completed.")
 
     profiles = await _account_profiles(user_id, db)
-    default = next((profile_summary(p) for p in profiles if p.id == user.default_profile_id), None)
+    default = next(
+        (
+            _own_profile_summary(profile)
+            for profile in profiles
+            if profile.id == user.default_profile_id
+        ),
+        None,
+    )
 
     return Me(
         verified=user.verified,
         default_profile=default,
-        profiles=[profile_summary(p) for p in profiles],
+        profiles=[_own_profile_summary(profile) for profile in profiles],
     )
 
 

@@ -379,6 +379,16 @@ async def test_a_lan_is_published_with_the_exact_pin_city_and_dates_of_its_addre
     assert len(fake_nominatim.searches) == searches
 
 
+async def test_a_hosted_lans_page_has_the_timezone_of_its_address(client: httpx.AsyncClient):
+    host = await create_account("host")
+    await published(client, host, HOSTED_LAN | IN_CHICAGO)
+    [lan] = await hosted_events(client, host)
+    lan_without_address = await posted(client, host, eventType="lan", venue="The old arcade")
+
+    assert (await event_page(client, lan["id"]))["timezone"] == "America/Chicago"
+    assert (await event_page(client, lan_without_address))["timezone"] is None
+
+
 async def test_a_hosted_lan_has_a_pin_but_isnt_among_the_listed_lans(client: httpx.AsyncClient):
     host = await create_account("host")
     await published(client, host, HOSTED_LAN | IN_CHICAGO)

@@ -102,10 +102,52 @@ class FieldProblems:
         if self._errors:
             raise self.refusal()
 
-    def refusal(self) -> InvalidFields:
+    def refusal(self) -> Exception:
         """The error itself, for a caller that has just added a problem."""
 
         return InvalidFields(self._errors)
+
+
+class ProblemsFound(Exception):
+    """
+    What AllProblems raises. Not a DomainError, because it's an answer for whoever asked what's
+    wrong, not a refusal for the client.
+
+    ::param errors what's wrong with single fields
+    ::param refusals the other reasons. There's at least one error or refusal
+    """
+
+    def __init__(self, errors: Sequence[FieldError], refusals: Sequence[str]) -> None:
+        super().__init__(*(error["message"] for error in errors), *refusals)
+        self.errors = list(errors)
+        self.refusals = list(refusals)
+
+
+class AllProblems(FieldProblems):
+    """
+    For finding out everything that's wrong without doing anything: also keeps the refusals that
+    aren't about a field, which FieldProblems lets through as soon as they're raised. Raises
+    ProblemsFound with both.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._refusals: list[str] = []
+
+    @contextmanager
+    def gathering(self) -> Iterator[None]:
+        try:
+            with super().gathering():
+                yield
+        except (NotAllowed, Conflict) as refused:
+            self._refusals.append(refused.message)
+
+    def raise_if_any(self) -> None:
+        if self._errors or self._refusals:
+            raise self.refusal()
+
+    def refusal(self) -> ProblemsFound:
+        return ProblemsFound(self._errors, self._refusals)
 
 
 def required[Value](value: Value | None, field: str, message: str) -> Value:

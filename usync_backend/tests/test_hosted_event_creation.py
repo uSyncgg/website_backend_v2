@@ -1,14 +1,18 @@
+import asyncio
 from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from app.core import clock
+from app.models.users import UsersParent
 from app.services import event_limit
 from tests.support.accounts import add_profile, create_account
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.hosted_events import event_page, post_event, posted
 from tests.support.listings import create_league_parent
+from tests.support.locks import requests_waiting, rows_held
 from tests.support.passes import create_lan
 from tests.support.responses import assert_refused, assert_refused_for, json_object
 from tests.support.tournaments import ONLY_CALL_OF_DUTY
@@ -66,6 +70,20 @@ async def test_an_account_can_only_have_so_many_published_events(
 
     assert_refused(refused, 409, "An account can have up to 3 published events.")
     await posted(client, await create_account("host"))
+
+
+async def test_events_posted_at_once_cant_pass_the_event_limit(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(event_limit, "MAX_EVENTS_PER_ACCOUNT", 1)
+    host = await create_account("host")
+
+    account = select(UsersParent).where(UsersParent.id == host.id)
+    async with asyncio.TaskGroup() as requests, rows_held(account):
+        tries = [requests.create_task(post_event(client, host)) for _ in range(2)]
+        await requests_waiting(2)
+
+    assert sorted(each.result().status_code for each in tries) == [200, 409]
 
 
 async def test_cancelled_events_and_league_parents_dont_count_toward_the_event_limit(

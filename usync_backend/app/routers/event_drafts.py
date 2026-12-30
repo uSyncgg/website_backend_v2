@@ -23,13 +23,13 @@ from app.core.limiter import (
 )
 from app.schemas.addresses import AddressPickIn
 from app.schemas.event_drafts import (
+    DraftProblemsOut,
     EventDraftForm,
     EventDraftOut,
-    PublishedEventOut,
+    PublishedDraftOut,
 )
 from app.schemas.event_images import OwnImagesOut
 from app.services import event_drafts
-from app.services.event_identity import PublishedEventView
 from app.services.event_images import EventImage
 
 # Draft Events. A draft is its owner's alone, so anyone else gets a 404. Forms leave out what the
@@ -143,7 +143,25 @@ async def removeEventDraftImage(
     return await event_drafts.remove_image(claims["sub"], draft_id, image, db, after_commit)
 
 
-@router.post("/{draft_id}/publish", response_model=PublishedEventOut)
+@router.get("/{draft_id}/problems", response_model=DraftProblemsOut)
+@limiter.limit(LOOSE)
+async def getEventDraftProblems(
+    request: Request,
+    response: Response,
+    draft_id: uuid.UUID,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> event_drafts.DraftProblemsView:
+    """
+    Everything that would stop the draft from being published, found by the checks publishing runs.
+    Both lists are empty when nothing would. It changes nothing. A name refused by moderation, and
+    a wallet that's frozen or short of the guarantee, only show up when publishing.
+    """
+
+    return await event_drafts.find_problems(claims["sub"], draft_id, db)
+
+
+@router.post("/{draft_id}/publish", response_model=PublishedDraftOut)
 @limiter.limit(MODERATE)
 async def publishEventDraft(
     request: Request,
@@ -153,7 +171,7 @@ async def publishEventDraft(
     db: AsyncSession = Depends(get_db),
     openai: AsyncOpenAI = Depends(get_openai),
     after_commit: AfterCommit = Depends(get_after_commit),
-) -> PublishedEventView:
+) -> event_drafts.PublishedDraftView:
     """
     Publishes the draft as an event with the same id, and deletes the draft. A 422 lists every
     problem with the draft in `errors`, each with the field it's on, and leaves the draft as it was.

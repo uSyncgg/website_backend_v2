@@ -342,6 +342,15 @@ class ProfileSummary(BaseModel):
     profile_picture: str | None = None
 
 
+class OwnProfileSummary(ProfileSummary):
+    """
+    A summary of one of the signed in user's own profiles. Bracket hosting is kept out of
+    ProfileSummary because that one is also shown to everyone else.
+    """
+
+    bracket_hosting: bool
+
+
 class Me(BaseModel):
     """
     Validation class for the response payload information for the /me endpoint: the navbar's
@@ -349,8 +358,8 @@ class Me(BaseModel):
     """
 
     verified: bool
-    default_profile: ProfileSummary | None = None
-    profiles: list[ProfileSummary] = []
+    default_profile: OwnProfileSummary | None = None
+    profiles: list[OwnProfileSummary] = []
 
 
 class VenueOut(BaseModel):
