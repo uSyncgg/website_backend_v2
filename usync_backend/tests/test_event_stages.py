@@ -194,6 +194,7 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
         complete=Refused(409, "This event is over, so it can't be changed."),
         cancelled=CANCELLED,
     ),
+    "edit_unowned_details": listed_stages(ALLOWED, cancelled=CANCELLED),
     "convert_event": CONVERTING,
     "see_conversion_form": CONVERTING,
     "cancel_any_event": listed_stages(ALLOWED),
@@ -263,6 +264,7 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
         "post_hosted_event",
         # Not an event.
         "manage_league_parent",
+        "post_unowned_event",
         # Only on a listed LAN's bracket, in any stage of either.
         "reconcile_listed_bracket_entrants",
         "preview_playoff",

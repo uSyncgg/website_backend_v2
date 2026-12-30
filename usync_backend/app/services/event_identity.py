@@ -14,6 +14,7 @@ from app.models.games import Games
 from app.models.host_data import (
     Events,
     EventType,
+    Hosting,
     LanEvents,
     LeagueEvents,
     LeagueParentEvents,
@@ -61,14 +62,15 @@ class NewEventFacts:
 class NewListedFacts:
     """What a new listed event starts with, named as the columns of `events`."""
 
-    id: uuid.UUID  # The draft's.
-    user_id: uuid.UUID
-    host_profile_id: uuid.UUID
+    id: uuid.UUID
+    # None for one uSync staff post, until someone claims it.
+    user_id: uuid.UUID | None = None
+    host_profile_id: uuid.UUID | None = None
     event_type: Literal["lan", "tournament"]
     name: str
     external_url: str
     starts_at: datetime
-    entry_fee_cents: int  # Per player.
+    entry_fee_cents: int | None  # Per player. None if nobody knows it.
     prize_cents: int | None
     prize_basis: PrizeBasis | None
     description: str
@@ -76,6 +78,12 @@ class NewListedFacts:
     team_size: int | None = None
     end_date: date | None = None  # A LAN's last day, in its timezone.
     timezone: str | None = None
+    # Only uSync staff set the rest.
+    details: list[str] = field(default_factory=list)
+    fee_details: list[str] = field(default_factory=list)
+    verified: bool = False
+    seo_title: str | None = None
+    seo_description: str | None = None
 
 
 def team_size_label(team_size: int) -> str:
@@ -145,6 +153,20 @@ def path_of(event: Events) -> str:
     if event.path is None:
         raise ValueError(f"Event {event.id} has no path")
     return event.path
+
+
+class PublishedEventView(TypedDict):
+    id: uuid.UUID
+    hosting: Hosting
+    path: str
+
+
+def published_view(event: Events) -> PublishedEventView:
+    """What posting an event answers with."""
+
+    if event.hosting is None:
+        raise ValueError(f"Event {event.id} was published with no hosting")
+    return {"id": event.id, "hosting": event.hosting, "path": path_of(event)}
 
 
 class PlaceView(TypedDict):

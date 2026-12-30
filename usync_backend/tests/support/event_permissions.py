@@ -25,6 +25,7 @@ from app.models.brackets import (
     EventIssues,
 )
 from app.models.games import Games
+from app.models.host_data import Events
 from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.users import Profiles, ProfileType
 from tests.support.accounts import (
@@ -67,6 +68,7 @@ from tests.support.listed_brackets import (
 )
 from tests.support.passes import Lan, add_tier, buy_pass, create_lan
 from tests.support.responses import json_object
+from tests.support.staff_listings import BY_HAND, STAFF_LAN, post_listing
 from tests.support.whole_events import staff_cancel, start_lan
 
 EventKind = Literal["hosted", "listed"]
@@ -865,6 +867,20 @@ async def _change_images(client: httpx.AsyncClient, world: World, actor: Account
     return outcome_of(await remove_event_image(client, actor, event_id, "banner"))
 
 
+async def _change_images_of_unowned(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    """_change_images, once the event has no owner, as if uSync staff had posted it."""
+
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(Events, await _whole_event_id(world))).user_id = None
+    return await _change_images(client, world, actor)
+
+
+async def _post_unowned(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await post_listing(client, actor, STAFF_LAN | BY_HAND))
+
+
 async def _convert(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
     event_id = await _whole_event_id(world)
     return outcome_of(await convert(client, event_id, actor, conversion_form(world.owner)))
@@ -939,6 +955,7 @@ ACTIONS: dict[str, Action] = {
         _request("PATCH", lambda world: world.url, lambda world: {"prize": "A trophy"})
     ),
     "change_images": Action(_change_images),
+    "change_images_of_unowned_event": Action(_change_images_of_unowned),
     "delay": Action(_delay),
     "delay_once_its_lan_started": Action(_delay_once_its_lan_started),
     "see_address": Action(_request("GET", lambda world: f"/events/{world.public_id}/address")),
@@ -1012,6 +1029,7 @@ ACTIONS: dict[str, Action] = {
         _post_with_bracket_hosting_off(_post_listed)
     ),
     "manage_league_parent": Action(_manage_league_parent),
+    "post_unowned_event": Action(_post_unowned),
     "delete_event": Action(_once_cancelled(_delete_by_bracket)),
     "delete_event_by_event_id": Action(_once_cancelled(_delete_by_event_id)),
     "delete_event_before_cancelling_it": Action(_delete_by_event_id),

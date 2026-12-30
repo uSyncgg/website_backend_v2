@@ -12,7 +12,7 @@ from app.core.errors import Conflict, FieldProblems, InvalidFields, NotFound, re
 from app.models.admin import MoneyRecord
 from app.models.host_data import Events, LeagueEvents, LeagueParentEvents
 from app.schemas.event_images import OwnImagesOut
-from app.schemas.form_reading import ReadForm
+from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.league_parents import LeagueParentForm, LeagueParentOut, LeagueType
 from app.services import event_images, lookups
 from app.services import event_permissions as permissions
@@ -205,7 +205,7 @@ async def _checked(
     """
 
     problems = FieldProblems()
-    form = sent.fields_reporting(problems, "The {field} you entered can't be used. Enter it again.")
+    form = sent.fields_reporting(problems, UNUSABLE_VALUE)
     given = form.model_fields_set
     facts: _Facts = {}
     if parent is None or "name" in given:
