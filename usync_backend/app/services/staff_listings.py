@@ -41,7 +41,7 @@ async def post_listing(
 ) -> PublishedEventView:
     """Creates the event a form describes, or refuses it with every problem at once. Audit logged."""
 
-    await permissions.require_posting_as_staff(staff["sub"], db)
+    await permissions.require_staff_action(staff["sub"], "post_unowned_event", db)
     # So no transaction stays open during the address lookup.
     await db.commit()
     problems = FieldProblems()

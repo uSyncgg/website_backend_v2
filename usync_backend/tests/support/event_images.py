@@ -1,4 +1,4 @@
-"""Changing a Draft Event's or published event's images, pictures to upload, and uSync's defaults."""
+"""Changing a Draft Event's, published event's or League Parent's images, pictures to upload, and uSync's defaults."""
 
 import io
 from typing import Literal
@@ -112,6 +112,36 @@ async def remove_event_image(
     """::param event_id as upload_event_image"""
 
     return await _remove(client, account, f"/events/{event_id}", image)
+
+
+async def upload_parent_image(
+    client: httpx.AsyncClient,
+    staff: Account,
+    parent_id: object,
+    image: EventImage,
+    file: bytes | None = None,
+) -> httpx.Response:
+    """::param parent_id a League Parent's id"""
+
+    return await _upload(client, staff, f"/admin/league-parents/{parent_id}", image, file)
+
+
+async def uploaded_to_parent(
+    client: httpx.AsyncClient,
+    staff: Account,
+    parent_id: object,
+    image: EventImage,
+    file: bytes | None = None,
+) -> str:
+    """upload_parent_image, for a file that's accepted. The image's URL."""
+
+    return _url_of(image, await upload_parent_image(client, staff, parent_id, image, file))
+
+
+async def remove_parent_image(
+    client: httpx.AsyncClient, staff: Account, parent_id: object, image: EventImage
+) -> httpx.Response:
+    return await _remove(client, staff, f"/admin/league-parents/{parent_id}", image)
 
 
 def _url_of(image: EventImage, upload: httpx.Response) -> str:

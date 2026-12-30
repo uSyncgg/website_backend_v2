@@ -262,6 +262,8 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
         # Before there's an event.
         "post_listed_event",
         "post_hosted_event",
+        # Not an event.
+        "manage_league_parent",
         "post_unowned_event",
         # Only on a listed LAN's bracket, in any stage of either.
         "reconcile_listed_bracket_entrants",

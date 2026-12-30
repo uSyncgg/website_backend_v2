@@ -19,6 +19,7 @@ from app.models.host_data import (
 from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
 from app.services import GAMES
 from app.services import event_lifecycle as lifecycle
+from app.services.event_images import shown_parent_images
 from app.services.listed_lans import lan_or_404, lan_page, listed_lans, listed_lans_of
 from app.services.listed_leagues import league_page, listed_leagues, listed_leagues_of
 
@@ -112,8 +113,7 @@ def league_parent_page(
 
     return LeagueParentsOut(
         name=parent.name,
-        banner_img=parent.banner_img,
-        header_img=parent.header_img,
+        **shown_parent_images(parent),
         verified=parent.verified,
         path=parent.path,
         game=parent.game,
@@ -161,15 +161,16 @@ async def get_league_parent(path: str, game: str, db: AsyncSession) -> LeaguePar
     """
     Asynchronous function to get a league parent based on provided params.
 
-    ::param path the string param containing the path as stored, so without a slash added
+    ::param path the string param containing the path, without its leading slash
     ::param game the string containing the game of the league parent
     ::param db the Asynchronous database Session
 
     ::return the league parent or None if there is none
     """
 
+    # Older ones are stored without the leading slash.
     stmt = select(LeagueParentEvents).where(
-        LeagueParentEvents.path == path, LeagueParentEvents.game == game
+        LeagueParentEvents.path.in_((path, f"/{path}")), LeagueParentEvents.game == game
     )
 
     return (await db.scalars(stmt)).first()
@@ -262,6 +263,19 @@ async def get_league_children(game: str, parent: str, db: AsyncSession) -> Seque
     any)
     """
 
+    divisions = await get_current_divisions(game, parent, db)
+
+    if divisions is None:
+        raise HTTPException(status_code=404, detail=f"Parent does not exist: {parent}")
+
+    return divisions
+
+
+async def get_current_divisions(
+    game: str, parent: str, db: AsyncSession
+) -> Sequence[LeaguesOut] | None:
+    """get_league_children, but None if the league parent never had any."""
+
     divisions = (
         (
             await db.execute(
@@ -275,7 +289,7 @@ async def get_league_children(game: str, parent: str, db: AsyncSession) -> Seque
     )
 
     if len(divisions) == 0:
-        raise HTTPException(status_code=404, detail=f"Parent does not exist: {parent}")
+        return None
 
     return [league_page(league) for league, in_listings in divisions if in_listings]
 
@@ -383,6 +397,17 @@ async def _verified_lans(lans: Select[tuple[LanEvents]], db: AsyncSession) -> Se
     return [lan_page(lan) for lan in rows]
 
 
+async def _verified_parents(
+    db: AsyncSession, game: str | None = None
+) -> Sequence[LeagueParentsOut]:
+    """_verified_rows for league parents. Unlike on the league pages, they have their id."""
+
+    return [
+        league_parent_page(parent, []).model_copy(update={"event_id": parent.id})
+        for parent in await _verified_rows(LeagueParentEvents, db, game)
+    ]
+
+
 async def _verified_rows[Listing: ListedEvent](
     table: type[Listing], db: AsyncSession, game: str | None = None
 ) -> Sequence[Listing]:
@@ -404,7 +429,7 @@ async def _build_verified_event(db: AsyncSession, game: str) -> VerifiedEvents:
     ::return a dictionary where the key is the table name and the value are the verified events from that table
     """
 
-    parents = await _verified_rows(LeagueParentEvents, db, game)
+    parents = await _verified_parents(db, game)
     parent_names = {parent.name for parent in parents}
 
     return {
@@ -476,7 +501,7 @@ async def _build_verified_event_type(db: AsyncSession, table_name: str) -> Verif
         return {table_name: await _verified_lans(listed_lans(), db)}
 
     if table_name == "league_events":
-        parents = await _verified_rows(LeagueParentEvents, db)
+        parents = await _verified_parents(db)
         parent_names = {parent.name for parent in parents}
         return {table_name: await _verified_leagues(listed_leagues(), parent_names, db)}
 
