@@ -84,7 +84,6 @@ from app.services.entries import (
     entries_of,
     entry_accounts,
     entry_players,
-    my_team_roles,
     player_accounts,
 )
 from app.services.event_actions import Action
@@ -1033,18 +1032,7 @@ async def entered_events(
     Events the account is in: playing for an entrant, or owning / captaining a team entered.
     """
 
-    mine = select(Profiles.id).where(Profiles.account_id == user_id)
-    team_ids = [
-        team_id
-        for team_id, role in (await my_team_roles(user_id, db)).items()
-        if permissions.entry_team_role(role) is not None
-    ]
-    condition: ColumnElement[bool] = BracketEntries.id.in_(
-        select(BracketEntryPlayers.entry_id).where(BracketEntryPlayers.profile_id.in_(mine))
-    )
-    condition = condition | (BracketEntries.profile_id.in_(mine) & BracketEntries.team_id.is_(None))
-    if team_ids:
-        condition = condition | BracketEntries.team_id.in_(team_ids)
+    condition = await permissions.entered_by_clause(user_id, db)
     return await _page(
         BracketEvents.id.in_(select(BracketEntries.event_id).where(condition)),
         user_id,
