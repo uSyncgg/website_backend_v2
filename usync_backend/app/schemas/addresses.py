@@ -13,6 +13,8 @@ TypedAddress = Annotated[
 ]
 
 # "localtime" is the server's own setting. Postgres doesn't know it, and stores the others.
+# The tzdata package is a dependency for this: a server's own list can lack the older names some
+# browsers still give, such as America/Indianapolis.
 TIMEZONES = frozenset(available_timezones() - {"localtime"})
 # With the capital and the territories, as the address search has them.
 # fmt: off

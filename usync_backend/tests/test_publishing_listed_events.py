@@ -425,6 +425,20 @@ async def test_a_listed_tournament_keeps_its_last_day_and_timezone(client: httpx
     assert page["seo_description"] == "3v3 Call of Duty tournament, January 4 - 5, 2030."
 
 
+@pytest.mark.parametrize(
+    "timezone", ["America/Indianapolis", "America/Louisville", "Asia/Calcutta", "Europe/Kiev"]
+)
+async def test_a_tournament_can_be_in_a_timezone_browsers_give_its_old_name(
+    client: httpx.AsyncClient, timezone: str
+):
+    host = await create_account("host")
+
+    await publish(client, host, LISTED_TOURNAMENT | {"endDate": "2030-01-05", "timezone": timezone})
+
+    page = json_object(await client.get(TOURNAMENT_PAGE))
+    assert (page["end_date"], page["timezone"]) == ("2030-01-05", timezone)
+
+
 async def test_a_listed_tournament_without_a_last_day_still_keeps_its_timezone(
     client: httpx.AsyncClient,
 ):

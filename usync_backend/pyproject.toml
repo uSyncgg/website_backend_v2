@@ -25,6 +25,7 @@ dependencies = [
     "stripe>=15.2.0",
     "supabase>=2.31.0",
     "timezonefinder>=9.3.0",
+    "tzdata>=2026.1",
     "uvicorn>=0.48.0",
 ]
 
