@@ -175,6 +175,10 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "post_listed_event_with_bracket_hosting_off": {
         "hosted": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
     },
+    # Not an event, so the world's doesn't matter.
+    "manage_league_parent": {
+        "hosted": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
     # Once its owner has cancelled it, before it began.
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),

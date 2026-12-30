@@ -55,6 +55,7 @@ from tests.support.hosted_events import (
     rule,
     save_draft_bracket,
 )
+from tests.support.league_parents import post_league_parent
 from tests.support.listed_brackets import (
     ListedBracket,
     add_listed_entrant,
@@ -716,6 +717,10 @@ async def _post_listed(
     return await publish_draft(client, actor, draft_id)
 
 
+async def _manage_league_parent(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await post_league_parent(client, actor))
+
+
 def _post_from_owners_profile(post: Post) -> Perform:
     """The account posts a new event from the event owner's host profile."""
 
@@ -978,6 +983,7 @@ ACTIONS: dict[str, Action] = {
     "post_listed_event_with_bracket_hosting_off": Action(
         _post_with_bracket_hosting_off(_post_listed)
     ),
+    "manage_league_parent": Action(_manage_league_parent),
     "delete_event": Action(_once_cancelled(_delete_by_bracket)),
     "delete_event_by_event_id": Action(_once_cancelled(_delete_by_event_id)),
     "delete_event_before_cancelling_it": Action(_delete_by_event_id),

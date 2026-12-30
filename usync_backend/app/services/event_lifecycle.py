@@ -340,6 +340,7 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "see_address": _every_stage(),
     "post_listed_event": _every_stage(),
     "post_hosted_event": _every_stage(),
+    "manage_league_parent": _every_stage(),
     "reconcile_listed_bracket_entrants": _every_stage(),
     "edit_best_of": _read_only(),
     # Live and Completed drop the frozen fields and refuse reopening: allowed_edits.
