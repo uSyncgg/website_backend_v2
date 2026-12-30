@@ -53,6 +53,7 @@ HOSTED_LAN: dict[str, Any] = {
     "bestOf": 3,
     "address": CONVENTION_CENTER_ADDRESS,
     "startsAt": "2030-01-01T18:00:00Z",
+    "entryFeeCents": 0,
 }
 
 LAN_KINDS = pytest.mark.parametrize(

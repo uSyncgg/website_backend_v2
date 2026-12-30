@@ -221,6 +221,15 @@ def check_tournament_game(event_type: str | None, game: str | None) -> None:
         raise InvalidFields.one("game", "Only Call of Duty tournaments can be posted for now.")
 
 
+def require_entry_fee(event_type: str | None, entry_fee_cents: int | None) -> None:
+    """Refuses an event that doesn't say what it costs, or it would be posted as free by accident."""
+
+    if entry_fee_cents is None:
+        # Not everyone at a convention plays.
+        cost = "price per person" if event_type == "convention" else "entry fee per player"
+        raise InvalidFields.one("entryFeeCents", f"Add the {cost}, or 0 if it's free.")
+
+
 def required_start(starts_at: datetime | None) -> datetime:
     return required(starts_at, "startsAt", "Add when the event starts.")
 

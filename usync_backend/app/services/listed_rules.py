@@ -4,6 +4,7 @@ from datetime import date, datetime
 from app.core.errors import FieldProblems, InvalidFields, required
 from app.models.host_data import PrizeBasis, Region
 from app.schemas.event_drafts import DraftEventType
+from app.services import event_posting
 from app.services.event_dates import is_after_last_day
 
 # What each fact of a listed event has to follow. Posting one checks them all (listed_publishing),
@@ -34,12 +35,11 @@ def check_cost(
     if event_type == "league" and fee_bullets is not None:
         if not fee_bullets:
             raise InvalidFields.one("feeDetails", "Add at least one fee bullet.")
+    elif fee_bullets is None:
+        event_posting.require_entry_fee(event_type, entry_fee_cents)
     elif entry_fee_cents is None and not fee_bullets:
         raise InvalidFields.one(
-            "entryFeeCents",
-            "Add the entry fee per player, or 0 if it's free."
-            if fee_bullets is None
-            else "Add the entry fee per player, 0 if it's free, or a fee bullet.",
+            "entryFeeCents", "Add the entry fee per player, 0 if it's free, or a fee bullet."
         )
 
 

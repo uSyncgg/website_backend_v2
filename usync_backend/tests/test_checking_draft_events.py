@@ -48,7 +48,7 @@ async def test_a_host_hears_everything_missing_from_a_draft(client: httpx.AsyncC
             {"field": "externalUrl", "message": "Add the link to where the event is run."},
             {
                 "field": "entryFeeCents",
-                "message": "Add the entry fee per player, or 0 if it's free.",
+                "message": "Add the price per person, or 0 if it's free.",
             },
             {"field": "address", "message": "Add where the event is held."},
             {"field": "endDate", "message": "Pick the event's last day."},

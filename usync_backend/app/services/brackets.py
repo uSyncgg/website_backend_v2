@@ -1286,6 +1286,10 @@ async def _check_hosted_details(
         problems.add("eventType", "uSync can't host a convention. List it instead.")
     with problems.gathering():
         settings = await _check_hosted_settings(owner_id, form, db)
+    # POST /brackets still takes a missing entry fee as free, which the live site relies on (#345).
+    if not isinstance(form, EventCreate) and not _sells_passes(form):
+        with problems.gathering():
+            event_posting.require_entry_fee(form.event_type, form.entry_fee_cents)
     venue = ""
     address: LanAddress | None = None
     if form.event_type == "lan":
@@ -1297,6 +1301,10 @@ async def _check_hosted_details(
                 address = lan_address.address_to_publish(form)
     problems.raise_if_any()
     return _HostedDetails(settings, venue, address)
+
+
+def _sells_passes(form: HostedEventForm) -> bool:
+    return bool((form.payments or {}).get("enabled"))
 
 
 async def _check_hosted_settings(
@@ -1324,8 +1332,7 @@ async def _check_hosted_settings(
             format_min=format_min,
         )
     with problems.gathering():
-        sells_passes = bool((form.payments or {}).get("enabled"))
-        money_columns = money.money_settings(form, sells_passes=sells_passes)
+        money_columns = money.money_settings(form, sells_passes=_sells_passes(form))
     with problems.gathering():
         admins = await _check_new_admins(owner_id, form.admins or [], db)
     problems.raise_if_any()
