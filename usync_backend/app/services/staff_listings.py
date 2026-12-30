@@ -1,7 +1,6 @@
 import uuid
 from dataclasses import replace
 
-from pydantic.alias_generators import to_snake
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,7 +9,6 @@ from app.core.errors import FieldProblems, InvalidFields
 from app.models.games import Games
 from app.models.host_data import Events
 from app.schemas.addresses import PickedMatch
-from app.schemas.event_drafts import DraftEventType
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.staff_listings import PickedStaffListingFields, StaffListingForm
 from app.services import (
@@ -31,13 +29,6 @@ from app.services.listed_publishing import ListedDetails
 # uSync staff posting a listed event in one request. It follows the rules of a host's
 # (listed_publishing), and what only staff may or have to do is here. It has no owner and no host
 # profile, so the real host can claim it (ADR backend-0007).
-
-_A_TYPE: dict[DraftEventType, str] = {
-    "league": "A league",
-    "lan": "A LAN",
-    "tournament": "A tournament",
-    "convention": "A convention",
-}
 
 
 async def search_addresses(staff_id: str, address: str, db: AsyncSession) -> list[AddressMatch]:
@@ -107,7 +98,8 @@ async def _check_details(form: PickedStaffListingFields, db: AsyncSession) -> Li
         details = await listed_publishing.check_details(
             form, db, fee_bullets=form.fee_details or []
         )
-    _refuse_unfitting_fields(form, problems)
+    if form.event_type is not None:
+        listed_publishing.refuse_unfitting_fields(form.event_type, form, problems)
     with problems.gathering():
         _refuse_if_over(form)
     if not form.allow_duplicate:
@@ -115,17 +107,6 @@ async def _check_details(form: PickedStaffListingFields, db: AsyncSession) -> Li
             await _refuse_duplicate(form, db)
     problems.raise_if_any()
     return details
-
-
-def _refuse_unfitting_fields(form: PickedStaffListingFields, problems: FieldProblems) -> None:
-    """A Draft Event ignores these, as its type can change. Staff would only send one by mistake."""
-
-    if form.event_type is None:
-        return
-    sent = form.model_dump(by_alias=True, exclude_none=True)
-    for field in sorted(sent.keys() & listed_publishing.unfitting_fields(form.event_type)):
-        words = to_snake(field).replace("_", " ")
-        problems.add(field, f"{_A_TYPE[form.event_type]} has no {words}. Leave it out.")
 
 
 def _refuse_if_over(form: PickedStaffListingFields) -> None:

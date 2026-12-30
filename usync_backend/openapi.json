@@ -10563,23 +10563,6 @@
             ],
             "title": "Bestof"
           },
-          "eventType": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "league",
-                  "lan",
-                  "tournament",
-                  "convention"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Eventtype"
-          },
           "name": {
             "anyOf": [
               {
@@ -10629,6 +10612,23 @@
               }
             ],
             "title": "Startsat"
+          },
+          "eventType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "league",
+                  "lan",
+                  "tournament",
+                  "convention"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eventtype"
           },
           "hostProfile": {
             "anyOf": [
@@ -15817,23 +15817,6 @@
             ],
             "title": "Bestof"
           },
-          "eventType": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "league",
-                  "lan",
-                  "tournament",
-                  "convention"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Eventtype"
-          },
           "name": {
             "anyOf": [
               {
@@ -15883,6 +15866,23 @@
               }
             ],
             "title": "Startsat"
+          },
+          "eventType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "league",
+                  "lan",
+                  "tournament",
+                  "convention"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eventtype"
           },
           "hostProfile": {
             "anyOf": [
@@ -16544,23 +16544,6 @@
             ],
             "title": "Bestof"
           },
-          "eventType": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "league",
-                  "lan",
-                  "tournament",
-                  "convention"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Eventtype"
-          },
           "name": {
             "anyOf": [
               {
@@ -16610,6 +16593,23 @@
               }
             ],
             "title": "Startsat"
+          },
+          "eventType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "league",
+                  "lan",
+                  "tournament",
+                  "convention"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eventtype"
           },
           "address": {
             "anyOf": [
