@@ -308,8 +308,7 @@ async def pass_sales(event_id: uuid.UUID, db: AsyncSession, *, lock: bool = Fals
             closed = "This event was cancelled, so its passes are no longer on sale."
         case "complete" | "paid_out":
             closed = "This event is over, so its passes are no longer on sale."
-    started = event.starts_at is not None and event.starts_at <= clock.now()
-    return PassSales(closed, started)
+    return PassSales(closed, _start_passed(event))
 
 
 async def _any_stage_of(event: Events, db: AsyncSession) -> Stage | ListedStage:
@@ -399,6 +398,10 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "edit_listed_details": _every_stage(),
     "edit_any_listed_details": _every_stage(),
     "move_listed_start": _every_stage(),
+    # Its start can also have passed before it's Live: require_on_whole.
+    "move_hosted_start": _until_live(
+        "The bracket is live, so this event can't move to another timezone."
+    ),
     "see_listed_details": _every_stage(),
     # Once underway, a "start time moved" notice would mislead everyone entered. A listed LAN's own
     # stage decides instead (LISTED_STAGE_RULES), and staff delay it by delay_any_lan.
@@ -494,6 +497,7 @@ WholeEventAction = Literal[
     "edit_listed_details",
     "edit_any_listed_details",
     "move_listed_start",
+    "move_hosted_start",
     "see_listed_details",
     "cancel_event",
     "cancel_any_event",
@@ -601,7 +605,8 @@ async def require_on_whole(
 ) -> bool:
     """
     _apply for a listed or hosted event. Its owner also can't delete one that was cancelled only
-    after it had begun, whoever cancelled it.
+    after it had begun, whoever cancelled it. A hosted event's start can't move with its timezone
+    once it has passed.
 
     ::param lock row-lock the bracket, as the caller has the event
     """
@@ -617,7 +622,15 @@ async def require_on_whole(
     allowed = await require(action, target.bracket, db, lock=lock)
     if action == "delete_event" and await _went_live(target.bracket, allowed.bracket, db):
         raise Conflict(WENT_LIVE_CONTACT_USYNC)
+    if action == "move_hosted_start" and _start_passed(event):
+        raise Conflict(
+            "This event's start has passed, so it can't move to another timezone. Delay it first."
+        )
     return allowed.no_op
+
+
+def _start_passed(event: Events) -> bool:
+    return event.starts_at is not None and event.starts_at <= clock.now()
 
 
 def _cancelled_after_start(event: Events) -> bool:

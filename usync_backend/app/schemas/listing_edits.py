@@ -5,12 +5,13 @@ from typing import Annotated
 from fastapi import Body
 from pydantic import Field, PlainValidator, StringConstraints
 
-from app.models.host_data import PrizeBasis, Region
+from app.models.host_data import PrizeBasis, Region, Season
 from app.schemas.addresses import PickedAddressFields
 from app.schemas.brackets import CamelModel
 from app.schemas.event_drafts import DraftEventType
 from app.schemas.event_images import OwnImagesOut
 from app.schemas.form_reading import ReadForm, RefusesUnknownKeys, read_form
+from app.schemas.league_parents import LeagueType
 from app.schemas.staff_listings import ListingFields
 from app.services.stage_names import ListedStage
 
@@ -78,6 +79,18 @@ class ListingValues(CamelModel):
     best_of: int | None
     regions: list[Region]
     skills: list[str]
+    # Only a league has these. Its start is a day, so its `starts_at` is null.
+    seasons: list[Season]
+    season_text: str | None = Field(
+        description="An older league's text for when it runs. Picking seasons or a start date"
+        " removes it"
+    )
+    start_date: date | None = Field(
+        description="A seasonal league's last season's too, which its page no longer shows"
+    )
+    region: str | None
+    league_type: LeagueType | None
+    league_parent: uuid.UUID | None = Field(description="Only uSync staff can change it")
 
 
 class ListingToEditOut(OwnImagesOut, ListingValues):

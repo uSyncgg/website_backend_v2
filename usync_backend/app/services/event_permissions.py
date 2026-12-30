@@ -267,6 +267,7 @@ RULES: dict[Action, Rule] = {
     "edit_listed_details": Rule(OWNER, EVENT_NOT_FOUND),
     "edit_any_listed_details": Rule(STAFF, EVENT_NOT_FOUND),
     "move_listed_start": Rule(OWNER, EVENT_NOT_FOUND),
+    "move_hosted_start": _managing(),
     "see_listed_details": Rule(STAFF, STAFF_ONLY),
     "delay": _managing(),
     # Staff delay hosted events as their event admins do (delay).
@@ -614,6 +615,21 @@ def editing_details(actor: Actor, target: EventAndBracket) -> lifecycle.WholeEve
         return "edit_details"
     as_staff = _acts_as_staff(actor, "edit_any_listed_details", "edit_listed_details")
     return "edit_any_listed_details" if as_staff else "edit_listed_details"
+
+
+async def require_moving_start(acting: ActingOnWhole, db: AsyncSession) -> None:
+    """
+    For an edit of the whole event, already allowed and with the event locked, that moves a LAN to
+    another timezone: whether the account may still move its start. uSync staff always may on a
+    listed event.
+    """
+
+    moving: dict[lifecycle.WholeEventAction, lifecycle.WholeEventAction] = {
+        "edit_details": "move_hosted_start",
+        "edit_listed_details": "move_listed_start",
+    }
+    if acting.action in moving:
+        await require_on_whole(acting.actor, acting.target, moving[acting.action], db, lock=True)
 
 
 async def whole_event_for_action(

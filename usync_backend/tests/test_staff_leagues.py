@@ -22,7 +22,14 @@ from tests.support.league_parents import (
 from tests.support.listings import AUTUMN_LEAGUE_PAGE, create_league_parent
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.responses import assert_refused_for, json_list, json_object
-from tests.support.staff_listings import BY_HAND, STAFF_LAN, STAFF_LEAGUE, post_listing
+from tests.support.staff_listings import (
+    BY_HAND,
+    STAFF_LAN,
+    STAFF_LEAGUE,
+    league_page,
+    post_listing,
+    posted_league,
+)
 from tests.support.whole_events import DAY, HONOLULU, KIRITIMATI
 
 # uSync staff posting a league. What every listing they post has in common is in test_staff_listings,
@@ -34,18 +41,6 @@ EASTERN = "America/New_York"
 @pytest.fixture
 async def staff() -> Account:
     return await create_staff(can_manage_money=False)
-
-
-async def posted_league(
-    client: httpx.AsyncClient, staff: Account, **fields: object
-) -> dict[str, Any]:
-    """::param fields any that differ from STAFF_LEAGUE, as the API names them"""
-
-    return json_object(await post_listing(client, staff, STAFF_LEAGUE | fields), 201)
-
-
-async def league_page(client: httpx.AsyncClient) -> dict[str, Any]:
-    return json_object(await client.get(AUTUMN_LEAGUE_PAGE))
 
 
 async def assert_not_posted(client: httpx.AsyncClient) -> None:

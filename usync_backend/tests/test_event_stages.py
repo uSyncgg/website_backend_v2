@@ -93,6 +93,9 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "reopen_signups": read_only(live=CANT_REOPEN, complete=CANT_REOPEN),
     # Flipped (#260): Live and Completed are refused.
     "delay": until_live(Refused(409, "The bracket is live, so the start can't be delayed.")),
+    "move_to_another_timezone": until_live(
+        Refused(409, "The bracket is live, so this event can't move to another timezone.")
+    ),
     "remove_entrant": until_live(ENTRANTS_LOCKED),
     "save_draft": until_live(ALREADY_LIVE),
     # Live and Completed are a 2xx that changes nothing (the spec's table says Seeding only; not
@@ -183,6 +186,9 @@ CONVERTING = listed_stages(
     cancelled=Refused(409, "This event was cancelled, so it can't be converted to hosted."),
 )
 
+CANT_MOVE_STARTED = Refused(
+    409, "This event has started, so only uSync can move its start. Contact uSync support."
+)
 UNTIL_OVER = listed_stages(
     ALLOWED,
     complete=Refused(409, "This event is over, so it can't be changed."),
@@ -199,13 +205,10 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     "edit_listed_details": UNTIL_OVER,
     "edit_any_listed_details": listed_stages(ALLOWED, cancelled=CANCELLED),
     "change_any_images": listed_stages(ALLOWED, cancelled=CANCELLED),
-    "move_listed_start": UNTIL_OVER
-    | {
-        "underway": Refused(
-            409, "This event has started, so only uSync can move its start. Contact uSync support."
-        )
-    },
+    "move_listed_start": UNTIL_OVER | {"underway": CANT_MOVE_STARTED},
     "move_any_listed_start": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "move_to_another_timezone": UNTIL_OVER | {"underway": CANT_MOVE_STARTED},
+    "move_any_to_another_timezone": listed_stages(ALLOWED, cancelled=CANCELLED),
     # Staff look at any of them, to cancel or delete it too.
     "see_listed_details": listed_stages(ALLOWED),
     "convert_event": CONVERTING,
@@ -255,7 +258,10 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
         "edit_any_listed_details",
         "change_any_images",
         "move_any_listed_start",
+        "move_any_to_another_timezone",
     ),
+    "move_listed_start": ("move_listed_start", "move_to_another_timezone"),
+    "move_hosted_start": ("move_to_another_timezone",),
     "side_action": (
         "join_match_chat",
         "report_result",

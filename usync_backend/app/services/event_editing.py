@@ -6,14 +6,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit
 from app.models.admin import MoneyRecord
-from app.models.host_data import LanEvents
+from app.models.host_data import Events, LanEvents
 from app.schemas.addresses import AddressPickIn
 from app.schemas.event_images import OwnImagesOut
 from app.services import event_images, lan_address, staff_changes
 from app.services import event_permissions as permissions
 from app.services.address_lookup import HOSTS_COUNTRIES, STAFF_COUNTRIES, Country
+from app.services.entries import accounts_entered
+from app.services.event_identity import EventAndBracket
 from app.services.event_images import ChangedImages, EventImage
 from app.services.lan_address import LanAddress
+from app.services.notifications import notify
 from app.services.published_address import EventAddressView, address_view
 
 # Changing a published event's images and address, listed or hosted. A listed event's other details
@@ -82,7 +85,7 @@ async def change_address(
 ) -> EventAddressView:
     """
     Moves a published LAN to the match picked for its new address, looked up again by its
-    reference.
+    reference. It starts at the same local time there. Everyone entered in a hosted one is told.
 
     ::param event_id as upload_image
     """
@@ -99,12 +102,19 @@ async def change_address(
     locked = await permissions.whole_event_for_action(
         user_id, str(event.id), permissions.editing_details, db
     )
-    before = address_view(await db.get(LanEvents, event.id))
-    lan = await lan_address.change_address(
-        locked.target.event, LanAddress(picked.address, match), db
-    )
+    event, address = locked.target.event, LanAddress(picked.address, match)
+    before = _address_record(event, address_view(await db.get(LanEvents, event.id)))
+    if lan_address.moves_start(event, address):
+        await permissions.require_moving_start(locked, db)
+        lan_address.require_start_not_passed(event, address)
+    starts_at = lan_address.start_at(event, address)
+    lan_address.require_same_days(event, address, starts_at)
+    lan = await lan_address.change_address(event, address, starts_at, db)
     changed = address_view(lan)
-    await staff_changes.record_edit(locked, _address_record(before), _address_record(changed), db)
+    after = _address_record(event, changed)
+    await staff_changes.record_edit(locked, before, after, db)
+    if after != before:
+        await _tell_entrants(locked.target, lan, address.timezone, db)
     await db.commit()
     after_commit.listing_caches.clear()
     return changed
@@ -117,5 +127,35 @@ def countries_for(acting: permissions.ActingOnWhole) -> Collection[Country]:
     return STAFF_COUNTRIES if is_listed and acting.only_as_staff else HOSTS_COUNTRIES
 
 
-def _address_record(address: EventAddressView) -> MoneyRecord:
-    return {"address": address["address"], "matched_address": address["matchedAddress"]}
+async def _tell_entrants(
+    target: EventAndBracket, lan: LanEvents, timezone: str, db: AsyncSession
+) -> None:
+    """A listed LAN's bracket has entrants too, but they entered by buying its passes."""
+
+    event = target.event
+    if event.hosting != "hosted" or target.bracket is None or event.starts_at is None:
+        return
+    notify(
+        db,
+        await accounts_entered(target.bracket.id, db),
+        "event_moved",
+        {
+            "event_id": target.public_id,
+            "event_name": target.name,
+            # Never the address, which they aren't allowed to see.
+            "location": lan.location,
+            "starts_at": event.starts_at.isoformat(),
+            "timezone": timezone,
+        },
+    )
+
+
+def _address_record(event: Events, address: EventAddressView) -> MoneyRecord:
+    """What a new address changes, as the audit log says it."""
+
+    return {
+        "address": address["address"],
+        "matched_address": address["matchedAddress"],
+        "starts_at": event.starts_at.isoformat() if event.starts_at else None,
+        "timezone": event.timezone,
+    }

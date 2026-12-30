@@ -55,6 +55,7 @@ from tests.support.whole_events import (
     cancel,
     lan_starting,
     staff_cancel,
+    start_in,
 )
 
 # An event owner and uSync staff changing a listed event once it's posted. Who may, and in which
@@ -264,12 +265,6 @@ async def test_the_type_and_url_cant_change(client: httpx.AsyncClient, host: Acc
         assert field in refused.text
 
     assert await as_it_is(client, event_id) == before
-
-
-async def test_a_league_cant_be_edited_yet(client: httpx.AsyncClient):
-    refused = await edit_listing(client, await create_staff(), await autumn_league(), name="New")
-
-    assert_refused(refused, 409, "Leagues can't be edited yet.")
 
 
 # ---- what's refused ----------------------------------------------------------------------
@@ -701,7 +696,7 @@ async def test_a_lan_moves_to_a_picked_match_along_with_its_dates(
     )
 
 
-async def test_a_new_address_alone_keeps_the_start(
+async def test_a_new_address_alone_keeps_the_local_start_and_last_day(
     client: httpx.AsyncClient, fake_nominatim: FakeNominatim, host: Account
 ):
     fake_nominatim.places[NEW_ADDRESS] = [WRIGLEY_FIELD]
@@ -714,34 +709,130 @@ async def test_a_new_address_alone_keeps_the_start(
     )
 
     now = await as_it_is(client, event_id)
-    assert (now["startsAt"], now["endDate"]) == (LISTED_LAN["startsAt"], LISTED_LAN["endDate"])
+    # 10 PM in Columbus, then in Chicago.
+    assert (now["startsAt"], now["endDate"]) == ("2030-01-05T04:00:00Z", LISTED_LAN["endDate"])
 
 
-async def test_an_address_where_the_event_would_end_before_it_starts_is_refused(
+CHICAGO = {
+    "address": "1 Main St",
+    "city": "Chicago",
+    "state": "IL",
+    "timezone": "America/Chicago",
+}
+
+
+async def test_a_start_sent_with_a_new_address_is_that_moment_even_if_it_hasnt_changed(
     client: httpx.AsyncClient, host: Account
 ):
-    # 11:30 PM on its last day in Chicago, which is already the next day in Columbus.
-    event_id = await published(
-        client, host, LISTED_LAN | {"startsAt": "2030-01-05T03:00:00Z", "endDate": "2030-01-05"}
-    )
-    json_object(
-        await edit_listing(
-            client,
-            host,
-            event_id,
-            city="Chicago",
-            state="IL",
-            timezone="America/Chicago",
-            startsAt="2030-01-06T05:30:00Z",
-        )
-    )
+    event_id = await published(client, host, LISTED_LAN)
 
-    refused = await edit_listing(client, host, event_id, timezone="America/New_York")
+    for starts_at in (LISTED_LAN["startsAt"], "2030-01-05T20:00:00Z"):
+        json_object(await edit_listing(client, host, event_id, startsAt=starts_at, **CHICAGO))
+        assert (await as_it_is(client, event_id))["startsAt"] == starts_at
+        json_object(
+            await edit_listing(
+                client,
+                host,
+                event_id,
+                timezone="America/New_York",
+                startsAt=LISTED_LAN["startsAt"],
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("starts_at", "moved"),
+    [
+        # 2:30 AM on the day it's skipped in Denver, so 3:30 AM.
+        ("2030-03-10T09:30:00Z", "2030-03-10T09:30:00Z"),
+        # 1:30 AM on the day it comes twice in Denver: the first.
+        ("2030-11-03T08:30:00Z", "2030-11-03T07:30:00Z"),
+        # An hour later, once the clocks have changed.
+        ("2030-11-03T09:30:00Z", "2030-11-03T09:30:00Z"),
+    ],
+    ids=["skipped", "comes twice", "after"],
+)
+async def test_a_local_start_the_clocks_skip_or_repeat_still_moves(
+    client: httpx.AsyncClient, host: Account, starts_at: str, moved: str
+):
+    event_id = await published(client, host, LISTED_LAN | {"endDate": "2030-12-01"})
+    # Phoenix doesn't change its clocks.
+    phoenix = CHICAGO | {"city": "Phoenix", "state": "AZ", "timezone": "America/Phoenix"}
+    json_object(await edit_listing(client, host, event_id, startsAt=starts_at, **phoenix))
+
+    json_object(await edit_listing(client, host, event_id, timezone="America/Denver"))
+
+    now = await as_it_is(client, event_id)
+    assert (now["startsAt"], now["endDate"]) == (moved, "2030-12-01")
+
+
+async def test_an_owner_cant_give_a_lan_a_place_where_it_has_started_or_ended_too_early(
+    client: httpx.AsyncClient, host: Account
+):
+    event_id = await published(client, host, LISTED_LAN)
+    json_object(await edit_listing(client, host, event_id, **CHICAGO))
+    # 11:30 PM on the 5th in Chicago, which is already the 6th in Columbus.
+    late = "2030-01-06T05:30:00Z"
+    json_object(await edit_listing(client, host, event_id, startsAt=late, endDate="2030-01-05"))
+    before = await as_it_is(client, event_id)
+
+    kept_moment = await edit_listing(
+        client, host, event_id, timezone="America/New_York", startsAt=late
+    )
+    ends_earlier = await edit_listing(
+        client, host, event_id, timezone="America/New_York", endDate="2030-01-04"
+    )
 
     assert_refused_for(
-        refused,
+        kept_moment,
         {"address": "In this address's timezone, the event would end before the day it starts."},
     )
+    assert_refused_for(ends_earlier, {"endDate": "The event can't end before the day it starts."})
+    assert await as_it_is(client, event_id) == before
+    await start_in(event_id, timedelta(minutes=30))
+    before = await as_it_is(client, event_id)
+
+    passed = await edit_listing(
+        client, host, event_id, timezone="America/New_York", name=" ", endDate="2030-01-06"
+    )
+
+    assert_refused_for(
+        passed,
+        {
+            "name": "Give the event a name.",
+            "address": "In this address's timezone, the event's start has already passed.",
+        },
+    )
+    assert await as_it_is(client, event_id) == before
+
+
+@pytest.mark.parametrize("sends_start", [False, True])
+async def test_only_staff_move_a_started_lan_to_another_timezone(
+    client: httpx.AsyncClient, host: Account, sends_start: bool
+):
+    event_id = await published(client, host, LISTED_LAN)
+    await start_in(event_id, -DAY)
+    before = await as_it_is(client, event_id)
+    sent = CHICAGO | ({"startsAt": before["startsAt"]} if sends_start else {})
+
+    refused = await edit_listing(client, host, event_id, **sent)
+
+    assert_refused(
+        refused,
+        409,
+        "This event has started, so only uSync can move its start. Contact uSync support.",
+    )
+    assert await as_it_is(client, event_id) == before
+    # Detroit's clocks are the same as Columbus's, so its owner can still move it there.
+    detroit = CHICAGO | {"city": "Detroit", "state": "MI", "timezone": "America/Detroit"}
+    json_object(await edit_listing(client, host, event_id, **detroit))
+    assert (await as_it_is(client, event_id))["startsAt"] == before["startsAt"]
+
+    json_object(await edit_listing(client, await create_staff(), event_id, **sent))
+
+    now = datetime.fromisoformat((await as_it_is(client, event_id))["startsAt"])
+    moved_by = timedelta(0) if sends_start else timedelta(hours=1)
+    assert now == datetime.fromisoformat(before["startsAt"]) + moved_by
 
 
 async def test_a_place_entered_by_hand_can_change_one_part_at_a_time(client: httpx.AsyncClient):
@@ -948,6 +1039,10 @@ async def test_staff_changing_an_owned_listings_image_or_address_is_logged_and_t
                 "old_matched_address": "Greater Columbus Convention Center, 400, North High Street,"
                 " Columbus, Franklin County, Ohio, 43215, United States",
                 "new_matched_address": WRIGLEY_FIELD["display_name"],
+                "old_starts_at": "2030-01-05T03:00:00+00:00",
+                "new_starts_at": "2030-01-05T04:00:00+00:00",
+                "old_timezone": "America/New_York",
+                "new_timezone": "America/Chicago",
             },
         ),
     ]
@@ -1076,6 +1171,12 @@ async def test_staff_read_what_they_can_edit(client: httpx.AsyncClient):
         "bestOf": None,
         "regions": [],
         "skills": [],
+        "seasons": [],
+        "seasonText": None,
+        "startDate": None,
+        "region": None,
+        "leagueType": None,
+        "leagueParent": None,
         "bannerImg": None,
         "headerImg": None,
         "hasOwner": False,

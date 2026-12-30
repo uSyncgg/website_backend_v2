@@ -210,7 +210,7 @@ def _refuse_if_league_over(form: PickedStaffListingFields) -> None:
         return
     dates = Events(
         event_type="league",
-        starts_at=league_details.starts_at(form),
+        starts_at=league_details.starts_at(form.start_date, form.timezone),
         end_date=form.end_date,
         timezone=form.timezone,
     )

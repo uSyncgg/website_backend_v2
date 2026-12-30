@@ -832,7 +832,7 @@
           "Events"
         ],
         "summary": "Change Event Address",
-        "description": "Changes a published LAN's or convention's address to the match picked for it, for those who can\nchange its images. The match is looked up again, and the pin, city and state, and timezone all\nfollow it. The start stays the same moment. A 422 means the match isn't found any more, or that\nin its timezone the event would end before the day it starts, and a 503 that the search is\ndown: all leave the event as it was.\n\n::param event_id the event's own id, or its bracket's public id",
+        "description": "Changes a published LAN's or convention's address to the match picked for it, for those who can\nchange its images. The match is looked up again, and the pin, city and state, and timezone all\nfollow it. The start stays the same local time: 7 PM stays 7 PM. Everyone entered in a hosted\nLAN is told. Once a LAN has started, only uSync staff can move it to another timezone, and only\na listed one: a 409 otherwise. A 422 means the match isn't found any more, or that in its\ntimezone the start has already passed, and a 503 that the search is down: all leave the event as\nit was.\n\n::param event_id the event's own id, or its bracket's public id",
         "operationId": "change_event_address_events__event_id__address_put",
         "security": [
           {
@@ -890,7 +890,7 @@
           "Events"
         ],
         "summary": "Edit Listed Event",
-        "description": "Changes a listed LAN, convention or tournament, for its owner until it's over, and for uSync staff\nat any stage but cancelled. Everyone else gets a 404. A field that isn't sent stays as it is, and\nnull empties it. A 422 lists every problem in `errors`, each with the field it's on, and changes\nnothing.\n\nOnly staff can set `verified` (of an event with no host), `seoTitle` and `seoDescription`, and\nonly they can move the start once the event has begun, or to a time that has passed. The game and\nteam size can't change once uSync staff have built a LAN's bracket.\n\nTo move a LAN, send `address` with the `reference` of the match picked for it, or with its\n`city`, `state` and `timezone`. Unless `startsAt` is sent too, the start stays the same moment.\n503 if the address search is down.\n\n::param event_id the event's own id, or its bracket's public id",
+        "description": "Changes a listed LAN, convention or tournament, for its owner until it's over, and for uSync staff\nat any stage but cancelled. Everyone else gets a 404. A field that isn't sent stays as it is, and\nnull empties it. A 422 lists every problem in `errors`, each with the field it's on, and changes\nnothing.\n\nOnly staff can set `verified` (of an event with no host), `seoTitle` and `seoDescription`, and\nonly they can move the start once the event has begun, or to a time that has passed. The game and\nteam size can't change once uSync staff have built a LAN's bracket.\n\nTo move a LAN, send `address` with the `reference` of the match picked for it, or with its\n`city`, `state` and `timezone`. The start stays the same local time: 7 PM stays 7 PM, unless\n`startsAt` is sent too, even if it's the same moment as before. A 409 if the LAN has started and\nanyone but staff moves it to another timezone.\n503 if the address search is down.\n\n::param event_id the event's own id, or its bracket's public id",
         "operationId": "edit_listed_event_events__event_id__patch",
         "security": [
           {
@@ -14875,6 +14875,84 @@
             "type": "array",
             "title": "Skills"
           },
+          "seasons": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "spring",
+                "summer",
+                "fall",
+                "winter"
+              ]
+            },
+            "type": "array",
+            "title": "Seasons"
+          },
+          "seasonText": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seasontext",
+            "description": "An older league's text for when it runs. Picking seasons or a start date removes it"
+          },
+          "startDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startdate",
+            "description": "A seasonal league's last season's too, which its page no longer shows"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "leagueType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "high_school",
+                  "collegiate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaguetype"
+          },
+          "leagueParent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leagueparent",
+            "description": "Only uSync staff can change it"
+          },
           "bannerImg": {
             "anyOf": [
               {
@@ -14976,6 +15054,12 @@
           "bestOf",
           "regions",
           "skills",
+          "seasons",
+          "seasonText",
+          "startDate",
+          "region",
+          "leagueType",
+          "leagueParent",
           "id",
           "eventType",
           "path",
@@ -15342,6 +15426,14 @@
               }
             ],
             "title": "Starts At"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone"
+          },
+          "location": {
+            "type": "string",
+            "title": "Location"
           },
           "reason": {
             "type": "string",

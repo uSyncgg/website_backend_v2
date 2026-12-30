@@ -334,9 +334,11 @@ async def change_event_address(
     """
     Changes a published LAN's or convention's address to the match picked for it, for those who can
     change its images. The match is looked up again, and the pin, city and state, and timezone all
-    follow it. The start stays the same moment. A 422 means the match isn't found any more, or that
-    in its timezone the event would end before the day it starts, and a 503 that the search is
-    down: all leave the event as it was.
+    follow it. The start stays the same local time: 7 PM stays 7 PM. Everyone entered in a hosted
+    LAN is told. Once a LAN has started, only uSync staff can move it to another timezone, and only
+    a listed one: a 409 otherwise. A 422 means the match isn't found any more, or that in its
+    timezone the start has already passed, and a 503 that the search is down: all leave the event as
+    it was.
 
     ::param event_id the event's own id, or its bracket's public id
     """
@@ -367,7 +369,9 @@ async def edit_listed_event(
     team size can't change once uSync staff have built a LAN's bracket.
 
     To move a LAN, send `address` with the `reference` of the match picked for it, or with its
-    `city`, `state` and `timezone`. Unless `startsAt` is sent too, the start stays the same moment.
+    `city`, `state` and `timezone`. The start stays the same local time: 7 PM stays 7 PM, unless
+    `startsAt` is sent too, even if it's the same moment as before. A 409 if the LAN has started and
+    anyone but staff moves it to another timezone.
     503 if the address search is down.
 
     ::param event_id the event's own id, or its bracket's public id

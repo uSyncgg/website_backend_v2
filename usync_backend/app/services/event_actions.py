@@ -26,6 +26,9 @@ Action = Literal[
     # Checked inside edit_listed_details, which goes on once the event has begun: moving its start
     # then could bring a finished event back.
     "move_listed_start",
+    # Checked inside edit_details, which goes on once the event is Live: moving a LAN to another
+    # timezone moves its start.
+    "move_hosted_start",
     # What there is to edit, which is more than its page shows. Allowed when editing isn't.
     "see_listed_details",
     "delay",

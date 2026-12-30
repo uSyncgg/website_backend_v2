@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo
 
 from app.core.errors import Invalid
@@ -24,6 +24,20 @@ def start_of_day(day: date, timezone: str) -> datetime:
     """When a day starts there: midnight, or just after it on a day whose midnight is skipped."""
 
     return datetime.combine(day, time(), ZoneInfo(timezone))
+
+
+def same_local_time(at: datetime, timezone: str, new_timezone: str) -> datetime:
+    """
+    When it's the same date and time of day in another timezone. If the clocks change then, a time
+    that's skipped there becomes the same time after the change, and one that comes twice is the
+    first.
+
+    ::param timezone where `at` is read as a local time
+    """
+
+    local = at.astimezone(ZoneInfo(timezone))
+    # In UTC, as Python never finds a time the clocks skip or repeat equal to one elsewhere.
+    return local.replace(tzinfo=ZoneInfo(new_timezone)).astimezone(UTC)
 
 
 def venue_dates(starts_at: datetime, end_date: date, timezone: str) -> str:

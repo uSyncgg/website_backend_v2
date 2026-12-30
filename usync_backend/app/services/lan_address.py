@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TypedDict
 
 from pydantic.alias_generators import to_camel
@@ -8,12 +9,13 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from timezonefinder import timezone_at
 
+from app.core import clock
 from app.core.errors import Conflict, FieldProblems, InvalidFields, required
 from app.models.host_data import Events, LanEvents, PinState
 from app.schemas.addresses import PickedAddressFields, PickedMatch
 from app.services import address_lookup
 from app.services.address_lookup import AddressMatch, Country
-from app.services.event_dates import is_after_last_day
+from app.services.event_dates import is_after_last_day, same_local_time
 
 # Where a LAN or convention is held, whether it's listed or hosted: picking the match for its
 # address, what publishing or changing it needs, and what's stored. Pages show the city and state and
@@ -231,26 +233,74 @@ def require_in_person(event: Events) -> None:
         raise Conflict("Only a LAN or a convention has an address.")
 
 
-async def change_address(event: Events, address: LanAddress, db: AsyncSession) -> LanEvents:
+async def change_address(
+    event: Events, address: LanAddress, starts_at: datetime | None, db: AsyncSession
+) -> LanEvents:
     """
-    Moves a published LAN to a new address, with its timezone. Its start stays the same moment, so
-    it's refused if the event would then end before the day it starts. The caller has locked the
-    event, and commits.
+    Moves a published LAN to a new address, with its timezone. The caller has locked the event and
+    checked the start, and commits.
+
+    ::param starts_at when it starts there: start_at, unless whoever moves it gave another
     """
 
-    require_same_days(event, address)
+    event.starts_at = starts_at
     event.timezone = address.timezone
     # A merge leaves alone the columns new_lan doesn't set, such as whether uSync sells its passes.
     return await db.merge(address.new_lan(event.id))
 
 
-def require_same_days(event: Events, address: LanAddress) -> None:
-    """change_address's refusal, for a caller with other problems to report along with it."""
+def start_at(event: Events, address: LanAddress) -> datetime | None:
+    """When a LAN would start at a new address: at the same local time."""
+
+    return start_in_timezone(event.starts_at, event.timezone, address.timezone)
+
+
+def start_in_timezone(
+    starts_at: datetime | None, timezone: str | None, new_timezone: str
+) -> datetime | None:
+    """
+    start_at, for a LAN that isn't published yet. A start whose timezone isn't known stays the same
+    moment, as nobody can say what time of day was meant.
+    """
+
+    if starts_at is None or timezone is None:
+        return starts_at
+    return same_local_time(starts_at, timezone, new_timezone)
+
+
+def moves_start(event: Events, address: LanAddress) -> bool:
+    """
+    Whether the address is in another timezone for this LAN. Two with the same time of day then,
+    such as Detroit's and New York's, count as one.
+    """
+
+    return start_at(event, address) != event.starts_at
+
+
+def require_start_not_passed(event: Events, address: LanAddress) -> None:
+    """
+    Refuses an address where the LAN would already have started. One that has started anyway can
+    move: only uSync staff get that far (event_permissions.require_moving_start).
+    """
+
+    now, starts_at = clock.now(), start_at(event, address)
+    if starts_at is not None and event.starts_at is not None and starts_at <= now < event.starts_at:
+        raise InvalidFields.one(
+            "address", "In this address's timezone, the event's start has already passed."
+        )
+
+
+def require_same_days(event: Events, address: LanAddress, starts_at: datetime | None) -> None:
+    """
+    Refuses an address where the LAN would end before the day it starts.
+
+    ::param starts_at as change_address
+    """
 
     if (
-        event.starts_at is not None
+        starts_at is not None
         and event.end_date is not None
-        and is_after_last_day(event.end_date, address.timezone, event.starts_at)
+        and is_after_last_day(event.end_date, address.timezone, starts_at)
     ):
         raise InvalidFields.one(
             "address",
