@@ -3,9 +3,10 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
+from typing import Protocol
 
 import psycopg2
 import pytest
@@ -21,11 +22,22 @@ from tests.support.local_database import (
 # These start real runs of one tiny example, in run_examples/.
 
 
-def start_example(environment: dict[str, str]) -> subprocess.Popen[str]:
+def start_example(
+    environment: dict[str, str], workers: int = 0, options: tuple[str, ...] = ()
+) -> subprocess.Popen[str]:
+    """Without workers, its one test runs in the run's own process, as in a normal local run."""
+
     return subprocess.Popen(
-        [sys.executable, "-m", "pytest", "tests/run_examples/adds_an_account.py"],
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            f"-n{workers}",
+            *options,
+            "tests/run_examples/adds_an_account.py",
+        ],
         cwd=BACKEND_DIR,
-        env=os.environ | environment,
+        env=os.environ | {"RUN_EXAMPLE_TESTS": str(workers or 1)} | environment,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -33,17 +45,17 @@ def start_example(environment: dict[str, str]) -> subprocess.Popen[str]:
 
 
 class ExampleRun:
-    """A pytest run of its own, which waits in the middle of its test until it's told to finish."""
+    """A pytest run of its own, which waits in the middle of its tests until it's told to finish."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, workers: int) -> None:
         folder.mkdir()
         self._folder = folder
-        self._process = start_example({"RUN_EXAMPLE_FOLDER": str(folder)})
+        self._process = start_example({"RUN_EXAMPLE_FOLDER": str(folder)}, workers)
 
-    def database(self) -> str:
-        """Its database's name, once its test has added an account there."""
+    def database(self, worker: int = 0) -> str:
+        """The database a worker is using, once its test has added an account there."""
 
-        name = self._folder / "database"
+        name = self._folder / f"database-{worker}"
         deadline = time.monotonic() + 60
         while not name.exists():
             if self._process.poll() is not None or time.monotonic() > deadline:
@@ -52,8 +64,13 @@ class ExampleRun:
             time.sleep(0.05)
         return name.read_text()
 
+    def built_database(self) -> str:
+        """The one its workers' databases were copied from. Ask after database()."""
+
+        return (self._folder / "built").read_text()
+
     def finish(self, result: str = "pass") -> tuple[int, str]:
-        """Lets its test end with this result. Returns the run's exit code and output."""
+        """Lets its tests end with this result. Returns the run's exit code and output."""
 
         (self._folder / "finish").write_text(result)
         output, _ = self._process.communicate(timeout=60)
@@ -64,15 +81,16 @@ class ExampleRun:
         self._process.wait()
 
 
-StartRun = Callable[[], ExampleRun]
+class StartRun(Protocol):
+    def __call__(self, workers: int = 0) -> ExampleRun: ...
 
 
 @pytest.fixture
 def start_run(tmp_path: Path) -> Iterator[StartRun]:
     runs: list[ExampleRun] = []
 
-    def start() -> ExampleRun:
-        runs.append(ExampleRun(tmp_path / str(len(runs))))
+    def start(workers: int = 0) -> ExampleRun:
+        runs.append(ExampleRun(tmp_path / str(len(runs)), workers))
         return runs[-1]
 
     yield start
@@ -139,6 +157,21 @@ def test_a_runs_database_is_gone_after_it_ends(start_run: StartRun, result: str,
     assert name not in databases()
 
 
+@pytest.mark.parametrize(("result", "exit_code"), [("pass", 0), ("fail", 1)])
+def test_each_worker_has_a_copy_of_the_runs_database_until_the_run_ends(
+    start_run: StartRun, result: str, exit_code: int
+):
+    run = start_run(workers=2)
+    names = {run.database(worker=0), run.database(worker=1), run.built_database()}
+    assert len(names) == 3
+    assert names <= databases()
+
+    code, output = run.finish(result)
+
+    assert code == exit_code, output
+    assert not names & databases()
+
+
 def test_the_next_run_drops_a_killed_runs_database_but_not_a_live_runs(start_run: StartRun):
     killed, live = start_run(), start_run()
     killed_name, live_name = killed.database(), live.database()
@@ -174,6 +207,15 @@ def test_a_database_that_cant_be_built_stops_the_run_with_the_reason(
 
     assert run.returncode == 1, output
     assert reason in output
+    assert "Traceback" not in output
+
+
+def test_a_worker_that_cant_copy_the_database_stops_the_run_with_the_reason():
+    run = start_example({}, workers=2, options=("-p", "tests.run_examples.no_database_to_copy"))
+    output, _ = run.communicate(timeout=60)
+
+    assert run.returncode != 0, output
+    assert "Couldn't create the test database" in output
     assert "Traceback" not in output
 
 

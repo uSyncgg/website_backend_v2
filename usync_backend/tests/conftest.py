@@ -1,5 +1,6 @@
 import os
 from collections.abc import AsyncIterator, Iterator
+from contextlib import ExitStack, contextmanager
 
 import httpx
 import pytest
@@ -7,6 +8,8 @@ from cachetools import TTLCache
 from openai import AsyncOpenAI
 from stripe import StripeClient
 from supabase import acreate_client
+from xdist import is_xdist_worker
+from xdist.workermanage import WorkerController
 
 from app.core.db import engine
 from app.core.limiter import limiter
@@ -17,18 +20,42 @@ from tests.support.fake_realtime import FakeRealtime
 from tests.support.fake_resend import FakeResend
 from tests.support.fake_stripe import FakeStripe
 from tests.support.fake_supabase import FakeSupabase
-from tests.support.local_database import DatabaseNotBuiltError, run_database, wipe
+from tests.support.local_database import DATABASE, DatabaseNotBuiltError, run_database, wipe
 from tests.support.login import LoginKeys
 from tests.support.outside_services import OutsideServices, finish_background_tasks
 
 
-@pytest.fixture(scope="session", autouse=True)
-def migrated_database() -> Iterator[None]:
+@contextmanager
+def database_or_exit(copy_of: str | None = None) -> Iterator[None]:
     try:
-        with run_database():
+        with run_database(copy_of):
             yield
     except DatabaseNotBuiltError as error:
         pytest.exit(str(error), 1)
+
+
+def pytest_xdist_setupnodes(config: pytest.Config) -> None:
+    """With parallel workers, builds the database they copy. This process runs no tests itself."""
+
+    built = ExitStack()
+    built.enter_context(database_or_exit())
+    config.add_cleanup(built.close)
+
+
+def pytest_configure_node(node: WorkerController) -> None:
+    node.workerinput["built_database"] = DATABASE
+
+
+@pytest.fixture(scope="session", autouse=True)
+def migrated_database(request: pytest.FixtureRequest) -> Iterator[None]:
+    copy_of = request.config.workerinput["built_database"] if is_xdist_worker(request) else None
+    try:
+        with database_or_exit(copy_of):
+            yield
+    except pytest.exit.Exception as stopped:
+        # xdist doesn't pass on why a worker exited, only why its session failed.
+        request.session.shouldfail = stopped.msg
+        raise
 
 
 @pytest.fixture(scope="session", autouse=True)

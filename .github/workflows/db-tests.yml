@@ -66,6 +66,7 @@ jobs:
       - name: Start local Supabase
         run: supabase start -x gotrue,storage-api,kong,postgrest,postgres-meta,studio,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor
 
-      # Builds and migrates its own database.
+      # Builds and migrates its own database, and each worker gets a copy. 6 workers weren't reliably
+      # faster than 4 here.
       - name: Run pytest
-        run: uv run --locked pytest
+        run: uv run --locked pytest -n 4
