@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     Select,
     and_,
+    case,
     cast,
     exists,
     func,
@@ -35,6 +36,7 @@ from app.services.entries import notify_sign_ups_closed
 from app.services.event_actions import Action
 from app.services.event_dates import (
     DEFAULT_TIMEZONE,
+    event_timezone,
     is_after_last_day,
     local_day,
 )
@@ -158,6 +160,23 @@ def between_seasons(event: Events) -> bool:
     return event.is_seasonal and _dates_of(event).over()
 
 
+@dataclass(frozen=True)
+class ShownDates:
+    """When a listed event runs, as players are shown it."""
+
+    starts_at: datetime
+    end_date: date | None
+    timezone: str
+
+
+def shown_dates(event: Events) -> ShownDates | None:
+    """None if a listed event has no dates to show: it has no start, or is between seasons."""
+
+    if event.starts_at is None or between_seasons(event):
+        return None
+    return ShownDates(event.starts_at, event.end_date, event_timezone(event))
+
+
 def _stage_by_dates(event: Events, at: datetime) -> Literal["upcoming", "underway", "complete"]:
     """What a listed event's stage is at a time, leaving out whether it's cancelled."""
 
@@ -245,10 +264,11 @@ def hosted_in_listings_clause() -> ColumnElement[bool]:
     )
 
 
-def between_seasons_clause() -> ColumnElement[bool]:
-    """between_seasons as a SQL condition, for a listed event."""
+def shown_start_clause() -> ColumnElement[datetime | None]:
+    """The start in shown_dates as a SQL value, null if there are none."""
 
-    return and_(_dates_over_clause(), Events.is_seasonal)
+    between_seasons = and_(_dates_over_clause(), Events.is_seasonal)
+    return case((between_seasons, None), else_=Events.starts_at)
 
 
 def _listed_complete_clause() -> ColumnElement[bool]:
