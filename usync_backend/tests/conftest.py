@@ -1,6 +1,6 @@
 import os
 from collections.abc import AsyncIterator, Iterator
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 
 import httpx
 import pytest
@@ -8,6 +8,7 @@ from cachetools import TTLCache
 from openai import AsyncOpenAI
 from stripe import StripeClient
 from supabase import acreate_client
+from xdist import is_xdist_worker
 from xdist.workermanage import WorkerController
 
 from app.core.db import engine
@@ -24,14 +25,20 @@ from tests.support.login import LoginKeys
 from tests.support.outside_services import OutsideServices, finish_background_tasks
 
 
+@contextmanager
+def database_or_exit(copy_of: str | None = None) -> Iterator[None]:
+    try:
+        with run_database(copy_of):
+            yield
+    except DatabaseNotBuiltError as error:
+        pytest.exit(str(error), 1)
+
+
 def pytest_xdist_setupnodes(config: pytest.Config) -> None:
     """With parallel workers, builds the database they copy. This process runs no tests itself."""
 
     built = ExitStack()
-    try:
-        built.enter_context(run_database())
-    except DatabaseNotBuiltError as error:
-        pytest.exit(str(error), 1)
+    built.enter_context(database_or_exit())
     config.add_cleanup(built.close)
 
 
@@ -41,12 +48,14 @@ def pytest_configure_node(node: WorkerController) -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def migrated_database(request: pytest.FixtureRequest) -> Iterator[None]:
-    workerinput = getattr(request.config, "workerinput", {})
+    copy_of = request.config.workerinput["built_database"] if is_xdist_worker(request) else None
     try:
-        with run_database(copy_of=workerinput.get("built_database")):
+        with database_or_exit(copy_of):
             yield
-    except DatabaseNotBuiltError as error:
-        pytest.exit(str(error), 1)
+    except pytest.exit.Exception as stopped:
+        # xdist doesn't pass on why a worker exited, only why its session failed.
+        request.session.shouldfail = stopped.msg
+        raise
 
 
 @pytest.fixture(scope="session", autouse=True)

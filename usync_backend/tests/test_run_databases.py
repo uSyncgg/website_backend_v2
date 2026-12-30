@@ -22,11 +22,20 @@ from tests.support.local_database import (
 # These start real runs of one tiny example, in run_examples/.
 
 
-def start_example(environment: dict[str, str], workers: int = 0) -> subprocess.Popen[str]:
+def start_example(
+    environment: dict[str, str], workers: int = 0, options: tuple[str, ...] = ()
+) -> subprocess.Popen[str]:
     """Without workers, its one test runs in the run's own process, as in a normal local run."""
 
     return subprocess.Popen(
-        [sys.executable, "-m", "pytest", f"-n{workers}", "tests/run_examples/adds_an_account.py"],
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            f"-n{workers}",
+            *options,
+            "tests/run_examples/adds_an_account.py",
+        ],
         cwd=BACKEND_DIR,
         env=os.environ | {"RUN_EXAMPLE_TESTS": str(workers or 1)} | environment,
         stdout=subprocess.PIPE,
@@ -198,6 +207,15 @@ def test_a_database_that_cant_be_built_stops_the_run_with_the_reason(
 
     assert run.returncode == 1, output
     assert reason in output
+    assert "Traceback" not in output
+
+
+def test_a_worker_that_cant_copy_the_database_stops_the_run_with_the_reason():
+    run = start_example({}, workers=2, options=("-p", "tests.run_examples.no_database_to_copy"))
+    output, _ = run.communicate(timeout=60)
+
+    assert run.returncode != 0, output
+    assert "Couldn't create the test database" in output
     assert "Traceback" not in output
 
 
