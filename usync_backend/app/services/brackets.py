@@ -1327,7 +1327,7 @@ async def _check_hosted_settings(
         bracket_format = await lookups.bracket_format(form.format, db, offered_to_hosts=True)
         format_min = bracket_format.min_entrants
     with problems.gathering():
-        event_posting.check_tournament_game(form)
+        event_posting.check_tournament_game(form.event_type, form.game)
         picked = await lookups.resolve_game(
             form.game, form.game_title, form.game_mode, form.ruleset, db
         )
@@ -1661,9 +1661,11 @@ async def delay_start(
             "reason": body.reason.strip(),
         },
     )
-    await staff_changes.record_on_bracket(
-        acting,
-        "delay",
+    # Not record_on_bracket: the start of a listed LAN's bracket is the LAN's own.
+    await staff_changes.record(
+        acting.actor,
+        permissions.delaying(acting.actor),
+        EventAndBracket(event.event, event),
         "event_delay",
         db,
         {

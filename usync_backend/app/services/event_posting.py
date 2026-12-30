@@ -172,9 +172,9 @@ def _check_shared(form: NewEventForm, rules: PostingRules) -> _SharedFacts:
     starts_at = None
     if form.event_type != "league" or "league" not in rules.types:
         with problems.gathering():
-            starts_at = required(form.starts_at, "startsAt", "Add when the event starts.")
+            starts_at = required_start(form.starts_at)
             if not rules.can_have_started:
-                _refuse_past_start(starts_at)
+                refuse_past_start(starts_at)
     with problems.gathering():
         event_type = _event_type(form.event_type, rules)
     problems.raise_if_any()
@@ -197,14 +197,18 @@ def _event_type(event_type: str | None, rules: PostingRules) -> str:
     return event_type
 
 
-def check_tournament_game(form: NewEventForm) -> None:
+def check_tournament_game(event_type: str | None, game: str | None) -> None:
     """Refuses a tournament for a game uSync has no tournaments section for."""
 
-    if form.event_type == "tournament" and form.game not in (None, "call_of_duty"):
+    if event_type == "tournament" and game not in (None, "call_of_duty"):
         raise InvalidFields.one("game", "Only Call of Duty tournaments can be posted for now.")
 
 
-def _refuse_past_start(starts_at: datetime) -> None:
+def required_start(starts_at: datetime | None) -> datetime:
+    return required(starts_at, "startsAt", "Add when the event starts.")
+
+
+def refuse_past_start(starts_at: datetime) -> None:
     now = clock.now()
     if starts_at.tzinfo is None:
         # POST /brackets takes a start without a UTC offset, which is stored as this server's time.

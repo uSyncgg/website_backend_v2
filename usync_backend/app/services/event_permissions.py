@@ -263,9 +263,11 @@ RULES: dict[Action, Rule] = {
         ),
         listed_refusal=LISTED_BEST_OF_ONLY,
     ),
-    # Only the owner's: a listed LAN's event admins and staff run its bracket, not its listing.
+    # Not its event admins': a listed LAN's run its bracket, not its listing.
     "edit_listed_details": Rule(OWNER, EVENT_NOT_FOUND),
-    "edit_unowned_details": Rule(STAFF, EVENT_NOT_FOUND),
+    "edit_any_listed_details": Rule(STAFF, EVENT_NOT_FOUND),
+    "move_listed_start": Rule(OWNER, EVENT_NOT_FOUND),
+    "see_listed_details": Rule(STAFF, STAFF_ONLY),
     "delay": _managing(),
     # Staff delay hosted events as their event admins do (delay).
     "delay_any_lan": Rule(frozenset(), EVENT_NOT_FOUND, STAFF),
@@ -337,6 +339,7 @@ RULES: dict[Action, Rule] = {
     "manage_league_parent": Rule(STAFF, STAFF_ONLY),
     "post_unowned_event": Rule(STAFF, STAFF_ONLY),
     "search_addresses_as_staff": Rule(STAFF, STAFF_ONLY),
+    "find_listed_events": Rule(STAFF, STAFF_ONLY),
     **ENTRANT_RULES,
     "create_listed_bracket": Rule(STAFF, STAFF_ONLY),
     "see_listed_bracket_entrants": Rule(STAFF, STAFF_ONLY),
@@ -583,12 +586,18 @@ class ActingOnWhole:
     """
     ActingOn for an action on a whole event, listed or hosted, rather than on its bracket.
 
+    ::param action the one that was allowed, for a caller that let it be picked
     ::param no_op the stage allows the action, but it changes nothing there
     """
 
     target: EventAndBracket
     actor: Actor
+    action: lifecycle.WholeEventAction
     no_op: bool
+
+    @property
+    def only_as_staff(self) -> bool:
+        return only_as_staff(self.actor, self.action)
 
 
 def deleting(actor: Actor) -> lifecycle.WholeEventAction:
@@ -598,24 +607,20 @@ def deleting(actor: Actor) -> lifecycle.WholeEventAction:
     return "delete_any_event" if as_staff else "delete_event"
 
 
-def editing_details(target: EventAndBracket) -> lifecycle.WholeEventAction:
-    """Which action changes the whole event's details, such as its address."""
+def editing_details(actor: Actor, target: EventAndBracket) -> lifecycle.WholeEventAction:
+    """Which action an account changes the whole event's details by, its images and address included."""
 
-    return "edit_listed_details" if target.event.hosting == "listed" else "edit_details"
-
-
-def changing_images(target: EventAndBracket) -> lifecycle.WholeEventAction:
-    """editing_details, for the event's images: uSync staff change those of a listing with no owner."""
-
-    if target.event.hosting == "listed" and target.event.user_id is None:
-        return "edit_unowned_details"
-    return editing_details(target)
+    if target.event.hosting != "listed":
+        return "edit_details"
+    as_staff = _acts_as_staff(actor, "edit_any_listed_details", "edit_listed_details")
+    return "edit_any_listed_details" if as_staff else "edit_listed_details"
 
 
 async def whole_event_for_action(
     user_id: str,
     event_id: str,
-    action: lifecycle.WholeEventAction | Callable[[EventAndBracket], lifecycle.WholeEventAction],
+    action: lifecycle.WholeEventAction
+    | Callable[[Actor, EventAndBracket], lifecycle.WholeEventAction],
     db: AsyncSession,
     *,
     lock: bool = True,
@@ -625,7 +630,7 @@ async def whole_event_for_action(
     if it has a staff-built bracket.
 
     ::param event_id the event's own id, or its bracket's public id
-    ::param action the action, or how to pick it from the event (editing_details)
+    ::param action the action, or how to pick it from the actor and event (editing_details)
     ::param lock row-lock the event. Without it, whatever this allowed can be over by the time a
         change is saved, so call it again with the lock before changing anything
     """
@@ -637,7 +642,7 @@ async def whole_event_for_action(
         if found is None:
             _raise(EVENT_NOT_FOUND)
         target, actor = found, await actor_on_whole(user_id, found, db)
-    chosen = action(target) if callable(action) else action
+    chosen = action(actor, target) if callable(action) else action
     return await require_on_whole(actor, target, chosen, db, lock=lock)
 
 
@@ -680,7 +685,7 @@ async def require_on_whole(
 
     require(actor, action)
     no_op = await lifecycle.require_on_whole(action, target, db, lock=lock)
-    return ActingOnWhole(target, actor, no_op)
+    return ActingOnWhole(target, actor, action, no_op)
 
 
 async def event_for_entrant_action(
@@ -750,10 +755,15 @@ async def require_posting_as(
 
 async def require_staff_action(
     user_id: str,
-    action: Literal["post_unowned_event", "manage_league_parent", "search_addresses_as_staff"],
+    action: Literal[
+        "post_unowned_event",
+        "manage_league_parent",
+        "search_addresses_as_staff",
+        "find_listed_events",
+    ],
     db: AsyncSession,
 ) -> None:
-    """For an action on no existing event, so being uSync staff is the only role that counts."""
+    """For an action on no event in particular, so being uSync staff is the only role that counts."""
 
     staff_roles, money_access = await _staff(user_id, db)
     require(Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=False), action)

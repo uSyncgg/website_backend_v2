@@ -102,15 +102,20 @@ class HostedSetupFields(MoneySettings, HostProfileFields, EventSetupFields):
     signup_form: SignupForm | None = None
 
 
-class SharedEventFields(EventSetupFields):
-    """What a form has for a new event of any kind, listed or hosted. Unset fields are missing."""
+class EventFactFields(EventSetupFields):
+    """What a form has for an event of any kind, new or already posted."""
 
-    event_type: DraftEventType | None = None
     name: EventName | None = None
     description: EventDescription | None = None
     game: GameKey | None = None
     # Needs its UTC offset, or publishing couldn't tell whether it has passed.
     starts_at: DraftStart | None = None
+
+
+class SharedEventFields(EventFactFields):
+    """What a form has for a new event of any kind, listed or hosted. Unset fields are missing."""
+
+    event_type: DraftEventType | None = None
 
 
 class SharedDraftFields(HostProfileFields, SharedEventFields):
@@ -133,8 +138,8 @@ class HostedDraftFields(PickedAddressFields, HostedFormFields):
     """What publishing a hosted event reads from a draft."""
 
 
-class ListedEventFields(AddressFields, SharedEventFields):
-    """What a listed event's form has, whether a host or uSync staff fill it in."""
+class ListedFactFields(AddressFields, EventFactFields):
+    """What a form has for a listed event, whoever fills it in and whether or not it's posted yet."""
 
     external_url: ExternalUrl | None = None
     entry_fee_cents: ListedCents | None = None
@@ -147,6 +152,10 @@ class ListedEventFields(AddressFields, SharedEventFields):
         description="Needed for a LAN or convention. A tournament without one is over once it"
         " starts, and one with it needs its `timezone` too",
     )
+
+
+class ListedEventFields(ListedFactFields, SharedEventFields):
+    """What a new listed event's form has, whether a host or uSync staff fill it in."""
 
 
 class ListedFormFields(ListedEventFields, SharedDraftFields):

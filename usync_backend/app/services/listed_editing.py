@@ -1,0 +1,355 @@
+import uuid
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from functools import cached_property
+from typing import TypedDict
+
+from openai import AsyncOpenAI
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.dependencies import AfterCommit
+from app.core.errors import FieldProblems, InvalidFields, required
+from app.models.host_data import PrizeBasis, Region, TournamentEvents
+from app.schemas.addresses import STATES, PickedMatch
+from app.schemas.brackets import DEFAULT_PLATFORM
+from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
+from app.schemas.listing_edits import ListingEditForm, ListingValues, PickedPlaceFields
+from app.services import event_permissions as permissions
+from app.services import event_posting, lan_address, listed_rules, lookups, staff_changes
+from app.services.event_editing import countries_for
+from app.services.event_identity import PublishedEventView, published_view
+from app.services.lan_address import LanAddress
+from app.services.listed_publishing import refuse_unfitting_fields
+from app.services.listing_values import (
+    as_record,
+    listing_values,
+    require_editable,
+    type_in_form,
+)
+from app.services.naming import name_refusal
+
+# Changing a listed event's details once it's posted, for its owner and uSync staff alike. What each
+# fact has to follow is posting's (listed_rules). Only the facts an edit changes are checked, as an
+# older event can have others that break today's rules.
+
+# uSync writes the text search results show, and verifies events itself.
+_ONLY_STAFF_CHANGE = ("verified", "seo_title", "seo_description")
+_PLACE = ("address", "city", "state", "timezone")
+
+
+class _EventColumns(TypedDict, total=False):
+    """What an edit changes on the event, named as the columns of `events`."""
+
+    name: str
+    description: str
+    starts_at: datetime
+    end_date: date | None
+    timezone: str | None
+    game_id: int
+    team_size: int
+    external_url: str
+    entry_fee_cents: int | None
+    prize_cents: int | None
+    prize_basis: PrizeBasis | None
+    details: list[str]
+    fee_details: list[str]
+    verified: bool
+    seo_title: str | None
+    seo_description: str | None
+
+
+class _TournamentColumns(TypedDict, total=False):
+    game_title_id: int | None
+    game_mode_id: int | None
+    platform: str
+    best_of: int
+    regions: list[Region]
+    skills: list[str]
+
+
+@dataclass
+class _Changes:
+    """What to save, once nothing is wrong with it."""
+
+    event: _EventColumns = field(default_factory=_EventColumns)
+    tournament: _TournamentColumns = field(default_factory=_TournamentColumns)
+    address: LanAddress | None = None
+
+
+@dataclass(frozen=True)
+class _Edit:
+    """
+    An edit of an event that's locked.
+
+    ::param form only what was sent
+    ::param now the event as it is
+    ::param match looked up by the form's reference
+    """
+
+    acting: permissions.ActingOnWhole
+    form: ListingEditForm
+    now: ListingValues
+    match: PickedMatch | None
+    problems: FieldProblems
+
+    @cached_property
+    def wanted(self) -> ListingValues:
+        """The event as it would be. Sending null empties a field."""
+
+        sent = {
+            name: getattr(self.form, name)
+            for name in self.form.model_fields_set & ListingValues.model_fields.keys()
+        }
+        for name in ("description", "details", "fee_details", "regions", "skills"):
+            if name in sent and sent[name] is None:
+                sent[name] = "" if name == "description" else []
+        return self.now.model_copy(update=sent)
+
+    def changes(self, *names: str) -> bool:
+        """Whether any of these fields was sent and isn't what the event already has."""
+
+        wanted = self.wanted
+        return any(getattr(wanted, name) != getattr(self.now, name) for name in names)
+
+
+async def edit_listing(
+    user_id: str,
+    event_id: str,
+    sent: ReadForm[ListingEditForm],
+    db: AsyncSession,
+    openai: AsyncOpenAI,
+    after_commit: AfterCommit,
+) -> PublishedEventView:
+    """
+    Changes what the form sends of a listed event, or refuses it with every problem at once and
+    changes nothing. A change by uSync staff is audit logged, and the event's owner told.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    acting = await permissions.whole_event_for_action(
+        user_id, event_id, permissions.editing_details, db, lock=False
+    )
+    event = acting.target.event
+    require_editable(event)
+    problems = FieldProblems()
+    form = sent.fields_reporting(problems, UNUSABLE_VALUE)
+    # So no transaction stays open while other services answer.
+    await db.commit()
+    match: PickedMatch | None = None
+    if form.reference is not None and event.event_type == "lan":
+        with problems.gathering():
+            match = await lan_address.pick(form.reference, countries_for(acting))
+    name = (form.name or "").strip()
+    if name and name != event.name and not acting.only_as_staff:
+        refusal = await name_refusal(name, openai, "event name")
+        if refusal is not None:
+            problems.add("name", refusal)
+
+    # Again, as the event can be cancelled, converted or change hands meanwhile.
+    locked = await permissions.whole_event_for_action(
+        user_id, str(event.id), permissions.editing_details, db
+    )
+    event = locked.target.event
+    require_editable(event)
+    now = await listing_values(event.id, db)
+    changes = await _checked(_Edit(locked, form, now, match, problems), db)
+    await _save(event.id, changes, locked, db)
+    after = await listing_values(event.id, db)
+    await staff_changes.record_edit(locked, as_record(now), as_record(after), db)
+    await db.commit()
+    after_commit.listing_caches.clear()
+    return published_view(event)
+
+
+async def _save(
+    event_id: uuid.UUID,
+    changes: _Changes,
+    locked: permissions.ActingOnWhole,
+    db: AsyncSession,
+) -> None:
+    event = locked.target.event
+    for column, value in changes.event.items():
+        setattr(event, column, value)
+    if changes.address is not None:
+        await lan_address.change_address(event, changes.address, db)
+    if changes.tournament:
+        tournament = await db.get_one(TournamentEvents, event_id)
+        for column, value in changes.tournament.items():
+            setattr(tournament, column, value)
+
+
+async def _checked(edit: _Edit, db: AsyncSession) -> _Changes:
+    problems, event = edit.problems, edit.acting.target.event
+    listed_type = type_in_form(event)
+    changes = _Changes()
+    refuse_unfitting_fields(listed_type, edit.form, problems)
+    await _check_moving_start(edit, db)
+    _check_shared(edit, changes)
+    if listed_type == "tournament":
+        await _check_tournament(edit, changes, db)
+    else:
+        await _check_lan(edit, changes, db)
+    problems.raise_if_any()
+    return changes
+
+
+async def _check_moving_start(edit: _Edit, db: AsyncSession) -> None:
+    """Staff can always move it. Its owner can't once it has begun, or to a time that has passed."""
+
+    acting, starts_at = edit.acting, edit.wanted.starts_at
+    if acting.only_as_staff or not edit.changes("starts_at"):
+        return
+    await permissions.require_on_whole(
+        acting.actor, acting.target, "move_listed_start", db, lock=True
+    )
+    if starts_at is not None:
+        with edit.problems.gathering():
+            event_posting.refuse_past_start(starts_at)
+
+
+def _check_shared(edit: _Edit, changes: _Changes) -> None:
+    """What every type of listed event has."""
+
+    problems, wanted, event = edit.problems, edit.wanted, changes.event
+    if edit.changes("name"):
+        with problems.gathering():
+            event["name"] = event_posting.event_name(wanted.name)
+    if edit.changes("starts_at"):
+        with problems.gathering():
+            event["starts_at"] = event_posting.required_start(wanted.starts_at)
+    if edit.changes("external_url"):
+        with problems.gathering():
+            event["external_url"] = listed_rules.external_url(wanted.external_url)
+    if edit.changes("entry_fee_cents", "fee_details"):
+        with problems.gathering():
+            listed_rules.check_cost(
+                type_in_form(edit.acting.target.event), wanted.entry_fee_cents, wanted.fee_details
+            )
+    if edit.changes("prize_cents", "prize_basis"):
+        with problems.gathering():
+            prize = listed_rules.prize(wanted.prize_cents, wanted.prize_basis)
+            event["prize_cents"], event["prize_basis"] = prize.cents, prize.basis
+    event["description"] = wanted.description
+    event["details"] = wanted.details
+    event["entry_fee_cents"] = wanted.entry_fee_cents
+    event["fee_details"] = wanted.fee_details
+    _check_what_only_staff_change(edit, event)
+
+
+def _check_what_only_staff_change(edit: _Edit, event: _EventColumns) -> None:
+    problems, wanted = edit.problems, edit.wanted
+    changed = [name for name in _ONLY_STAFF_CHANGE if edit.changes(name)]
+    if not edit.acting.only_as_staff:
+        for name in changed:
+            problems.add(_key(name), "Only uSync staff can change this.")
+        return
+    event["seo_title"] = wanted.seo_title or None
+    event["seo_description"] = wanted.seo_description or None
+    if "verified" not in changed:
+        return
+    if edit.acting.target.event.host_profile_id is not None:
+        problems.add("verified", "This event is verified if its host is. Leave it out.")
+        return
+    with problems.gathering():
+        event["verified"] = required(
+            edit.form.verified, "verified", "Say whether the event is verified."
+        )
+
+
+async def _check_tournament(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
+    problems, wanted = edit.problems, edit.wanted
+    event, tournament = changes.event, changes.tournament
+    if edit.changes("game", "game_title", "game_mode"):
+        with problems.gathering():
+            if edit.changes("game"):
+                event_posting.check_tournament_game("tournament", wanted.game)
+            picked = await lookups.resolve_listed_game(
+                wanted.game, wanted.game_title, wanted.game_mode, db
+            )
+            event["game_id"] = picked.game.id
+            tournament["game_title_id"] = picked.title.id if picked.title else None
+            tournament["game_mode_id"] = picked.mode.id if picked.mode else None
+    if edit.changes("team_size"):
+        with problems.gathering():
+            event["team_size"] = event_posting.players_per_side(wanted.team_size)
+    if edit.changes("best_of"):
+        with problems.gathering():
+            tournament["best_of"] = event_posting.odd_best_of(wanted.best_of)
+    if edit.changes("regions"):
+        with problems.gathering():
+            tournament["regions"] = listed_rules.regions(wanted.regions)
+    if edit.changes("skills"):
+        with problems.gathering():
+            tournament["skills"] = listed_rules.skills(wanted.skills)
+    if edit.changes("platform"):
+        tournament["platform"] = wanted.platform or DEFAULT_PLATFORM
+    if edit.changes("starts_at", "end_date", "timezone"):
+        with problems.gathering():
+            listed_rules.check_optional_last_day(wanted.end_date, wanted.timezone, wanted.starts_at)
+            event["end_date"], event["timezone"] = wanted.end_date, wanted.timezone
+
+
+async def _check_lan(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
+    """A LAN or a convention, which has no game or team size."""
+
+    problems, wanted, event = edit.problems, edit.wanted, changes.event
+    has_bracket = edit.acting.target.bracket is not None
+    if edit.changes("game"):
+        with problems.gathering():
+            _refuse_once_bracket_built(has_bracket, "game", "game")
+            event["game_id"] = (await lookups.game_by_key(wanted.game, db)).id
+    if edit.changes("team_size"):
+        with problems.gathering():
+            _refuse_once_bracket_built(has_bracket, "teamSize", "team size")
+            event["team_size"] = event_posting.players_per_side(wanted.team_size)
+    if edit.match is not None or edit.changes(*_PLACE):
+        with problems.gathering():
+            changes.address = _new_address(edit)
+    dates_change = edit.changes("starts_at", "end_date")
+    timezone = changes.address.timezone if changes.address else edit.now.timezone
+    if dates_change:
+        with problems.gathering():
+            last_day = listed_rules.last_day_of_lan(wanted.end_date)
+            event["end_date"] = last_day
+            if timezone is not None:
+                listed_rules.refuse_end_before_start(last_day, timezone, wanted.starts_at)
+    elif changes.address is not None:
+        with problems.gathering():
+            lan_address.require_same_days(edit.acting.target.event, changes.address)
+
+
+def _refuse_once_bracket_built(has_bracket: bool, key: str, words: str) -> None:
+    if has_bracket:
+        raise InvalidFields.one(
+            key, f"uSync staff built a bracket for this LAN, so its {words} can't change."
+        )
+
+
+def _new_address(edit: _Edit) -> LanAddress:
+    """
+    Where the LAN moves to: the match picked, or a city, state and timezone entered by hand. A
+    change to a place entered by hand keeps the parts that aren't sent.
+    """
+
+    wanted, now = edit.wanted, edit.now
+    if not edit.acting.only_as_staff and edit.changes("state") and wanted.state not in STATES:
+        raise InvalidFields.one("state", "Pick a state, such as OH.")
+    was_by_hand = now.address is not None and now.matched_address is None
+    by_hand: ListingValues | ListingEditForm = wanted if was_by_hand else edit.form
+    return lan_address.address_to_publish(
+        PickedPlaceFields(
+            address=wanted.address,
+            address_match=edit.match,
+            city=by_hand.city,
+            state=by_hand.state,
+            timezone=by_hand.timezone,
+        )
+    )
+
+
+def _key(name: str) -> str:
+    """The field as the client names it."""
+
+    alias = ListingEditForm.model_fields[name].alias
+    return alias or name

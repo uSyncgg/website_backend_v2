@@ -6,15 +6,15 @@ from pydantic import AfterValidator, Field, StringConstraints
 
 from app.models.host_data import Season
 from app.schemas.brackets import within_supported_years
-from app.schemas.event_drafts import ListedEventFields
+from app.schemas.event_drafts import ListedEventFields, ListedFactFields
 from app.schemas.league_parents import LeagueType
 
 FirstDay = Annotated[date, AfterValidator(within_supported_years)]
 
 
-class LeagueFields(ListedEventFields):
+class LeagueFactFields(ListedFactFields):
     """
-    A listed event's form with what only a league has. Hosts can't post leagues, so theirs doesn't
+    ListedFactFields with what only a league has. Hosts can't post leagues, so their form doesn't
     have these.
     """
 
@@ -40,3 +40,7 @@ class LeagueFields(ListedEventFields):
     league_parent: uuid.UUID | None = Field(
         default=None, description="The id of the league parent this is a division of, if it is one"
     )
+
+
+class LeagueFields(LeagueFactFields, ListedEventFields):
+    """A new listed event's form with what only a league has."""

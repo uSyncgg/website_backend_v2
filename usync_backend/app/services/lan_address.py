@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from typing import TypedDict
 
 from pydantic.alias_generators import to_camel
 from sqlalchemy import ColumnElement, func, select
@@ -104,8 +105,30 @@ async def waiting_city(events: ColumnElement[bool], db: AsyncSession) -> Waiting
 def _waiting_city(lan: LanEvents) -> WaitingCity | None:
     if lan.pin_state != "waiting":
         return None
-    city, _, state = lan.location.rpartition(_STATE_SEPARATOR)
+    city, state = _city_and_state(lan)
     return WaitingCity(lan.event_id, city, state, lan.typed_address)
+
+
+def _city_and_state(lan: LanEvents) -> tuple[str, str]:
+    """Only for a LAN with an address: an older one's place is free text."""
+
+    city, _, state = lan.location.rpartition(_STATE_SEPARATOR)
+    return city, state
+
+
+class EnteredPlace(TypedDict):
+    """Where a published LAN is held, as its form has it. All None for an older one's free text."""
+
+    address: str | None
+    city: str | None
+    state: str | None
+
+
+def entered_place(lan: LanEvents) -> EnteredPlace:
+    if lan.typed_address is None:
+        return {"address": None, "city": None, "state": None}
+    city, state = _city_and_state(lan)
+    return {"address": lan.typed_address, "city": city, "state": state}
 
 
 async def settle_city(waiting: WaitingCity, match: AddressMatch | None, db: AsyncSession) -> bool:
@@ -208,16 +231,22 @@ def require_in_person(event: Events) -> None:
         raise Conflict("Only a LAN or a convention has an address.")
 
 
-async def change_address(
-    event: Events, typed: str, match: PickedMatch, db: AsyncSession
-) -> LanEvents:
+async def change_address(event: Events, address: LanAddress, db: AsyncSession) -> LanEvents:
     """
     Moves a published LAN to a new address, with its timezone. Its start stays the same moment, so
     it's refused if the event would then end before the day it starts. The caller has locked the
     event, and commits.
     """
 
-    address = LanAddress(typed, match)
+    require_same_days(event, address)
+    event.timezone = address.timezone
+    # A merge leaves alone the columns new_lan doesn't set, such as whether uSync sells its passes.
+    return await db.merge(address.new_lan(event.id))
+
+
+def require_same_days(event: Events, address: LanAddress) -> None:
+    """change_address's refusal, for a caller with other problems to report along with it."""
+
     if (
         event.starts_at is not None
         and event.end_date is not None
@@ -227,9 +256,6 @@ async def change_address(
             "address",
             "In this address's timezone, the event would end before the day it starts.",
         )
-    event.timezone = address.timezone
-    # A merge leaves alone the columns new_lan doesn't set, such as whether uSync sells its passes.
-    return await db.merge(address.new_lan(event.id))
 
 
 def set_free_text(lan: LanEvents, place: str) -> None:

@@ -613,11 +613,6 @@ async def _by_a_stranger(client: httpx.AsyncClient) -> tuple[Account, object]:
     return await create_account("host"), lan.event_id
 
 
-async def _by_staff(client: httpx.AsyncClient) -> tuple[Account, object]:
-    lan = await create_lan(owner=await create_account("host"))
-    return await create_staff(), lan.event_id
-
-
 async def _once_cancelled(client: httpx.AsyncClient) -> tuple[Account, object]:
     owner = await create_account("host")
     lan = await create_lan(owner=owner)
@@ -648,7 +643,6 @@ async def _once_hosted_and_paid_out(client: httpx.AsyncClient) -> tuple[Account,
     ("setting", "status_code"),
     [
         (_by_a_stranger, 404),
-        (_by_staff, 404),
         (_once_cancelled, 409),
         (_once_complete, 409),
         (_once_hosted_and_cancelled, 409),

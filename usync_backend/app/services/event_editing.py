@@ -1,3 +1,5 @@
+from collections.abc import Collection
+
 from fastapi import UploadFile
 from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,15 +10,14 @@ from app.models.host_data import LanEvents
 from app.schemas.addresses import AddressPickIn
 from app.schemas.event_images import OwnImagesOut
 from app.services import event_images, lan_address, staff_changes
-from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
-from app.services.address_lookup import HOSTS_COUNTRIES
-from app.services.admin_audit import old_and_new
+from app.services.address_lookup import HOSTS_COUNTRIES, STAFF_COUNTRIES, Country
 from app.services.event_images import ChangedImages, EventImage
+from app.services.lan_address import LanAddress
 from app.services.published_address import EventAddressView, address_view
 
-# Changing a published event's details, listed or hosted. A hosted event's other details
-# change with its bracket's settings (brackets.update_event).
+# Changing a published event's images and address, listed or hosted. A listed event's other details
+# are in listed_editing, and a hosted one's change with its bracket's settings (brackets.update_event).
 
 
 async def upload_image(
@@ -31,7 +32,7 @@ async def upload_image(
     """::param event_id the event's own id, or its bracket's public id"""
 
     acting = await permissions.whole_event_for_action(
-        user_id, event_id, permissions.changing_images, db, lock=False
+        user_id, event_id, permissions.editing_details, db, lock=False
     )
     own_id = acting.target.event.id
 
@@ -63,13 +64,12 @@ async def set_image(
     """
 
     acting = await permissions.whole_event_for_action(
-        user_id, event_id, permissions.changing_images, db
+        user_id, event_id, permissions.editing_details, db
     )
     event = acting.target.event
     before = event_images.own_images(event).get(image)
     changed = event_images.set_images(event, {image: url})
-    action = permissions.changing_images(acting.target)
-    await _record_if_changed(acting, action, {image: before}, {image: url}, db)
+    await staff_changes.record_edit(acting, {image: before}, {image: url}, db)
     return changed
 
 
@@ -94,45 +94,28 @@ async def change_address(
     lan_address.require_in_person(event)
     # So no transaction stays open during the lookup.
     await db.commit()
-    match = await lan_address.pick(picked.reference, HOSTS_COUNTRIES)
+    match = await lan_address.pick(picked.reference, countries_for(acting))
     # Again, as the event can be cancelled or change hands meanwhile.
     locked = await permissions.whole_event_for_action(
         user_id, str(event.id), permissions.editing_details, db
     )
     before = address_view(await db.get(LanEvents, event.id))
-    lan = await lan_address.change_address(locked.target.event, picked.address, match, db)
+    lan = await lan_address.change_address(
+        locked.target.event, LanAddress(picked.address, match), db
+    )
     changed = address_view(lan)
-    action = permissions.editing_details(locked.target)
-    await _record_if_changed(locked, action, _address_record(before), _address_record(changed), db)
+    await staff_changes.record_edit(locked, _address_record(before), _address_record(changed), db)
     await db.commit()
     after_commit.listing_caches.clear()
     return changed
 
 
+def countries_for(acting: permissions.ActingOnWhole) -> Collection[Country]:
+    """Where the event's new address can be. Hosted events are only in the United States."""
+
+    is_listed = acting.target.event.hosting == "listed"
+    return STAFF_COUNTRIES if is_listed and acting.only_as_staff else HOSTS_COUNTRIES
+
+
 def _address_record(address: EventAddressView) -> MoneyRecord:
     return {"address": address["address"], "matched_address": address["matchedAddress"]}
-
-
-async def _record_if_changed(
-    acting: permissions.ActingOnWhole,
-    action: lifecycle.WholeEventAction,
-    before: MoneyRecord,
-    after: MoneyRecord,
-    db: AsyncSession,
-) -> None:
-    """
-    Records a staff edit, with what it changed, unless it changed nothing.
-
-    ::param action the one that allowed the edit
-    """
-
-    changes = old_and_new(before, after)
-    if changes:
-        await staff_changes.record(
-            acting.actor,
-            action,
-            acting.target,
-            "event_edit",
-            db,
-            changes,
-        )

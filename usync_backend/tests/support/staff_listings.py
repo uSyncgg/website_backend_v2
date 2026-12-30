@@ -1,4 +1,4 @@
-"""Listed events uSync staff post, which have no owner and no host profile."""
+"""Listed events uSync staff post, which have no owner and no host profile, and editing any."""
 
 from typing import Any
 
@@ -57,3 +57,23 @@ async def posted_listing(
 
     reference = await reference_to(client, staff, form["address"], search=search_address_as_staff)
     return json_object(await post_listing(client, staff, form | {"reference": reference}), 201)
+
+
+async def edit_listing(
+    client: httpx.AsyncClient, account: Account, event_id: object, **changes: Any
+) -> httpx.Response:
+    """Its owner or uSync staff change only these fields of a listed event, named as in the form."""
+
+    return await client.patch(f"/events/{event_id}", json=changes, headers=account.headers)
+
+
+async def listing_to_edit(
+    client: httpx.AsyncClient, staff: Account, event_id: object
+) -> httpx.Response:
+    """What staff can edit of a listed event, as it is now."""
+
+    return await client.get(f"/admin/events/{event_id}", headers=staff.headers)
+
+
+async def find_listings(client: httpx.AsyncClient, staff: Account, name: str) -> httpx.Response:
+    return await client.get("/admin/events/search", params={"name": name}, headers=staff.headers)

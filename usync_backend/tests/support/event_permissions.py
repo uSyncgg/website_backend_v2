@@ -70,7 +70,14 @@ from tests.support.listed_brackets import (
 )
 from tests.support.passes import Lan, add_tier, buy_pass, create_lan
 from tests.support.responses import json_object
-from tests.support.staff_listings import BY_HAND, STAFF_LAN, post_listing
+from tests.support.staff_listings import (
+    BY_HAND,
+    STAFF_LAN,
+    edit_listing,
+    find_listings,
+    listing_to_edit,
+    post_listing,
+)
 from tests.support.whole_events import staff_cancel, start_lan
 
 EventKind = Literal["hosted", "listed"]
@@ -847,13 +854,16 @@ async def _delay(client: httpx.AsyncClient, world: World, actor: Account) -> Out
     )
 
 
-async def _delay_once_its_lan_started(
-    client: httpx.AsyncClient, world: World, actor: Account
-) -> Outcome:
-    if world.lan is None:
-        raise ValueError("Only a listed LAN bracket's world has a LAN to start.")
-    await start_lan(world.lan)
-    return await _delay(client, world, actor)
+def _once_its_lan_started(perform: Perform) -> Perform:
+    async def start_then_perform(
+        client: httpx.AsyncClient, world: World, actor: Account
+    ) -> Outcome:
+        if world.lan is None:
+            raise ValueError("Only a listed LAN bracket's world has a LAN to start.")
+        await start_lan(world.lan)
+        return await perform(client, world, actor)
+
+    return start_then_perform
 
 
 async def _cancel_by_event_id(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
@@ -879,8 +889,32 @@ async def _change_images_of_unowned(
     return await _change_images(client, world, actor)
 
 
+async def _edit_listed(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    event_id = await _whole_event_id(world)
+    return outcome_of(await edit_listing(client, actor, event_id, description="New text"))
+
+
+async def _move_listed_start(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """Later on the event's last day, as it can't start after that."""
+
+    last_day = (await stored_event(world.public_id)).end_date
+    return outcome_of(
+        await edit_listing(
+            client, actor, await _whole_event_id(world), startsAt=f"{last_day}T19:00:00Z"
+        )
+    )
+
+
 async def _post_unowned(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
     return outcome_of(await post_listing(client, actor, STAFF_LAN | BY_HAND))
+
+
+async def _see_listed_details(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await listing_to_edit(client, actor, await _whole_event_id(world)))
+
+
+async def _find_listed_events(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await find_listings(client, actor, "Friday"))
 
 
 async def _search_addresses_as_staff(
@@ -972,8 +1006,12 @@ ACTIONS: dict[str, Action] = {
     ),
     "change_images": Action(_change_images),
     "change_images_of_unowned_event": Action(_change_images_of_unowned),
+    "edit_listed_event": Action(_edit_listed),
+    "move_listed_start": Action(_move_listed_start),
+    "move_listed_start_once_started": Action(_once_its_lan_started(_move_listed_start)),
+    "see_listed_details": Action(_see_listed_details),
     "delay": Action(_delay),
-    "delay_once_its_lan_started": Action(_delay_once_its_lan_started),
+    "delay_once_its_lan_started": Action(_once_its_lan_started(_delay)),
     "see_address": Action(_request("GET", lambda world: f"/events/{world.public_id}/address")),
     "remove_entrant": Action(
         _request("DELETE", lambda world: f"{world.url}/entrants/{_rival(world)}")
@@ -1047,6 +1085,7 @@ ACTIONS: dict[str, Action] = {
     "manage_league_parent": Action(_manage_league_parent),
     "post_unowned_event": Action(_post_unowned),
     "search_addresses_as_staff": Action(_search_addresses_as_staff),
+    "find_listed_events": Action(_find_listed_events),
     "delete_event": Action(_once_cancelled(_delete_by_bracket)),
     "delete_event_by_event_id": Action(_once_cancelled(_delete_by_event_id)),
     "delete_event_before_cancelling_it": Action(_delete_by_event_id),

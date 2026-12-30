@@ -183,18 +183,31 @@ CONVERTING = listed_stages(
     cancelled=Refused(409, "This event was cancelled, so it can't be converted to hosted."),
 )
 
+UNTIL_OVER = listed_stages(
+    ALLOWED,
+    complete=Refused(409, "This event is over, so it can't be changed."),
+    cancelled=CANCELLED,
+)
+
 LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     # Cancelling a cancelled event is a 2xx that changes nothing.
     "cancel_event": listed_stages(ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC),
     "cancel_event_through_its_bracket": listed_stages(
         ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC
     ),
-    "change_images": listed_stages(
-        ALLOWED,
-        complete=Refused(409, "This event is over, so it can't be changed."),
-        cancelled=CANCELLED,
-    ),
-    "edit_unowned_details": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "change_images": UNTIL_OVER,
+    "edit_listed_details": UNTIL_OVER,
+    "edit_any_listed_details": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "change_any_images": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "move_listed_start": UNTIL_OVER
+    | {
+        "underway": Refused(
+            409, "This event has started, so only uSync can move its start. Contact uSync support."
+        )
+    },
+    "move_any_listed_start": listed_stages(ALLOWED, cancelled=CANCELLED),
+    # Staff look at any of them, to cancel or delete it too.
+    "see_listed_details": listed_stages(ALLOWED),
     "convert_event": CONVERTING,
     "see_conversion_form": CONVERTING,
     "cancel_any_event": listed_stages(ALLOWED),
@@ -237,7 +250,12 @@ CASES = [
 ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "edit_details": ("edit_other_details", "change_images", "close_signups", "reopen_signups"),
     "change_hosts_money": ("edit_other_details", "reopen_signups"),
-    "edit_listed_details": ("change_images",),
+    "edit_listed_details": ("edit_listed_details", "change_images"),
+    "edit_any_listed_details": (
+        "edit_any_listed_details",
+        "change_any_images",
+        "move_any_listed_start",
+    ),
     "side_action": (
         "join_match_chat",
         "report_result",
@@ -267,6 +285,7 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
         "manage_league_parent",
         "post_unowned_event",
         "search_addresses_as_staff",
+        "find_listed_events",
         # Only on a listed LAN's bracket, in any stage of either.
         "reconcile_listed_bracket_entrants",
         "preview_playoff",

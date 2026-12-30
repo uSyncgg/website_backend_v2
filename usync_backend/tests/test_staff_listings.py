@@ -694,18 +694,3 @@ async def test_changing_an_image_of_a_listing_with_no_owner_is_logged(
         (staff.email, event | {"old_banner": None, "new_banner": banner}),
         (staff.email, event | {"old_banner": banner, "new_banner": None}),
     ]
-
-
-async def test_staff_cant_change_the_address_or_an_owned_listings_images_yet(
-    client: httpx.AsyncClient, storage: FakeSupabase
-):
-    staff, host = await create_staff(), await create_account("host")
-    unowned = await posted_listing(client, staff, STAFF_LAN)
-    owned = await published(client, host, LISTED_LAN)
-    reference = await reference_to(client, staff, CONVENTION_CENTER_ADDRESS)
-
-    moved = await change_address(client, staff, unowned["id"], CONVENTION_CENTER_ADDRESS, reference)
-    removed = await remove_event_image(client, staff, owned, "banner")
-
-    assert_refused(moved, 404, "Event not found.")
-    assert_refused(removed, 404, "Event not found.")

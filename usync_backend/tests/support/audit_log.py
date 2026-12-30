@@ -2,6 +2,7 @@ from sqlalchemy import select
 
 from app.core.db import AsyncSessionLocal
 from app.models.admin import AdminAuditLog
+from tests.support.accounts import Account
 
 
 async def staff_actions_logged(action: str) -> list[tuple[str, object]]:
@@ -15,3 +16,12 @@ async def staff_actions_logged(action: str) -> list[tuple[str, object]]:
             select(AdminAuditLog).where(AdminAuditLog.action == action).order_by(AdminAuditLog.id)
         )
         return [(row.admin_email, row.details) for row in rows]
+
+
+async def logged_details(action: str, staff: Account) -> dict[str, object]:
+    """What the audit log says of the one time it was done, which the staff member did."""
+
+    [(email, details)] = await staff_actions_logged(action)
+    assert email == staff.email
+    assert isinstance(details, dict)
+    return details
