@@ -1351,33 +1351,40 @@ async def _check_hosted_settings(
     return _HostedSettings(bracket_format, picked, team_size, best_of, money_columns, admins)
 
 
-async def publish_hosted_event(
-    user_id: str,
-    form: HostedEventForm,
-    db: AsyncSession,
-    openai: AsyncOpenAI,
-    *,
-    event_id: uuid.UUID,
-    problems: FieldProblems,
-    registration_open: bool,
-) -> BracketEvents:
-    """
-    Creates the hosted event a form describes, takes its guarantee if registration opens, and
-    invites its admins. Refused with every problem at once. The caller commits.
+async def check_hosted_event(
+    user_id: str, form: HostedEventForm, db: AsyncSession, *, problems: FieldProblems
+) -> event_posting.CheckedEvent[_HostedDetails]:
+    """event_posting.check_new_event for a hosted event."""
 
-    ::param event_id the new event's id
-    ::param problems what's already wrong with the form, reported along with the rest
-    """
-
-    checked = await event_posting.check_new_event(
+    return await event_posting.check_new_event(
         user_id,
         form,
         "post_hosted_event",
         lambda: _check_hosted_details(uuid.UUID(user_id), form, db),
         db,
-        openai,
         problems=problems,
     )
+
+
+async def publish_hosted_event(
+    form: HostedEventForm,
+    checked: event_posting.CheckedEvent[_HostedDetails],
+    db: AsyncSession,
+    openai: AsyncOpenAI,
+    *,
+    event_id: uuid.UUID,
+    registration_open: bool,
+) -> BracketEvents:
+    """
+    Creates the hosted event a form describes, takes its guarantee if registration opens, and
+    invites its admins. Refused if its name is, or if the wallet can't pay the guarantee. The caller
+    commits.
+
+    ::param checked from check_hosted_event, for the same form and in the same transaction
+    ::param event_id the new event's id
+    """
+
+    await event_posting.refuse_moderated_name(checked, openai)
     settings = checked.details.settings
     event = _new_bracket_event(form, settings)
     lifecycle.start_sign_ups(event, registration_open)
@@ -1395,9 +1402,9 @@ async def host_listed_event(
     problems: FieldProblems,
 ) -> BracketEvents:
     """
-    publish_hosted_event for a listed event, which becomes hosted with registration open. The event
-    limit and name moderation don't run again: it already counts, and keeps its name. The caller
-    has locked the event and checked that it can convert, and commits.
+    Checks a listed event's form like a hosted event's, and turns it into one with registration
+    open. The event limit and name moderation don't run again: it already counts, and keeps its
+    name. The caller has locked the event and checked that it can convert, and commits.
 
     ::param form the host's settings, with the event's own type and game
     ::param problems what's already wrong with the form, reported along with the rest
@@ -1482,12 +1489,11 @@ async def create_event(
     user_id: str, body: EventCreate, db: AsyncSession, openai: AsyncOpenAI
 ) -> HostedEventView:
     event = await publish_hosted_event(
-        user_id,
         body,
+        await check_hosted_event(user_id, body, db, problems=FieldProblems()),
         db,
         openai,
         event_id=uuid.uuid4(),
-        problems=FieldProblems(),
         registration_open=body.registration_open,
     )
     await db.commit()

@@ -201,3 +201,28 @@ class PublishedEventOut(CamelModel):
     id: uuid.UUID
     hosting: Hosting
     path: str
+
+
+class PublishedDraftOut(PublishedEventOut):
+    bracket_public_id: str | None = Field(
+        description="What a hosted event's pages are found by. Null for a listed event"
+    )
+
+
+class FieldErrorOut(CamelModel):
+    field: str = Field(
+        description="The form's key, such as `startsAt`. A player who can't be an event admin is on"
+        " `admins.` and their profile id, such as `admins.k3v9x2m1qa`, one error for each"
+    )
+    message: str
+
+
+class DraftProblemsOut(CamelModel):
+    errors: list[FieldErrorOut] = Field(
+        description="What's wrong with the form, as in the 422 publishing answers with. A field can"
+        " have more than one"
+    )
+    refusals: list[str] = Field(
+        description="Why the account can't publish it whatever the form's other fields say, such"
+        " as bracket hosting being off or being at the event limit"
+    )

@@ -34,7 +34,7 @@ from app.services import (
     lookups,
 )
 from app.services.event_identity import NewListedFacts
-from app.services.event_posting import CheckedFacts
+from app.services.event_posting import CheckedEvent, CheckedFacts
 from app.services.lan_address import LanAddress
 from app.services.listed_rules import Prize
 
@@ -88,33 +88,41 @@ class _MatchSettings:
     skills: list[SkillLevel]
 
 
-async def publish_listed_event(
-    user_id: str,
-    form: ListedDraftFields,
-    db: AsyncSession,
-    openai: AsyncOpenAI,
-    *,
-    event_id: uuid.UUID,
-    problems: FieldProblems,
-) -> Events:
+async def check_listed_event(
+    user_id: str, form: ListedDraftFields, db: AsyncSession, *, problems: FieldProblems
+) -> CheckedEvent[ListedDetails]:
     """
-    Creates the listed event a host's form describes. Refused with every problem at once. The caller
-    commits.
+    event_posting.check_new_event for a host's listed event.
 
     ::param form the draft's fields, without those fitting_fields() leaves out
-    ::param event_id the new event's id
-    ::param problems what's already wrong with the form, reported along with the rest
     """
 
-    checked = await event_posting.check_new_event(
+    return await event_posting.check_new_event(
         user_id,
         form,
         "post_listed_event",
         lambda: check_details(form, db),
         db,
-        openai,
         problems=problems,
     )
+
+
+async def publish_listed_event(
+    form: ListedDraftFields,
+    checked: CheckedEvent[ListedDetails],
+    db: AsyncSession,
+    openai: AsyncOpenAI,
+    *,
+    event_id: uuid.UUID,
+) -> Events:
+    """
+    Creates the listed event a host's form describes, unless its name is refused. The caller commits.
+
+    ::param checked from check_listed_event, for the same form and in the same transaction
+    ::param event_id the new event's id
+    """
+
+    await event_posting.refuse_moderated_name(checked, openai)
     facts = replace(
         new_facts(event_id, form, checked),
         user_id=checked.owner_id,
