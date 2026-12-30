@@ -387,6 +387,24 @@ async def _check_when_league_runs(edit: _Edit, changes: _Changes, db: AsyncSessi
             has_season_text=keeps_text,
         )
         changes.event["end_date"], changes.event["timezone"] = dates.end_date, dates.timezone
+        if not edit.acting.only_as_staff:
+            _refuse_last_seasons_start(edit, dates)
+
+
+def _refuse_last_seasons_start(edit: _Edit, dates: league_details.LeagueDates) -> None:
+    """
+    Refuses an edit between seasons that keeps the last season's start and makes it current again,
+    whichever field does that. The league's owner couldn't move that start any more.
+    """
+
+    if dates.starts_at is None or edit.changes("start_date"):
+        return
+    would_run = lifecycle.ListedDates("league", dates.starts_at, dates.end_date, dates.timezone)
+    if lifecycle.between_seasons(edit.acting.target.event) and not would_run.over():
+        raise InvalidFields.one(
+            "startDate",
+            "This would bring last season's start back. Add the next season's start date too.",
+        )
 
 
 def _is_last_seasons_end(edit: _Edit) -> bool:
@@ -499,7 +517,9 @@ def _new_address(edit: _Edit) -> LanAddress:
     """
 
     wanted, now = edit.wanted, edit.now
-    if not edit.acting.only_as_staff and edit.changes("state") and wanted.state not in STATES:
+    # Staff can put a LAN in Canada, where its owner can still correct its street address.
+    moves_town = edit.changes("state") or (edit.changes("city") and bool(wanted.city))
+    if not edit.acting.only_as_staff and moves_town and wanted.state not in STATES:
         raise InvalidFields.one("state", "Pick a state, such as OH.")
     was_by_hand = now.address is not None and now.matched_address is None
     by_hand: ListingValues | ListingEditForm = wanted if was_by_hand else edit.form

@@ -924,6 +924,38 @@ async def test_only_staff_move_a_lan_to_canada(
     json_object(await edit_listing(client, host, event_id, address="2 Main St", state="ON"))
 
 
+@pytest.mark.parametrize("was_picked", [True, False], ids=["picked", "by hand"])
+async def test_an_owner_moves_a_canadian_lan_only_to_the_united_states(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim, host: Account, was_picked: bool
+):
+    fake_nominatim.places[WINDSOR_ARENA_ADDRESS] = [WINDSOR_ARENA]
+    event_id, staff = await published(client, host, LISTED_LAN), await create_staff()
+    windsor = {"address": "1 Main St", "city": "Windsor", "state": "ON"}
+    windsor["timezone"] = "America/Toronto"
+    if was_picked:
+        reference = await reference_to(
+            client, staff, WINDSOR_ARENA_ADDRESS, search=search_address_as_staff
+        )
+        windsor = {"address": WINDSOR_ARENA_ADDRESS, "reference": reference}
+    await next_lookup_in(timedelta(0))
+    json_object(await edit_listing(client, staff, event_id, **windsor))
+    before = await as_it_is(client, event_id)
+
+    for place in ({"city": "Toronto"}, {"city": "Montreal", "state": "QC"}):
+        moved = {"address": "9 King St", "state": "ON", "timezone": "America/Toronto"} | place
+        assert_refused_for(
+            await edit_listing(client, host, event_id, **moved),
+            {"state": "Pick a state, such as OH."},
+        )
+    assert await as_it_is(client, event_id) == before
+
+    street = {"address": "2 Main St", "city": "Windsor", "state": "ON"}
+    json_object(await edit_listing(client, host, event_id, **street, timezone="America/Toronto"))
+    assert (await as_it_is(client, event_id))["location"] == "Windsor, ON"
+    json_object(await edit_listing(client, host, event_id, **CHICAGO))
+    assert (await as_it_is(client, event_id))["location"] == "Chicago, IL"
+
+
 # ---- while an edit waits -----------------------------------------------------------------
 
 

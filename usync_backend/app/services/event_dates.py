@@ -17,7 +17,11 @@ def first_day(event: Events) -> date | None:
 
     if event.starts_at is None:
         return None
-    return event.starts_at.astimezone(ZoneInfo(event_timezone(event))).date()
+    return local_day(event.starts_at, event_timezone(event))
+
+
+def local_day(at: datetime, timezone: str) -> date:
+    return at.astimezone(ZoneInfo(timezone)).date()
 
 
 def start_of_day(day: date, timezone: str) -> datetime:

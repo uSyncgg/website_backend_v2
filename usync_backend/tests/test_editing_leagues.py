@@ -410,6 +410,65 @@ async def test_an_owner_changes_the_timezone_between_seasons(
     )
 
 
+# Eastern's last season ended 2 days ago. Kiritimati's ended yesterday, which is Honolulu's today.
+ENDED_IN_KIRITIMATI = {
+    "starts_at": start_of_day(in_days(-9), KIRITIMATI),
+    "timezone": KIRITIMATI,
+    "end_date": in_days(0, HONOLULU),
+}
+# Without a last day, it ended with the day after its start.
+STARTED_ONLY_IN_KIRITIMATI = {
+    "starts_at": start_of_day(in_days(-1, HONOLULU), KIRITIMATI),
+    "timezone": KIRITIMATI,
+}
+
+
+@pytest.mark.parametrize(
+    ("last_season", "changes"),
+    [
+        ({"starts_in": -9, "ends_in": -2}, {"endDate": str(in_days(5))}),
+        ({"starts_in": -9, "ends_in": -2}, {"endDate": str(in_days(0))}),
+        ({"starts_in": -9}, {"endDate": str(in_days(5)), "startDate": str(in_days(-9))}),
+        ({"starts_in": -9, "ends_in": -2}, {"endDate": str(in_days(5)), "seasons": []}),
+        (ENDED_IN_KIRITIMATI, {"timezone": HONOLULU}),
+        (STARTED_ONLY_IN_KIRITIMATI, {"timezone": HONOLULU}),
+    ],
+    ids=[
+        "later end",
+        "ends today",
+        "same start sent",
+        "no seasons",
+        "timezone",
+        "timezone, start only",
+    ],
+)
+async def test_an_owner_cant_bring_the_last_seasons_start_back(
+    client: httpx.AsyncClient,
+    staff: Account,
+    owner: Account,
+    last_season: dict[str, Any],
+    changes: dict[str, Any],
+):
+    """They couldn't move the start of a league that's underway, so they'd be stuck with it."""
+
+    league = await owned_league(owner, seasons=["fall"], **last_season)
+    before = await as_it_is(client, league)
+    assert before["stage"] == "upcoming"
+
+    refused = await edit_listing(client, owner, league, **changes)
+
+    assert_refused_for(
+        refused,
+        {
+            "startDate": "This would bring last season's start back. Add the next season's start"
+            " date too."
+        },
+    )
+    assert await as_it_is(client, league) == before
+    json_object(await edit_listing(client, staff, league, **changes))
+    assert (await as_it_is(client, league))["stage"] == "underway"
+
+
 async def test_a_last_seasons_dates_can_be_corrected_or_cleared(
     client: httpx.AsyncClient, staff: Account
 ):
