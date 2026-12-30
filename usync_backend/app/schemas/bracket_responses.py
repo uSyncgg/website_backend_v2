@@ -125,6 +125,8 @@ class EventOut(ShownImagesOut, PinOut):
     platform: str
     restrictions: list[str]
     startsAt: str
+    # A LAN's is the venue's. Null for a LAN without an address, and for a tournament that doesn't say.
+    timezone: str | None
     locationType: str
     venue: str
     entryFee: str
