@@ -236,6 +236,7 @@ CASES = [
 # own row, unless NOT_STAGE_GATED names it.
 ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "edit_details": ("edit_other_details", "change_images", "close_signups", "reopen_signups"),
+    "change_hosts_money": ("edit_other_details", "reopen_signups"),
     "edit_listed_details": ("change_images",),
     "side_action": (
         "join_match_chat",

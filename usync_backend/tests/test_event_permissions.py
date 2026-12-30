@@ -61,6 +61,7 @@ ENTERED_STAFF = Refused(
     403, "You're entered in this event, so you can't act on it as uSync staff. Ask another"
 )
 MONEY_STAFF_ONLY = Refused(403, "Only admins allowed to manage money can do this.")
+HOSTS_MONEY = Refused(403, "Only uSync staff allowed to manage money can change this event's entry")
 NOT_A_LISTED_BRACKET = Refused(404, "No listed LAN bracket has this id.")
 HOST_PROFILE_ONLY = Refused(403, "Post events from a host profile.")
 BRACKET_HOSTING_OFF = Refused(403, "Bracket hosting is turned off for this profile.")
@@ -91,22 +92,33 @@ def can_play(refusal: Refused) -> dict[Role, Outcome]:
     return row(ALLOWED, **{role: refusal for role in CANT_PLAY})
 
 
-def managers(default: Outcome, outcome: Outcome, kind: EventKind) -> dict[Role, Outcome]:
+def managers(default: Outcome, outcome: Outcome) -> dict[Role, Outcome]:
     """
-    The event's managers get `outcome`: its owner and accepted event admins, and on a listed LAN
-    bracket uSync staff (with or without money access) too.
+    Those who can run the event get `outcome`: its owner, accepted event admins, and uSync staff
+    (with or without money access).
     """
 
-    staff = {"usync_staff": outcome, "money_staff": outcome} if kind == "listed" else {}
-    return row(default, event_owner=outcome, accepted_event_admin=outcome, **staff)
+    return row(
+        default,
+        event_owner=outcome,
+        accepted_event_admin=outcome,
+        usync_staff=outcome,
+        money_staff=outcome,
+    )
 
 
 def managing(listed: Outcome = ALLOWED) -> dict[EventKind, dict[Role, Outcome]]:
     """Managers may; everyone else gets 404. `listed` is what managers get on a listed bracket."""
 
+    return {"hosted": managers(NOT_FOUND, ALLOWED), "listed": managers(NOT_FOUND, listed)}
+
+
+def changing_its_hosts_money() -> dict[EventKind, dict[Role, Outcome]]:
+    """managing, but of uSync staff only money staff may."""
+
     return {
-        "hosted": managers(NOT_FOUND, ALLOWED, "hosted"),
-        "listed": managers(NOT_FOUND, listed, "listed"),
+        "hosted": managers(NOT_FOUND, ALLOWED) | {"usync_staff": HOSTS_MONEY},
+        "listed": managers(NOT_FOUND, LISTED_BEST_OF_ONLY),
     }
 
 
@@ -122,15 +134,20 @@ def staff_route(hosted: Refused | None = None) -> dict[EventKind, dict[Role, Out
 PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     # ---- managing the event ----
     "edit_best_of": managing(),
-    "edit_other_details": managing(listed=LISTED_BEST_OF_ONLY),
+    "edit_description": managing(listed=LISTED_BEST_OF_ONLY),
+    # Its prize.
+    "edit_other_details": changing_its_hosts_money(),
+    # Opening them can take a guaranteed prize from the host's wallet.
+    "open_sign_ups": changing_its_hosts_money(),
     # Of the whole event. A listed one's event admins and staff only run its bracket.
     "change_images": {
-        "hosted": managers(NOT_FOUND, ALLOWED, "hosted"),
+        "hosted": managers(NOT_FOUND, ALLOWED),
         "listed": row(NOT_FOUND, event_owner=ALLOWED),
     },
-    # A listed event with no owner is uSync's. A hosted one is still run by its event admins.
+    # A listed event with no owner is uSync's. A hosted one is still run by its event admins and
+    # staff.
     "change_images_of_unowned_event": {
-        "hosted": row(NOT_FOUND, accepted_event_admin=ALLOWED),
+        "hosted": managers(NOT_FOUND, ALLOWED) | {"event_owner": NOT_FOUND},
         "listed": row(NOT_FOUND, usync_staff=ALLOWED, money_staff=ALLOWED),
     },
     "delay": managing(),
@@ -144,10 +161,7 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             money_staff=ALLOWED,
         ),
     },
-    "see_address": {
-        kind: managers(NOT_FOUND, ALLOWED, kind) | {"usync_staff": ALLOWED, "money_staff": ALLOWED}
-        for kind in EVENT_KINDS
-    },
+    "see_address": managing(),
     "remove_entrant": managing(listed=LISTED_ENTRANTS),
     "save_draft": managing(),
     "publish": managing(),
@@ -159,7 +173,7 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "claim_issue": managing(),
     "dismiss_issue": managing(),
     "join_match_chat": {
-        "hosted": row(NOT_FOUND, event_owner=ALLOWED, accepted_event_admin=ALLOWED),
+        "hosted": managers(NOT_FOUND, ALLOWED),
         # The side-action refusal comes first, for everyone.
         "listed": row(SIDE_ACTIONS),
     },
@@ -356,6 +370,8 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             Shows(False, False),
             event_owner=Shows(True, True),
             accepted_event_admin=Shows(True, False),
+            usync_staff=Shows(True, False),
+            money_staff=Shows(True, False),
         ),
         "listed": row(
             Shows(False, False),
@@ -365,13 +381,13 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             money_staff=Shows(True, False),
         ),
     },
+    # Staff only have an event in a list when they're entered in it, so can't act on it (#326).
     "event_lists": {
         "hosted": row(
             Shows(False, False),
             event_owner=Shows(True, True),
             accepted_event_admin=Shows(True, False),
         ),
-        # Staff only have it in a list when they're entered in it, so can't act on it (#326).
         "listed": row(
             Shows(False, False),
             event_owner=Shows(True, True),
@@ -427,7 +443,13 @@ CASES = [
 ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "manage_event": ("event_page", "event_lists"),
     "act_as_event_owner": ("event_page", "event_lists"),
-    "edit_details": ("edit_other_details", "change_images", "change_images_of_unowned_event"),
+    "edit_details": (
+        "edit_description",
+        "edit_other_details",
+        "change_images",
+        "change_images_of_unowned_event",
+    ),
+    "change_hosts_money": ("edit_other_details", "open_sign_ups"),
     "edit_listed_details": ("change_images",),
     "edit_unowned_details": ("change_images_of_unowned_event",),
     "delay_any_lan": ("delay", "delay_once_its_lan_started"),

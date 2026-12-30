@@ -231,31 +231,43 @@ ENTERED_STAFF = Refusal(
 )
 
 
-def _managing(listed_refusal: Refusal | None = None) -> Rule:
-    """Everyone but managers gets 404, so it doesn't show the event exists."""
+LISTED_BEST_OF_ONLY = Refusal(
+    Conflict,
+    "A listed LAN's bracket only lets uSync staff change its best of. Its sign-ups and money are "
+    "the listed LAN's passes.",
+)
 
-    return Rule(MANAGERS, EVENT_NOT_FOUND, STAFF, listed_refusal)
+
+def _managing(listed_refusal: Refusal | None = None) -> Rule:
+    """
+    uSync staff can too, so players can finish an event whose host disappeared. Everyone else gets
+    404, so it doesn't show the event exists.
+    """
+
+    return Rule(MANAGERS | STAFF, EVENT_NOT_FOUND, listed_refusal=listed_refusal)
 
 
 RULES: dict[Action, Rule] = {
     "manage_event": _managing(),
     "act_as_event_owner": Rule(OWNER, EVENT_NOT_FOUND),
-    # Staff on any event, to look into a wrong location.
-    "see_address": Rule(MANAGERS | STAFF, EVENT_NOT_FOUND),
+    "see_address": _managing(),
     "reconcile_listed_bracket_entrants": Rule(frozenset(), STAFF_ONLY, STAFF),
     "edit_best_of": _managing(),
-    "edit_details": _managing(
+    "edit_details": _managing(LISTED_BEST_OF_ONLY),
+    "change_hosts_money": Rule(
+        MANAGERS | MONEY_STAFF,
         Refusal(
-            Conflict,
-            "A listed LAN's bracket only lets uSync staff change its best of. Its sign-ups and "
-            "money are the listed LAN's passes.",
-        )
+            NotAllowed,
+            "Only uSync staff allowed to manage money can change this event's entry fee and prize "
+            "or open its sign-ups.",
+        ),
+        listed_refusal=LISTED_BEST_OF_ONLY,
     ),
     # Only the owner's: a listed LAN's event admins and staff run its bracket, not its listing.
     "edit_listed_details": Rule(OWNER, EVENT_NOT_FOUND),
     "edit_unowned_details": Rule(STAFF, EVENT_NOT_FOUND),
     "delay": _managing(),
-    # Staff only run listed LANs' brackets.
+    # Staff delay hosted events as their event admins do (delay).
     "delay_any_lan": Rule(frozenset(), EVENT_NOT_FOUND, STAFF),
     "remove_entrant": _managing(
         Refusal(Conflict, "Change a listed LAN bracket's entrants from its staff pass page.")
@@ -269,8 +281,7 @@ RULES: dict[Action, Rule] = {
     "see_issue_queue": _managing(),
     "claim_issue": _managing(),
     "dismiss_issue": _managing(),
-    # Not staff: a listed LAN's bracket has no match chats, and staff don't run hosted events.
-    "join_match_chat": Rule(MANAGERS, EVENT_NOT_FOUND),
+    "join_match_chat": _managing(),
     # The whole event. Staff delete through the same route as owners (deleting).
     "delete_event": Rule(
         OWNER,
@@ -343,6 +354,23 @@ RULES: dict[Action, Rule] = {
 }
 
 
+def _allowed_as(actor: Actor, action: Action) -> set[Who]:
+    """What the actor is that the action's rule allows, whether or not it bars them too."""
+
+    rule = RULES[action]
+    allowed = rule.who | rule.also_on_listed if actor.on_listed_lan_bracket else rule.who
+    return {who for who in allowed if actor.holds(who)}
+
+
+def only_as_staff(actor: Actor, action: Action) -> bool:
+    """
+    Whether the actor may do the action only because it's uSync staff, so not if it owns or helps
+    run the event and may do it anyway. Call it once the action is allowed.
+    """
+
+    return _allowed_as(actor, action) <= STAFF_POWERS
+
+
 def _refusal(actor: Actor, action: Action) -> Refusal | None:
     """
     The refusal the actor gets for the action, or None if it may do it. Staff entered in the event
@@ -350,13 +378,12 @@ def _refusal(actor: Actor, action: Action) -> Refusal | None:
     """
 
     rule = RULES[action]
-    allowed = rule.who | rule.also_on_listed if actor.on_listed_lan_bracket else rule.who
-    allowed_as = {who for who in allowed if actor.holds(who)}
+    allowed_as = _allowed_as(actor, action)
     if not allowed_as:
         if rule.untied_refusal is not None and not any(actor.holds(who) for who in rule.tied):
             return rule.untied_refusal
         return rule.refusal
-    if actor.holds("entered_staff") and allowed_as <= STAFF_POWERS:
+    if actor.holds("entered_staff") and only_as_staff(actor, action):
         return ENTERED_STAFF
     if any(actor.holds(who) for who in rule.barred):
         return rule.barred_refusal or rule.refusal
@@ -767,7 +794,7 @@ def owned_by_clause(user_id: str) -> ColumnElement[bool]:
 def managed_by_clause(user_id: str) -> ColumnElement[bool]:
     """
     The events the account runs as their owner or an accepted event admin, as a SQL condition on
-    bracket_events: its hosting list. Staff aren't counted, as they don't run any one event.
+    bracket_events: its hosting list. Staff aren't counted, as they can run every event.
     """
 
     accepted = (
@@ -860,7 +887,7 @@ async def _running_roles(event: BracketEvents, db: AsyncSession) -> dict[str, se
 async def manager_accounts(event: BracketEvents, db: AsyncSession) -> list[str]:
     """
     The owner and every accepted admin's account: who hears about the event's queue. Staff
-    aren't told, as they don't run any one event.
+    aren't told, as they can run every event.
     """
 
     return [
@@ -1172,10 +1199,7 @@ async def acting_profile(
         host: uuid.UUID | None = event.event.host_profile_id
         if host is not None and await db.scalar(select(mine.where(Profiles.id == host).exists())):
             return host
-        oldest: uuid.UUID | None = await db.scalar(
-            mine.order_by(Profiles.created_at, Profiles.id).limit(1)
-        )
-        return oldest
+        return await _oldest_profile(actor.account_id, db)
     if "event_admin" in actor.roles:
         admin: uuid.UUID = (
             await db.execute(
@@ -1189,6 +1213,27 @@ async def acting_profile(
         ).scalar_one()
         return admin
     return None
+
+
+async def chatting_profile(
+    actor: Actor, event: BracketEvents, db: AsyncSession
+) -> uuid.UUID | None:
+    """
+    The profile an actor who may join the event's match chats joins them as: its acting profile, or
+    uSync staff's oldest one, as every chat member is a profile. None if the account has none.
+    """
+
+    acting = await acting_profile(actor, event, db)
+    if acting is not None or actor.account_id is None:
+        return acting
+    return await _oldest_profile(actor.account_id, db)
+
+
+async def _oldest_profile(account_id: str, db: AsyncSession) -> uuid.UUID | None:
+    oldest: uuid.UUID | None = await db.scalar(
+        _profiles_of(account_id).order_by(Profiles.created_at, Profiles.id).limit(1)
+    )
+    return oldest
 
 
 async def acting_membership(
