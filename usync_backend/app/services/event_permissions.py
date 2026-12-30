@@ -336,6 +336,7 @@ RULES: dict[Action, Rule] = {
     ),
     "manage_league_parent": Rule(STAFF, STAFF_ONLY),
     "post_unowned_event": Rule(STAFF, STAFF_ONLY),
+    "search_addresses_as_staff": Rule(STAFF, STAFF_ONLY),
     **ENTRANT_RULES,
     "create_listed_bracket": Rule(STAFF, STAFF_ONLY),
     "see_listed_bracket_entrants": Rule(STAFF, STAFF_ONLY),
@@ -748,7 +749,9 @@ async def require_posting_as(
 
 
 async def require_staff_action(
-    user_id: str, action: Literal["post_unowned_event", "manage_league_parent"], db: AsyncSession
+    user_id: str,
+    action: Literal["post_unowned_event", "manage_league_parent", "search_addresses_as_staff"],
+    db: AsyncSession,
 ) -> None:
     """For an action on no existing event, so being uSync staff is the only role that counts."""
 

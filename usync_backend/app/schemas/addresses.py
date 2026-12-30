@@ -4,7 +4,7 @@ from zoneinfo import available_timezones
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from app.schemas.brackets import CamelModel, EventFields
-from app.services.address_lookup import longest_reference
+from app.services.address_lookup import PROVINCES, longest_reference
 
 MAX_ADDRESS_LENGTH = 300
 
@@ -37,9 +37,21 @@ def _known_state(state: str) -> str:
     return state
 
 
+def _known_state_or_province(state: str) -> str:
+    if state not in STATES and state not in PROVINCES:
+        raise ValueError("Pick a state or province, such as OH or ON.")
+    return state
+
+
 Timezone = Annotated[str, AfterValidator(_known_timezone)]
 State = Annotated[
     str, StringConstraints(strip_whitespace=True, to_upper=True), AfterValidator(_known_state)
+]
+# Only for uSync staff: hosts post in the United States.
+StateOrProvince = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, to_upper=True),
+    AfterValidator(_known_state_or_province),
 ]
 # Everyone sees the city, so no digits or commas: a street address doesn't belong in it. It can be
 # blank, like an address in a form.
@@ -58,7 +70,7 @@ class AddressSearchIn(BaseModel):
 
 
 class AddressMatchOut(BaseModel):
-    """`reference` is what to send back when the host picks this match. It has no other meaning."""
+    """`reference` is what to send back when this match is picked. It has no other meaning."""
 
     model_config = ConfigDict(from_attributes=True)
 

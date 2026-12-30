@@ -14,10 +14,12 @@ from tests.support.address_search import (
     SEARCH_IS_DOWN,
     change_address,
     count_transactions_during_searches,
+    pick_address,
     reference_to,
+    search_address_as_staff,
 )
 from tests.support.audit_log import staff_actions_logged
-from tests.support.event_drafts import LISTED_LAN, published
+from tests.support.event_drafts import HOSTED_LAN, LISTED_LAN, draft_of, published, save
 from tests.support.event_images import (
     DEFAULT_BANNER,
     IMAGES,
@@ -25,7 +27,13 @@ from tests.support.event_images import (
     remove_event_image,
     uploaded_to_event,
 )
-from tests.support.fake_nominatim import CONVENTION_CENTER_ADDRESS, FakeNominatim
+from tests.support.fake_nominatim import (
+    CONVENTION_CENTER_ADDRESS,
+    WINDSOR_ARENA,
+    WINDSOR_ARENA_ADDRESS,
+    FakeNominatim,
+    Place,
+)
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import posted as posted_hosted
@@ -426,6 +434,92 @@ async def test_nothing_is_posted_while_the_address_search_is_down(
 
     assert_refused(refused, 503, SEARCH_IS_DOWN)
     assert (await client.get(LAN_PAGE)).status_code == 404
+
+
+# ---- Canada -----------------------------------------------------------------------------
+
+VANCOUVER_ARENA: Place = WINDSOR_ARENA | {
+    "osm_id": 23486105,
+    "lat": "49.2778",
+    "lon": "-123.1089",
+    "display_name": "Rogers Arena, 800, Griffiths Way, Vancouver, British Columbia, Canada",
+    "address": {"city": "Vancouver", "ISO3166-2-lvl4": "CA-BC", "country_code": "ca"},
+}
+
+
+async def test_staff_post_a_lan_at_a_canadian_match(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    fake_nominatim.places[WINDSOR_ARENA_ADDRESS] = [WINDSOR_ARENA]
+
+    await posted_listing(
+        client, await create_staff(), STAFF_LAN | {"address": WINDSOR_ARENA_ADDRESS}
+    )
+
+    page = json_object(await client.get(LAN_PAGE))
+    assert (page["location"], page["lat"], page["long"], page["pin_is_approximate"]) == (
+        "Windsor, ON",
+        42.3178,
+        -82.9242,
+        False,
+    )
+
+
+async def test_a_canadian_lans_dates_are_in_its_own_timezone(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    fake_nominatim.places["800 Griffiths Way"] = [VANCOUVER_ARENA]
+    # 9 PM on the 4th in Vancouver, and already the 5th in Windsor.
+    one_evening = {"startsAt": "2030-01-05T05:00:00Z", "endDate": "2030-01-04"}
+
+    await posted_listing(
+        client,
+        await create_staff(),
+        STAFF_LAN | {"address": "800 Griffiths Way"} | one_evening,
+    )
+
+    page = json_object(await client.get(LAN_PAGE))
+    assert (page["location"], page["date"]) == ("Vancouver, BC", "January 4, 2030")
+
+
+@pytest.mark.parametrize("state", ["ZZ", "Ontario", "JAL"])
+async def test_staff_cant_enter_a_state_of_another_country(client: httpx.AsyncClient, state: str):
+    form = STAFF_LAN | BY_HAND | {"state": state}
+
+    refused = await post_listing(client, await create_staff(), form)
+
+    problems = {error["field"]: error["message"] for error in json_object(refused, 422)["errors"]}
+    assert problems["state"] == "The state you entered can't be used. Enter it again."
+
+
+async def test_a_host_cant_use_a_canadian_match_staff_found(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    host = await create_account("host")
+    fake_nominatim.places[WINDSOR_ARENA_ADDRESS] = [WINDSOR_ARENA]
+    reference = await reference_to(
+        client, await create_staff(), WINDSOR_ARENA_ADDRESS, search=search_address_as_staff
+    )
+    draft_id = await draft_of(client, host, HOSTED_LAN)
+    published_id = await published(client, host, LISTED_LAN)
+
+    picked = await pick_address(client, host, draft_id, WINDSOR_ARENA_ADDRESS, reference)
+    moved = await change_address(client, host, published_id, WINDSOR_ARENA_ADDRESS, reference)
+
+    for refused in (picked, moved):
+        assert_refused_for(
+            refused, {"reference": "That address can't be found any more. Search for it again."}
+        )
+
+
+async def test_a_host_cant_enter_a_province(client: httpx.AsyncClient):
+    host = await create_account("host")
+    draft_id = await draft_of(client, host, LISTED_LAN)
+
+    refused = await save(client, host, draft_id, city="Windsor", state="ON")
+
+    assert refused.status_code == 422
+    assert "Pick a state, such as OH." in refused.text
 
 
 # ---- afterwards ------------------------------------------------------------------------

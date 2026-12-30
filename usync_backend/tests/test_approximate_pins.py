@@ -8,7 +8,7 @@ import pytest
 
 from app.services.city_pins import look_up_waiting_city
 from app.services.sweeper import sweep_once
-from tests.support.accounts import Account, create_account, set_verified
+from tests.support.accounts import Account, create_account, create_staff, set_verified
 from tests.support.address_search import (
     NEITHER_PICKED_NOR_BY_HAND,
     change_address,
@@ -41,6 +41,7 @@ from tests.support.fake_nominatim import (
     COLUMBUS,
     CONVENTION_CENTER_ADDRESS,
     STREET,
+    WINDSOR_ARENA,
     WRIGLEY_FIELD,
     FakeNominatim,
     Place,
@@ -56,6 +57,7 @@ from tests.support.information_pages import LAN_PAGE
 from tests.support.listing_caches import listing_caches
 from tests.support.passes import Lan, create_lan
 from tests.support.responses import assert_refused_for, json_list, json_object
+from tests.support.staff_listings import STAFF_LAN, post_listing
 from tests.support.whole_events import cancel
 
 # LANs whose pin isn't on their building: the host picked a vaguer match, or none could be found and
@@ -330,6 +332,51 @@ async def test_the_city_in_the_right_state_is_taken_among_others(
     await next_sweep()
 
     assert await shown_pin(client) == IN_COLUMBUS
+
+
+WINDSOR: Place = WINDSOR_ARENA | {
+    "place_rank": 16,
+    "category": "boundary",
+    "addresstype": "city",
+    "lat": "42.3171",
+    "lon": "-83.0353",
+    "display_name": "Windsor, Ontario, Canada",
+    "address": {"city": "Windsor", "ISO3166-2-lvl4": "CA-ON", "country_code": "ca"},
+}
+
+
+async def test_a_city_staff_entered_in_canada_gets_its_pin_there(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    in_connecticut = COLUMBUS | {
+        "address": {"town": "Windsor", "ISO3166-2-lvl4": "US-CT", "country_code": "us"}
+    }
+    # As many as one search returns.
+    fake_nominatim.places["Windsor, Ontario"] = [in_connecticut] * 5 + [WINDSOR]
+    by_hand = {"city": "Windsor", "state": "on", "timezone": "America/Toronto"}
+    json_object(await post_listing(client, await create_staff(), STAFF_LAN | by_hand), 201)
+    assert json_object(await client.get(LAN_PAGE))["location"] == "Windsor, ON"
+
+    await next_sweep()
+
+    page = json_object(await client.get(LAN_PAGE))
+    assert (page["lat"], page["long"], page["pin_is_approximate"]) == (42.3171, -83.0353, True)
+
+
+async def test_a_city_in_california_isnt_looked_up_in_canada(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    ontario = COLUMBUS | {
+        "lat": "34.0659",
+        "lon": "-117.6485",
+        "address": {"city": "Ontario", "ISO3166-2-lvl4": "US-CA", "country_code": "us"},
+    }
+    fake_nominatim.places["Ontario, CA"] = [WINDSOR] * 5 + [ontario]
+    await published_by_hand(client, city="Ontario", state="CA", timezone="America/Los_Angeles")
+
+    await next_sweep()
+
+    assert await shown_pin(client) == (34.0659, -117.6485)
 
 
 def kind_of_place(kind: str, name: str, latitude: str) -> Place:

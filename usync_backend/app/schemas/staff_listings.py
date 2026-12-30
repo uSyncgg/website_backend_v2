@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import Body
 from pydantic import Field, PlainValidator, StringConstraints
 
-from app.schemas.addresses import MatchReference
+from app.schemas.addresses import MatchReference, StateOrProvince
 from app.schemas.event_drafts import ListedEventFields, PickedListedFields
 from app.schemas.form_reading import ReadForm, RefusesUnknownKeys, read_form
 
@@ -16,8 +16,11 @@ class StaffListingFields(ListedEventFields):
 
     reference: MatchReference | None = Field(
         default=None,
-        description="The match picked for `address`, from POST /addresses/search. Without one, the"
-        " city, state and timezone are entered by hand",
+        description="The match picked for `address`, from POST /admin/addresses/search. Without one,"
+        " the city, state and timezone are entered by hand",
+    )
+    state: StateOrProvince | None = Field(
+        default=None, description="Two letters, of a state or a Canadian province"
     )
     details: Bullets | None = Field(
         default=None, description="Shown instead of the description and team size"
@@ -39,7 +42,8 @@ class StaffListingFields(ListedEventFields):
     )
 
 
-class PickedStaffListingFields(PickedListedFields, StaffListingFields):
+# StaffListingFields comes first, so its state wins and can be a province.
+class PickedStaffListingFields(StaffListingFields, PickedListedFields):
     """StaffListingFields with the match looked up by its reference."""
 
 

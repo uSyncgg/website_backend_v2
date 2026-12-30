@@ -5,14 +5,21 @@ from datetime import timedelta
 import httpx
 import pytest
 
-from tests.support.accounts import create_account
+from tests.support.accounts import create_account, create_staff
 from tests.support.address_search import (
     SEARCH_IS_DOWN,
     count_transactions_during_searches,
     next_lookup_in,
     search_address,
+    search_address_as_staff,
 )
-from tests.support.fake_nominatim import STREET, WRIGLEY_FIELD, FakeNominatim
+from tests.support.fake_nominatim import (
+    STREET,
+    WINDSOR_ARENA,
+    WINDSOR_ARENA_ADDRESS,
+    WRIGLEY_FIELD,
+    FakeNominatim,
+)
 from tests.support.outside_services import OutsideServices
 from tests.support.responses import assert_refused, json_object
 
@@ -273,3 +280,74 @@ async def test_each_account_can_search_10_times_a_minute(client: httpx.AsyncClie
 
     assert statuses == [503] * 10 + [429]
     assert (await search_address(client, other_host, ADDRESS)).status_code == 503
+
+
+# ---- uSync staff's search --------------------------------------------------------------
+
+
+async def test_a_staff_search_finds_canadian_addresses(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    fake_nominatim.places[WINDSOR_ARENA_ADDRESS] = [WINDSOR_ARENA]
+
+    found = await search_address_as_staff(client, await create_staff(), WINDSOR_ARENA_ADDRESS)
+
+    [match] = json_object(found)["matches"]
+    assert match.pop("reference")
+    assert match == {
+        "address": WINDSOR_ARENA["display_name"],
+        "city": "Windsor",
+        "state": "ON",
+        "exact": True,
+    }
+
+
+async def test_a_staff_search_finds_only_american_and_canadian_addresses(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    in_mexico = WRIGLEY_FIELD | {
+        "address": {"city": "Tijuana", "ISO3166-2-lvl4": "MX-BCN", "country_code": "mx"}
+    }
+    fake_nominatim.places["Main Street"] = [in_mexico, WINDSOR_ARENA, WRIGLEY_FIELD]
+
+    found = await search_address_as_staff(client, await create_staff(), "Main Street")
+
+    assert [match["city"] for match in json_object(found)["matches"]] == ["Windsor", "Chicago"]
+
+
+async def test_a_hosts_search_finds_no_canadian_address_even_for_staff(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    """Staff can have events of their own, which follow the rules for hosts."""
+
+    fake_nominatim.places[WINDSOR_ARENA_ADDRESS] = [WINDSOR_ARENA]
+
+    found = await search_address(client, await create_staff(), WINDSOR_ARENA_ADDRESS)
+
+    assert json_object(found) == {"matches": []}
+
+
+async def test_staff_and_host_searches_share_1_request_a_second(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    host, staff = await create_account("host"), await create_staff()
+    fake_nominatim.places[ADDRESS] = [WRIGLEY_FIELD]
+
+    responses = await asyncio.gather(
+        search_address(client, host, ADDRESS), search_address_as_staff(client, staff, ADDRESS)
+    )
+
+    assert [response.status_code for response in responses] == [200, 200]
+    first, second = fake_nominatim.search_times
+    assert second - first >= 1
+
+
+async def test_no_transaction_stays_open_during_a_staff_search(
+    client: httpx.AsyncClient, fake_nominatim: FakeNominatim
+):
+    staff = await create_staff()
+    open_transactions = count_transactions_during_searches(fake_nominatim)
+
+    json_object(await search_address_as_staff(client, staff, ADDRESS))
+
+    assert open_transactions == [0]

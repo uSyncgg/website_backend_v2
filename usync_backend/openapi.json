@@ -2213,6 +2213,53 @@
         ]
       }
     },
+    "/admin/addresses/search": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Adminsearchaddresses",
+        "description": "POST /addresses/search for posting a listing: up to 5 matches in the United States and Canada,\nwhere `state` is the province's two letters.",
+        "operationId": "adminSearchAddresses_admin_addresses_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressSearchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressMatchesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/admin/accounts": {
       "get": {
         "tags": [
@@ -7381,7 +7428,7 @@
           "exact"
         ],
         "title": "AddressMatchOut",
-        "description": "`reference` is what to send back when the host picks this match. It has no other meaning."
+        "description": "`reference` is what to send back when this match is picked. It has no other meaning."
       },
       "AddressMatchesOut": {
         "properties": {
@@ -16582,7 +16629,8 @@
                 "type": "null"
               }
             ],
-            "title": "State"
+            "title": "State",
+            "description": "Two letters, of a state or a Canadian province"
           },
           "timezone": {
             "anyOf": [
@@ -16715,7 +16763,7 @@
               }
             ],
             "title": "Reference",
-            "description": "The match picked for `address`, from POST /addresses/search. Without one, the city, state and timezone are entered by hand"
+            "description": "The match picked for `address`, from POST /admin/addresses/search. Without one, the city, state and timezone are entered by hand"
           },
           "details": {
             "anyOf": [

@@ -43,6 +43,7 @@ from app.services import (
     listed_publishing,
 )
 from app.services.account_lock import lock_account
+from app.services.address_lookup import HOSTS_COUNTRIES
 from app.services.event_identity import PublishedEventView, published_view
 from app.services.event_images import ChangedImages, EventFile, EventImage
 
@@ -125,7 +126,7 @@ async def pick_address(
     before = (await _own_draft(user_id, draft_id, db)).form
     # So no transaction stays open during it.
     await db.commit()
-    match = await lan_address.pick(picked.reference)
+    match = await lan_address.pick(picked.reference, HOSTS_COUNTRIES)
     draft = await _lock_draft(user_id, draft_id, db)
     if not lan_address.same_entered(before, draft.form):
         raise Conflict("The address changed while this match was being saved. Pick it again.")

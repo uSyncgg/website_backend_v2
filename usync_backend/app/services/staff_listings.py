@@ -13,10 +13,11 @@ from app.schemas.addresses import PickedMatch
 from app.schemas.event_drafts import DraftEventType
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.staff_listings import PickedStaffListingFields, StaffListingForm
+from app.services import address_lookup, event_posting, lan_address, listed_publishing
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
-from app.services import event_posting, lan_address, listed_publishing
 from app.services.account_lock import lock_account
+from app.services.address_lookup import STAFF_COUNTRIES, AddressMatch
 from app.services.admin_audit import log_staff_action
 from app.services.event_identity import PublishedEventView, published_view
 from app.services.listed_publishing import ListedDetails
@@ -31,6 +32,15 @@ _A_TYPE: dict[DraftEventType, str] = {
     "tournament": "A tournament",
     "convention": "A convention",
 }
+
+
+async def search_addresses(staff_id: str, address: str, db: AsyncSession) -> list[AddressMatch]:
+    """A host's search, which also finds Canadian addresses."""
+
+    await permissions.require_staff_action(staff_id, "search_addresses_as_staff", db)
+    # So no transaction stays open during the search.
+    await db.commit()
+    return await address_lookup.search(address, STAFF_COUNTRIES)
 
 
 async def post_listing(
@@ -79,7 +89,7 @@ async def _with_picked_match(
     match: PickedMatch | None = None
     if form.reference is not None:
         with problems.gathering():
-            match = await lan_address.pick(form.reference)
+            match = await lan_address.pick(form.reference, STAFF_COUNTRIES)
     return PickedStaffListingFields.model_validate(
         form.model_dump(exclude_unset=True) | {"address_match": match}
     )
