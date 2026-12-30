@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 
-from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
 from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,6 +33,7 @@ from app.schemas.events import (
     XpsOut,
 )
 from app.schemas.listing_edits import SentListingEdit
+from app.schemas.own_listings import OwnListingsOut
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
 from app.services.event_converting import (
     ConversionStartView,
@@ -67,6 +68,7 @@ from app.services.events import (
 )
 from app.services.listed_brackets import published_bracket
 from app.services.listed_editing import edit_listing
+from app.services.own_listings import own_listings
 from app.services.published_address import EventAddressView, published_address
 
 router = APIRouter(prefix="/events", tags=["Events"])
@@ -158,6 +160,23 @@ async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LansOut]:
     """
 
     return await get_all_lans(db)
+
+
+@router.get("/listed", response_model=OwnListingsOut)
+async def own_listed_events(
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=50),
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> OwnListingsOut:
+    """
+    The signed in account's own listed events, a page at a time: current ones, then Past and
+    Cancelled ones. The hosted ones are at GET /brackets/hosting.
+
+    ::param cursor the previous page's nextCursor
+    """
+
+    return await own_listings(claims["sub"], db, cursor=cursor, limit=limit)
 
 
 @router.get("/lans/{path}/information", response_model=LanInformationOut)

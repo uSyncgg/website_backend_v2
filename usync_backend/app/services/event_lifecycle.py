@@ -245,6 +245,12 @@ def hosted_in_listings_clause() -> ColumnElement[bool]:
     )
 
 
+def between_seasons_clause() -> ColumnElement[bool]:
+    """between_seasons as a SQL condition, for a listed event."""
+
+    return and_(_dates_over_clause(), Events.is_seasonal)
+
+
 def _listed_complete_clause() -> ColumnElement[bool]:
     """listed_stage_of's Completed as a SQL condition, for an event that isn't cancelled."""
 
