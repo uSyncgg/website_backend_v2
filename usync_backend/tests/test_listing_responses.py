@@ -70,8 +70,7 @@ LEAGUE: dict[str, Any] = {
     "seo_description": "A Halo league with playoffs",
     "game": "Halo",
 }
-# A league parent's page is only found if its path is stored without the leading slash that every
-# other listing's has.
+# Older league parents' paths are stored without the leading slash that every other listing's has.
 LEAGUE_PARENT: dict[str, Any] = {
     "name": "Scholars League",
     "banner_img": "https://images.example.com/scholars-banner.png",

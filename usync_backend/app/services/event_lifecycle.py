@@ -385,6 +385,7 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "see_address": _every_stage(),
     "post_listed_event": _every_stage(),
     "post_hosted_event": _every_stage(),
+    "manage_league_parent": _every_stage(),
     "post_unowned_event": _every_stage(),
     "search_addresses_as_staff": _every_stage(),
     "reconcile_listed_bracket_entrants": _every_stage(),

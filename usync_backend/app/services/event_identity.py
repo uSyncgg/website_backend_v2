@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from typing import Literal, NamedTuple, TypedDict, Unpack
 
-from sqlalchemy import ColumnElement, Select, and_, delete, select, update
+from sqlalchemy import ColumnElement, NotNullable, Select, and_, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
@@ -230,7 +230,9 @@ async def add_hosted_event(bracket: BracketEvents, facts: NewEventFacts, db: Asy
         "description": facts.description,
         "timezone": facts.address.timezone if facts.address else None,
     }
-    await _add_at_free_path(values, facts, db, taken=await _league_parent_paths(facts, db))
+    # Only a league shares its game's URLs with league parents. Those are looked up first.
+    taken = await _league_parent_paths(facts.game_id, db) if facts.event_type == "league" else ()
+    await _add_at_free_path(values, facts, db, taken=taken)
     if facts.address:
         db.add(facts.address.new_lan(facts.id))
     elif facts.event_type == "lan":
@@ -330,19 +332,30 @@ async def add_listed_lan_bracket(
     await db.flush()
 
 
-async def _league_parent_paths(facts: NewEventFacts, db: AsyncSession) -> set[str]:
+async def league_paths(game: str, db: AsyncSession) -> set[str]:
     """
-    For a league, the paths of its game's league parents: they share the leagues' URLs, and are
-    looked up first. Some are stored without their leading slash.
+    The paths a new league parent can't have: those of the game's leagues, listed or hosted, and of
+    its league parents. All in lower case, with a leading slash.
+
+    ::param game one of uSync's games, by its name
     """
 
-    if facts.event_type != "league":
-        return set()
+    game_id = (await db.scalars(select(Games.id).where(Games.name == game))).one()
+    leagues = await db.scalars(
+        select(NotNullable(Events.path)).where(
+            Events.event_type == "league", Events.game_id == game_id
+        )
+    )
+    return {path.lower() for path in leagues} | await _league_parent_paths(game_id, db)
+
+
+async def _league_parent_paths(game_id: int, db: AsyncSession) -> set[str]:
     paths = await db.scalars(
         select(LeagueParentEvents.path)
         .join(Games, Games.name == LeagueParentEvents.game)
-        .where(Games.id == facts.game_id)
+        .where(Games.id == game_id)
     )
+    # Some are stored without their leading slash.
     return {f"/{path.strip('/').lower()}" for path in paths}
 
 

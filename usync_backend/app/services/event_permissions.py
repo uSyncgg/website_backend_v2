@@ -323,6 +323,7 @@ RULES: dict[Action, Rule] = {
         barred=frozenset({"without_bracket_hosting"}),
         barred_refusal=Refusal(NotAllowed, "Bracket hosting is turned off for this profile."),
     ),
+    "manage_league_parent": Rule(STAFF, STAFF_ONLY),
     "post_unowned_event": Rule(STAFF, STAFF_ONLY),
     "search_addresses_as_staff": Rule(STAFF, STAFF_ONLY),
     **ENTRANT_RULES,
@@ -693,17 +694,6 @@ async def require_on(
     return actor
 
 
-async def require_staff_action(
-    user_id: str,
-    action: Literal["post_unowned_event", "search_addresses_as_staff"],
-    db: AsyncSession,
-) -> None:
-    """For an action on no existing event, so being uSync staff is the only role that counts."""
-
-    staff_roles, money_access = await _staff(user_id, db)
-    require(Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=False), action)
-
-
 async def require_posting_as(
     user_id: str,
     profile_public_id: str,
@@ -729,6 +719,17 @@ async def require_posting_as(
     if refusal is not None:
         _raise(refusal, host_profile_only=occasion.host_profile_only)
     return profile
+
+
+async def require_staff_action(
+    user_id: str,
+    action: Literal["post_unowned_event", "manage_league_parent", "search_addresses_as_staff"],
+    db: AsyncSession,
+) -> None:
+    """For an action on no existing event, so being uSync staff is the only role that counts."""
+
+    staff_roles, money_access = await _staff(user_id, db)
+    require(Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=False), action)
 
 
 def is_own_host_profile(user_id: str, profile: Profiles) -> bool:

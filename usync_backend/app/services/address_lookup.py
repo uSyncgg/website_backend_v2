@@ -18,8 +18,8 @@ from app.models.address_lookup import AddressLookupSchedule
 
 logger = logging.getLogger(__name__)
 
-# United States and Canadian addresses, found through OpenStreetMap's Nominatim. Nothing outside this module
-# knows that, so the service can be swapped.
+# United States and Canadian addresses, found through OpenStreetMap's Nominatim. Nothing outside
+# this module knows that, so the service can be swapped.
 #
 # Its usage policy is binding: https://operations.osmfoundation.org/policies/nominatim/
 #
