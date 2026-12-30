@@ -4,11 +4,12 @@ from typing import Literal, TypedDict
 
 from fastapi import UploadFile
 from openai import AsyncOpenAI
-from sqlalchemy import ColumnElement, delete, exists, func, select, text, update
+from sqlalchemy import ColumnElement, delete, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit, LoginClaims
 from app.core.errors import Conflict, FieldProblems, InvalidFields, NotFound, required
+from app.core.turns import take_turn
 from app.models.admin import MoneyRecord
 from app.models.games import Games
 from app.models.host_data import Events, LeagueEvents, LeagueParentEvents
@@ -24,9 +25,6 @@ from app.services.event_paths import candidate_paths
 
 # uSync staff managing League Parents (GLOSSARY.md). A parent isn't an event: its row in `events`
 # only gives it an id and an owner, and league_parent_events has the rest.
-
-# Any number no other pg_advisory_xact_lock call uses.
-_NAMES_LOCK = 321_173
 
 
 class LeagueTypeColumns(TypedDict):
@@ -63,7 +61,8 @@ async def create_league_parent(
     """Creates a League Parent with a path of its own. Refused with every problem at once."""
 
     await permissions.require_staff_action(staff["sub"], "manage_league_parent", db)
-    await _lock_names(db)
+    # So a name or path found free stays free.
+    await take_turn("naming league parents", db)
     facts = await _checked(sent, db, parent=None)
     parent_id = uuid.uuid4()
     path = _free_path(facts["name"], await league_paths(facts["game"], db))
@@ -94,7 +93,7 @@ async def edit_league_parent(
     """Changes what the form sends and keeps the rest. Its divisions follow a new name."""
 
     # Before the parent, as creating one does.
-    await _lock_names(db)
+    await take_turn("naming league parents", db)
     parent = await _parent_to_manage(staff["sub"], parent_id, db, lock=True)
     facts = await _checked(sent, db, parent=parent)
     before = _recorded(parent)
@@ -232,15 +231,6 @@ async def _parent_to_manage(
     if parent is None:
         raise NotFound("League parent not found.")
     return parent
-
-
-async def _lock_names(db: AsyncSession) -> None:
-    """
-    Until the transaction ends, no other League Parent is created or edited, so a name or path
-    found free stays free.
-    """
-
-    await db.execute(text(f"SELECT pg_advisory_xact_lock({_NAMES_LOCK})"))
 
 
 async def _checked(

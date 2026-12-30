@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit, LoginClaims
 from app.core.errors import FieldProblems, InvalidFields
+from app.core.turns import take_turn
 from app.models.games import Games
 from app.models.host_data import Events, LanEvents
 from app.schemas.addresses import PickedMatch
@@ -22,7 +23,6 @@ from app.services import (
 )
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
-from app.services.account_lock import lock_account
 from app.services.address_lookup import STAFF_COUNTRIES, AddressMatch
 from app.services.admin_audit import log_staff_action
 from app.services.event_dates import event_dates
@@ -66,8 +66,9 @@ async def post_listing(
     await db.commit()
     problems = FieldProblems()
     form = await _with_picked_match(sent.fields_reporting(problems, UNUSABLE_VALUE), problems)
-    # So sending the same event twice at once can't get past the check for duplicates.
-    await lock_account(uuid.UUID(staff["sub"]), db)
+    # So the same event sent twice at once, by one person or two, can't get past the check for
+    # duplicates.
+    await take_turn("posting listings", db)
     with problems.gathering():
         checked = await event_posting.check_facts(
             form, lambda: _check_details(form, db), event_posting.STAFF

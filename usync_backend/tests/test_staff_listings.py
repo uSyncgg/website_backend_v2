@@ -517,6 +517,18 @@ async def test_the_same_event_sent_twice_at_once_is_posted_once(client: httpx.As
     assert sorted(response.status_code for response in tries) == [201, 422]
 
 
+async def test_the_same_event_posted_by_several_staff_at_once_is_posted_once(
+    client: httpx.AsyncClient,
+):
+    everyone = [await create_staff() for _ in range(4)]
+
+    tries = await asyncio.gather(
+        *(post_listing(client, staff, STAFF_LAN | BY_HAND) for staff in everyone)
+    )
+
+    assert sorted(response.status_code for response in tries) == [201, 422, 422, 422]
+
+
 # ---- what only hosts have to follow ----------------------------------------------------
 
 
