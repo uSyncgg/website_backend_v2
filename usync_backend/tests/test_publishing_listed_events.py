@@ -261,6 +261,9 @@ IN_PERSON_MISSING = LISTED_MISSING | {
     "address": "Add where the event is held.",
     "endDate": "Pick the event's last day.",
 }
+CONVENTION_MISSING = IN_PERSON_MISSING | {
+    "entryFeeCents": "Add the price per person, or 0 if it's free.",
+}
 PLAYED_MISSING = {"game": "Pick one of the supported games.", "teamSize": "Pick a team size."}
 
 
@@ -286,7 +289,7 @@ PLAYED_MISSING = {"game": "Pick one of the supported games.", "teamSize": "Pick 
             {"hosting": "listed", "eventType": "lan", "address": " "},
             IN_PERSON_MISSING | PLAYED_MISSING,
         ),
-        ({"hosting": "listed", "eventType": "convention"}, IN_PERSON_MISSING),
+        ({"hosting": "listed", "eventType": "convention"}, CONVENTION_MISSING),
     ],
     ids=["no type", "league", "tournament", "LAN", "convention"],
 )

@@ -50,7 +50,31 @@ def hosted_form(host: Account, **fields: Any) -> dict[str, Any]:
         "teamSize": "4v4",
         "bestOf": 3,
         "startsAt": "2030-01-01T18:00:00Z",
+        "entryFeeCents": 0,
     } | with_game(fields)
+
+
+async def test_a_hosted_draft_isnt_published_free_unless_its_host_says_so(
+    client: httpx.AsyncClient,
+):
+    host = await create_account("host")
+    draft_id = await start_draft(client, host, **hosted_form(host, entryFeeCents=None))
+
+    refused = await publish_draft(client, host, draft_id)
+
+    assert_refused_for(
+        refused, {"entryFeeCents": "Add the entry fee per player, or 0 if it's free."}
+    )
+    assert await hosted_events(client, host) == []
+
+
+async def test_a_hosted_draft_that_sells_passes_needs_no_entry_fee(client: httpx.AsyncClient):
+    host = await create_account("host")
+    passes = {"enabled": True, "tiers": [{"name": "Team Pass", "price": "$100"}]}
+    form = hosted_form(host, entryFeeCents=None, payments=passes)
+    draft_id = await start_draft(client, host, **form)
+
+    json_object(await publish_draft(client, host, draft_id))
 
 
 async def test_a_published_hosted_draft_becomes_an_event_taking_registrations(
