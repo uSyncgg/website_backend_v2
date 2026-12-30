@@ -54,9 +54,15 @@ async def create_account(profile_type: ProfileType = "player") -> Account:
 
 async def create_staff(*, can_manage_money: bool = True) -> Account:
     staff = await create_account()
-    async with AsyncSessionLocal.begin() as db:
-        db.add(Admins(user_id=staff.id, can_manage_money=can_manage_money))
+    await make_staff(staff, can_manage_money=can_manage_money)
     return staff
+
+
+async def make_staff(account: Account, *, can_manage_money: bool = True) -> None:
+    """Puts an account that's already playing, or running events, on uSync staff."""
+
+    async with AsyncSessionLocal.begin() as db:
+        db.add(Admins(user_id=account.id, can_manage_money=can_manage_money))
 
 
 async def add_player_profile(account: Account) -> Account:
