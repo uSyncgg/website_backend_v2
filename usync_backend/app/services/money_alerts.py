@@ -2,7 +2,7 @@ import logging
 
 import resend
 
-from app.models.admin import MoneyRecord
+from app.models.admin import ActionDetails
 from app.services import MONEY_ALERT_EMAIL
 from app.services.email import FROM_EMAIL, escape_html
 
@@ -14,7 +14,7 @@ def format_money(cents: int) -> str:
     return f"{sign}${abs(cents) / 100:,.2f}"
 
 
-async def send_money_alert(subject: str, rows: MoneyRecord) -> bool:
+async def send_money_alert(subject: str, rows: ActionDetails) -> bool:
     """
     Emails uSync about a money action. A failed email never undoes the action. Returns whether it sent.
     """

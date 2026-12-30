@@ -15,9 +15,13 @@ from app.core.dependencies import (
     require_admin,
     require_money_admin,
 )
-from app.core.limiter import MODERATE, limiter
+from app.core.limiter import MODERATE, STRICT_ADDRESS_SEARCH, limiter
+from app.schemas.addresses import AddressMatchesOut, AddressMatchOut, AddressSearchIn
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
 from app.schemas.bracket_responses import EventOut
+from app.schemas.event_drafts import PublishedEventOut
+from app.schemas.listing_edits import FoundListingsOut, ListingSearch, ListingToEditOut
+from app.schemas.staff_listings import SentStaffListing
 from app.schemas.staff_passes import (
     StaffPassBracket,
     StaffPassBracketCreate,
@@ -59,6 +63,8 @@ from app.services.brackets import (
     reset_playoff,
 )
 from app.services.event_cancelling import CancelledEvent, cancel_as_staff
+from app.services.event_identity import PublishedEventView
+from app.services.finding_listings import find_listings, listing_to_edit
 from app.services.listed_brackets import (
     add_entrant,
     change_entrant,
@@ -68,6 +74,7 @@ from app.services.listed_brackets import (
 )
 from app.services.lookups import format_options
 from app.services.playoff_seeding import check_playoff, playoff_preview
+from app.services.staff_listings import post_listing, search_addresses
 from app.services.staff_passes import get_pass_event, get_pass_events
 
 # Admin dashboard, admins only (the admins table; every allowed request is in admin_audit_log).
@@ -113,6 +120,81 @@ async def adminEvents(
     """
 
     return await get_admin_events(db)
+
+
+@router.post("/events", response_model=PublishedEventOut, status_code=status.HTTP_201_CREATED)
+@limiter.limit(MODERATE)
+async def adminPostListing(
+    request: Request,
+    response: Response,
+    body: SentStaffListing,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> PublishedEventView:
+    """
+    Posts a listed LAN, convention, tournament or league, live at once, with no owner and no host
+    profile. It can already be underway, but not over. Upload its images afterwards, with
+    PUT /events/{event_id}/images/{image}. A 422 lists every problem in `errors`, each with the field
+    it's on, and posts nothing; one on `allowDuplicate` names an event with the same name, game and
+    type. 503 if the address search is down. Audit logged.
+    """
+
+    return await post_listing(claims, body, db, after_commit)
+
+
+# Before /events/{event_id}, which would take "search" for an id.
+@router.get("/events/search", response_model=FoundListingsOut)
+@limiter.limit(MODERATE)
+async def adminFindListings(
+    request: Request,
+    response: Response,
+    name: Annotated[ListingSearch, Query(description="Any part of the event's name")],
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> FoundListingsOut:
+    """
+    Up to 50 listed events with this in their name: tournaments, LANs, conventions and leagues, Past
+    and Cancelled ones included. The latest to start come first.
+    """
+
+    return await find_listings(claims["sub"], name, db)
+
+
+@router.get("/events/{event_id}", response_model=ListingToEditOut)
+@limiter.limit(MODERATE)
+async def adminListingToEdit(
+    request: Request,
+    response: Response,
+    event_id: str,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> ListingToEditOut:
+    """
+    A listed event as it is now, in the fields PATCH /events/{event_id} takes, with how many passes
+    people have paid for. At any stage, cancelled included. 409 for a hosted event.
+    """
+
+    return await listing_to_edit(claims["sub"], event_id, db)
+
+
+# A POST for the same reason as POST /addresses/search.
+@router.post("/addresses/search", response_model=AddressMatchesOut)
+@limiter.limit(STRICT_ADDRESS_SEARCH)
+async def adminSearchAddresses(
+    request: Request,
+    response: Response,
+    body: AddressSearchIn,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> AddressMatchesOut:
+    """
+    POST /addresses/search for posting a listing: up to 5 matches in the United States and Canada,
+    where `state` is the province's two letters.
+    """
+
+    matches = await search_addresses(claims["sub"], body.address, db)
+    return AddressMatchesOut(matches=[AddressMatchOut.model_validate(match) for match in matches])
 
 
 @router.get("/accounts", response_model=AdminAccountsOut)

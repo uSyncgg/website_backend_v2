@@ -25,6 +25,7 @@ from app.models.brackets import (
     EventIssues,
 )
 from app.models.games import Games
+from app.models.host_data import Events, LanEvents
 from app.models.teams import TeamGames, TeamMembers, Teams
 from app.models.users import Profiles, ProfileType
 from tests.support.accounts import (
@@ -32,13 +33,16 @@ from tests.support.accounts import (
     add_profile,
     create_account,
     create_staff,
+    make_staff,
     turn_off_bracket_hosting,
 )
+from tests.support.address_search import change_address, reference_to, search_address_as_staff
 from tests.support.converting import conversion_form, convert, listed_tournament, starting_values
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_images import remove_event_image
 from tests.support.event_issues import let_no_shows_be_reported
 from tests.support.event_records import stored_event
+from tests.support.fake_nominatim import CONVENTION_CENTER_ADDRESS
 from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import (
     EventWithBracket,
@@ -55,6 +59,7 @@ from tests.support.hosted_events import (
     rule,
     save_draft_bracket,
 )
+from tests.support.league_parents import post_league_parent
 from tests.support.listed_brackets import (
     ListedBracket,
     add_listed_entrant,
@@ -63,9 +68,18 @@ from tests.support.listed_brackets import (
     playoff_url,
     proposed_playoff,
 )
+from tests.support.listings import autumn_league, create_league_parent
 from tests.support.passes import Lan, add_tier, buy_pass, create_lan
 from tests.support.responses import json_object
-from tests.support.whole_events import staff_cancel, start_lan
+from tests.support.staff_listings import (
+    BY_HAND,
+    STAFF_LAN,
+    edit_listing,
+    find_listings,
+    listing_to_edit,
+    post_listing,
+)
+from tests.support.whole_events import DAY, staff_cancel, start_in
 
 EventKind = Literal["hosted", "listed"]
 EVENT_KINDS: tuple[EventKind, ...] = get_args(EventKind)
@@ -90,6 +104,20 @@ Role = Literal[
     "money_staff",
 ]
 ROLES: tuple[Role, ...] = get_args(Role)
+
+StaffRole = Literal["usync_staff", "money_staff"]
+EntrantRole = Literal["team_owner", "team_captain", "picked_player"]
+
+
+@dataclass(frozen=True)
+class EnteredStaff:
+    """uSync staff entered in the world's event: `role` on staff, `entered_as` in the event."""
+
+    role: StaffRole
+    entered_as: EntrantRole
+
+    def __str__(self) -> str:
+        return f"{self.role}_entered_as_{self.entered_as}"
 
 
 # ---- outcomes ----------------------------------------------------------------------
@@ -453,6 +481,37 @@ async def account_for(world: World, role: Role) -> Account:
             return await create_staff(can_manage_money=True)
 
 
+async def add_picked_player(world: World, entry_id: uuid.UUID, player: Account) -> None:
+    """Writes the player onto the entry's roster, whether or not a request could put them there."""
+
+    async with AsyncSessionLocal.begin() as db:
+        entry = await db.get_one(BracketEntries, entry_id)
+        db.add(
+            BracketEntryPlayers(
+                event_id=world.event_id,
+                entry_id=entry_id,
+                team_id=entry.team_id,
+                profile_id=player.profile_id,
+            )
+        )
+
+
+async def account_for_entered_staff(world: World, staff: EnteredStaff) -> Account:
+    """
+    The team's account with that role, made uSync staff. A listed LAN's bracket has no entrant
+    linked to an account, so one is first linked to the team, with its picked player.
+    """
+
+    if world.kind == "listed":
+        async with AsyncSessionLocal.begin() as db:
+            entry = await db.get_one(BracketEntries, world.rival_ids[0])
+            entry.team_id = world.team.id
+        await add_picked_player(world, world.rival_ids[0], world.picked_player)
+    account = await account_for(world, staff.entered_as)
+    await make_staff(account, can_manage_money=staff.role == "money_staff")
+    return account
+
+
 # ---- actions -----------------------------------------------------------------------
 
 Perform = Callable[[httpx.AsyncClient, World, Account], Awaitable[Outcome]]
@@ -596,17 +655,7 @@ async def _event_lists(client: httpx.AsyncClient, world: World, actor: Account) 
 
     shown = await _listed_as(client, world, actor)
     if shown is None:
-        entry_id = world.rival_ids[0]
-        async with AsyncSessionLocal.begin() as db:
-            entry = await db.get_one(BracketEntries, entry_id)
-            db.add(
-                BracketEntryPlayers(
-                    event_id=world.event_id,
-                    entry_id=entry_id,
-                    team_id=entry.team_id,
-                    profile_id=actor.profile_id,
-                )
-            )
+        await add_picked_player(world, world.rival_ids[0], actor)
         shown = await _listed_as(client, world, actor)
     assert shown is not None, "The event is in neither of the account's lists."
     return shown
@@ -683,15 +732,7 @@ async def _accept_once_signed_up(
 
     if world.entry_id is None:
         raise ValueError("Signing the pending admin up needs the team entered.")
-    async with AsyncSessionLocal.begin() as db:
-        db.add(
-            BracketEntryPlayers(
-                event_id=world.event_id,
-                entry_id=world.entry_id,
-                team_id=world.team.id,
-                profile_id=world.pending_admin.profile_id,
-            )
-        )
+    await add_picked_player(world, world.entry_id, world.pending_admin)
     response = await client.post(
         f"/brackets/admin-invites/{world.pending_admin_row}",
         json={"accept": True},
@@ -714,6 +755,10 @@ async def _post_listed(
 ) -> httpx.Response:
     draft_id = await start_draft(client, actor, **LISTED_TOURNAMENT, hostProfile=host_profile)
     return await publish_draft(client, actor, draft_id)
+
+
+async def _manage_league_parent(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await post_league_parent(client, actor))
 
 
 def _post_from_owners_profile(post: Post) -> Perform:
@@ -810,13 +855,32 @@ async def _delay(client: httpx.AsyncClient, world: World, actor: Account) -> Out
     )
 
 
-async def _delay_once_its_lan_started(
+def _once_started(perform: Perform) -> Perform:
+    async def start_then_perform(
+        client: httpx.AsyncClient, world: World, actor: Account
+    ) -> Outcome:
+        await start_in(await _whole_event_id(world), -DAY)
+        return await perform(client, world, actor)
+
+    return start_then_perform
+
+
+async def _move_to_another_timezone(
     client: httpx.AsyncClient, world: World, actor: Account
 ) -> Outcome:
-    if world.lan is None:
-        raise ValueError("Only a listed LAN bracket's world has a LAN to start.")
-    await start_lan(world.lan)
-    return await _delay(client, world, actor)
+    """From Los Angeles to Columbus."""
+
+    event_id = await _whole_event_id(world)
+    async with AsyncSessionLocal.begin() as db:
+        event = await db.get_one(Events, event_id)
+        event.timezone = "America/Los_Angeles"
+        if world.kind == "hosted":
+            # The hosted world's event is an online tournament.
+            event.event_type = "lan"
+            db.add(LanEvents(event_id=event_id, location="Los Angeles, CA"))
+    address = CONVENTION_CENTER_ADDRESS
+    reference = await reference_to(client, world.owner, address)
+    return outcome_of(await change_address(client, actor, event_id, address, reference))
 
 
 async def _cancel_by_event_id(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
@@ -830,6 +894,86 @@ async def _change_images(client: httpx.AsyncClient, world: World, actor: Account
 
     event_id = await _whole_event_id(world)
     return outcome_of(await remove_event_image(client, actor, event_id, "banner"))
+
+
+async def _change_images_of_unowned(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    """_change_images, once the event has no owner, as if uSync staff had posted it."""
+
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(Events, await _whole_event_id(world))).user_id = None
+    return await _change_images(client, world, actor)
+
+
+async def _edit_listed(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    event_id = await _whole_event_id(world)
+    return outcome_of(await edit_listing(client, actor, event_id, description="New text"))
+
+
+async def _move_listed_start(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """Later on the event's last day, as it can't start after that."""
+
+    last_day = (await stored_event(world.public_id)).end_date
+    return outcome_of(
+        await edit_listing(
+            client, actor, await _whole_event_id(world), startsAt=f"{last_day}T19:00:00Z"
+        )
+    )
+
+
+async def _set_past_start(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    event_id = await _whole_event_id(world)
+    return outcome_of(await edit_listing(client, actor, event_id, startsAt="2026-01-01T19:00:00Z"))
+
+
+async def _verify_listed(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """Once it has no host, as a host's own status counts instead."""
+
+    event_id = await _whole_event_id(world)
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(Events, event_id)).host_profile_id = None
+    return outcome_of(await edit_listing(client, actor, event_id, verified=True))
+
+
+async def _write_search_text(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    event_id = await _whole_event_id(world)
+    return outcome_of(await edit_listing(client, actor, event_id, seoTitle="Halo LAN"))
+
+
+async def _move_to_canada(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """In the same timezone, so its start stays."""
+
+    place = BY_HAND | {"address": "1 Main St", "city": "Windsor", "state": "ON"}
+    return outcome_of(await edit_listing(client, actor, await _whole_event_id(world), **place))
+
+
+async def _move_league_between_parents(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    """A league of the world's owner's."""
+
+    league = await autumn_league(owner=world.owner)
+    parent = await create_league_parent(name="Halo Leagues", game="Halo", path="/halo-leagues")
+    return outcome_of(await edit_listing(client, actor, league, leagueParent=str(parent)))
+
+
+async def _post_unowned(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await post_listing(client, actor, STAFF_LAN | BY_HAND))
+
+
+async def _see_listed_details(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await listing_to_edit(client, actor, await _whole_event_id(world)))
+
+
+async def _find_listed_events(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await find_listings(client, actor, "Friday"))
+
+
+async def _search_addresses_as_staff(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    return outcome_of(await search_address_as_staff(client, actor, CONVENTION_CENTER_ADDRESS))
 
 
 async def _convert(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
@@ -902,12 +1046,32 @@ async def _cancel_as_staff_once_it_held_money(
 ACTIONS: dict[str, Action] = {
     # ---- managing the event ----
     "edit_best_of": Action(_request("PATCH", lambda world: world.url, lambda world: {"bestOf": 5})),
+    "edit_description": Action(
+        _request("PATCH", lambda world: world.url, lambda world: {"description": "Bring a mouse."})
+    ),
+    "open_sign_ups": Action(
+        _request("PATCH", lambda world: world.url, lambda world: {"registrationOpen": True}),
+        # Saving a draft closed them.
+        stage="drafted",
+    ),
     "edit_other_details": Action(
         _request("PATCH", lambda world: world.url, lambda world: {"prize": "A trophy"})
     ),
     "change_images": Action(_change_images),
+    "change_images_of_unowned_event": Action(_change_images_of_unowned),
+    "edit_listed_event": Action(_edit_listed),
+    "move_listed_start": Action(_move_listed_start),
+    "move_listed_start_once_started": Action(_once_started(_move_listed_start)),
+    "set_past_listed_start": Action(_set_past_start),
+    "verify_listed_event": Action(_verify_listed),
+    "write_listed_search_text": Action(_write_search_text),
+    "move_listed_lan_to_canada": Action(_move_to_canada),
+    "move_league_between_parents": Action(_move_league_between_parents),
+    "move_to_another_timezone": Action(_move_to_another_timezone),
+    "move_to_another_timezone_once_started": Action(_once_started(_move_to_another_timezone)),
+    "see_listed_details": Action(_see_listed_details),
     "delay": Action(_delay),
-    "delay_once_its_lan_started": Action(_delay_once_its_lan_started),
+    "delay_once_its_lan_started": Action(_once_started(_delay)),
     "see_address": Action(_request("GET", lambda world: f"/events/{world.public_id}/address")),
     "remove_entrant": Action(
         _request("DELETE", lambda world: f"{world.url}/entrants/{_rival(world)}")
@@ -978,6 +1142,10 @@ ACTIONS: dict[str, Action] = {
     "post_listed_event_with_bracket_hosting_off": Action(
         _post_with_bracket_hosting_off(_post_listed)
     ),
+    "manage_league_parent": Action(_manage_league_parent),
+    "post_unowned_event": Action(_post_unowned),
+    "search_addresses_as_staff": Action(_search_addresses_as_staff),
+    "find_listed_events": Action(_find_listed_events),
     "delete_event": Action(_once_cancelled(_delete_by_bracket)),
     "delete_event_by_event_id": Action(_once_cancelled(_delete_by_event_id)),
     "delete_event_before_cancelling_it": Action(_delete_by_event_id),
@@ -1102,7 +1270,11 @@ ACTIONS: dict[str, Action] = {
 
 
 async def act(
-    client: httpx.AsyncClient, fake_stripe: FakeStripe, name: str, kind: EventKind, role: Role
+    client: httpx.AsyncClient,
+    fake_stripe: FakeStripe,
+    name: str,
+    kind: EventKind,
+    role: Role | EnteredStaff,
 ) -> Outcome:
     """Builds the action's world, then has the role's account do it."""
 
@@ -1117,5 +1289,9 @@ async def act(
     )
     world.extra["invitee"] = await create_account()
     world.extra["fake_stripe"] = fake_stripe
-    actor = await account_for(world, role)
+    actor = (
+        await account_for_entered_staff(world, role)
+        if isinstance(role, EnteredStaff)
+        else await account_for(world, role)
+    )
     return await action.perform(client, world, actor)

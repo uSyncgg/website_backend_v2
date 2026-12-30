@@ -4,16 +4,18 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from typing import Literal, NamedTuple, TypedDict, Unpack
 
-from sqlalchemy import ColumnElement, Select, and_, delete, select, update
+from sqlalchemy import ColumnElement, NotNullable, Select, and_, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
+from app.core.errors import InvalidFields
 from app.models.brackets import BracketEvents
 from app.models.games import Games
 from app.models.host_data import (
     Events,
     EventType,
+    Hosting,
     LanEvents,
     LeagueEvents,
     LeagueParentEvents,
@@ -61,21 +63,28 @@ class NewEventFacts:
 class NewListedFacts:
     """What a new listed event starts with, named as the columns of `events`."""
 
-    id: uuid.UUID  # The draft's.
-    user_id: uuid.UUID
-    host_profile_id: uuid.UUID
-    event_type: Literal["lan", "tournament"]
+    id: uuid.UUID
+    # None for one uSync staff post, until someone claims it.
+    user_id: uuid.UUID | None = None
+    host_profile_id: uuid.UUID | None = None
+    event_type: Literal["lan", "tournament", "league"]
     name: str
     external_url: str
-    starts_at: datetime
-    entry_fee_cents: int  # Per player.
+    starts_at: datetime | None  # Only a league can have none.
+    entry_fee_cents: int | None  # Per player. None if nobody knows it.
     prize_cents: int | None
     prize_basis: PrizeBasis | None
     description: str
-    game_id: int | None = None  # Only a convention has no game or team size.
+    game_id: int | None = None  # Only a convention has none.
     team_size: int | None = None
-    end_date: date | None = None  # A LAN's last day, in its timezone.
+    end_date: date | None = None  # The last day, in its timezone.
     timezone: str | None = None
+    # Only uSync staff set the rest.
+    details: list[str] = field(default_factory=list)
+    fee_details: list[str] = field(default_factory=list)
+    verified: bool = False
+    seo_title: str | None = None
+    seo_description: str | None = None
 
 
 def team_size_label(team_size: int) -> str:
@@ -147,6 +156,20 @@ def path_of(event: Events) -> str:
     return event.path
 
 
+class PublishedEventView(TypedDict):
+    id: uuid.UUID
+    hosting: Hosting
+    path: str
+
+
+def published_view(event: Events) -> PublishedEventView:
+    """What posting an event answers with."""
+
+    if event.hosting is None:
+        raise ValueError(f"Event {event.id} was published with no hosting")
+    return {"id": event.id, "hosting": event.hosting, "path": path_of(event)}
+
+
 class PlaceView(TypedDict):
     """Where an event with a bracket is held, as anyone may see it."""
 
@@ -208,7 +231,7 @@ async def add_hosted_event(bracket: BracketEvents, facts: NewEventFacts, db: Asy
         "description": facts.description,
         "timezone": facts.address.timezone if facts.address else None,
     }
-    await _add_at_free_path(values, facts, db, taken=await _league_parent_paths(facts, db))
+    await _add_at_free_path(values, facts, db)
     if facts.address:
         db.add(facts.address.new_lan(facts.id))
     elif facts.event_type == "lan":
@@ -270,9 +293,11 @@ async def _add_at_free_path(
     values: dict[str, object],
     facts: NewEventFacts | NewListedFacts,
     db: AsyncSession,
-    *,
-    taken: Collection[str] = (),
 ) -> None:
+    taken: Collection[str] = ()
+    # Only a league shares its game's URLs with league parents.
+    if facts.event_type == "league" and facts.game_id is not None:
+        taken = await _league_parent_paths(facts.game_id, db)
     for path in candidate_paths(facts.name, facts.event_type):
         if path in taken:
             continue
@@ -308,19 +333,50 @@ async def add_listed_lan_bracket(
     await db.flush()
 
 
-async def _league_parent_paths(facts: NewEventFacts, db: AsyncSession) -> set[str]:
+async def league_paths(game: str, db: AsyncSession) -> set[str]:
     """
-    For a league, the paths of its game's league parents: they share the leagues' URLs, and are
-    looked up first. Some are stored without their leading slash.
+    The paths a new league parent, or a league moving to the game, can't have: those of the game's leagues, listed or hosted, and of
+    its league parents. All in lower case, with a leading slash.
+
+    ::param game one of uSync's games, by its name
     """
 
-    if facts.event_type != "league":
-        return set()
+    game_id = (await db.scalars(select(Games.id).where(Games.name == game))).one()
+    leagues = await db.scalars(
+        select(NotNullable(Events.path)).where(
+            Events.event_type == "league", Events.game_id == game_id
+        )
+    )
+    return {path.lower() for path in leagues} | await _league_parent_paths(game_id, db)
+
+
+async def require_league_path_free(
+    path: str, game: str, moving: Literal["league", "league parent"], db: AsyncSession
+) -> None:
+    """
+    Refuses moving a league or league parent to a game where its URL is taken. A league's URL has
+    its game in it, so its path only has to be free there.
+
+    ::param game the one it moves to, by its name
+    """
+
+    if f"/{path.strip('/').lower()}" in await league_paths(game, db):
+        raise league_path_taken(moving)
+
+
+def league_path_taken(moving: Literal["league", "league parent"]) -> InvalidFields:
+    return InvalidFields.one(
+        "game", f"Another league in this game already has this {moving}'s URL."
+    )
+
+
+async def _league_parent_paths(game_id: int, db: AsyncSession) -> set[str]:
     paths = await db.scalars(
         select(LeagueParentEvents.path)
         .join(Games, Games.name == LeagueParentEvents.game)
-        .where(Games.id == facts.game_id)
+        .where(Games.id == game_id)
     )
+    # Some are stored without their leading slash.
     return {f"/{path.strip('/').lower()}" for path in paths}
 
 

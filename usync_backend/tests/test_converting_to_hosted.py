@@ -22,6 +22,7 @@ from tests.support.converting import (
     convert,
     listed_tournament,
     show_images,
+    starting_values,
 )
 from tests.support.event_drafts import LISTED_CONVENTION, LISTED_LAN
 from tests.support.event_records import stored_bracket
@@ -56,19 +57,20 @@ from tests.support.passes import (
     place_order,
 )
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
+from tests.support.staff_listings import edit_listing
 from tests.support.wallets import WalletBalances, freeze_wallet, wallet_balances
 from tests.support.whole_events import DAY, cached_listings_with, cancel, lan_starting
 
 # An event owner converting their listed event to hosted. Who may, and in which stages, is in
 # test_event_permissions.py and test_event_stages.py.
 
-CALL_OF_DUTY = {"game": "call_of_duty", "gameTitle": "black_ops_7"}
 HALO_FORM = {"gameTitle": "halo_3", "teamSize": "4v4"}
 HAS_PASSES = "LANs with passes on uSync can't be converted to hosted yet."
 STAFF_BUILT = (
     "uSync staff built this event's bracket, so it can't be converted to hosted. Contact uSync "
     "support."
 )
+IN_CANADA = "uSync can't host events in Canada yet, so this one can't be converted to hosted."
 NOT_USABLE = "The {} you entered can't be used. Enter it again."
 
 
@@ -95,14 +97,21 @@ async def test_a_converted_tournament_keeps_what_every_event_has_and_drops_what_
         client,
         host,
         description="Bring a pad.",
-        game="halo",
-        gameTitle="halo_combat_evolved",
+        endDate="2030-01-05",
+        timezone="America/New_York",
         platform="console_only",
     )
     await show_images(event_id)
     listed = json_object(await client.get(TOURNAMENT_PAGE))
     moderated = fake_openai.moderation_calls
-    form = conversion_form(host, gameTitle="halo_3", teamSize="4v4", bestOf=7)
+    form = conversion_form(
+        host,
+        gameTitle="modern_warfare_4",
+        gameMode="hardpoint",
+        ruleset="codagent_mw4",
+        teamSize="4v4",
+        bestOf=7,
+    )
 
     converted = json_object(await convert(client, event_id, host, form))
 
@@ -118,10 +127,12 @@ async def test_a_converted_tournament_keeps_what_every_event_has_and_drops_what_
         "bracket_public_id": public_id,
         "stage": "registration",
         "url": f"https://www.usync.gg/brackets/{public_id}",
-        "game_title": "Halo 3",
+        "game_title": "Modern Warfare 4",
+        "game_mode": "Hardpoint",
         "team_size": "4v4",
+        "details": ["Bring a pad.", "4v4"],
         "best_of": 7,
-        "seo_description": "4v4 Halo tournament, January 4, 2030. Bring a pad.",
+        "seo_description": "4v4 Call of Duty tournament, January 4 - 5, 2030. Bring a pad.",
         # Left out of the form, so it's what publishing gives, not what was listed.
         "platform": "pc_allowed",
         "regions": [],
@@ -167,7 +178,7 @@ async def test_the_form_sets_how_a_converted_event_is_run(client: httpx.AsyncCli
 
 async def test_teams_find_enter_and_play_a_converted_tournament(client: httpx.AsyncClient):
     host = await create_account("host")
-    event_id = await listed_tournament(client, host, **CALL_OF_DUTY)
+    event_id = await listed_tournament(client, host)
     form = conversion_form(
         host, gameTitle="black_ops_7", gameMode="hardpoint", ruleset="cdl", teamSize="2v2"
     )
@@ -402,7 +413,6 @@ async def test_a_team_pays_to_enter_a_converted_event_and_cancelling_refunds_eve
         entryFeeCents=700,
         prizeCents=100_000,
         prizeBasis="guaranteed",
-        **CALL_OF_DUTY,
     )
     form = conversion_form(
         host,
@@ -464,6 +474,28 @@ async def test_a_convention_cant_convert(client: httpx.AsyncClient):
     )
     assert json_object(await client.get(LAN_PAGE)) == listed
     assert await hosted_events(client, host) == []
+
+
+@pytest.mark.parametrize("looked_up", [True, False], ids=["looked up", "older free text"])
+async def test_a_canadian_lan_cant_convert(client: httpx.AsyncClient, looked_up: bool):
+    owner = await create_account("host")
+    lan = await create_lan(path="/friday-cup", owner=owner, location="Windsor, ON")
+    if looked_up:
+        place = {"address": "1 Main St", "city": "Windsor", "state": "ON"}
+        staff = await create_staff()
+        json_object(
+            await edit_listing(client, staff, lan.event_id, **place, timezone="America/Toronto")
+        )
+    listed = json_object(await client.get(LAN_PAGE))
+
+    for refused in (
+        await starting_values(client, lan.event_id, owner),
+        await convert(client, lan.event_id, owner, conversion_form(owner, **HALO_FORM)),
+    ):
+        assert_refused(refused, 409, IN_CANADA)
+
+    assert json_object(await client.get(LAN_PAGE)) == listed
+    assert await hosted_events(client, owner) == []
 
 
 @pytest.mark.parametrize("sold", ["nothing", "an unpaid pass", "a paid pass"])
@@ -551,7 +583,7 @@ async def test_an_event_refused_for_who_or_when_reads_as_it_did(
     ("game", "form", "problems"),
     [
         (
-            CALL_OF_DUTY | {"gameMode": "hardpoint"},
+            {"gameMode": "hardpoint"},
             {},
             {
                 "hostProfile": "Pick a host profile to convert this event with.",
@@ -582,8 +614,8 @@ async def test_an_event_refused_for_who_or_when_reads_as_it_did(
                 "bestOf": "Best of has to be odd.",
                 "finalBestOf": "Finals need an odd best of.",
                 "minEntrants": "The minimum can't be more than the maximum.",
-                "gameTitle": "Rocket League doesn't have titles to pick from.",
-                "ruleset": "Rocket League doesn't have rulesets to pick from yet.",
+                "gameTitle": "Pick which Call of Duty game.",
+                "gameMode": "Pick a game mode this game offers.",
             },
         ),
     ],
@@ -646,6 +678,9 @@ async def test_a_value_out_of_range_is_reported_with_everything_missing(client: 
             "teamSize": "Pick a team size.",
             "format": "Pick one of the bracket formats offered.",
             "bestOf": NOT_USABLE.format("best of"),
+            "gameTitle": "Pick which Call of Duty game.",
+            "gameMode": "Pick a game mode this game offers.",
+            "ruleset": "Pick one of the rulesets offered for this game.",
         },
     )
 

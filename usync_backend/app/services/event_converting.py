@@ -7,16 +7,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.dependencies import AfterCommit
 from app.core.errors import Conflict, FieldProblems
 from app.models.games import GameModes, Games, GameTitles
-from app.models.host_data import Events, PrizeBasis, TournamentEvents
+from app.models.host_data import Events, LanEvents, PrizeBasis, TournamentEvents
 from app.models.users import Profiles
 from app.schemas.event_conversion import ConversionForm
 from app.schemas.event_drafts import HostedDraftFields
-from app.schemas.form_reading import ReadForm
+from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.services import brackets
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account
 from app.services.bracket_access import is_listed_lan_bracket
 from app.services.event_identity import EventAndBracket, path_of, team_size_label
+from app.services.lan_address import is_in_canada
 from app.services.listed_lans import is_convention
 from app.services.pass_holds import has_passes
 
@@ -97,7 +98,7 @@ async def convert_to_hosted(
     await lock_account(uuid.UUID(user_id), db)
     event = (await _event_to_convert(user_id, event_id, db, lock=True)).event
     problems = FieldProblems()
-    form = sent.fields_reporting(problems, "The {field} you entered can't be used. Enter it again.")
+    form = sent.fields_reporting(problems, UNUSABLE_VALUE)
     bracket = await brackets.host_listed_event(
         user_id, event, await _hosted_form(form, event, db), db, problems=problems
     )
@@ -132,6 +133,10 @@ async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> Non
         raise Conflict("Leagues can't be converted to hosted yet.")
     if is_convention(event):
         raise Conflict("uSync can't host a convention, so it can't be converted to hosted.")
+    if event.event_type == "lan" and is_in_canada(await db.get_one(LanEvents, event.id)):
+        raise Conflict(
+            "uSync can't host events in Canada yet, so this one can't be converted to hosted."
+        )
     # Before passes, as staff only build a bracket for a LAN that has some.
     if target.bracket is not None and is_listed_lan_bracket(target.bracket):
         raise Conflict(

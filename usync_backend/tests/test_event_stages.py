@@ -93,6 +93,10 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "reopen_signups": read_only(live=CANT_REOPEN, complete=CANT_REOPEN),
     # Flipped (#260): Live and Completed are refused.
     "delay": until_live(Refused(409, "The bracket is live, so the start can't be delayed.")),
+    "move_to_another_timezone": until_live(
+        Refused(409, "The bracket is live, so only uSync can move this event to another timezone.")
+    ),
+    "move_any_to_another_timezone": read_only(),
     "remove_entrant": until_live(ENTRANTS_LOCKED),
     "save_draft": until_live(ALREADY_LIVE),
     # Live and Completed are a 2xx that changes nothing (the spec's table says Seeding only; not
@@ -183,17 +187,35 @@ CONVERTING = listed_stages(
     cancelled=Refused(409, "This event was cancelled, so it can't be converted to hosted."),
 )
 
+CANT_MOVE_STARTED = Refused(
+    409, "This event has started, so only uSync can move its start. Contact uSync support."
+)
+UNTIL_OVER = listed_stages(
+    ALLOWED,
+    complete=Refused(409, "This event is over, so it can't be changed."),
+    cancelled=CANCELLED,
+)
+
 LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     # Cancelling a cancelled event is a 2xx that changes nothing.
     "cancel_event": listed_stages(ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC),
     "cancel_event_through_its_bracket": listed_stages(
         ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC
     ),
-    "change_images": listed_stages(
-        ALLOWED,
-        complete=Refused(409, "This event is over, so it can't be changed."),
-        cancelled=CANCELLED,
-    ),
+    "change_images": UNTIL_OVER,
+    "edit_listed_details": UNTIL_OVER,
+    "edit_any_listed_details": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "change_any_images": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "move_listed_start": UNTIL_OVER | {"underway": CANT_MOVE_STARTED},
+    "move_any_listed_start": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "set_past_listed_start": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "verify_listed_event": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "write_listed_search_text": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "move_listed_lan_to_canada": listed_stages(ALLOWED, cancelled=CANCELLED),
+    "move_to_another_timezone": UNTIL_OVER | {"underway": CANT_MOVE_STARTED},
+    "move_any_to_another_timezone": listed_stages(ALLOWED, cancelled=CANCELLED),
+    # Staff look at any of them, to cancel or delete it too.
+    "see_listed_details": listed_stages(ALLOWED),
     "convert_event": CONVERTING,
     "see_conversion_form": CONVERTING,
     "cancel_any_event": listed_stages(ALLOWED),
@@ -235,7 +257,20 @@ CASES = [
 # own row, unless NOT_STAGE_GATED names it.
 ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "edit_details": ("edit_other_details", "change_images", "close_signups", "reopen_signups"),
-    "edit_listed_details": ("change_images",),
+    "change_hosts_money": ("edit_other_details", "reopen_signups"),
+    "edit_listed_details": ("edit_listed_details", "change_images"),
+    "edit_any_listed_details": (
+        "edit_any_listed_details",
+        "change_any_images",
+        "move_any_listed_start",
+        "move_any_to_another_timezone",
+    ),
+    "move_listed_start": ("move_listed_start", "move_to_another_timezone"),
+    "move_any_listed_start": ("move_any_listed_start", "move_any_to_another_timezone"),
+    # The stage worlds are LANs.
+    "move_league_between_parents": ("edit_any_listed_details",),
+    "move_hosted_start": ("move_to_another_timezone",),
+    "move_any_hosted_start": ("move_any_to_another_timezone",),
     "side_action": (
         "join_match_chat",
         "report_result",
@@ -261,6 +296,11 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
         # Before there's an event.
         "post_listed_event",
         "post_hosted_event",
+        # Not an event.
+        "manage_league_parent",
+        "post_unowned_event",
+        "search_addresses_as_staff",
+        "find_listed_events",
         # Only on a listed LAN's bracket, in any stage of either.
         "reconcile_listed_bracket_entrants",
         "preview_playoff",

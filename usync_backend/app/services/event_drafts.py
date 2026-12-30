@@ -23,7 +23,7 @@ from supabase import AsyncClient
 from app.core import clock
 from app.core.dependencies import AfterCommit
 from app.core.errors import Conflict, FieldProblems, NotFound
-from app.models.host_data import EventDrafts, Events, Hosting
+from app.models.host_data import EventDrafts, Events
 from app.schemas.addresses import AddressPickIn, PickedAddressFields
 from app.schemas.event_drafts import (
     EventDraftForm,
@@ -43,7 +43,8 @@ from app.services import (
     listed_publishing,
 )
 from app.services.account_lock import lock_account
-from app.services.event_identity import path_of
+from app.services.address_lookup import HOSTS_COUNTRIES
+from app.services.event_identity import PublishedEventView, published_view
 from app.services.event_images import ChangedImages, EventFile, EventImage
 
 # Draft Events (GLOSSARY.md). Only the account that started a draft can see or change it, and
@@ -60,12 +61,6 @@ class DraftEventView(TypedDict):
     form: SavedDraftFields
     createdAt: datetime
     updatedAt: datetime
-
-
-class PublishedEventView(TypedDict):
-    id: uuid.UUID
-    hosting: Hosting
-    path: str
 
 
 async def start_draft(user_id: str, form: EventDraftForm, db: AsyncSession) -> DraftEventView:
@@ -108,13 +103,20 @@ async def save_draft(
 ) -> DraftEventView:
     """
     Replaces the fields the form sets, clears the ones it sets to null and keeps the rest. A
-    changed address loses the match picked for the old one.
+    changed address loses the match picked for the old one, but keeps its timezone, which says what
+    local time the start is.
     """
 
     kept: SQLColumnExpression[dict[str, object]] = EventDrafts.form
     if "address" in form.model_fields_set:
         same_address = EventDrafts.form["address"].astext.is_not_distinct_from(form.address)
-        kept = case((same_address, kept), else_=kept.op("-")(cast(lan_address.MATCH_KEY, Text)))
+        match_timezone = func.jsonb_strip_nulls(
+            func.jsonb_build_object(
+                "timezone", EventDrafts.form[(lan_address.MATCH_KEY, "timezone")]
+            )
+        )
+        without_match = kept.op("-")(cast(lan_address.MATCH_KEY, Text)).op("||")(match_timezone)
+        kept = case((same_address, kept), else_=without_match)
     return await _merge(user_id, draft_id, _changes(form), db, onto=kept)
 
 
@@ -123,22 +125,29 @@ async def pick_address(
 ) -> DraftEventView:
     """
     Saves an address with the match picked for it, looked up again by its reference. It replaces a
-    city, state and timezone entered by hand. Refused if any of those changed during the lookup, as
-    the pick would undo that.
+    city, state and timezone entered by hand, and the start stays the same local time. Refused if
+    the address or any of those three changed during the lookup, as the pick would undo that.
     """
 
     # Before the lookup, so nobody spends uSync's turns on a draft that isn't theirs.
     before = (await _own_draft(user_id, draft_id, db)).form
     # So no transaction stays open during it.
     await db.commit()
-    match = await lan_address.pick(picked.reference)
+    match = await lan_address.pick(picked.reference, HOSTS_COUNTRIES)
     draft = await _lock_draft(user_id, draft_id, db)
     if not lan_address.same_entered(before, draft.form):
         raise Conflict("The address changed while this match was being saved. Pick it again.")
     fields = PickedAddressFields(
         address=picked.address, address_match=match, city=None, state=None, timezone=None
     )
-    return await _merge(user_id, draft_id, _changes(fields), db, onto=EventDrafts.form)
+    changes = _changes(fields)
+    saved = _readable(draft)
+    starts_at = lan_address.start_in_timezone(
+        saved.starts_at, lan_address.timezone_of(saved), match.timezone
+    )
+    if starts_at != saved.starts_at:
+        changes.filled_in.update(_changes(EventDraftForm(starts_at=starts_at)).filled_in)
+    return await _merge(user_id, draft_id, changes, db, onto=EventDrafts.form)
 
 
 async def upload_image(
@@ -219,7 +228,7 @@ async def publish(
     event = await _create_event(user_id, draft, db, openai)
     event_images.set_images(event, _images_of(draft))
     await db.delete(draft)
-    published = _published_view(event)
+    published = published_view(event)
     await db.commit()
     after_commit.listing_caches.clear()
     return published
@@ -384,12 +393,6 @@ def _view(draft: EventDrafts) -> DraftEventView:
         "createdAt": draft.created_at,
         "updatedAt": draft.updated_at,
     }
-
-
-def _published_view(event: Events) -> PublishedEventView:
-    if event.hosting is None:
-        raise ValueError(f"Event {event.id} was published with no hosting")
-    return {"id": event.id, "hosting": event.hosting, "path": path_of(event)}
 
 
 def _readable(draft: EventDrafts) -> SavedDraftFields:

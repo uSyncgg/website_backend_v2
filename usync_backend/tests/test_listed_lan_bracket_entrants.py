@@ -263,18 +263,18 @@ async def test_only_staff_get_past_the_manager_check_of_a_listed_lan_bracket(
     assert (await seeding_page(client, bracket.public_id, None))["canManage"] is False
 
 
-async def test_staff_dont_get_past_the_manager_check_of_a_hosted_event(
+async def test_staff_seed_a_hosted_event_too(
     client: httpx.AsyncClient,
 ):
     staff = await create_staff(can_manage_money=False)
     event = await create_event()
     entries = [await add_entry(event, await create_team()) for _ in range(2)]
 
-    refused = await save_draft(client, event.public_id, staff, [str(e.id) for e in entries])
+    saved = await save_draft(client, event.public_id, staff, [str(e.id) for e in entries])
 
-    assert refused.status_code == 404
+    assert saved.status_code == 200
     page = await seeding_page(client, event.public_id, staff)
-    assert page["canManage"] is False
+    assert page["canManage"] is True
 
 
 async def test_a_published_bracket_is_no_longer_reconciled(

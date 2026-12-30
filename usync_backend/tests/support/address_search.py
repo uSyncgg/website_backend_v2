@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Protocol
 
 import httpx
 from sqlalchemy import text, update
@@ -19,6 +20,22 @@ NEITHER_PICKED_NOR_BY_HAND = (
 
 async def search_address(client: httpx.AsyncClient, host: Account, address: str) -> httpx.Response:
     return await client.post("/addresses/search", json={"address": address}, headers=host.headers)
+
+
+async def search_address_as_staff(
+    client: httpx.AsyncClient, staff: Account, address: str
+) -> httpx.Response:
+    """The search that also finds Canadian addresses."""
+
+    return await client.post(
+        "/admin/addresses/search", json={"address": address}, headers=staff.headers
+    )
+
+
+class Search(Protocol):
+    async def __call__(
+        self, client: httpx.AsyncClient, account: Account, address: str, /
+    ) -> httpx.Response: ...
 
 
 async def next_lookup_in(wait: timedelta) -> None:
@@ -83,12 +100,17 @@ async def _pick(
 
 
 async def reference_to(
-    client: httpx.AsyncClient, host: Account, address: str, *, number: int = 0
+    client: httpx.AsyncClient,
+    account: Account,
+    address: str,
+    *,
+    number: int = 0,
+    search: Search = search_address,
 ) -> str:
     """The reference of one of the matches a search for the address gives, the first unless told."""
 
     await next_lookup_in(timedelta(0))
-    found = json_object(await search_address(client, host, address))
+    found = json_object(await search(client, account, address))
     reference: str = found["matches"][number]["reference"]
     return reference
 

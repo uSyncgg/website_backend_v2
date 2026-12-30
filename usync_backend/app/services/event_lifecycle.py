@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal, TypeGuard, get_args
 
 from sqlalchemy import (
@@ -28,12 +28,16 @@ from app.models.brackets import (
     BracketStatus,
     EventIssues,
 )
-from app.models.host_data import CancelReason, Events
+from app.models.host_data import CancelReason, Events, EventType
 from app.services import bracket_resets
 from app.services.bracket_access import bracket_event_of, bracket_of, is_listed_lan_bracket
 from app.services.entries import notify_sign_ups_closed
 from app.services.event_actions import Action
-from app.services.event_dates import is_after_last_day
+from app.services.event_dates import (
+    DEFAULT_TIMEZONE,
+    is_after_last_day,
+    local_day,
+)
 from app.services.event_identity import EventAndBracket
 from app.services.stage_names import ListedStage, Stage
 
@@ -95,20 +99,73 @@ def stage_of_status(event: BracketEvents, bracket_status: BracketStatus | None) 
 
 def listed_stage_of(event: Events) -> ListedStage:
     """
-    A listed event's stage. It completes once its last day is over in its own timezone, or at its
-    start if it has no last day. Without a start (some leagues), it stays Upcoming.
+    A listed event's stage. It completes once its last day is over in its own timezone. With no last
+    day, a league's is the day after it starts, and any other event completes at its start. A
+    Seasonal League goes back to Upcoming instead. Without a start (some leagues), it's Upcoming.
     """
 
-    now = clock.now()
-    if is_cancelled(event):
-        return "cancelled"
-    if event.starts_at is None or event.starts_at > now:
+    return "cancelled" if is_cancelled(event) else _stage_by_dates(event, clock.now())
+
+
+@dataclass(frozen=True)
+class ListedDates:
+    """
+    When a listed event runs, whether it's stored or only what a form would make of it.
+
+    ::param timezone None is Eastern
+    """
+
+    event_type: EventType
+    starts_at: datetime | None
+    end_date: date | None
+    timezone: str | None
+
+    def over(self, at: datetime | None = None) -> bool:
+        """
+        _dates_over_clause, for dates that aren't in a query.
+
+        ::param at None for now
+        """
+
+        at = at or clock.now()
+        if self.starts_at is None or self.starts_at > at:
+            return False
+        last_day = self._last_day(self.starts_at)
+        return last_day is None or is_after_last_day(last_day, self._timezone, at)
+
+    def _last_day(self, starts_at: datetime) -> date | None:
+        """The last day the event is Underway. None if it never is."""
+
+        if self.end_date is None and self.event_type == "league":
+            return local_day(starts_at, self._timezone) + timedelta(days=1)
+        return self.end_date
+
+    @property
+    def _timezone(self) -> str:
+        return self.timezone or DEFAULT_TIMEZONE
+
+
+def _dates_of(event: Events) -> ListedDates:
+    return ListedDates(event.event_type, event.starts_at, event.end_date, event.timezone)
+
+
+def between_seasons(event: Events) -> bool:
+    """
+    Whether a Seasonal League's dates are over, so it's Upcoming again and they shouldn't be shown:
+    they're the last season's.
+    """
+
+    return event.is_seasonal and _dates_of(event).over()
+
+
+def _stage_by_dates(event: Events, at: datetime) -> Literal["upcoming", "underway", "complete"]:
+    """What a listed event's stage is at a time, leaving out whether it's cancelled."""
+
+    if event.starts_at is None or event.starts_at > at:
         return "upcoming"
-    if event.end_date is None:
-        return "complete"
-    if event.timezone is None:
-        raise ValueError(f"Event {event.id} has a start and a last day but no timezone")
-    return "complete" if is_after_last_day(event.end_date, event.timezone, now) else "underway"
+    if not _dates_of(event).over(at):
+        return "underway"
+    return "upcoming" if event.is_seasonal else "complete"
 
 
 # ---- Past Events and listings ----------------------------------------------------------
@@ -120,6 +177,12 @@ def is_past_listed_event(event: Events) -> bool:
     """past_event_clause, for a listed event already loaded."""
 
     return listed_stage_of(event) == "complete"
+
+
+def is_over(dates: ListedDates, *, is_seasonal: bool) -> bool:
+    """is_past_listed_event, for an event that isn't posted yet."""
+
+    return dates.over() and not is_seasonal
 
 
 def past_event_clause() -> ColumnElement[bool]:
@@ -185,13 +248,24 @@ def hosted_in_listings_clause() -> ColumnElement[bool]:
 def _listed_complete_clause() -> ColumnElement[bool]:
     """listed_stage_of's Completed as a SQL condition, for an event that isn't cancelled."""
 
+    return and_(_dates_over_clause(), ~Events.is_seasonal)
+
+
+def _dates_over_clause() -> ColumnElement[bool]:
+    """Whether a listed event has started and its last day is over, seasonal or not."""
+
     now = literal(clock.now(), DateTime(timezone=True))
-    day_at_event = cast(func.timezone(Events.timezone, now), Date)
+    timezone = func.coalesce(Events.timezone, DEFAULT_TIMEZONE)
+    day_after_start = cast(func.timezone(timezone, Events.starts_at), Date) + 1
     return and_(
         # Spelled out so the condition is false, not null, without a start: listings negate it.
         Events.starts_at.is_not(None),
         Events.starts_at <= now,
-        or_(Events.end_date.is_(None), day_at_event > Events.end_date),
+        or_(
+            and_(Events.end_date.is_(None), Events.event_type != "league"),
+            cast(func.timezone(timezone, now), Date)
+            > func.coalesce(Events.end_date, day_after_start),
+        ),
     )
 
 
@@ -263,8 +337,7 @@ async def pass_sales(event_id: uuid.UUID, db: AsyncSession, *, lock: bool = Fals
             closed = "This event was cancelled, so its passes are no longer on sale."
         case "complete" | "paid_out":
             closed = "This event is over, so its passes are no longer on sale."
-    started = event.starts_at is not None and event.starts_at <= clock.now()
-    return PassSales(closed, started)
+    return PassSales(closed, _start_passed(event))
 
 
 async def _any_stage_of(event: Events, db: AsyncSession) -> Stage | ListedStage:
@@ -340,14 +413,36 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "see_address": _every_stage(),
     "post_listed_event": _every_stage(),
     "post_hosted_event": _every_stage(),
+    "manage_league_parent": _every_stage(),
+    "post_unowned_event": _every_stage(),
+    "search_addresses_as_staff": _every_stage(),
+    "find_listed_events": _every_stage(),
     "reconcile_listed_bracket_entrants": _every_stage(),
     "edit_best_of": _read_only(),
     # Live and Completed drop the frozen fields and refuse reopening: allowed_edits.
     "edit_details": _read_only(),
+    # Checked inside editing its details, whose row decides when.
+    "change_hosts_money": _every_stage(),
     # Only a listed event's (LISTED_STAGE_RULES).
     "edit_listed_details": _every_stage(),
+    "edit_any_listed_details": _every_stage(),
+    "move_listed_start": _every_stage(),
+    "move_any_listed_start": _every_stage(),
+    # Checked inside editing a listed event's details, whose row decides when.
+    "set_past_listed_start": _every_stage(),
+    "verify_listed_event": _every_stage(),
+    "write_listed_search_text": _every_stage(),
+    "move_league_between_parents": _every_stage(),
+    "move_listed_lan_to_canada": _every_stage(),
+    # Its start can also have passed before it's Live: require_on_whole.
+    "move_hosted_start": _until_live(
+        "The bracket is live, so only uSync can move this event to another timezone. Contact uSync "
+        "support."
+    ),
+    "move_any_hosted_start": _read_only(),
+    "see_listed_details": _every_stage(),
     # Once underway, a "start time moved" notice would mislead everyone entered. A listed LAN's own
-    # stage decides instead (LISTED_STAGE_RULES), and staff only delay those.
+    # stage decides instead (LISTED_STAGE_RULES), and staff delay it by delay_any_lan.
     "delay": _until_live("The bracket is live, so the start can't be delayed."),
     "delay_any_lan": _every_stage(),
     "remove_entrant": _until_live("The bracket is live, so the entrant list is locked."),
@@ -434,9 +529,16 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
 
 # Actions on a whole event, listed or hosted, rather than on its bracket.
 WholeEventAction = Literal[
-    # A hosted event's, and a listed one's: event_permissions.editing_details picks.
+    # A hosted event's, and a listed one's by its owner or by staff: event_permissions.editing_details
+    # picks.
     "edit_details",
     "edit_listed_details",
+    "edit_any_listed_details",
+    "move_listed_start",
+    "move_any_listed_start",
+    "move_hosted_start",
+    "move_any_hosted_start",
+    "see_listed_details",
     "cancel_event",
     "cancel_any_event",
     "convert_event",
@@ -447,6 +549,7 @@ WholeEventAction = Literal[
     "create_listed_bracket",
 ]
 
+_OVER = "This event is over, so it can't be changed."
 _STARTED_CANT_DELAY = "This event has started, so only uSync can delay it. Contact uSync support."
 
 _STARTED_CONTACT_USYNC = (
@@ -456,9 +559,19 @@ _STARTED_CANT_DELETE = "This event has started, so only uSync can delete it. Con
 
 # When a listed event allows an action, by its own stage. A listed LAN's bracket has no say.
 LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
-    "edit_listed_details": StageRule(
-        {"complete": "This event is over, so it can't be changed.", "cancelled": CANCELLED}
+    "edit_listed_details": StageRule({"complete": _OVER, "cancelled": CANCELLED}),
+    # Past ones too, as their pages stay up.
+    "edit_any_listed_details": StageRule({"cancelled": CANCELLED}),
+    "move_listed_start": StageRule(
+        {
+            "underway": "This event has started, so only uSync can move its start. Contact uSync "
+            "support.",
+            "complete": _OVER,
+            "cancelled": CANCELLED,
+        }
     ),
+    "move_any_listed_start": StageRule({"cancelled": CANCELLED}),
+    "see_listed_details": StageRule({}),
     # Once it has started, a later start would make it Upcoming again, when its owner can cancel
     # and delete it and team passes are on sale.
     "delay": StageRule(
@@ -533,7 +646,8 @@ async def require_on_whole(
 ) -> bool:
     """
     _apply for a listed or hosted event. Its owner also can't delete one that was cancelled only
-    after it had begun, whoever cancelled it.
+    after it had begun, whoever cancelled it. Those who run a hosted event can't move its
+    start with its timezone once it has passed.
 
     ::param lock row-lock the bracket, as the caller has the event
     """
@@ -549,14 +663,30 @@ async def require_on_whole(
     allowed = await require(action, target.bracket, db, lock=lock)
     if action == "delete_event" and await _went_live(target.bracket, allowed.bracket, db):
         raise Conflict(WENT_LIVE_CONTACT_USYNC)
+    if action == "move_hosted_start" and _start_passed(event):
+        raise Conflict(
+            "This event's start has passed, so it can't move to another timezone. Delay it first."
+        )
     return allowed.no_op
+
+
+async def has_begun(target: EventAndBracket, db: AsyncSession) -> bool:
+    """Whether its start has passed or, for a hosted event, its bracket went Live before that."""
+
+    if _start_passed(target.event):
+        return True
+    if target.event.hosting == "listed" or target.bracket is None:
+        return False
+    return bracket_published(await bracket_of(target.bracket.id, db))
+
+
+def _start_passed(event: Events) -> bool:
+    return event.starts_at is not None and event.starts_at <= clock.now()
 
 
 def _cancelled_after_start(event: Events) -> bool:
     return (
-        event.cancelled_at is not None
-        and event.starts_at is not None
-        and event.cancelled_at >= event.starts_at
+        event.cancelled_at is not None and _stage_by_dates(event, event.cancelled_at) != "upcoming"
     )
 
 

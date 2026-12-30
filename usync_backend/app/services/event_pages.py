@@ -24,6 +24,8 @@ from app.services.listed_lans import (
     lan_page,
     listed_and_hosted_lans,
     prize_line,
+    shown_details,
+    shown_fee_details,
 )
 from app.services.naming import profile_summary
 from app.services.seo_text import seo_text
@@ -137,6 +139,8 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
         "game_mode": game_mode,
         "team_size": team_size_label(event.team_size) if event.team_size else None,
         "starts_at": event.starts_at,
+        "end_date": event.end_date,
+        "timezone": event.timezone,
         **shown_images(event),
         "verified": event.is_verified,
         "path": event.path,
@@ -144,7 +148,13 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
     }
     if event.hosting == "hosted":
         return TournamentOut.model_validate(
-            facts | await _hosted_facts(bracket, db) | _hosted_tournament_facts(bracket)
+            facts
+            | await _hosted_facts(bracket, db)
+            | _hosted_tournament_facts(bracket)
+            | {
+                "details": host_written_details(event),
+                "fee_details": _hosted_fee_details(bracket),
+            }
         )
     return TournamentOut.model_validate(
         facts
@@ -157,6 +167,8 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
             "best_of": listed.best_of,
             "regions": listed.regions,
             "skills": listed.skills,
+            "details": shown_details(event),
+            "fee_details": shown_fee_details(event),
             "entry_fee_cents": event.entry_fee_cents,
             "prize_cents": event.prize_cents,
             "prize_basis": event.prize_basis,

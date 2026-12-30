@@ -29,8 +29,6 @@ async def test_the_form_starts_with_what_a_listed_tournament_says(client: httpx.
     event_id = await listed_tournament(
         client,
         host,
-        game="call_of_duty",
-        gameTitle="black_ops_7",
         gameMode="hardpoint",
         teamSize="4v4",
         bestOf=7,
@@ -121,11 +119,14 @@ async def test_a_host_profile_that_isnt_one_of_the_owners_is_left_out(
 
 async def test_the_form_converts_with_the_values_it_started_with(client: httpx.AsyncClient):
     host = await create_account("host")
-    event_id = await listed_tournament(client, host, entryFeeCents=500, platform="console_only")
+    event_id = await listed_tournament(
+        client, host, gameMode="hardpoint", entryFeeCents=500, platform="console_only"
+    )
     values = json_object(await starting_values(client, event_id, host))
     form = {name: value for name, value in values.items() if name not in ADVERTISED_PRIZE}
     filled_in = {
         "format": "single_elim",
+        "ruleset": "cdl",
         "prizeFunding": "entry_funded",
         "payoutStructure": [10_000],
     }

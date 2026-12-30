@@ -1,18 +1,21 @@
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
+from datetime import datetime
+from typing import TypedDict
 
 from pydantic.alias_generators import to_camel
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from timezonefinder import timezone_at
 
+from app.core import clock
 from app.core.errors import Conflict, FieldProblems, InvalidFields, required
 from app.models.host_data import Events, LanEvents, PinState
 from app.schemas.addresses import PickedAddressFields, PickedMatch
 from app.services import address_lookup
-from app.services.address_lookup import AddressMatch
-from app.services.event_dates import is_after_last_day
+from app.services.address_lookup import PROVINCES, AddressMatch, Country
+from app.services.event_dates import is_after_last_day, same_local_time
 
 # Where a LAN or convention is held, whether it's listed or hosted: picking the match for its
 # address, what publishing or changing it needs, and what's stored. Pages show the city and state and
@@ -33,7 +36,7 @@ def same_entered(before: Mapping[str, object], now: Mapping[str, object]) -> boo
 
 @dataclass(frozen=True)
 class _CityByHand:
-    """What a host enters when their address can't be found."""
+    """What's entered when an address can't be found."""
 
     city: str
     state: str
@@ -104,8 +107,46 @@ async def waiting_city(events: ColumnElement[bool], db: AsyncSession) -> Waiting
 def _waiting_city(lan: LanEvents) -> WaitingCity | None:
     if lan.pin_state != "waiting":
         return None
-    city, _, state = lan.location.rpartition(_STATE_SEPARATOR)
+    city, state = _city_and_state(lan)
     return WaitingCity(lan.event_id, city, state, lan.typed_address)
+
+
+def _city_and_state(lan: LanEvents) -> tuple[str, str]:
+    """An older LAN's place is free text, which may have neither."""
+
+    city, _, state = lan.location.rpartition(_STATE_SEPARATOR)
+    return city, state
+
+
+def city_and_state(lan: LanEvents) -> str | None:
+    """
+    Such as "Chicago, IL". None for a place that's free text, which can be a whole address that
+    only those who run the event may see.
+    """
+
+    return lan.location if lan.typed_address is not None else None
+
+
+def is_in_canada(lan: LanEvents) -> bool:
+    """An older LAN's free text counts too: uSync wrote those as "Windsor, ON"."""
+
+    _, state = _city_and_state(lan)
+    return state in PROVINCES
+
+
+class EnteredPlace(TypedDict):
+    """Where a published LAN is held, as its form has it. All None for an older one's free text."""
+
+    address: str | None
+    city: str | None
+    state: str | None
+
+
+def entered_place(lan: LanEvents) -> EnteredPlace:
+    if lan.typed_address is None:
+        return {"address": None, "city": None, "state": None}
+    city, state = _city_and_state(lan)
+    return {"address": lan.typed_address, "city": city, "state": state}
 
 
 async def settle_city(waiting: WaitingCity, match: AddressMatch | None, db: AsyncSession) -> bool:
@@ -132,15 +173,17 @@ def pin_is_approximate(lan: LanEvents) -> bool:
     return lan.pin_state in ("approximate_match", "city")
 
 
-async def pick(reference: str) -> PickedMatch:
+async def pick(reference: str, countries: Collection[Country]) -> PickedMatch:
     """
-    The match a host picked, with its timezone. Refused if it's not found any more. Commit or close
-    any database session first, as for any address lookup.
+    The match picked for an address, with its timezone. Refused if it's not found any more. Commit
+    or close any database session first, as for any address lookup.
+
+    ::param countries as address_lookup.fetch
 
     Raises AddressSearchDown.
     """
 
-    match = await address_lookup.fetch(reference)
+    match = await address_lookup.fetch(reference, countries)
     if match is None:
         raise InvalidFields.one(
             "reference", "That address can't be found any more. Search for it again."
@@ -183,6 +226,12 @@ def address_to_publish(form: PickedAddressFields) -> LanAddress:
     return LanAddress(typed, place)
 
 
+def timezone_of(form: PickedAddressFields) -> str | None:
+    """The timezone an event with this form would have, if the form has one yet."""
+
+    return form.address_match.timezone if form.address_match else form.timezone
+
+
 def _city_by_hand(form: PickedAddressFields) -> _CityByHand:
     problems = FieldProblems()
     with problems.gathering():
@@ -200,28 +249,88 @@ def require_in_person(event: Events) -> None:
         raise Conflict("Only a LAN or a convention has an address.")
 
 
-async def change_address(
-    event: Events, typed: str, match: PickedMatch, db: AsyncSession
-) -> LanEvents:
+async def start_after_move(
+    event: Events,
+    address: LanAddress,
+    require_moving_start: Callable[[], Awaitable[bool]],
+    problems: FieldProblems,
+    *,
+    given_start: datetime | None = None,
+    keeps_last_day: bool = True,
+) -> datetime | None:
     """
-    Moves a published LAN to a new address, with its timezone. Its start stays the same moment, so
-    it's refused if the event would then end before the day it starts. The caller has locked the
-    event, and commits.
+    When a published LAN starts at a new address, for change_address: at the same local time, unless
+    whoever moves it gives another start. Adds to `problems` if it would already have started there
+    or would end before the day it starts.
+
+    ::param require_moving_start refuses an account that can't move the start any more, and returns
+        whether the event has begun. Only checked in another timezone. Two with the same time of
+        day then, such as Detroit's and New York's, count as one
+    ::param keeps_last_day False if the last day or the start changes too. The caller then checks
+        one against the other, as that isn't a problem with the address
     """
 
-    address = LanAddress(typed, match)
+    same_local_start = start_in_timezone(event.starts_at, event.timezone, address.timezone)
+    if same_local_start != event.starts_at:
+        has_begun = await require_moving_start()
+        if given_start is None and not has_begun:
+            with problems.gathering():
+                _refuse_start_passed_there(same_local_start)
+    starts_at = given_start or same_local_start
+    if keeps_last_day:
+        with problems.gathering():
+            _refuse_end_before_start(event, address, starts_at)
+    return starts_at
+
+
+async def change_address(
+    event: Events, address: LanAddress, starts_at: datetime | None, db: AsyncSession
+) -> LanEvents:
+    """
+    Moves a published LAN to a new address, with its timezone. The caller has locked the event, and
+    commits.
+
+    ::param starts_at from start_after_move
+    """
+
+    event.starts_at = starts_at
+    event.timezone = address.timezone
+    # A merge leaves alone the columns new_lan doesn't set, such as whether uSync sells its passes.
+    return await db.merge(address.new_lan(event.id))
+
+
+def start_in_timezone(
+    starts_at: datetime | None, timezone: str | None, new_timezone: str
+) -> datetime | None:
+    """
+    When a LAN would start at an address in another timezone: at the same local time. A start whose
+    timezone isn't known stays the same moment, as nobody can say what time of day was meant.
+    """
+
+    if starts_at is None or timezone is None:
+        return starts_at
+    return same_local_time(starts_at, timezone, new_timezone)
+
+
+def _refuse_start_passed_there(starts_at: datetime | None) -> None:
+    if starts_at is not None and starts_at <= clock.now():
+        raise InvalidFields.one(
+            "address", "In this address's timezone, the event's start has already passed."
+        )
+
+
+def _refuse_end_before_start(
+    event: Events, address: LanAddress, starts_at: datetime | None
+) -> None:
     if (
-        event.starts_at is not None
+        starts_at is not None
         and event.end_date is not None
-        and is_after_last_day(event.end_date, address.timezone, event.starts_at)
+        and is_after_last_day(event.end_date, address.timezone, starts_at)
     ):
         raise InvalidFields.one(
             "address",
             "In this address's timezone, the event would end before the day it starts.",
         )
-    event.timezone = address.timezone
-    # A merge leaves alone the columns new_lan doesn't set, such as whether uSync sells its passes.
-    return await db.merge(address.new_lan(event.id))
 
 
 def set_free_text(lan: LanEvents, place: str) -> None:

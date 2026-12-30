@@ -14,8 +14,12 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     case,
+    column,
+    exists,
     func,
+    or_,
     select,
+    table,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -35,10 +39,15 @@ EventType = Literal["league", "lan", "tournament", "league_parent", "WAGER", "XP
 # Who cancelled the event, min_entrants being the sweeper, for too few entrants.
 CancelReason = Literal["host", "min_entrants", "admin"]
 PrizeBasis = Literal["guaranteed", "entrant_based"]
+# The seasons a league can run in, in the order of the year.
+Season = Literal["spring", "summer", "fall", "winter"]
 # How good a LAN's pin is. An approximate match is one the host picked that's vaguer than a building
 # or venue, such as a street. The rest are for a city entered by hand, which waits for the sweeper to
 # look it up.
 PinState = Literal["exact", "approximate_match", "city", "waiting", "city_not_found"]
+
+# LeagueEvents' table, for Events, which is defined before it.
+_LEAGUES = table("league_events", column("event_id"), column("seasons"), column("seasonality"))
 
 
 class Events(Base):
@@ -70,7 +79,7 @@ class Events(Base):
     # With its leading slash.
     path: Mapped[str | None] = mapped_column(Text)
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The last day at the venue, in `timezone` (an IANA name, such as America/New_York).
+    # The last day, in `timezone` (an IANA name, such as America/New_York), which is a LAN's venue's.
     end_date: Mapped[date | None] = mapped_column()
     timezone: Mapped[str | None] = mapped_column(Text)
     team_size: Mapped[int | None] = mapped_column()
@@ -115,6 +124,18 @@ class Events(Base):
         ),
         # Or saving any change to a loaded event would unload this, and async code can't fetch it
         # again when it's next read.
+        expire_on_flush=False,
+    )
+
+    # Whether it's a Seasonal League, which one with old season text is too. Worked out on each load,
+    # like is_verified.
+    is_seasonal: Mapped[bool] = column_property(
+        exists()
+        .where(
+            _LEAGUES.c.event_id == id,
+            or_(_LEAGUES.c.seasons != text("'{}'"), _LEAGUES.c.seasonality.is_not(None)),
+        )
+        .correlate_except(_LEAGUES),
         expire_on_flush=False,
     )
 
@@ -282,7 +303,7 @@ class TournamentEvents(Base):
     platform: Mapped[str] = mapped_column(
         Text, default="pc_allowed", server_default=text("'pc_allowed'")
     )
-    # In each site's own words, as every site names its skill levels differently.
+    # Each a SkillLevel (schemas/event_drafts.py), but older tournaments can have others.
     skills: Mapped[list[str]] = mapped_column(ARRAY(Text))
 
     __table_args__ = (
@@ -374,7 +395,12 @@ class LeagueEvents(Base):
     event_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("events.id"), primary_key=True, unique=True
     )
-    seasonality: Mapped[str] = mapped_column()
+    seasons: Mapped[list[Season]] = mapped_column(
+        ARRAY(Text), default=list, server_default=text("'{}'")
+    )
+    # Old text such as "Multiple Seasons Annually", on leagues from before `seasons` that nobody has
+    # given seasons or a start since. New leagues can't have it.
+    seasonality: Mapped[str | None] = mapped_column()
     region: Mapped[str] = mapped_column()
     # Only for sizes that aren't one number, such as "2v2 / 3v3". The rest are on the event.
     team_size: Mapped[str | None] = mapped_column()
@@ -384,6 +410,16 @@ class LeagueEvents(Base):
     is_college: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
     event: Mapped[Events] = relationship(lazy="raise")
+
+    __table_args__ = (
+        CheckConstraint(
+            "seasons <@ ARRAY['spring', 'summer', 'fall', 'winter']",
+            name="ck_league_events_seasons",
+        ),
+        CheckConstraint(
+            "seasons = '{}' OR seasonality IS NULL", name="ck_league_events_season_text"
+        ),
+    )
 
 
 class XpEvents(Base):

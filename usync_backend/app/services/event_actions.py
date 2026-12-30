@@ -7,7 +7,7 @@ from typing import Literal
 Action = Literal[
     # One action backs canManage on the event page and in event lists, so they can't disagree.
     "manage_event",
-    # Backs isEventOwner and the staff audit log's skip, so "is this the owner" has one answer.
+    # Backs isEventOwner on the event page and in event lists.
     "act_as_event_owner",
     # What a host typed can be more than the public pin says, such as a unit number.
     "see_address",
@@ -16,8 +16,33 @@ Action = Literal[
     "edit_best_of",
     # Split from edit_best_of because a listed LAN's bracket only lets its best of change.
     "edit_details",
+    # Checked inside edit_details, as few staff may: its entry fee, prize and payout settings, and
+    # opening sign-ups, which can take a guaranteed prize from the host's wallet.
+    "change_hosts_money",
     # Split from edit_details because that one, on a listed LAN, is about its staff-built bracket.
     "edit_listed_details",
+    # Split from edit_listed_details because staff can also fix one that's over.
+    "edit_any_listed_details",
+    # Checked inside edit_listed_details, which goes on once the event has begun: moving its start
+    # then could bring a finished event back.
+    "move_listed_start",
+    # Split from move_listed_start because staff can also move the start of one that has begun.
+    "move_any_listed_start",
+    # The rest of what only uSync staff change of a listed event, each checked inside the edit
+    # (edit_any_listed_details), as the event's owner uses the same form.
+    "set_past_listed_start",
+    "verify_listed_event",
+    "write_listed_search_text",
+    "move_league_between_parents",
+    "move_listed_lan_to_canada",
+    # Checked inside edit_details, which goes on once the event is Live: moving a LAN to another
+    # timezone moves its start.
+    "move_hosted_start",
+    # Split from move_hosted_start because uSync staff can also correct the timezone of one that has
+    # begun.
+    "move_any_hosted_start",
+    # What there is to edit, which is more than its page shows. Allowed when editing isn't.
+    "see_listed_details",
     "delay",
     "delay_any_lan",
     "remove_entrant",
@@ -52,6 +77,14 @@ Action = Literal[
     # account that posted it. Split in two because only a hosted event needs bracket hosting on.
     "post_listed_event",
     "post_hosted_event",
+    # Create, edit and delete one, and change its images. It isn't an event, so it has no stages.
+    "manage_league_parent",
+    # Split from post_listed_event because it's from no profile, so the event has no owner.
+    "post_unowned_event",
+    # The search that also finds Canadian addresses. Hosts' own needs only a login.
+    "search_addresses_as_staff",
+    # Past and Cancelled Events too, which listings leave out.
+    "find_listed_events",
     # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
     "side_action",
     "register",

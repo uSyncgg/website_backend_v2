@@ -1,45 +1,77 @@
 import uuid
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, replace
 from datetime import date, datetime
+from typing import Literal
 
 from openai import AsyncOpenAI
+from pydantic.alias_generators import to_snake
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import FieldProblems, InvalidFields, required
-from app.models.host_data import Events, PrizeBasis, Region, TournamentEvents
+from app.core.errors import FieldProblems
+from app.models.host_data import (
+    Events,
+    LanEvents,
+    LeagueEvents,
+    Region,
+    TournamentEvents,
+)
 from app.schemas.brackets import DEFAULT_PLATFORM
-from app.schemas.event_drafts import ListedDraftFields
-from app.services import event_identity, event_posting, lan_address, lookups
-from app.services.event_dates import is_after_last_day
+from app.schemas.event_drafts import (
+    DraftEventType,
+    ListedDraftFields,
+    ListedFactFields,
+    PickedListedFields,
+    SkillLevel,
+)
+from app.schemas.leagues import LeagueFields
+from app.services import (
+    event_identity,
+    event_posting,
+    lan_address,
+    league_details,
+    listed_rules,
+    lookups,
+)
+from app.services.event_identity import NewListedFacts
+from app.services.event_posting import CheckedFacts
 from app.services.lan_address import LanAddress
+from app.services.listed_rules import Prize
 
-# Publishing a Draft Event as a listed event: a tournament, a LAN or a convention that's run
-# somewhere else. It's live as soon as it's published.
-
-_PLAYED = frozenset({"game", "teamSize"})
-_TOURNAMENT = frozenset({"gameTitle", "gameMode", "platform", "bestOf", "regions", "skills"})
-_IN_PERSON = lan_address.FORM_KEYS | {"endDate"}
-# The fields only some types have. A convention is a LAN with no game and no team size.
-_FIELDS_OF_TYPE = {
-    "tournament": _PLAYED | _TOURNAMENT,
-    "lan": _PLAYED | _IN_PERSON,
-    "convention": _IN_PERSON,
-}
-
-
-def fitting_fields(form: Mapping[str, object]) -> dict[str, object]:
-    """The form without the fields its type of listed event doesn't have, whatever is in them."""
-
-    fitting = _FIELDS_OF_TYPE.get(str(form.get("eventType")), frozenset())
-    unfitting = (_PLAYED | _TOURNAMENT | _IN_PERSON) - fitting
-    return {field: value for field, value in form.items() if field not in unfitting}
+# Listed events: tournaments, LANs, conventions and leagues that are run somewhere else, live as
+# soon as they're posted. Publishing a host's Draft Event as one is here, and so is what every
+# listed event needs whoever posts it (check_details, new_facts, create), which staff_listings uses
+# too. What each fact has to follow is in listed_rules.
+#
+# Each type is an entry in _TYPES: its form fields, and the check that turns them into TypeDetails.
 
 
 @dataclass(frozen=True)
-class _Prize:
-    cents: int | None
-    basis: PrizeBasis | None
+class TypeDetails:
+    """
+    What a listed event's type decides, once nothing is wrong with it.
+
+    ::param new_row makes the row of the type's own table, from the event's id
+    ::param starts_at None for a league without a start date
+    """
+
+    event_type: Literal["lan", "tournament", "league"]
+    new_row: Callable[[uuid.UUID], LanEvents | TournamentEvents | LeagueEvents]
+    starts_at: datetime | None
+    game_id: int | None = None
+    team_size: int | None = None
+    end_date: date | None = None
+    timezone: str | None = None
+
+
+@dataclass(frozen=True)
+class ListedDetails:
+    """What only a listed event needs, once nothing is wrong with it."""
+
+    external_url: str
+    entry_fee_cents: int | None
+    prize: Prize
+    of_type: TypeDetails
 
 
 @dataclass(frozen=True)
@@ -53,18 +85,7 @@ class _MatchSettings:
     picked: lookups.PickedGame
     best_of: int
     regions: list[Region]
-    skills: list[str]
-
-
-@dataclass(frozen=True)
-class _ListedDetails:
-    external_url: str
-    entry_fee_cents: int
-    prize: _Prize
-    game_id: int | None
-    team_size: int | None
-    place: _Place | None
-    match_settings: _MatchSettings | None
+    skills: list[SkillLevel]
 
 
 async def publish_listed_event(
@@ -77,7 +98,7 @@ async def publish_listed_event(
     problems: FieldProblems,
 ) -> Events:
     """
-    Creates the listed event a form describes. Refused with every problem at once. The caller
+    Creates the listed event a host's form describes. Refused with every problem at once. The caller
     commits.
 
     ::param form the draft's fields, without those fitting_fields() leaves out
@@ -89,73 +110,61 @@ async def publish_listed_event(
         user_id,
         form,
         "post_listed_event",
-        lambda: _check_details(form, db),
+        lambda: check_details(form, db),
         db,
         openai,
         problems=problems,
     )
-    event = await event_identity.add_listed_event(_facts(event_id, form, checked), db)
-    _add_type_row(event_id, form, checked.details, db)
-    await db.flush()
-    return event
-
-
-async def _check_details(form: ListedDraftFields, db: AsyncSession) -> _ListedDetails:
-    problems = FieldProblems()
-    with problems.gathering():
-        external_url = required(
-            form.external_url, "externalUrl", "Add the link to where the event is run."
-        )
-    with problems.gathering():
-        entry_fee_cents = required(
-            form.entry_fee_cents,
-            "entryFeeCents",
-            "Add the entry fee per player, or 0 if it's free.",
-        )
-    with problems.gathering():
-        prize = _prize(form)
-
-    game_id: int | None = None
-    team_size: int | None = None
-    place: _Place | None = None
-    match_settings: _MatchSettings | None = None
-    if form.event_type in ("tournament", "lan"):
-        with problems.gathering():
-            team_size = event_posting.players_per_side(form.team_size)
-    if form.event_type == "tournament":
-        with problems.gathering():
-            match_settings = await _match_settings(form, db)
-            game_id = match_settings.picked.game.id
-    if form.event_type == "lan":
-        with problems.gathering():
-            game_id = (await lookups.game_by_key(form.game, db)).id
-    if form.event_type in ("lan", "convention"):
-        with problems.gathering():
-            place = _place(form, form.starts_at)
-    problems.raise_if_any()
-    return _ListedDetails(
-        external_url, entry_fee_cents, prize, game_id, team_size, place, match_settings
-    )
-
-
-def _facts(
-    event_id: uuid.UUID,
-    form: ListedDraftFields,
-    checked: event_posting.CheckedEvent[_ListedDetails],
-) -> event_identity.NewListedFacts:
-    details = checked.details
-    return event_identity.NewListedFacts(
-        id=event_id,
+    facts = replace(
+        new_facts(event_id, form, checked),
         user_id=checked.owner_id,
         host_profile_id=checked.host.id,
-        event_type="lan" if details.place else "tournament",
+    )
+    return await create(facts, checked.details, db)
+
+
+async def check_details(
+    form: PickedListedFields, db: AsyncSession, *, fee_bullets: list[str] | None = None
+) -> ListedDetails:
+    """
+    What a listed event needs besides event_posting.check_facts, which takes this as its
+    check_details. Refused with every problem at once.
+
+    ::param fee_bullets as listed_rules.check_cost
+    """
+
+    problems = FieldProblems()
+    with problems.gathering():
+        external_url = listed_rules.external_url(form.external_url)
+    with problems.gathering():
+        listed_rules.check_cost(form.event_type, form.entry_fee_cents, fee_bullets)
+    with problems.gathering():
+        prize = listed_rules.prize(form.prize_cents, form.prize_basis)
+    if form.event_type not in _TYPES:
+        # check_facts says so itself, and can't pass without a type it takes.
+        raise problems.refusal()
+    with problems.gathering():
+        of_type = await _TYPES[form.event_type].check(form, db)
+    problems.raise_if_any()
+    return ListedDetails(external_url, form.entry_fee_cents, prize, of_type)
+
+
+def new_facts(
+    event_id: uuid.UUID, form: PickedListedFields, checked: CheckedFacts[ListedDetails]
+) -> NewListedFacts:
+    """A checked form's facts, for create. Whoever posts it adds what only they set."""
+
+    details, of_type = checked.details, checked.details.of_type
+    return NewListedFacts(
+        id=event_id,
+        event_type=of_type.event_type,
         name=checked.shared.name,
         description=form.description or "",
-        game_id=details.game_id,
-        team_size=details.team_size,
-        starts_at=checked.shared.starts_at,
-        end_date=details.place.end_date if details.place else None,
-        timezone=details.place.address.timezone if details.place else None,
+        game_id=of_type.game_id,
+        team_size=of_type.team_size,
+        starts_at=of_type.starts_at,
+        end_date=of_type.end_date,
+        timezone=of_type.timezone,
         external_url=details.external_url,
         entry_fee_cents=details.entry_fee_cents,
         prize_cents=details.prize.cents,
@@ -163,66 +172,182 @@ def _facts(
     )
 
 
-def _add_type_row(
-    event_id: uuid.UUID, form: ListedDraftFields, details: _ListedDetails, db: AsyncSession
-) -> None:
-    if details.place:
-        db.add(details.place.address.new_lan(event_id))
-    if details.match_settings:
-        picked = details.match_settings.picked
-        db.add(
-            TournamentEvents(
-                event_id=event_id,
-                best_of=details.match_settings.best_of,
-                game_title_id=picked.title.id if picked.title else None,
-                game_mode_id=picked.mode.id if picked.mode else None,
-                regions=details.match_settings.regions,
-                platform=form.platform or DEFAULT_PLATFORM,
-                skills=details.match_settings.skills,
-            )
-        )
+async def create(facts: NewListedFacts, details: ListedDetails, db: AsyncSession) -> Events:
+    """Adds the listed event, at a path of its own. The caller commits."""
+
+    event = await event_identity.add_listed_event(facts, db)
+    db.add(details.of_type.new_row(facts.id))
+    await db.flush()
+    return event
 
 
-def _prize(form: ListedDraftFields) -> _Prize:
-    # A prize of 0 is no prize.
-    if form.prize_cents == 0 or (form.prize_cents is None and form.prize_basis is None):
-        return _Prize(None, None)
-    problems = FieldProblems()
-    with problems.gathering():
-        cents = required(form.prize_cents, "prizeCents", "Add how much the prize pool is.")
-    with problems.gathering():
-        basis: PrizeBasis = required(
-            form.prize_basis,
-            "prizeBasis",
-            "Pick whether the prize pool is guaranteed or based on entrants.",
-        )
-    problems.raise_if_any()
-    return _Prize(cents, basis)
-
-
-def _place(form: ListedDraftFields, starts_at: datetime | None) -> _Place:
+def _place(form: PickedListedFields, starts_at: datetime | None) -> _Place:
     problems = FieldProblems()
     with problems.gathering():
         address = lan_address.address_to_publish(form)
     with problems.gathering():
-        end_date = required(form.end_date, "endDate", "Pick the event's last day.")
+        end_date = listed_rules.last_day_of_lan(form.end_date)
     problems.raise_if_any()
-    if starts_at and is_after_last_day(end_date, address.timezone, starts_at):
-        raise InvalidFields.one("endDate", "The event can't end before the day it starts.")
+    listed_rules.refuse_end_before_start(end_date, address.timezone, starts_at)
     return _Place(address, end_date)
 
 
-async def _match_settings(form: ListedDraftFields, db: AsyncSession) -> _MatchSettings:
+async def _match_settings(form: PickedListedFields, db: AsyncSession) -> _MatchSettings:
     problems = FieldProblems()
     with problems.gathering():
+        event_posting.check_tournament_game(form.event_type, form.game)
         picked = await lookups.resolve_listed_game(form.game, form.game_title, form.game_mode, db)
     with problems.gathering():
         best_of = event_posting.odd_best_of(form.best_of)
     with problems.gathering():
-        regions = required(form.regions or None, "regions", "Pick at least one region.")
-        if "ALL" in regions and len(regions) > 1:
-            problems.add("regions", "Pick either all regions or specific ones, not both.")
+        regions = listed_rules.regions(form.regions)
     with problems.gathering():
-        skills = required(form.skills or None, "skills", "Add at least one skill level.")
+        skills = listed_rules.skills(form.skills)
     problems.raise_if_any()
     return _MatchSettings(picked, best_of, regions, skills)
+
+
+async def _check_lan(form: PickedListedFields, db: AsyncSession) -> TypeDetails:
+    problems = FieldProblems()
+    with problems.gathering():
+        team_size = event_posting.players_per_side(form.team_size)
+    with problems.gathering():
+        game = await lookups.game_by_key(form.game, db)
+    with problems.gathering():
+        in_person = _in_person(form)
+    problems.raise_if_any()
+    return replace(in_person, game_id=game.id, team_size=team_size)
+
+
+async def _check_convention(form: PickedListedFields, db: AsyncSession) -> TypeDetails:
+    return _in_person(form)
+
+
+def _in_person(form: PickedListedFields) -> TypeDetails:
+    place = _place(form, form.starts_at)
+    return TypeDetails(
+        "lan",
+        place.address.new_lan,
+        form.starts_at,
+        end_date=place.end_date,
+        timezone=place.address.timezone,
+    )
+
+
+async def _check_tournament(form: PickedListedFields, db: AsyncSession) -> TypeDetails:
+    problems = FieldProblems()
+    with problems.gathering():
+        team_size = event_posting.players_per_side(form.team_size)
+    with problems.gathering():
+        settings = await _match_settings(form, db)
+    with problems.gathering():
+        listed_rules.check_optional_last_day(form.end_date, form.timezone, form.starts_at)
+    problems.raise_if_any()
+    picked = settings.picked
+
+    def new_row(event_id: uuid.UUID) -> TournamentEvents:
+        return TournamentEvents(
+            event_id=event_id,
+            best_of=settings.best_of,
+            game_title_id=picked.title.id if picked.title else None,
+            game_mode_id=picked.mode.id if picked.mode else None,
+            regions=settings.regions,
+            platform=form.platform or DEFAULT_PLATFORM,
+            skills=settings.skills,
+        )
+
+    return TypeDetails(
+        "tournament",
+        new_row,
+        form.starts_at,
+        game_id=picked.game.id,
+        team_size=team_size,
+        end_date=form.end_date,
+        timezone=form.timezone,
+    )
+
+
+async def _check_league(form: PickedListedFields, db: AsyncSession) -> TypeDetails:
+    if not isinstance(form, LeagueFields):
+        # A host's form, and check_facts says that hosts can't post one.
+        raise FieldProblems().refusal()
+    league = await league_details.check_league(form, db)
+    return TypeDetails(
+        "league",
+        lambda event_id: LeagueEvents(event_id=event_id, **league.own),
+        starts_at=league.starts_at,
+        game_id=league.game_id,
+        team_size=league.team_size,
+        end_date=league.end_date,
+        timezone=league.timezone,
+    )
+
+
+@dataclass(frozen=True)
+class _ListedType:
+    """
+    ::param fields the form fields it has that not every type does
+    ::param check what its details come from, raising InvalidFields with every problem
+    """
+
+    fields: frozenset[str]
+    check: Callable[[PickedListedFields, AsyncSession], Awaitable[TypeDetails]]
+
+
+_PLAYED = frozenset({"game", "teamSize"})
+# `reference` is only in uSync staff's forms: a host picks a match for the draft itself.
+_IN_PERSON = lan_address.FORM_KEYS | {"reference", "endDate"}
+_TYPES: dict[DraftEventType | None, _ListedType] = {
+    "tournament": _ListedType(
+        _PLAYED
+        | {"gameTitle", "gameMode", "platform", "bestOf", "regions", "skills"}
+        # An online event's timezone is the one its last day is in.
+        | {"endDate", "timezone"},
+        _check_tournament,
+    ),
+    "lan": _ListedType(_PLAYED | _IN_PERSON, _check_lan),
+    # A convention is a LAN with no game and no team size.
+    "convention": _ListedType(_IN_PERSON, _check_convention),
+    "league": _ListedType(
+        _PLAYED
+        | {"seasons", "startDate", "endDate", "timezone", "region", "leagueType", "leagueParent"},
+        _check_league,
+    ),
+}
+_FIELDS_OF_SOME_TYPES = frozenset[str]().union(*(each.fields for each in _TYPES.values()))
+
+
+_A_TYPE: dict[DraftEventType, str] = {
+    "league": "A league",
+    "lan": "A LAN",
+    "tournament": "A tournament",
+    "convention": "A convention",
+}
+
+
+def unfitting_fields(event_type: object) -> frozenset[str]:
+    """The form fields only other types of listed event have."""
+
+    fitting = next((each.fields for name, each in _TYPES.items() if name == event_type), None)
+    return _FIELDS_OF_SOME_TYPES - (fitting or frozenset())
+
+
+def refuse_unfitting_fields(
+    event_type: DraftEventType, form: ListedFactFields, problems: FieldProblems
+) -> None:
+    """
+    A Draft Event ignores these, as its type can change. In any other form, one would only be sent
+    by mistake.
+    """
+
+    sent = form.model_dump(by_alias=True, exclude_none=True)
+    for field in sorted(sent.keys() & unfitting_fields(event_type)):
+        words = to_snake(field).replace("_", " ")
+        problems.add(field, f"{_A_TYPE[event_type]} has no {words}. Leave it out.")
+
+
+def fitting_fields(form: Mapping[str, object]) -> dict[str, object]:
+    """The form without the fields its type of listed event doesn't have, whatever is in them."""
+
+    unfitting = unfitting_fields(form.get("eventType"))
+    return {field: value for field, value in form.items() if field not in unfitting}

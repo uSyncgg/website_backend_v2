@@ -9,12 +9,14 @@ from tests.support.event_permissions import (
     ALLOWED,
     EVENT_KINDS,
     ROLES,
+    EnteredStaff,
     EventKind,
     Outcome,
     Reconciles,
     Refused,
     Role,
     Shows,
+    StaffRole,
     act,
     matches,
     row,
@@ -52,10 +54,20 @@ NOT_IN_MATCH = Refused(403, "Only a player in this match can do that.")
 NOT_IN_CHAT = Refused(403, "You're not in this chat.")
 NO_ENTRY_FEE = Refused(409, "This event has no entry fee to pay.")
 LAN_STARTED = Refused(409, "This event has started, so only uSync can delay it.")
+CANT_MOVE_START = Refused(409, "This event has started, so only uSync can move its start.")
+HOSTED_START_PASSED = Refused(
+    409, "This event's start has passed, so it can't move to another timezone."
+)
+HOSTED_NOT_LISTED = Refused(409, "uSync hosts this event, so it isn't edited as a listed one.")
 CANCEL_FIRST = Refused(409, "Cancel this event first, then delete it.")
 STAFF_BUILT = Refused(409, "uSync staff built this event's bracket, so only uSync can delete it.")
 STAFF_ONLY = Refused(403, "Admins only")
+ENTERED_STAFF = Refused(
+    403, "You're entered in this event, so you can't act on it as uSync staff. Ask another"
+)
+STAFFS_FIELD = "Only uSync staff can change this."
 MONEY_STAFF_ONLY = Refused(403, "Only admins allowed to manage money can do this.")
+HOSTS_MONEY = Refused(403, "Only uSync staff allowed to manage money can change this event's entry")
 NOT_A_LISTED_BRACKET = Refused(404, "No listed LAN bracket has this id.")
 HOST_PROFILE_ONLY = Refused(403, "Post events from a host profile.")
 BRACKET_HOSTING_OFF = Refused(403, "Bracket hosting is turned off for this profile.")
@@ -86,23 +98,40 @@ def can_play(refusal: Refused) -> dict[Role, Outcome]:
     return row(ALLOWED, **{role: refusal for role in CANT_PLAY})
 
 
-def managers(default: Outcome, outcome: Outcome, kind: EventKind) -> dict[Role, Outcome]:
+def managers(default: Outcome, outcome: Outcome) -> dict[Role, Outcome]:
     """
-    The event's managers get `outcome`: its owner and accepted event admins, and on a listed LAN
-    bracket uSync staff (with or without money access) too.
+    Those who can run the event get `outcome`: its owner, accepted event admins, and uSync staff
+    (with or without money access).
     """
 
-    staff = {"usync_staff": outcome, "money_staff": outcome} if kind == "listed" else {}
-    return row(default, event_owner=outcome, accepted_event_admin=outcome, **staff)
+    return row(
+        default,
+        event_owner=outcome,
+        accepted_event_admin=outcome,
+        usync_staff=outcome,
+        money_staff=outcome,
+    )
 
 
 def managing(listed: Outcome = ALLOWED) -> dict[EventKind, dict[Role, Outcome]]:
     """Managers may; everyone else gets 404. `listed` is what managers get on a listed bracket."""
 
+    return {"hosted": managers(NOT_FOUND, ALLOWED), "listed": managers(NOT_FOUND, listed)}
+
+
+def changing_its_hosts_money() -> dict[EventKind, dict[Role, Outcome]]:
+    """managing, but of uSync staff only money staff may."""
+
     return {
-        "hosted": managers(NOT_FOUND, ALLOWED, "hosted"),
-        "listed": managers(NOT_FOUND, listed, "listed"),
+        "hosted": managers(NOT_FOUND, ALLOWED) | {"usync_staff": HOSTS_MONEY},
+        "listed": managers(NOT_FOUND, LISTED_BEST_OF_ONLY),
     }
+
+
+def only_staff_change(owners_problem: str) -> dict[EventKind, dict[Role, Outcome]]:
+    """A listed event's owner can edit it, but gets this problem on one of the form's fields."""
+
+    return {"listed": OWNER_OR_STAFF | {"event_owner": Refused(422, owners_problem)}}
 
 
 def staff_route(hosted: Refused | None = None) -> dict[EventKind, dict[Role, Outcome]]:
@@ -114,15 +143,51 @@ def staff_route(hosted: Refused | None = None) -> dict[EventKind, dict[Role, Out
     return {"hosted": row(STAFF_ONLY, usync_staff=hosted, money_staff=hosted), "listed": listed}
 
 
+OWNER_OR_STAFF = row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED)
+
 PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     # ---- managing the event ----
     "edit_best_of": managing(),
-    "edit_other_details": managing(listed=LISTED_BEST_OF_ONLY),
-    # Of the whole event. A listed one's event admins and staff only run its bracket.
+    "edit_description": managing(listed=LISTED_BEST_OF_ONLY),
+    # Its prize.
+    "edit_other_details": changing_its_hosts_money(),
+    # Opening them can take a guaranteed prize from the host's wallet.
+    "open_sign_ups": changing_its_hosts_money(),
+    # Of the whole event. A listed one's event admins only run its bracket.
     "change_images": {
-        "hosted": managers(NOT_FOUND, ALLOWED, "hosted"),
-        "listed": row(NOT_FOUND, event_owner=ALLOWED),
+        "hosted": managers(NOT_FOUND, ALLOWED),
+        "listed": OWNER_OR_STAFF,
     },
+    "change_images_of_unowned_event": {
+        "hosted": managers(NOT_FOUND, ALLOWED) | {"event_owner": NOT_FOUND},
+        "listed": row(NOT_FOUND, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
+    # A hosted event's details change with its bracket's settings.
+    "edit_listed_event": {
+        "hosted": managers(NOT_FOUND, HOSTED_NOT_LISTED),
+        "listed": OWNER_OR_STAFF,
+    },
+    "move_listed_start": {"listed": OWNER_OR_STAFF},
+    # Only staff can move the start of a listed event that has begun.
+    "move_listed_start_once_started": {
+        "listed": OWNER_OR_STAFF | {"event_owner": CANT_MOVE_START},
+    },
+    "set_past_listed_start": only_staff_change("This start time has already passed."),
+    "verify_listed_event": only_staff_change(STAFFS_FIELD),
+    "write_listed_search_text": only_staff_change(STAFFS_FIELD),
+    "move_listed_lan_to_canada": only_staff_change("Pick a state, such as OH."),
+    "move_league_between_parents": only_staff_change(STAFFS_FIELD),
+    # Which moves its start.
+    "move_to_another_timezone": {
+        "hosted": managers(NOT_FOUND, ALLOWED),
+        "listed": OWNER_OR_STAFF,
+    },
+    "move_to_another_timezone_once_started": {
+        "hosted": managers(NOT_FOUND, HOSTED_START_PASSED)
+        | {"usync_staff": ALLOWED, "money_staff": ALLOWED},
+        "listed": OWNER_OR_STAFF | {"event_owner": CANT_MOVE_START},
+    },
+    "see_listed_details": staff_route(hosted=HOSTED_NOT_LISTED),
     "delay": managing(),
     # Only staff can move the start of a LAN that has already started.
     "delay_once_its_lan_started": {
@@ -134,10 +199,7 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             money_staff=ALLOWED,
         ),
     },
-    "see_address": {
-        kind: managers(NOT_FOUND, ALLOWED, kind) | {"usync_staff": ALLOWED, "money_staff": ALLOWED}
-        for kind in EVENT_KINDS
-    },
+    "see_address": managing(),
     "remove_entrant": managing(listed=LISTED_ENTRANTS),
     "save_draft": managing(),
     "publish": managing(),
@@ -149,7 +211,7 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "claim_issue": managing(),
     "dismiss_issue": managing(),
     "join_match_chat": {
-        "hosted": row(NOT_FOUND, event_owner=ALLOWED, accepted_event_admin=ALLOWED),
+        "hosted": managers(NOT_FOUND, ALLOWED),
         # The side-action refusal comes first, for everyone.
         "listed": row(SIDE_ACTIONS),
     },
@@ -175,6 +237,14 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "post_listed_event_with_bracket_hosting_off": {
         "hosted": row(HOST_PROFILE_ONLY, event_owner=ALLOWED),
     },
+    # Not an event, so the world's doesn't matter.
+    "manage_league_parent": {
+        "hosted": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
+    # One with no owner, from no profile.
+    "post_unowned_event": staff_route(),
+    "search_addresses_as_staff": staff_route(),
+    "find_listed_events": staff_route(),
     # Once its owner has cancelled it, before it began.
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
@@ -340,6 +410,8 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             Shows(False, False),
             event_owner=Shows(True, True),
             accepted_event_admin=Shows(True, False),
+            usync_staff=Shows(True, False),
+            money_staff=Shows(True, False),
         ),
         "listed": row(
             Shows(False, False),
@@ -349,19 +421,17 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             money_staff=Shows(True, False),
         ),
     },
+    # Staff only have an event in a list when they're entered in it, so can't act on it (#326).
     "event_lists": {
         "hosted": row(
             Shows(False, False),
             event_owner=Shows(True, True),
             accepted_event_admin=Shows(True, False),
         ),
-        # Same answer as the event page: staff manage a listed LAN bracket (#32).
         "listed": row(
             Shows(False, False),
             event_owner=Shows(True, True),
             accepted_event_admin=Shows(True, False),
-            usync_staff=Shows(True, False),
-            money_staff=Shows(True, False),
         ),
     },
     # Staff build a listed LAN's bracket from its paid pass orders, which only they see.
@@ -413,8 +483,33 @@ CASES = [
 ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "manage_event": ("event_page", "event_lists"),
     "act_as_event_owner": ("event_page", "event_lists"),
-    "edit_details": ("edit_other_details", "change_images"),
-    "edit_listed_details": ("change_images",),
+    "edit_details": (
+        "edit_description",
+        "edit_other_details",
+        "change_images",
+        "change_images_of_unowned_event",
+    ),
+    "change_hosts_money": ("edit_other_details", "open_sign_ups"),
+    "edit_listed_details": ("change_images", "edit_listed_event"),
+    "edit_any_listed_details": (
+        "change_images",
+        "change_images_of_unowned_event",
+        "edit_listed_event",
+        "move_listed_start_once_started",
+        "move_to_another_timezone_once_started",
+    ),
+    "move_listed_start": (
+        "move_listed_start",
+        "move_listed_start_once_started",
+        "move_to_another_timezone_once_started",
+    ),
+    "move_any_listed_start": (
+        "move_listed_start",
+        "move_listed_start_once_started",
+        "move_to_another_timezone_once_started",
+    ),
+    "move_hosted_start": ("move_to_another_timezone", "move_to_another_timezone_once_started"),
+    "move_any_hosted_start": ("move_to_another_timezone_once_started",),
     "delay_any_lan": ("delay", "delay_once_its_lan_started"),
     "post_hosted_event": (
         "post_hosted_event",
@@ -498,3 +593,86 @@ async def test_who_may_act_on_an_event(
     observed = await act(client, fake_stripe, action, kind, role)
 
     assert matches(expected, observed), f"expected {expected}, got {observed}"
+
+
+# ---- staff who are entered in the event ----------------------------------------------
+# Worked out from the table, so a row that lets staff do more bars entered staff without its own.
+
+ENTERED_STAFF_ROLES = (
+    EnteredStaff("usync_staff", "picked_player"),
+    EnteredStaff("usync_staff", "team_owner"),
+    EnteredStaff("usync_staff", "team_captain"),
+    EnteredStaff("money_staff", "picked_player"),
+)
+
+
+def staff_can_more_than_strangers(action: str, kind: EventKind, role: StaffRole) -> bool:
+    outcomes = PERMISSIONS[action][kind]
+    return outcomes[role] != outcomes["stranger"]
+
+
+def entered_staff_outcome(action: str, kind: EventKind, staff: EnteredStaff) -> Outcome:
+    outcomes = PERMISSIONS[action][kind]
+    if action in (
+        "staff_create_listed_bracket",
+        "post_unowned_event",
+        "manage_league_parent",
+        "search_addresses_as_staff",
+        "find_listed_events",
+        "move_league_between_parents",
+    ):
+        # Of another LAN, a new event, a league, or no event at all, so not one they're entered in.
+        return outcomes[staff.role]
+    if outcomes[staff.role] == NOT_A_LISTED_BRACKET:
+        # The route has no such event, whoever asks.
+        return NOT_A_LISTED_BRACKET
+    if isinstance(outcomes[staff.role], Shows | Reconciles):
+        # A view isn't refused: it shows them what it shows any player.
+        return outcomes[staff.entered_as]
+    return ENTERED_STAFF
+
+
+@pytest.mark.parametrize(
+    ("action", "kind", "staff"),
+    [
+        pytest.param(action, kind, staff, id=f"{action}-{kind}-{staff}")
+        for action, kinds in PERMISSIONS.items()
+        for kind in kinds
+        for staff in ENTERED_STAFF_ROLES
+        if staff_can_more_than_strangers(action, kind, staff.role)
+    ],
+)
+async def test_staff_cant_act_as_staff_on_an_event_theyre_entered_in(
+    client: httpx.AsyncClient,
+    fake_realtime: None,
+    fake_stripe: FakeStripe,
+    action: str,
+    kind: EventKind,
+    staff: EnteredStaff,
+):
+    expected = entered_staff_outcome(action, kind, staff)
+
+    observed = await act(client, fake_stripe, action, kind, staff)
+
+    assert matches(expected, observed), f"expected {expected}, got {observed}"
+
+
+@pytest.mark.parametrize(
+    ("action", "staff"),
+    [
+        pytest.param(action, staff, id=f"{action}-{staff}")
+        for action, kinds in PERMISSIONS.items()
+        for staff in ENTERED_STAFF_ROLES
+        if "hosted" in kinds
+        and kinds["hosted"][staff.entered_as] == ALLOWED
+        and kinds["hosted"]["stranger"] != ALLOWED
+    ],
+)
+async def test_staff_can_do_what_any_player_can_on_an_event_theyre_entered_in(
+    client: httpx.AsyncClient,
+    fake_realtime: None,
+    fake_stripe: FakeStripe,
+    action: str,
+    staff: EnteredStaff,
+):
+    assert await act(client, fake_stripe, action, "hosted", staff) == ALLOWED

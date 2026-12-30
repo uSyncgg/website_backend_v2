@@ -29,6 +29,7 @@ from tests.support.hosted_events import (
 )
 from tests.support.money import fund_wallet
 from tests.support.responses import assert_refused, assert_refused_for, json_object
+from tests.support.tournaments import with_game
 from tests.support.wallets import WalletBalances, freeze_wallet, wallet_balances
 
 # A host publishing a Draft Event that uSync will host.
@@ -45,12 +46,11 @@ def hosted_form(host: Account, **fields: Any) -> dict[str, Any]:
         "hostProfile": host.profile_public_id,
         "name": "Friday Cup",
         "eventType": "tournament",
-        "game": "rocket_league",
         "format": "single_elim",
         "teamSize": "4v4",
         "bestOf": 3,
         "startsAt": "2030-01-01T18:00:00Z",
-    } | fields
+    } | with_game(fields)
 
 
 async def test_a_published_hosted_draft_becomes_an_event_taking_registrations(

@@ -151,6 +151,9 @@ class EventOut(ShownImagesOut, PinOut):
     standings: list[StandingView] = Field(default_factory=list)
     entrants: list[EntrantOut]
     canManage: bool
+    # Whether they may change the entry fee, prize and payout settings and open sign-ups. Of those who
+    # can manage the event, only uSync staff without money access can't.
+    canChangeHostsMoney: bool
     # Whether DELETE /brackets/{id} would work now for the signed in account.
     canDelete: bool
     isEventOwner: bool

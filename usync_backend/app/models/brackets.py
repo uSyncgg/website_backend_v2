@@ -90,6 +90,8 @@ NotificationData = TypedDict(
         "have": int,
         "need": int,
         "starts_at": str | None,
+        "timezone": str | None,
+        "location": str | None,
         "reason": str,
         "issue_type": str,
         "label": str,
@@ -435,7 +437,7 @@ class Brackets(Base):
     SQL Alchemy model describing the brackets table: an event's bracket. One per event; reseeding
     a draft replaces it (its seeds and matches go with it).
 
-    status: 'draft' (only the host and admins see it) -> 'published' (live: matches are played and
+    status: 'draft' (only the host, admins and uSync staff see it) -> 'published' (live: matches are played and
     the entrants' event rosters are locked) -> 'complete' (every match decided).
     """
 
@@ -660,7 +662,7 @@ RuledMatchStatus = Literal["ready", "complete"]
 
 class MatchDecisions(Base):
     """
-    SQL Alchemy model describing the match_decisions table: every host or admin ruling on a match,
+    SQL Alchemy model describing the match_decisions table: every host, admin or uSync staff ruling on a match,
     for the audit trail and so a ruling can be reverted. prev_* is the match's result just before
     the ruling and new_* just after - e.g. awarding Bravo a 2-1 win over a disputed match records
     prev (ready, no scores, no winner) and new (complete, 2-1, Bravo). Reverting puts prev_* back.
@@ -789,7 +791,7 @@ class EventIssueActions(Base):
     """
     SQL Alchemy model describing the event_issue_actions table: who did what to a queue item and
     when ('claim', 'release' - the 10 minutes ran out, 'dismiss', 'resolve', 'auto_resolve').
-    profile_id is null for the system.
+    profile_id is null for the system, and for uSync staff, who are in the admin audit log.
     """
 
     __tablename__ = "event_issue_actions"

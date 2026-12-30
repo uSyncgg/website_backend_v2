@@ -10,8 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import clock
 from app.core.errors import FieldProblems, InvalidFields, required
 from app.models.users import Profiles
-from app.schemas.brackets import EventCreate
-from app.schemas.event_drafts import SharedDraftFields
+from app.schemas.brackets import ONE_TEAM_SIZE, EventCreate
+from app.schemas.event_drafts import SharedDraftFields, SharedEventFields
 from app.services import event_permissions as permissions
 from app.services.event_limit import check_event_limit
 from app.services.event_occasions import POSTING, HostingOccasion
@@ -20,30 +20,98 @@ from app.services.naming import name_refusal
 # What every new event needs, whether it's hosted or listed. What only one kind needs is checked
 # where that kind is published.
 
-# A whole request, or a Draft Event's form with anything in it still missing.
-NewEventForm = EventCreate | SharedDraftFields
+# A whole request, or a form with anything in it still missing.
+NewEventForm = EventCreate | SharedEventFields
+# One that also says which host profile the event is posted from.
+HostsForm = EventCreate | SharedDraftFields
+
+
+@dataclass(frozen=True)
+class PostingRules:
+    """
+    What every new event has to follow that depends on who posts it.
+
+    ::param types the types of event they may post
+    ::param can_have_started whether it may already be underway
+    """
+
+    types: frozenset[str]
+    can_have_started: bool
+
+
+POSTED_BY_HOSTS = PostingRules(
+    frozenset({"tournament", "lan", "convention"}), can_have_started=False
+)
+POSTED_BY_STAFF = PostingRules(
+    frozenset({"tournament", "lan", "convention", "league"}), can_have_started=True
+)
+
+_PLURALS: dict[str, str] = {
+    "league": "Leagues",
+    "lan": "LANs",
+    "tournament": "Tournaments",
+    "convention": "Conventions",
+}
 
 
 @dataclass(frozen=True)
 class _SharedFacts:
+    """
+    ::param _starts_at None for a league, whose days are checked with its details. Only hosted events
+        read it, and none is a league: a listed one's start is in its details
+    """
+
     name: str
-    starts_at: datetime
+    _starts_at: datetime | None
     event_type: str
+
+    @property
+    def starts_at(self) -> datetime:
+        if self._starts_at is None:
+            raise ValueError(f'The start of the league "{self.name}" is in its details')
+        return self._starts_at
 
 
 @dataclass(frozen=True)
-class CheckedEvent[Details]:
-    """A new event nothing is wrong with, ready to be created."""
+class CheckedFacts[Details]:
+    """A new event's facts, once nothing is wrong with them."""
 
-    owner_id: uuid.UUID
-    host: Profiles
     shared: _SharedFacts
     details: Details
 
 
+@dataclass(frozen=True)
+class CheckedEvent[Details](CheckedFacts[Details]):
+    """A host's new event nothing is wrong with, ready to be created."""
+
+    owner_id: uuid.UUID
+    host: Profiles
+
+
+async def check_facts[Details](
+    form: NewEventForm,
+    check_details: Callable[[], Awaitable[Details]],
+    rules: PostingRules,
+) -> CheckedFacts[Details]:
+    """
+    What's checked of every new event, whoever posts it. Refused with every problem at once.
+
+    ::param check_details checks what only this kind of event needs, raising InvalidFields
+    ::param rules POSTED_BY_HOSTS or POSTED_BY_STAFF
+    """
+
+    problems = FieldProblems()
+    with problems.gathering():
+        shared = _check_shared(form, rules)
+    with problems.gathering():
+        details = await check_details()
+    problems.raise_if_any()
+    return CheckedFacts(shared, details)
+
+
 async def check_new_event[Details](
     user_id: str,
-    form: NewEventForm,
+    form: HostsForm,
     action: Literal["post_listed_event", "post_hosted_event"],
     check_details: Callable[[], Awaitable[Details]],
     db: AsyncSession,
@@ -52,11 +120,11 @@ async def check_new_event[Details](
     problems: FieldProblems,
 ) -> CheckedEvent[Details]:
     """
-    Everything that has to pass before an event is posted. Refused if the account may not post it
+    Everything that has to pass before a host's event is posted. Refused if the account may not post it
     or has too many events, and otherwise with every problem at once. Locks the account, so create
     the event in the same transaction.
 
-    ::param check_details checks what only this kind of event needs, raising InvalidFields
+    ::param check_details as check_facts
     ::param problems what's already wrong with the form, reported along with the rest
     """
 
@@ -65,20 +133,18 @@ async def check_new_event[Details](
         host = await check_host(user_id, form, action, POSTING, db)
     await check_event_limit(owner_id, db)
     with problems.gathering():
-        shared = _check_shared(form)
-    with problems.gathering():
-        details = await check_details()
+        facts = await check_facts(form, check_details, POSTED_BY_HOSTS)
     problems.raise_if_any()
     # Last, because it's a slow call to an outside service.
-    refusal = await name_refusal(shared.name, openai, "event name")
+    refusal = await name_refusal(facts.shared.name, openai, "event name")
     if refusal is not None:
         raise InvalidFields.one("name", refusal)
-    return CheckedEvent(owner_id, host, shared, details)
+    return CheckedEvent(facts.shared, facts.details, owner_id, host)
 
 
 async def check_host(
     user_id: str,
-    form: NewEventForm,
+    form: HostsForm,
     action: Literal["post_listed_event", "post_hosted_event"],
     occasion: HostingOccasion,
     db: AsyncSession,
@@ -99,19 +165,23 @@ def refusal_without_hosting(form: SharedDraftFields, problems: FieldProblems) ->
     with problems.gathering():
         _host_profile(form.host_profile, POSTING)
     with problems.gathering():
-        _check_shared(form)
+        _check_shared(form, POSTED_BY_HOSTS)
     problems.add("hosting", "Pick whether uSync hosts this event or only lists it.")
     return problems.refusal()
 
 
-def _check_shared(form: NewEventForm) -> _SharedFacts:
+def _check_shared(form: NewEventForm, rules: PostingRules) -> _SharedFacts:
     problems = FieldProblems()
     with problems.gathering():
         name = event_name(form.name)
+    starts_at = None
+    if form.event_type != "league" or "league" not in rules.types:
+        with problems.gathering():
+            starts_at = required_start(form.starts_at)
+            if not rules.can_have_started:
+                refuse_past_start(starts_at)
     with problems.gathering():
-        starts_at = _start_time(form.starts_at)
-    with problems.gathering():
-        event_type = _event_type(form.event_type)
+        event_type = _event_type(form.event_type, rules)
     problems.raise_if_any()
     return _SharedFacts(name, starts_at, event_type)
 
@@ -125,30 +195,41 @@ def event_name(name: str | None) -> str:
     return name
 
 
-def _event_type(event_type: str | None) -> str:
+def _event_type(event_type: str | None, rules: PostingRules) -> str:
     event_type = required(event_type, "eventType", "Pick what type of event this is.")
-    if event_type == "league":
-        raise InvalidFields.one("eventType", "Leagues can't be posted yet.")
+    if event_type not in rules.types:
+        raise InvalidFields.one("eventType", f"{_PLURALS[event_type]} can't be posted yet.")
     return event_type
 
 
-def _start_time(starts_at: datetime | None) -> datetime:
-    """The start time, refused if it has passed."""
+def check_tournament_game(event_type: str | None, game: str | None) -> None:
+    """Refuses a tournament for a game uSync has no tournaments section for."""
 
-    starts_at = required(starts_at, "startsAt", "Add when the event starts.")
+    if event_type == "tournament" and game not in (None, "call_of_duty"):
+        raise InvalidFields.one("game", "Only Call of Duty tournaments can be posted for now.")
+
+
+def required_start(starts_at: datetime | None) -> datetime:
+    return required(starts_at, "startsAt", "Add when the event starts.")
+
+
+def refuse_past_start(starts_at: datetime) -> None:
     now = clock.now()
     if starts_at.tzinfo is None:
         # POST /brackets takes a start without a UTC offset, which is stored as this server's time.
         now = now.astimezone().replace(tzinfo=None)
     if starts_at <= now:
         raise InvalidFields.one("startsAt", "This start time has already passed. Pick a later one.")
-    return starts_at
 
 
 def players_per_side(team_size: str | None) -> int:
     """The 4 of a "4v4"."""
 
-    side, other_side = required(team_size, "teamSize", "Pick a team size.").split("v")
+    team_size = required(team_size, "teamSize", "Pick a team size.")
+    if not ONE_TEAM_SIZE.fullmatch(team_size):
+        # Only uSync staff's form takes these, for leagues.
+        raise InvalidFields.one("teamSize", "Give one team size, such as 4v4.")
+    side, other_side = team_size.split("v")
     if side != other_side:
         raise InvalidFields.one("teamSize", "Both sides need the same team size.")
     return int(side)

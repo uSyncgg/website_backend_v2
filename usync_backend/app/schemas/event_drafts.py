@@ -59,17 +59,17 @@ ExternalUrl = Annotated[
     AfterValidator(_absolute_https),
 ]
 DraftStart = Annotated[AwareDatetime, AfterValidator(within_supported_years)]
-LastDay = Annotated[date, AfterValidator(within_supported_years)]
+EventDay = Annotated[date, AfterValidator(within_supported_years)]
 # What a listed event's money columns can hold. uSync never handles that money, so there's no cap.
 ListedCents = Annotated[int, Field(ge=0, le=2_147_483_647)]
 ProfilePublicId = Annotated[str, Field(min_length=1, max_length=64)]
-SkillLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+# A listed tournament from before these were fixed can have others.
+SkillLevel = Literal["Novice", "Amateur", "Expert", "Agent", "Master", "Challenger"]
 
 
 class EventSetupFields(EventFields):
     """What every form that posts or converts an event has, each field checked on its own."""
 
-    host_profile: ProfilePublicId | None = None
     game_title: GameDetailKey | None = None
     game_mode: GameDetailKey | None = None
     platform: PlatformKey | None = None
@@ -77,7 +77,13 @@ class EventSetupFields(EventFields):
     best_of: BestOf | None = None
 
 
-class HostedSetupFields(MoneySettings, EventSetupFields):
+class HostProfileFields(EventFields):
+    """Who an event is posted or converted by. One uSync staff post has no host profile."""
+
+    host_profile: ProfilePublicId | None = None
+
+
+class HostedSetupFields(MoneySettings, HostProfileFields, EventSetupFields):
     """What a host settles for uSync to run their event, whether they publish or convert it."""
 
     # Looser than what a hosted event may charge, which publishing and converting check: the form
@@ -96,7 +102,23 @@ class HostedSetupFields(MoneySettings, EventSetupFields):
     signup_form: SignupForm | None = None
 
 
-class SharedDraftFields(EventSetupFields):
+class EventFactFields(EventSetupFields):
+    """What a form has for an event of any kind, new or already posted."""
+
+    name: EventName | None = None
+    description: EventDescription | None = None
+    game: GameKey | None = None
+    # Needs its UTC offset, or publishing couldn't tell whether it has passed.
+    starts_at: DraftStart | None = None
+
+
+class SharedEventFields(EventFactFields):
+    """What a form has for a new event of any kind, listed or hosted. Unset fields are missing."""
+
+    event_type: DraftEventType | None = None
+
+
+class SharedDraftFields(HostProfileFields, SharedEventFields):
     """
     The fields of a Draft Event's form that both listed and hosted events use, each checked on its
     own. Unset fields aren't filled in yet. Keys it doesn't have are ignored, so an old draft can
@@ -104,12 +126,6 @@ class SharedDraftFields(EventSetupFields):
     """
 
     hosting: Hosting | None = None
-    event_type: DraftEventType | None = None
-    name: EventName | None = None
-    description: EventDescription | None = None
-    game: GameKey | None = None
-    # Needs its UTC offset, or publishing couldn't tell whether it has passed.
-    starts_at: DraftStart | None = None
 
 
 class HostedFormFields(AddressFields, HostedSetupFields, SharedDraftFields):
@@ -122,19 +138,35 @@ class HostedDraftFields(PickedAddressFields, HostedFormFields):
     """What publishing a hosted event reads from a draft."""
 
 
-class ListedFormFields(AddressFields, SharedDraftFields):
-    """What a host fills in for a listed event."""
+class ListedFactFields(AddressFields, EventFactFields):
+    """What a form has for a listed event, whoever fills it in and whether or not it's posted yet."""
 
     external_url: ExternalUrl | None = None
     entry_fee_cents: ListedCents | None = None
     prize_cents: ListedCents | None = None
     prize_basis: PrizeBasis | None = None
     regions: list[Region] | None = Field(default=None, max_length=9)
-    skills: list[SkillLabel] | None = Field(default=None, max_length=20)
-    end_date: LastDay | None = None
+    skills: list[SkillLevel] | None = Field(default=None, max_length=6)
+    end_date: EventDay | None = Field(
+        default=None,
+        description="Needed for a LAN or convention. A tournament without one is over once it"
+        " starts, and one with it needs its `timezone` too",
+    )
 
 
-class ListedDraftFields(PickedAddressFields, ListedFormFields):
+class ListedEventFields(ListedFactFields, SharedEventFields):
+    """What a new listed event's form has, whether a host or uSync staff fill it in."""
+
+
+class ListedFormFields(ListedEventFields, SharedDraftFields):
+    """What a host fills in for a listed event."""
+
+
+class PickedListedFields(PickedAddressFields, ListedEventFields):
+    """ListedEventFields with the match picked for the address: what posting a listed event reads."""
+
+
+class ListedDraftFields(PickedListedFields, ListedFormFields):
     """What publishing a listed event reads from a draft."""
 
 
