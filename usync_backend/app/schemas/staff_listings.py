@@ -16,8 +16,8 @@ class StaffListingFields(ListedEventFields):
 
     reference: MatchReference | None = Field(
         default=None,
-        description="The match picked for `address`, from POST /admin/addresses/search. Without one, the"
-        " city, state and timezone are entered by hand",
+        description="The match picked for `address`, from POST /admin/addresses/search. Without one,"
+        " the city, state and timezone are entered by hand",
     )
     state: StateOrProvince | None = Field(
         default=None, description="Two letters, of a state or a Canadian province"

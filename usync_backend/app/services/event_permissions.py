@@ -698,7 +698,7 @@ async def require_staff_action(
     action: Literal["post_unowned_event", "search_addresses_as_staff"],
     db: AsyncSession,
 ) -> None:
-    """For an action that isn't on one event, so being uSync staff is the only role that counts."""
+    """For an action on no existing event, so being uSync staff is the only role that counts."""
 
     staff_roles, money_access = await _staff(user_id, db)
     require(Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=False), action)
