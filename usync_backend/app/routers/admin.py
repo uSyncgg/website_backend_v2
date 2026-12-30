@@ -131,8 +131,8 @@ async def adminPostListing(
     after_commit: AfterCommit = Depends(get_after_commit),
 ) -> PublishedEventView:
     """
-    Posts a listed LAN or convention, live at once, with no owner and no host profile. It can
-    already be underway, but not over. Upload its images afterwards, with
+    Posts a listed LAN, convention, tournament or league, live at once, with no owner and no host
+    profile. It can already be underway, but not over. Upload its images afterwards, with
     PUT /events/{event_id}/images/{image}. A 422 lists every problem in `errors`, each with the field
     it's on, and posts nothing; one on `allowDuplicate` names an event with the same name, game and
     type. 503 if the address search is down. Audit logged.

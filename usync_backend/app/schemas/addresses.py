@@ -125,7 +125,8 @@ class AddressFields(EventFields):
         Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_ADDRESS_LENGTH)]
         | None
     ) = None
-    # Entered by hand when the address can't be found. A picked match has its own, and wins.
+    # Entered by hand when the address can't be found. A picked match has its own, and wins. A
+    # listed tournament has no address, but uses the timezone for its last day.
     city: City | None = None
     state: State | None = None
     timezone: Timezone | None = None

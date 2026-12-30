@@ -159,7 +159,15 @@ class TournamentOut(InformationPage):
     # Both empty for a hosted tournament.
     regions: list[Region]
     skills: list[str]
+    details: list[str] = Field(
+        description="What uSync wrote of a listed event, or else its description and team size"
+    )
+    fee_details: list[str] = Field(
+        description="What uSync wrote of a listed event's cost, or else its entry fee and prize"
+    )
     starts_at: datetime
+    end_date: date | None = Field(description="Its last day, in `timezone`. Null if it doesn't say")
+    timezone: str | None
     # Per player. 0 is free, and null is a tournament that doesn't say.
     entry_fee_cents: int | None
     # Null with a basis is a prize pool that entry fees pay for, so it has no set amount.

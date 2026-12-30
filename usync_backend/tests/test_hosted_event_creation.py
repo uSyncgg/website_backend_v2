@@ -11,6 +11,9 @@ from tests.support.hosted_events import event_page, post_event, posted
 from tests.support.listings import create_league_parent
 from tests.support.passes import create_lan
 from tests.support.responses import assert_refused, assert_refused_for, json_object
+from tests.support.tournaments import ONLY_CALL_OF_DUTY
+
+ROCKET_LEAGUE = {"game": "rocket_league"}
 
 
 @pytest.mark.parametrize(
@@ -18,7 +21,10 @@ from tests.support.responses import assert_refused, assert_refused_for, json_obj
     [
         ({"game": "halo"}, "Pick which Halo game."),
         ({"game": "halo", "gameTitle": "black_ops_7"}, "Pick which Halo game."),
-        ({"gameMode": "hardpoint"}, "Rocket League doesn't have modes to pick from yet."),
+        (
+            ROCKET_LEAGUE | {"gameMode": "hardpoint"},
+            "Rocket League doesn't have modes to pick from yet.",
+        ),
         ({"format": "ladder"}, "Pick one of the bracket formats offered."),
     ],
     ids=[
@@ -33,7 +39,7 @@ async def test_an_event_with_impossible_game_details_is_refused(
 ):
     host = await create_account("host")
 
-    refused = await post_event(client, host, **settings)
+    refused = await post_event(client, host, eventType="lan", **settings)
 
     assert_refused(refused, 422, detail)
 
@@ -85,7 +91,12 @@ async def test_a_created_event_shows_its_game_game_title_and_team_size_by_name(
     host = await create_account("host")
 
     public_id = await posted(
-        client, host, game="halo", gameTitle="halo_combat_evolved", teamSize="2v2"
+        client,
+        host,
+        eventType="lan",
+        game="halo",
+        gameTitle="halo_combat_evolved",
+        teamSize="2v2",
     )
 
     page = await event_page(client, public_id)
@@ -147,14 +158,19 @@ ENTRY_FUNDED = {"prizeFunding": "entry_funded", "entryFeeCents": 500, "payoutStr
 @pytest.mark.parametrize(
     ("settings", "field", "message"),
     [
-        ({"game": "chess"}, "game", "Pick one of the supported games."),
         (
-            {"gameTitle": "halo_3"},
+            {"eventType": "lan", "game": "chess"},
+            "game",
+            "Pick one of the supported games.",
+        ),
+        ({"game": "halo", "gameTitle": "halo_3"}, "game", ONLY_CALL_OF_DUTY),
+        (
+            ROCKET_LEAGUE | {"eventType": "lan", "gameTitle": "halo_3"},
             "gameTitle",
             "Rocket League doesn't have titles to pick from.",
         ),
         (
-            {"ruleset": "cdl"},
+            ROCKET_LEAGUE | {"eventType": "lan", "ruleset": "cdl"},
             "ruleset",
             "Rocket League doesn't have rulesets to pick from yet.",
         ),
@@ -205,6 +221,7 @@ ENTRY_FUNDED = {"prizeFunding": "entry_funded", "entryFeeCents": 500, "payoutStr
     ],
     ids=[
         "unknown game",
+        "tournament for another game",
         "game title for a game without titles",
         "ruleset for a game without rulesets",
         "ruleset of a game title that wasn't picked",

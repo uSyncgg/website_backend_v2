@@ -133,12 +133,20 @@ def _refuse_if_over(form: PickedStaffListingFields) -> None:
         _refuse_if_league_over(form)
         return
     timezone = lan_address.timezone_of(form)
-    if form.starts_at is None or form.end_date is None or timezone is None:
+    if form.end_date is None and form.event_type != "tournament":
+        # Its last day is missing, which is already a problem.
+        return
+    if form.starts_at is None or (form.end_date is not None and timezone is None):
         return
     # Not stored: the lifecycle module decides from an event's dates.
     dates = Events(starts_at=form.starts_at, end_date=form.end_date, timezone=timezone)
     if lifecycle.is_past_listed_event(dates):
-        raise InvalidFields.one("endDate", "This event is already over.")
+        raise InvalidFields.one(
+            "endDate",
+            "This event is already over."
+            if form.end_date
+            else "This tournament has already started. Add its last day if it isn't over yet.",
+        )
 
 
 def _refuse_if_league_over(form: PickedStaffListingFields) -> None:

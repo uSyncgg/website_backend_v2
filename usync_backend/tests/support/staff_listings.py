@@ -6,7 +6,12 @@ import httpx
 
 from tests.support.accounts import Account
 from tests.support.address_search import reference_to, search_address_as_staff
-from tests.support.event_drafts import LISTED, LISTED_CONVENTION, LISTED_LAN
+from tests.support.event_drafts import (
+    LISTED,
+    LISTED_CONVENTION,
+    LISTED_LAN,
+    LISTED_TOURNAMENT,
+)
 from tests.support.responses import json_object
 
 
@@ -30,6 +35,7 @@ STAFF_LEAGUE: dict[str, Any] = {
     "seasons": ["fall"],
     "feeDetails": ["Team Fee: $100"],
 }
+STAFF_TOURNAMENT = _as_staff_send(LISTED_TOURNAMENT)
 BY_HAND = {"city": "Columbus", "state": "OH", "timezone": "America/New_York"}
 
 

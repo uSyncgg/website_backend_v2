@@ -79,7 +79,7 @@ class Events(Base):
     # With its leading slash.
     path: Mapped[str | None] = mapped_column(Text)
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The last day at the venue, in `timezone` (an IANA name, such as America/New_York).
+    # The last day, in `timezone` (an IANA name, such as America/New_York), which is a LAN's venue's.
     end_date: Mapped[date | None] = mapped_column()
     timezone: Mapped[str | None] = mapped_column(Text)
     team_size: Mapped[int | None] = mapped_column()
@@ -303,7 +303,7 @@ class TournamentEvents(Base):
     platform: Mapped[str] = mapped_column(
         Text, default="pc_allowed", server_default=text("'pc_allowed'")
     )
-    # In each site's own words, as every site names its skill levels differently.
+    # Each a SkillLevel (schemas/event_drafts.py), but older tournaments can have others.
     skills: Mapped[list[str]] = mapped_column(ARRAY(Text))
 
     __table_args__ = (

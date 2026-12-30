@@ -63,7 +63,8 @@ LastDay = Annotated[date, AfterValidator(within_supported_years)]
 # What a listed event's money columns can hold. uSync never handles that money, so there's no cap.
 ListedCents = Annotated[int, Field(ge=0, le=2_147_483_647)]
 ProfilePublicId = Annotated[str, Field(min_length=1, max_length=64)]
-SkillLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+# A listed tournament from before these were fixed can have others.
+SkillLevel = Literal["Novice", "Amateur", "Expert", "Agent", "Master", "Challenger"]
 
 
 class EventSetupFields(EventFields):
@@ -140,8 +141,12 @@ class ListedEventFields(AddressFields, SharedEventFields):
     prize_cents: ListedCents | None = None
     prize_basis: PrizeBasis | None = None
     regions: list[Region] | None = Field(default=None, max_length=9)
-    skills: list[SkillLabel] | None = Field(default=None, max_length=20)
-    end_date: LastDay | None = None
+    skills: list[SkillLevel] | None = Field(default=None, max_length=6)
+    end_date: LastDay | None = Field(
+        default=None,
+        description="Needed for a LAN or convention. A tournament without one is over once it"
+        " starts, and one with it needs its `timezone` too",
+    )
 
 
 class ListedFormFields(ListedEventFields, SharedDraftFields):

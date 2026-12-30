@@ -13,6 +13,7 @@ from tests.support.event_drafts import (
     LISTED_TOURNAMENT,
     pick_first_match,
     publish_draft,
+    save,
     start_draft,
     start_outdated_draft,
 )
@@ -20,8 +21,10 @@ from tests.support.event_images import DEFAULT_BANNER, LAN_HEADER, OTHER_HEADER
 from tests.support.fake_nominatim import CONVENTION_CENTER_ADDRESS
 from tests.support.fake_openai import FakeOpenAI
 from tests.support.hosted_events import posted
+from tests.support.information_pages import TOURNAMENT_PAGE
 from tests.support.passes import create_lan
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
+from tests.support.tournaments import ONLY_CALL_OF_DUTY, make_older_tournament
 
 # A host publishing a Draft Event as a listed event, which is live right away.
 
@@ -52,8 +55,7 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
         LISTED_TOURNAMENT
         | {
             "description": "Bring a pad.",
-            "game": "halo",
-            "gameTitle": "halo_combat_evolved",
+            "gameMode": "hardpoint",
             "platform": "console_only",
             "entryFeeCents": 60_000,
             "prizeCents": 100_000,
@@ -71,21 +73,25 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
         "bracket_public_id": None,
         "name": "Friday Cup",
         "description": "Bring a pad.",
+        "details": ["Bring a pad.", "3v3"],
+        "fee_details": ["$600.00 per player", "$1,000.00 prize pool, based on entrants"],
         "host": {
             "type": "host",
             "username": host.username,
             "public_id": host.profile_public_id,
             "profile_picture": None,
         },
-        "game": "Halo",
-        "game_title": "Halo: Combat Evolved",
-        "game_mode": None,
+        "game": "Call of Duty",
+        "game_title": "Black Ops 7",
+        "game_mode": "Hardpoint",
         "platform": "console_only",
         "team_size": "3v3",
         "best_of": 5,
         "regions": ["NA", "EU"],
         "skills": ["Amateur"],
         "starts_at": "2030-01-05T03:00:00Z",
+        "end_date": None,
+        "timezone": None,
         "entry_fee_cents": 60_000,
         "entry_fee_text": None,
         "prize_text": None,
@@ -98,8 +104,8 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
         "verified": False,
         "stage": "upcoming",
         "path": "/friday-cup",
-        "seo_title": "Friday Cup - Halo",
-        "seo_description": "3v3 Halo tournament, January 4, 2030. Bring a pad.",
+        "seo_title": "Friday Cup - Call of Duty",
+        "seo_description": "3v3 Call of Duty tournament, January 4, 2030. Bring a pad.",
     }
 
 
@@ -110,9 +116,8 @@ async def test_a_listed_tournament_can_leave_out_its_game_mode(
     client: httpx.AsyncClient, picked: dict[str, str], shown: str | None
 ):
     host = await create_account("host")
-    game = {"game": "call_of_duty", "gameTitle": "black_ops_7"}
 
-    await publish(client, host, LISTED_TOURNAMENT | game | picked)
+    await publish(client, host, LISTED_TOURNAMENT | picked)
 
     page = json_object(await client.get("/events/tournaments/friday-cup/information"))
     assert page["game_mode"] == shown
@@ -228,7 +233,7 @@ async def test_fields_that_dont_fit_a_listed_tournament_are_ignored(client: http
         "guaranteeCents": 150,
         "admins": ["not-a-profile"],
     }
-    lan_only = {"address": "x" * 301, "endDate": "2020-01-01"}
+    lan_only = {"address": "x" * 301, "city": "x" * 301}
     draft_id = await ready_outdated_draft(
         host,
         LISTED_TOURNAMENT
@@ -301,7 +306,7 @@ async def test_every_wrong_field_is_reported_at_once(
         | {
             "name": "   ",
             "startsAt": "2020-01-01T18:00:00Z",
-            "game": "call_of_duty",
+            "gameTitle": "halo_3",
             "gameMode": "slayer",
             "teamSize": "4v3",
             "bestOf": 2,
@@ -398,3 +403,113 @@ async def test_listed_events_count_toward_the_event_limit(
     refused = await publish_draft(client, host, await ready_draft(client, host, LISTED))
 
     assert_refused(refused, 409, "An account can have up to 2 published events.")
+
+
+# ---- tournaments -----------------------------------------------------------------------
+
+
+async def test_a_listed_tournament_keeps_its_last_day_and_timezone(client: httpx.AsyncClient):
+    host = await create_account("host")
+
+    await publish(
+        client, host, LISTED_TOURNAMENT | {"endDate": "2030-01-05", "timezone": "America/New_York"}
+    )
+
+    page = json_object(await client.get(TOURNAMENT_PAGE))
+    assert (page["end_date"], page["timezone"]) == ("2030-01-05", "America/New_York")
+    assert page["seo_description"] == "3v3 Call of Duty tournament, January 4 - 5, 2030."
+
+
+async def test_a_listed_tournament_without_a_last_day_still_keeps_its_timezone(
+    client: httpx.AsyncClient,
+):
+    host = await create_account("host")
+
+    await publish(client, host, LISTED_TOURNAMENT | {"timezone": "Europe/London"})
+
+    page = json_object(await client.get(TOURNAMENT_PAGE))
+    assert (page["end_date"], page["timezone"]) == (None, "Europe/London")
+    # Already the 5th there when it starts.
+    assert page["seo_description"] == "3v3 Call of Duty tournament, January 5, 2030."
+
+
+@pytest.mark.parametrize(
+    ("last_day", "field", "message"),
+    [
+        (
+            {"endDate": "2030-01-03", "timezone": "America/New_York"},
+            "endDate",
+            "The event can't end before the day it starts.",
+        ),
+        # The 4th in New York, but the 5th here.
+        (
+            {"endDate": "2030-01-04", "timezone": "Europe/London"},
+            "endDate",
+            "The event can't end before the day it starts.",
+        ),
+        ({"endDate": "2030-01-05"}, "timezone", "Pick the timezone the last day is in."),
+    ],
+    ids=["before it starts", "before it starts in its timezone", "no timezone"],
+)
+async def test_a_tournaments_last_day_has_to_fit(
+    client: httpx.AsyncClient, last_day: dict[str, str], field: str, message: str
+):
+    assert_refused_for(await refusal(client, LISTED_TOURNAMENT | last_day), {field: message})
+
+
+async def test_a_tournament_switched_away_and_back_publishes_what_was_saved(
+    client: httpx.AsyncClient,
+):
+    host = await create_account("host")
+    last_day = {"endDate": "2030-01-05", "timezone": "America/New_York"}
+    draft_id = await ready_draft(client, host, LISTED_TOURNAMENT | last_day)
+
+    for switch in (
+        {"eventType": "lan"},
+        {"hosting": "hosted"},
+        {"eventType": "convention", "hosting": "listed"},
+        {"eventType": "tournament"},
+    ):
+        json_object(await save(client, host, draft_id, **switch))
+    json_object(await publish_draft(client, host, draft_id))
+
+    page = json_object(await client.get(TOURNAMENT_PAGE))
+    assert (page["end_date"], page["timezone"]) == ("2030-01-05", "America/New_York")
+    assert (page["skills"], page["regions"], page["best_of"]) == (["Amateur"], ["NA", "EU"], 5)
+
+
+async def test_listed_tournaments_are_only_for_call_of_duty(client: httpx.AsyncClient):
+    refused = await refusal(client, LISTED_TOURNAMENT | {"game": "halo", "gameTitle": "halo_3"})
+
+    assert_refused_for(refused, {"game": ONLY_CALL_OF_DUTY})
+
+
+async def test_a_listed_tournament_can_be_for_every_skill_level(client: httpx.AsyncClient):
+    host = await create_account("host")
+    levels = ["Novice", "Amateur", "Expert", "Agent", "Master", "Challenger"]
+
+    await publish(client, host, LISTED_TOURNAMENT | {"skills": levels})
+
+    assert json_object(await client.get(TOURNAMENT_PAGE))["skills"] == levels
+
+
+async def test_a_skill_level_saved_before_they_were_fixed_is_refused(client: httpx.AsyncClient):
+    host = await create_account("host")
+    draft_id = await ready_outdated_draft(host, LISTED_TOURNAMENT | {"skills": ["Amateur", "Pro"]})
+
+    refused = await publish_draft(client, host, draft_id)
+
+    assert_refused_for(
+        refused, {"skills": "The saved skills isn't accepted any more. Enter it again."}
+    )
+
+
+async def test_a_tournament_listed_before_these_rules_reads_as_it_did(client: httpx.AsyncClient):
+    host = await create_account("host")
+    published = await publish(client, host, LISTED_TOURNAMENT)
+    await make_older_tournament(published["id"], game="halo", skills=["8s", "Bronze"])
+
+    page = json_object(await client.get(TOURNAMENT_PAGE))
+
+    assert (page["game"], page["skills"], page["stage"]) == ("Halo", ["8s", "Bronze"], "upcoming")
+    assert (page["end_date"], page["timezone"]) == (None, None)

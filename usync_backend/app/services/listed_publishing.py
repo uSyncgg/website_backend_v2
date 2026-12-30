@@ -17,7 +17,12 @@ from app.models.host_data import (
     TournamentEvents,
 )
 from app.schemas.brackets import DEFAULT_PLATFORM
-from app.schemas.event_drafts import DraftEventType, ListedDraftFields, PickedListedFields
+from app.schemas.event_drafts import (
+    DraftEventType,
+    ListedDraftFields,
+    PickedListedFields,
+    SkillLevel,
+)
 from app.schemas.leagues import LeagueFields
 from app.services import event_identity, event_posting, lan_address, league_details, lookups
 from app.services.event_dates import is_after_last_day
@@ -78,7 +83,7 @@ class _MatchSettings:
     picked: lookups.PickedGame
     best_of: int
     regions: list[Region]
-    skills: list[str]
+    skills: list[SkillLevel]
 
 
 async def publish_listed_event(
@@ -213,14 +218,26 @@ def _place(form: PickedListedFields, starts_at: datetime | None) -> _Place:
     with problems.gathering():
         end_date = required(form.end_date, "endDate", "Pick the event's last day.")
     problems.raise_if_any()
-    if starts_at and is_after_last_day(end_date, address.timezone, starts_at):
-        raise InvalidFields.one("endDate", "The event can't end before the day it starts.")
+    _refuse_end_before_start(end_date, address.timezone, starts_at)
     return _Place(address, end_date)
+
+
+def _refuse_end_before_start(end_date: date, timezone: str, starts_at: datetime | None) -> None:
+    if starts_at and is_after_last_day(end_date, timezone, starts_at):
+        raise InvalidFields.one("endDate", "The event can't end before the day it starts.")
+
+
+def _check_optional_last_day(form: PickedListedFields) -> None:
+    if form.end_date is None:
+        return
+    timezone = required(form.timezone, "timezone", "Pick the timezone the last day is in.")
+    _refuse_end_before_start(form.end_date, timezone, form.starts_at)
 
 
 async def _match_settings(form: PickedListedFields, db: AsyncSession) -> _MatchSettings:
     problems = FieldProblems()
     with problems.gathering():
+        event_posting.check_tournament_game(form)
         picked = await lookups.resolve_listed_game(form.game, form.game_title, form.game_mode, db)
     with problems.gathering():
         best_of = event_posting.odd_best_of(form.best_of)
@@ -263,6 +280,8 @@ async def _check_tournament(form: PickedListedFields, db: AsyncSession) -> TypeD
         team_size = event_posting.players_per_side(form.team_size)
     with problems.gathering():
         settings = await _match_settings(form, db)
+    with problems.gathering():
+        _check_optional_last_day(form)
     problems.raise_if_any()
     picked = settings.picked
 
@@ -277,7 +296,14 @@ async def _check_tournament(form: PickedListedFields, db: AsyncSession) -> TypeD
             skills=settings.skills,
         )
 
-    return TypeDetails("tournament", new_row, game_id=picked.game.id, team_size=team_size)
+    return TypeDetails(
+        "tournament",
+        new_row,
+        game_id=picked.game.id,
+        team_size=team_size,
+        end_date=form.end_date,
+        timezone=form.timezone,
+    )
 
 
 async def _check_league(form: PickedListedFields, db: AsyncSession) -> TypeDetails:
@@ -311,7 +337,10 @@ _PLAYED = frozenset({"game", "teamSize"})
 _IN_PERSON = lan_address.FORM_KEYS | {"endDate"}
 _TYPES: dict[DraftEventType | None, _ListedType] = {
     "tournament": _ListedType(
-        _PLAYED | {"gameTitle", "gameMode", "platform", "bestOf", "regions", "skills"},
+        _PLAYED
+        | {"gameTitle", "gameMode", "platform", "bestOf", "regions", "skills"}
+        # An online event's timezone is the one its last day is in.
+        | {"endDate", "timezone"},
         _check_tournament,
     ),
     "lan": _ListedType(_PLAYED | _IN_PERSON, _check_lan),

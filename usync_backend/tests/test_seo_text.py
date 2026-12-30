@@ -52,8 +52,8 @@ async def test_a_listed_tournament_has_no_place(client: httpx.AsyncClient):
 
     # It starts at 3 in the morning on the 5th in UTC.
     assert await seo_at(client, TOURNAMENT_PAGE) == (
-        "Friday Cup - Rocket League",
-        "3v3 Rocket League tournament, January 4, 2030. Bring a pad.",
+        "Friday Cup - Call of Duty",
+        "3v3 Call of Duty tournament, January 4, 2030. Bring a pad.",
     )
 
 
@@ -155,12 +155,12 @@ async def test_the_text_follows_the_hosts_edits(client: httpx.AsyncClient):
     json_object(delayed)
 
     assert before == (
-        "Friday Cup - Rocket League",
-        "4v4 Rocket League tournament, January 1, 2030. Bring a pad.",
+        "Friday Cup - Call of Duty",
+        "4v4 Call of Duty tournament, January 1, 2030. Bring a pad.",
     )
     assert await seo_at(client, TOURNAMENT_PAGE) == (
-        "Saturday Cup - Rocket League",
-        "4v4 Rocket League tournament, January 2, 2030. Pads provided.",
+        "Saturday Cup - Call of Duty",
+        "4v4 Call of Duty tournament, January 2, 2030. Pads provided.",
     )
 
 

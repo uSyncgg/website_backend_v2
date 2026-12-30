@@ -40,7 +40,9 @@ class PostingRules:
 
 
 HOSTS = PostingRules(frozenset({"tournament", "lan", "convention"}), can_have_started=False)
-STAFF = PostingRules(frozenset({"lan", "convention", "league"}), can_have_started=True)
+STAFF = PostingRules(
+    frozenset({"tournament", "lan", "convention", "league"}), can_have_started=True
+)
 
 _PLURALS: dict[str, str] = {
     "league": "Leagues",
@@ -193,6 +195,13 @@ def _event_type(event_type: str | None, rules: PostingRules) -> str:
     if event_type not in rules.types:
         raise InvalidFields.one("eventType", f"{_PLURALS[event_type]} can't be posted yet.")
     return event_type
+
+
+def check_tournament_game(form: NewEventForm) -> None:
+    """Refuses a tournament for a game uSync has no tournaments section for."""
+
+    if form.event_type == "tournament" and form.game not in (None, "call_of_duty"):
+        raise InvalidFields.one("game", "Only Call of Duty tournaments can be posted for now.")
 
 
 def _refuse_past_start(starts_at: datetime) -> None:
