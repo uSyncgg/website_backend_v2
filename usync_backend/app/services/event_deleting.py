@@ -24,8 +24,8 @@ from app.services.notifications import notify
 # so the money history stays whole. The bracket uSync staff built for a listed LAN can also be
 # deleted on its own.
 #
-# can_delete asks the same checks as the deletes, so an event page's canDelete can't disagree. So does
-# deleting an account or host profile, which takes along only what its owner could delete.
+# can_delete and can_delete_whole ask the same checks as the deletes, so a canDelete can't disagree.
+# So does deleting an account or host profile, which takes along only what its owner could delete.
 
 HELD_MONEY = (
     "Money has been paid into this event, so it can't be deleted. Refunding it doesn't change that."
@@ -104,8 +104,19 @@ async def can_delete(actor: permissions.Actor, event: BracketEvents, db: AsyncSe
             )
             await _require_no_bracket_money(event, db)
         else:
-            target = EventAndBracket(event.event, event)
-            await _require_deletable(actor, target, permissions.deleting(actor), db, lock=False)
+            return await can_delete_whole(actor, EventAndBracket(event.event, event), db)
+    except DomainError:
+        return False
+    return True
+
+
+async def can_delete_whole(
+    actor: permissions.Actor, target: EventAndBracket, db: AsyncSession
+) -> bool:
+    """Whether delete_event would work now for the account."""
+
+    try:
+        await _require_deletable(actor, target, permissions.deleting(actor), db, lock=False)
     except DomainError:
         return False
     return True

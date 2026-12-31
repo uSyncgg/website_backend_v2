@@ -33,7 +33,7 @@ from app.schemas.events import (
     XpsOut,
 )
 from app.schemas.listing_edits import SentListingEdit
-from app.schemas.own_listings import OwnListingsOut
+from app.schemas.own_listings import ListedGroup, OwnListingsOut
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
 from app.services.event_converting import (
     ConversionStartView,
@@ -164,6 +164,7 @@ async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LansOut]:
 
 @router.get("/listed", response_model=OwnListingsOut)
 async def own_listed_events(
+    only: ListedGroup | None = None,
     cursor: str | None = None,
     limit: int = Query(50, ge=1, le=50),
     claims: LoginClaims = Depends(verify_supabase_jwt),
@@ -173,10 +174,11 @@ async def own_listed_events(
     The signed in account's own listed events, a page at a time: current ones, then Past and
     Cancelled ones. The hosted ones are at GET /brackets/hosting.
 
-    ::param cursor the previous page's nextCursor
+    ::param only current ones, or finished ones: Past and Cancelled. Both if left out
+    ::param cursor the previous page's nextCursor, for the same `only`
     """
 
-    return await own_listings(claims["sub"], db, cursor=cursor, limit=limit)
+    return await own_listings(claims["sub"], db, only=only, cursor=cursor, limit=limit)
 
 
 @router.get("/lans/{path}/information", response_model=LanInformationOut)

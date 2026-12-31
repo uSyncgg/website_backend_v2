@@ -1,11 +1,15 @@
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import Field
 
 from app.schemas.brackets import CamelModel
 from app.schemas.event_drafts import DraftEventType
 from app.services.stage_names import ListedStage
+
+# "finished" is Completed and Cancelled ones.
+ListedGroup = Literal["current", "finished"]
 
 
 class OwnListingOut(CamelModel):
@@ -26,6 +30,17 @@ class OwnListingOut(CamelModel):
         description="With its leading slash. A league's is under its game's leagues. A listed"
         " tournament has one before it has a page"
     )
+    paid_passes: int = Field(
+        description="How many are paid and not refunded. uSync staff refund them if it's cancelled"
+    )
+    can_edit: bool
+    can_convert: bool = Field(description="To a hosted event")
+    cant_convert_reason: str | None = Field(
+        description="Set for a LAN that could convert but for its passes or staff-built bracket."
+        " Null for any other event that can't"
+    )
+    can_cancel: bool
+    can_delete: bool
 
 
 class OwnListingsOut(CamelModel):

@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from typing import Literal, NamedTuple, TypedDict, Unpack
@@ -407,6 +407,16 @@ async def find_event(event_id: str, db: AsyncSession) -> EventAndBracket | None:
         )
     ).first()
     return EventAndBracket(found[0], found[1]) if found else None
+
+
+async def with_brackets(events: Sequence[Events], db: AsyncSession) -> list[EventAndBracket]:
+    """The events, already loaded, each with its bracket if it has one, in the same order."""
+
+    brackets = await db.scalars(
+        select(BracketEvents).where(BracketEvents.event_id.in_([event.id for event in events]))
+    )
+    bracket_of_event = {bracket.event_id: bracket for bracket in brackets}
+    return [EventAndBracket(event, bracket_of_event.get(event.id)) for event in events]
 
 
 async def lock_event(

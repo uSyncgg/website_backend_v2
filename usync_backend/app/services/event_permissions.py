@@ -710,11 +710,26 @@ async def locked_whole_event(
 async def actor_on_whole(user_id: str, target: EventAndBracket, db: AsyncSession) -> Actor:
     """actor_for, for an event with or without a bracket."""
 
-    if target.bracket is not None:
-        return await actor_for(user_id, target.bracket, db)
-    staff_roles, money_access = await _staff(user_id, db)
-    roles = staff_roles | _owner_roles(user_id, target.event)
-    return Actor(user_id, roles, money_access, on_listed_lan_bracket=False)
+    return (await actors_on_whole(user_id, [target], db))[target.event.id]
+
+
+async def actors_on_whole(
+    user_id: str, targets: Collection[EventAndBracket], db: AsyncSession
+) -> dict[uuid.UUID, Actor]:
+    """actor_on_whole for many events (a list page), by the events' own ids."""
+
+    brackets = [target.bracket for target in targets if target.bracket is not None]
+    on_brackets = await actors_for(user_id, brackets, db) if brackets else {}
+    actors = {bracket.event_id: on_brackets[bracket.id] for bracket in brackets}
+    if len(actors) < len(targets):
+        staff_roles, money_access = await _staff(user_id, db)
+        for target in targets:
+            if target.bracket is None:
+                roles = staff_roles | _owner_roles(user_id, target.event)
+                actors[target.event.id] = Actor(
+                    user_id, roles, money_access, on_listed_lan_bracket=False
+                )
+    return actors
 
 
 async def require_on_whole(
