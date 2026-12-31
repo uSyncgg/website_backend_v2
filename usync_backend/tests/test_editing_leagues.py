@@ -706,6 +706,18 @@ async def test_a_staff_edit_of_a_league_is_logged_and_its_owner_told(
         "old_league_parent": None,
         "new_league_parent": parent["id"],
     }
+    page = {"event_path": "/games/halo/leagues/autumn-league"}
     assert await told_of_staff(client, owner) == [
-        about | {"summary": "uSync staff edited Autumn League."}
+        about | page | {"summary": "uSync staff edited Autumn League."}
     ]
+
+
+async def test_a_staff_edit_that_moves_a_league_to_another_game_links_to_its_new_page(
+    client: httpx.AsyncClient, staff: Account, owner: Account
+):
+    league = await owned_league(owner)
+
+    json_object(await edit_listing(client, staff, league, game="valorant"))
+
+    [told] = await told_of_staff(client, owner)
+    assert told["event_path"] == "/games/Valorant/leagues/autumn-league"

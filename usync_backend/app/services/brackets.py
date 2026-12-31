@@ -100,7 +100,7 @@ from app.services.event_page_paths import event_page_path
 from app.services.lan_address import LanAddress
 from app.services.listing_values import listing_values
 from app.services.naming import joined_names, moderate_name, new_public_id
-from app.services.notifications import notify
+from app.services.notifications import about_event, notify
 from app.services.paging import StartAndId, read_page
 from app.services.seo_text import seo_text
 
@@ -2470,7 +2470,7 @@ async def admin_reset_bracket(staff: LoginClaims, public_id: str, db: AsyncSessi
         )
     if not access.is_listed_lan_bracket(event):
         # The reset itself writes the audit log (bracket_resets).
-        staff_changes.tell_owner(
+        await staff_changes.tell_owner(
             EventAndBracket(event.event, event), "event_bracket_reset", staff["sub"], db
         )
     await _throw_away_bracket(event, bracket, db, staff=staff)
@@ -2658,8 +2658,7 @@ async def respond_admin_invite(
             [event.event.user_id],
             "admin_joined",
             {
-                "event_id": event.public_id,
-                "event_name": facts_of(event).name,
+                **await about_event(EventAndBracket(event.event, event), db),
                 "player": me.username,
             },
         )
