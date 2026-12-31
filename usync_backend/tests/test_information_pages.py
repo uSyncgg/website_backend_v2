@@ -5,6 +5,7 @@ import pytest
 
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.completed_events import complete_event
+from tests.support.converting import listed_tournament
 from tests.support.event_images import DEFAULT_BANNER, LAN_HEADER, OTHER_HEADER
 from tests.support.event_records import stored_bracket
 from tests.support.hosted_events import (
@@ -22,6 +23,7 @@ from tests.support.listed_brackets import create_bracket
 from tests.support.money import fund_wallet
 from tests.support.passes import add_tier, create_lan
 from tests.support.responses import json_object
+from tests.support.staff_listings import STAFF_TOURNAMENT, post_listing
 from tests.support.whole_events import cancel
 
 # A LAN's or tournament's information page, found by its path however the event is hosted. What a
@@ -73,6 +75,14 @@ async def test_a_hosted_lan_has_an_information_page(client: httpx.AsyncClient):
         "seo_description": "4v4 Rocket League LAN in Toledo, OH, January 1, 2030."
         " Bring a pad. Doors open at 9.",
         "usync_pass": False,
+        "passes_on_sale": False,
+        "team_size": "4v4",
+        "staff_fee_details": [],
+        "entry_fee_cents": 500,
+        "entry_fee_text": None,
+        "prize_cents": None,
+        "prize_basis": "entrant_based",
+        "prize_text": None,
     }
 
 
@@ -131,6 +141,7 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
             "public_id": host.profile_public_id,
             "profile_picture": None,
         },
+        "has_owner": True,
         "game": "Call of Duty",
         "game_title": "Black Ops 7",
         "game_mode": "Hardpoint",
@@ -141,6 +152,7 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
         "skills": [],
         "details": ["Bring a pad.", "4v4"],
         "fee_details": ["$5.00 per player", "Prize pool based on entrants"],
+        "staff_fee_details": [],
         "starts_at": "2030-01-01T18:00:00Z",
         "end_date": None,
         "timezone": None,
@@ -162,6 +174,9 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
 
 
 @pytest.mark.parametrize(
+    ("event_type", "url"), [("lan", LAN_PAGE), ("tournament", TOURNAMENT_PAGE)]
+)
+@pytest.mark.parametrize(
     ("settings", "money"),
     [
         ({}, (0, None, None)),
@@ -170,29 +185,41 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
     ],
     ids=["free", "guaranteed", "sells passes"],
 )
-async def test_a_hosted_tournament_shows_what_it_costs_and_pays(
+async def test_a_hosted_events_page_has_its_entry_fee_and_prize(
     client: httpx.AsyncClient,
+    event_type: str,
+    url: str,
     settings: dict[str, Any],
     money: tuple[int | None, int | None, str | None],
 ):
     host = await create_account("host")
     await fund_wallet(host, deposited_cents=10_000)
 
-    await posted(client, host, **settings)
+    await posted(client, host, eventType=event_type, **settings)
 
-    page = await page_at(client, TOURNAMENT_PAGE)
+    page = await page_at(client, url)
     assert (page["entry_fee_cents"], page["prize_cents"], page["prize_basis"]) == money
 
 
+@pytest.mark.parametrize(
+    ("event_type", "url"), [("lan", LAN_PAGE), ("tournament", TOURNAMENT_PAGE)]
+)
 @pytest.mark.parametrize("wallet_money", [{}, ENTRY_FUNDED], ids=["free", "with an entry fee"])
-async def test_a_hosted_tournament_shows_what_its_host_says_of_its_fee_and_prize(
-    client: httpx.AsyncClient, wallet_money: dict[str, Any]
+async def test_a_hosted_event_shows_what_its_host_says_of_its_fee_and_prize(
+    client: httpx.AsyncClient, wallet_money: dict[str, Any], event_type: str, url: str
 ):
     host = await create_account("host")
 
-    await posted(client, host, entryFee="$10 at the door", prize="A trophy", **wallet_money)
+    await posted(
+        client,
+        host,
+        eventType=event_type,
+        entryFee="$10 at the door",
+        prize="A trophy",
+        **wallet_money,
+    )
 
-    page = await page_at(client, TOURNAMENT_PAGE)
+    page = await page_at(client, url)
     assert (page["entry_fee_text"], page["prize_text"]) == ("$10 at the door", "A trophy")
 
 
@@ -276,18 +303,50 @@ async def test_a_hosted_lans_bracket_link_shows_once_its_bracket_is_published(
     assert await page_at(client, link) == {"public_id": event.public_id, "status": "published"}
 
 
-async def test_the_sitemap_has_hosted_lans_until_theyre_cancelled(client: httpx.AsyncClient):
+async def test_a_tournaments_page_says_whether_it_has_an_owner_but_never_who(
+    client: httpx.AsyncClient,
+):
+    owner = await create_account("host")
+    owned = await listed_tournament(client, owner, name="Owned Cup")
+    json_object(await post_listing(client, await create_staff(), STAFF_TOURNAMENT), 201)
+
+    owned_page = await page_at(client, "/events/tournaments/owned-cup/information")
+    ownerless_page = await page_at(client, TOURNAMENT_PAGE)
+
+    assert (owned_page["event_id"], owned_page["has_owner"]) == (owned, True)
+    assert str(owner.id) not in str(owned_page)
+    assert ownerless_page["has_owner"] is False
+
+
+async def test_the_sitemap_has_hosted_events_until_theyre_cancelled(client: httpx.AsyncClient):
     host = await create_account("host")
     # So the sitemap is cached without them.
     assert "-cup" not in (await client.get("/sitemap.xml")).text
 
-    await posted(client, host, name="Online Cup")
-    public_id = await posted_lan(client, host)
+    tournament = await posted(client, host, name="Online Cup")
+    lan = await posted_lan(client, host)
 
     sitemap = (await client.get("/sitemap.xml")).text
     assert "https://www.usync.gg/lans/friday-cup<" in sitemap
-    assert "online-cup" not in sitemap
+    assert "https://www.usync.gg/tournaments/online-cup<" in sitemap
+    # ADR 0003: search engines are only sent to Event Pages.
+    assert "/brackets/" not in sitemap
 
-    json_object(await cancel(client, public_id, host))
+    json_object(await cancel(client, tournament, host))
+    json_object(await cancel(client, lan, host))
+
+    assert "-cup" not in (await client.get("/sitemap.xml")).text
+
+
+async def test_the_sitemap_has_a_listed_tournament_until_its_cancelled(client: httpx.AsyncClient):
+    host = await create_account("host")
+    assert "friday-cup" not in (await client.get("/sitemap.xml")).text
+
+    event_id = await listed_tournament(client, host)
+
+    url = "<loc>https://www.usync.gg/tournaments/friday-cup</loc>"
+    assert (await client.get("/sitemap.xml")).text.count(url) == 1
+
+    json_object(await cancel(client, event_id, host))
 
     assert "friday-cup" not in (await client.get("/sitemap.xml")).text

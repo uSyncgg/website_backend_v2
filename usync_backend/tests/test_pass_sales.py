@@ -29,7 +29,7 @@ from tests.support.passes import (
     start_payment,
     stripe_confirms_payment,
 )
-from tests.support.responses import json_list
+from tests.support.responses import json_list, json_object
 from tests.support.whole_events import HONOLULU, KIRITIMATI
 
 # Passes stop selling by themselves: tiers that need a team at the event's start time, the others
@@ -212,6 +212,54 @@ async def test_a_payment_already_made_is_recorded_once_its_tier_is_off_sale(
     [receipt] = [email for email in fake_resend.emails if "buyer@example.com" in email["to"]]
     assert receipt["subject"].startswith("Your pass is confirmed")
     assert await order_status(client, order.id) == "paid"
+
+
+async def says_passes_on_sale(client: httpx.AsyncClient, lan: Lan) -> bool:
+    page = json_object(await client.get(f"/events/lans/{lan.slug}/information"))
+    on_sale: bool = page["passes_on_sale"]
+    return on_sale
+
+
+@pytest.mark.parametrize(
+    ("moment", "team_tier_only", "with_spectators"),
+    [
+        ("before the start", True, True),
+        ("on the last day", False, True),
+        ("after the last day", False, False),
+        ("cancelled", False, False),
+    ],
+)
+async def test_a_lans_page_says_whether_any_pass_is_on_sale(
+    client: httpx.AsyncClient, moment: Moment, team_tier_only: bool, with_spectators: bool
+):
+    team_lan, open_lan = await create_lan(), await create_lan()
+    await add_tier(team_lan, tier_name="Team", requires_team=True, team_size=4)
+    await add_tiers(open_lan)
+    await move_to(team_lan, moment)
+    await move_to(open_lan, moment)
+
+    assert await says_passes_on_sale(client, team_lan) == team_tier_only
+    assert await says_passes_on_sale(client, open_lan) == with_spectators
+
+
+async def test_a_lan_without_tiers_or_with_them_switched_off_has_no_pass_on_sale(
+    client: httpx.AsyncClient,
+):
+    lan = await create_lan(usync_pass=True)
+    assert not await says_passes_on_sale(client, lan)
+
+    await add_tier(lan, is_active=False)
+
+    assert not await says_passes_on_sale(client, lan)
+
+
+async def test_a_sold_out_pass_still_counts_as_on_sale(client: httpx.AsyncClient):
+    lan = await create_lan()
+    await place_order(client, await add_tier(lan, capacity=1))
+    [tier] = json_list(await client.get(f"/pass-orders/event/{lan.slug}/passes"))
+    assert tier["sold_count"] == tier["capacity"] == 1
+
+    assert await says_passes_on_sale(client, lan)
 
 
 async def add_tiers_to_hosted(public_id: str) -> Tiers:

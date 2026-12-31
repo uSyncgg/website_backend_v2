@@ -245,6 +245,8 @@ async def test_a_converted_lan_keeps_its_place_dates_and_page(client: httpx.Asyn
         "url": f"https://www.usync.gg/brackets/{public_id}",
         "details": ["Bring a pad.", "4v4"],
         "fee_details": ["Free entry"],
+        "team_size": "4v4",
+        "entry_fee_cents": 0,
     }
     assert (page["date"], page["lat"], page["long"]) == ("January 4 - 6, 2030", 21.3, -157.9)
     bracket_page = await event_page(client, public_id)
