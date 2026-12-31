@@ -1,11 +1,12 @@
 import uuid
+from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit
-from app.core.errors import Conflict, FieldProblems
+from app.core.errors import Conflict, DomainError, FieldProblems
 from app.models.games import GameModes, Games, GameTitles
 from app.models.host_data import Events, LanEvents, PrizeBasis, TournamentEvents
 from app.models.users import Profiles
@@ -26,6 +27,25 @@ from app.services.pass_holds import has_passes
 # What a hosted event needs is checked by the same rules as publishing one (brackets).
 
 
+class _ExplainedToOwner(Conflict):
+    """
+    What stops an event that could otherwise convert, and that its owner wouldn't expect to. The
+    rest just can't, so its owner isn't offered it.
+    """
+
+
+@dataclass(frozen=True)
+class ConversionAnswer:
+    """
+    Whether an event can convert now, before looking at the form.
+
+    ::param reason why it can't, if its owner should be told
+    """
+
+    allowed: bool
+    reason: str | None = None
+
+
 class ConvertedEventView(TypedDict):
     id: uuid.UUID
     hosting: Literal["hosted"]
@@ -43,6 +63,21 @@ class ConversionStartView(TypedDict):
     platform: str | None
     prizeCents: int | None
     prizeBasis: PrizeBasis | None
+
+
+async def can_convert(
+    actor: permissions.Actor, target: EventAndBracket, db: AsyncSession
+) -> ConversionAnswer:
+    """Whether the account could start converting the event now."""
+
+    try:
+        await permissions.require_on_whole(actor, target, "convert_event", db, lock=False)
+        await _require_convertible(target, db)
+    except _ExplainedToOwner as refused:
+        return ConversionAnswer(allowed=False, reason=refused.message)
+    except DomainError:
+        return ConversionAnswer(allowed=False)
+    return ConversionAnswer(allowed=True)
 
 
 async def conversion_start(user_id: str, event_id: str, db: AsyncSession) -> ConversionStartView:
@@ -139,12 +174,12 @@ async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> Non
         )
     # Before passes, as staff only build a bracket for a LAN that has some.
     if target.bracket is not None and is_listed_lan_bracket(target.bracket):
-        raise Conflict(
+        raise _ExplainedToOwner(
             "uSync staff built this event's bracket, so it can't be converted to hosted. "
             "Contact uSync support."
         )
     if await has_passes(event.id, db):
-        raise Conflict("LANs with passes on uSync can't be converted to hosted yet.")
+        raise _ExplainedToOwner("LANs with passes on uSync can't be converted to hosted yet.")
 
 
 async def _hosted_form(form: ConversionForm, event: Events, db: AsyncSession) -> HostedDraftFields:

@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit
-from app.core.errors import FieldProblems, InvalidFields, required
+from app.core.errors import DomainError, FieldProblems, InvalidFields, required
 from app.models.host_data import LeagueEvents, PrizeBasis, Region, Season, TournamentEvents
 from app.schemas.addresses import STATES, PickedMatch
 from app.schemas.brackets import DEFAULT_PLATFORM
@@ -29,6 +29,7 @@ from app.services import (
 from app.services.event_actions import Action
 from app.services.event_editing import countries_for
 from app.services.event_identity import (
+    EventAndBracket,
     PublishedEventView,
     league_path_taken,
     path_of,
@@ -150,6 +151,19 @@ class _Edit:
         if refusal is not None:
             self.problems.add(field, refusal)
         return refusal is None
+
+
+async def can_edit(actor: permissions.Actor, target: EventAndBracket, db: AsyncSession) -> bool:
+    """Whether edit_listing would take a change from the account now, if nothing is wrong with it."""
+
+    try:
+        await permissions.require_on_whole(
+            actor, target, permissions.editing_details(actor, target), db, lock=False
+        )
+        require_editable(target.event)
+    except DomainError:
+        return False
+    return True
 
 
 async def edit_listing(

@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit, LoginClaims
+from app.core.errors import DomainError
 from app.models.pass_orders import PassOrders
 from app.services import BASE_URL, pass_holds
 from app.services import event_money as money
@@ -42,6 +43,16 @@ async def cancel_as_owner(
         await money.cancel(acting.target, "host", db)
         await _commit_and_follow_up(acting.target, db, after_commit)
     return _cancelled(acting.target)
+
+
+async def can_cancel(actor: permissions.Actor, target: EventAndBracket, db: AsyncSession) -> bool:
+    """Whether cancel_as_owner would cancel it now for the account. Not if it's cancelled already."""
+
+    try:
+        acting = await permissions.require_on_whole(actor, target, "cancel_event", db, lock=False)
+    except DomainError:
+        return False
+    return not acting.no_op
 
 
 async def cancel_as_staff(
