@@ -101,7 +101,18 @@ async def test_a_lan_staff_post_is_listed_right_away(client: httpx.AsyncClient):
         "usync_pass": False,
     }
     page = json_object(await client.get(LAN_PAGE))
-    assert page == listed | {"hosting": "listed", "bracket_public_id": None}
+    assert page == listed | {
+        "hosting": "listed",
+        "bracket_public_id": None,
+        "passes_on_sale": False,
+        "team_size": "4v4",
+        "staff_fee_details": ["Venue Fee: $55", "Spectator Pass: $35"],
+        "entry_fee_cents": None,
+        "entry_fee_text": None,
+        "prize_cents": None,
+        "prize_basis": None,
+        "prize_text": None,
+    }
     assert "/lans/friday-cup" in (await client.get("/sitemap.xml")).text
     assert json_object(await client.get("/events/Halo/verified"))["lan_events"] == [listed]
 
@@ -181,6 +192,7 @@ async def test_a_tournament_staff_post_shows_right_away(client: httpx.AsyncClien
         "description": "Not shown, as there are bullets.",
         "details": ["Double elimination"],
         "fee_details": ["Entry: a season pass"],
+        "staff_fee_details": ["Entry: a season pass"],
         "host": None,
         "game": "Call of Duty",
         "game_title": "Black Ops 7",
