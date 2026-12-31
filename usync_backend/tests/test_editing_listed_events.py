@@ -1017,8 +1017,10 @@ async def test_a_staff_edit_is_logged_and_the_owner_told_without_a_name(
         "old_entry_fee_cents": 0,
         "new_entry_fee_cents": None,
     }
+    # Renaming it doesn't change where it is.
+    page = {"event_path": "/tournaments/friday-cup"}
     assert await told_of_staff(client, host) == [
-        about | {"summary": "uSync staff edited Saturday Cup."}
+        about | page | {"summary": "uSync staff edited Saturday Cup."}
     ]
 
 
@@ -1088,7 +1090,8 @@ async def test_staff_changing_an_owned_listings_image_or_address_is_logged_and_t
             },
         ),
     ]
-    told = about | {"summary": "uSync staff edited Friday Cup."}
+    page = {"event_path": "/lans/friday-cup"}
+    told = about | page | {"summary": "uSync staff edited Friday Cup."}
     assert await told_of_staff(client, host) == [told] * 3
 
 

@@ -147,12 +147,14 @@ NotificationType = Literal[
     "withdrawal_returned",
 ]
 
-# Every field any notification type uses. Each one sets only some of them.
+# Every field any notification type uses. Each one sets only some of them. Those about a listed event
+# also have its event_path, except event_deleted, as its page is gone.
 NotificationData = TypedDict(
     "NotificationData",
     {
         "event_id": str,
         "event_name": str,
+        "event_path": str,
         "match_id": str,
         "opponent": str,
         "team_id": str,
