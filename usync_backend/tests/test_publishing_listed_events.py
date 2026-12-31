@@ -80,6 +80,7 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
         "description": "Bring a pad.",
         "details": ["Bring a pad.", "3v3"],
         "fee_details": ["$600.00 per player", "$1,000.00 prize pool, based on entrants"],
+        "staff_fee_details": [],
         "host": {
             "type": "host",
             "username": host.username,
@@ -172,7 +173,18 @@ async def test_a_published_lan_is_listed_right_away(client: httpx.AsyncClient):
         "usync_pass": False,
     }
     page = json_object(await client.get("/events/lans/friday-cup/information"))
-    assert page == listed | {"hosting": "listed", "bracket_public_id": None}
+    assert page == listed | {
+        "hosting": "listed",
+        "bracket_public_id": None,
+        "passes_on_sale": False,
+        "team_size": "4v4",
+        "staff_fee_details": [],
+        "entry_fee_cents": 2_500,
+        "entry_fee_text": None,
+        "prize_cents": 100_000,
+        "prize_basis": "guaranteed",
+        "prize_text": None,
+    }
     assert "/lans/friday-cup" in (await client.get("/sitemap.xml")).text
 
 
@@ -188,6 +200,7 @@ async def test_a_lan_usync_listed_shows_only_its_own_details(client: httpx.Async
     page = json_object(await client.get(f"/events/lans/{lan.slug}/information"))
 
     assert (page["details"], page["fee_details"]) == (["Teams of four"], ["$100 per team"])
+    assert page["staff_fee_details"] == ["$100 per team"]
 
 
 async def test_a_published_convention_has_no_game_or_team_size(client: httpx.AsyncClient):

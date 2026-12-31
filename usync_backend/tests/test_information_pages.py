@@ -73,6 +73,14 @@ async def test_a_hosted_lan_has_an_information_page(client: httpx.AsyncClient):
         "seo_description": "4v4 Rocket League LAN in Toledo, OH, January 1, 2030."
         " Bring a pad. Doors open at 9.",
         "usync_pass": False,
+        "passes_on_sale": False,
+        "team_size": "4v4",
+        "staff_fee_details": [],
+        "entry_fee_cents": 500,
+        "entry_fee_text": None,
+        "prize_cents": None,
+        "prize_basis": "entrant_based",
+        "prize_text": None,
     }
 
 
@@ -141,6 +149,7 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
         "skills": [],
         "details": ["Bring a pad.", "4v4"],
         "fee_details": ["$5.00 per player", "Prize pool based on entrants"],
+        "staff_fee_details": [],
         "starts_at": "2030-01-01T18:00:00Z",
         "end_date": None,
         "timezone": None,
@@ -162,6 +171,9 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
 
 
 @pytest.mark.parametrize(
+    ("event_type", "url"), [("lan", LAN_PAGE), ("tournament", TOURNAMENT_PAGE)]
+)
+@pytest.mark.parametrize(
     ("settings", "money"),
     [
         ({}, (0, None, None)),
@@ -170,29 +182,41 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
     ],
     ids=["free", "guaranteed", "sells passes"],
 )
-async def test_a_hosted_tournament_shows_what_it_costs_and_pays(
+async def test_a_hosted_events_page_has_its_entry_fee_and_prize(
     client: httpx.AsyncClient,
+    event_type: str,
+    url: str,
     settings: dict[str, Any],
     money: tuple[int | None, int | None, str | None],
 ):
     host = await create_account("host")
     await fund_wallet(host, deposited_cents=10_000)
 
-    await posted(client, host, **settings)
+    await posted(client, host, eventType=event_type, **settings)
 
-    page = await page_at(client, TOURNAMENT_PAGE)
+    page = await page_at(client, url)
     assert (page["entry_fee_cents"], page["prize_cents"], page["prize_basis"]) == money
 
 
+@pytest.mark.parametrize(
+    ("event_type", "url"), [("lan", LAN_PAGE), ("tournament", TOURNAMENT_PAGE)]
+)
 @pytest.mark.parametrize("wallet_money", [{}, ENTRY_FUNDED], ids=["free", "with an entry fee"])
-async def test_a_hosted_tournament_shows_what_its_host_says_of_its_fee_and_prize(
-    client: httpx.AsyncClient, wallet_money: dict[str, Any]
+async def test_a_hosted_event_shows_what_its_host_says_of_its_fee_and_prize(
+    client: httpx.AsyncClient, wallet_money: dict[str, Any], event_type: str, url: str
 ):
     host = await create_account("host")
 
-    await posted(client, host, entryFee="$10 at the door", prize="A trophy", **wallet_money)
+    await posted(
+        client,
+        host,
+        eventType=event_type,
+        entryFee="$10 at the door",
+        prize="A trophy",
+        **wallet_money,
+    )
 
-    page = await page_at(client, TOURNAMENT_PAGE)
+    page = await page_at(client, url)
     assert (page["entry_fee_text"], page["prize_text"]) == ("$10 at the door", "A trophy")
 
 
