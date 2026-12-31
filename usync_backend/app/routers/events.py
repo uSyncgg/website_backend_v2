@@ -28,6 +28,7 @@ from app.schemas.events import (
     LansOut,
     LeagueParentsOut,
     LeaguesOut,
+    ListedTournamentOut,
     TournamentOut,
     WagersOut,
     XpsOut,
@@ -45,7 +46,11 @@ from app.services.event_deleting import delete_event as delete_whole_event
 from app.services.event_editing import change_address, remove_image, upload_image
 from app.services.event_identity import PublishedEventView
 from app.services.event_images import EventImage
-from app.services.event_pages import lan_information_page, tournament_information_page
+from app.services.event_pages import (
+    lan_information_page,
+    listed_tournaments,
+    tournament_information_page,
+)
 from app.services.events import (
     EventUnion,
     get_all_lans,
@@ -179,6 +184,20 @@ async def own_listed_events(
     """
 
     return await own_listings(claims["sub"], db, only=only, cursor=cursor, limit=limit)
+
+
+@router.get("/listed/tournaments/{game}", response_model=list[ListedTournamentOut])
+async def current_listed_tournaments(
+    game: str, db: AsyncSession = Depends(get_db)
+) -> list[ListedTournamentOut]:
+    """
+    A game's listed tournaments but Past and Cancelled Events, soonest first. The hosted ones are at
+    GET /brackets/discover.
+
+    ::param game the game's name, such as "Call of Duty"
+    """
+
+    return await listed_tournaments(game, db)
 
 
 @router.get("/lans/{path}/information", response_model=LanInformationOut)
