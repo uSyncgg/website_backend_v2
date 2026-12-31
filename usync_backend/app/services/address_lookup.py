@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy import ColumnElement, DateTime, func, or_, update
 from sqlalchemy.dialects.postgresql import insert
+from timezonefinder import timezone_at
 
 from app.core.db import AsyncSessionLocal
 from app.core.errors import DomainError
@@ -144,6 +145,15 @@ class AddressMatch:
     exact: bool
     latitude: float
     longitude: float
+
+    @property
+    def timezone(self) -> str:
+        """The one an event held there gets."""
+
+        timezone = timezone_at(lng=self.longitude, lat=self.latitude)
+        if timezone is None:
+            raise ValueError(f"No timezone at {self.latitude}, {self.longitude}")
+        return timezone
 
 
 async def search(address: str, countries: Collection[Country]) -> list[AddressMatch]:
