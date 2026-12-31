@@ -30,3 +30,11 @@ async def own_listed(
         if page["nextCursor"] is None:
             return events
         params["cursor"] = page["nextCursor"]
+
+
+async def own_listing_to_edit(
+    client: httpx.AsyncClient, account: Account, event_id: object
+) -> httpx.Response:
+    """What the owner's edit page starts with."""
+
+    return await client.get(f"/events/{event_id}/listing", headers=account.headers)

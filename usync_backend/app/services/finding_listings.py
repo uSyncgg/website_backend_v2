@@ -1,9 +1,15 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import DomainError
 from app.models.games import Games
-from app.models.host_data import Events, LanEvents
-from app.schemas.listing_edits import FoundListingOut, FoundListingsOut, ListingToEditOut
+from app.models.host_data import Events, LanEvents, LeagueEvents
+from app.schemas.listing_edits import (
+    FoundListingOut,
+    FoundListingsOut,
+    ListingToEditOut,
+    OwnListingToEditOut,
+)
 from app.services import event_images
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
@@ -12,8 +18,8 @@ from app.services.event_identity import EventAndBracket, path_of
 from app.services.listing_values import listing_values, require_editable, type_in_form
 from app.services.staff_passes import event_totals, get_pass_counts
 
-# How uSync staff find any listed event and see what there is to edit, before they do
-# (listed_editing).
+# How uSync staff find any listed event, and what they and an event's owner see of one before they
+# edit it (listed_editing).
 
 MOST_FOUND = 50
 
@@ -61,7 +67,44 @@ async def listing_to_edit(staff_id: str, event_id: str, db: AsyncSession) -> Lis
     acting = await permissions.whole_event_for_action(
         staff_id, event_id, "see_listed_details", db, lock=False
     )
+    return await _to_edit(acting.target, db)
+
+
+async def own_listing_to_edit(user_id: str, event_id: str, db: AsyncSession) -> OwnListingToEditOut:
+    """
+    listing_to_edit for the event's owner, refused as editing the event would be.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    acting = await permissions.whole_event_for_action(
+        user_id, event_id, permissions.editing_own_details, db, lock=False
+    )
+    listing = await _to_edit(acting.target, db)
     event = acting.target.event
+    league = await db.get(LeagueEvents, event.id)
+    return OwnListingToEditOut.model_validate(
+        listing.model_dump()
+        | {
+            "league_parent_name": league.group if league else None,
+            "between_seasons": lifecycle.between_seasons(event),
+            "cant_move_start_reason": await _cant_move_start_reason(acting, db),
+        }
+    )
+
+
+async def _cant_move_start_reason(
+    acting: permissions.ActingOnWhole, db: AsyncSession
+) -> str | None:
+    try:
+        await permissions.require_moving_start(acting, db)
+    except DomainError as refusal:
+        return refusal.message
+    return None
+
+
+async def _to_edit(target: EventAndBracket, db: AsyncSession) -> ListingToEditOut:
+    event = target.event
     require_editable(event)
     values = await listing_values(event.id, db)
     images = event_images.own_images(event)
@@ -108,6 +151,6 @@ async def listing_to_edit(staff_id: str, event_id: str, db: AsyncSession) -> Lis
         stage=lifecycle.listed_stage_of(event),
         has_owner=event.user_id is not None,
         has_host=event.host_profile_id is not None,
-        has_staff_built_bracket=acting.target.bracket is not None,
+        has_staff_built_bracket=target.bracket is not None,
         paid_passes=passes["total_paid"],
     )

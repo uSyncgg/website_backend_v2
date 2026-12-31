@@ -31,7 +31,7 @@ from app.services import event_permissions as permissions
 from app.services.event_identity import EventAndBracket
 from app.services.event_occasions import Occasion
 from app.services.naming import joined_names
-from app.services.notifications import notify
+from app.services.notifications import about_event, notify
 
 # Event money (GLOSSARY.md): entry fees into an event's pool, a guaranteed prize held for the
 # event, refunds and cancellations. Payouts (the pool and guarantee going to players and the host)
@@ -755,7 +755,7 @@ async def cancel(target: EventAndBracket, reason: CancelReason, db: AsyncSession
         db,
         await _told_of_cancel(target, reason, db),
         "event_cancelled",
-        {"event_id": target.public_id, "event_name": target.name, "reason": reason},
+        {**await about_event(target, db), "reason": reason},
     )
 
 

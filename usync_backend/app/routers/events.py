@@ -33,7 +33,7 @@ from app.schemas.events import (
     WagersOut,
     XpsOut,
 )
-from app.schemas.listing_edits import SentListingEdit
+from app.schemas.listing_edits import OwnListingToEditOut, SentListingEdit
 from app.schemas.own_listings import ListedGroup, OwnListingsOut
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
 from app.services.event_converting import (
@@ -71,6 +71,7 @@ from app.services.events import (
     league_nesting,
     league_parent_page,
 )
+from app.services.finding_listings import own_listing_to_edit
 from app.services.listed_brackets import published_bracket
 from app.services.listed_editing import edit_listing
 from app.services.own_listings import own_listings
@@ -421,6 +422,24 @@ async def edit_listed_event(
     """
 
     return await edit_listing(claims["sub"], event_id, body, db, openai, after_commit)
+
+
+@router.get("/{event_id}/listing", response_model=OwnListingToEditOut)
+async def own_listed_event(
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> OwnListingToEditOut:
+    """
+    A listed event as it is now, for its owner to change with PATCH /events/{event_id}: its fields,
+    its own images, how many passes people have paid for, and what can't be changed. A field can
+    have an older value that's refused if it's sent back, so send only what changes. 404 for anyone
+    but its owner, and a 409 that says why for an event that's over, cancelled or hosted.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await own_listing_to_edit(claims["sub"], event_id, db)
 
 
 @router.get("/{event_id}/conversion", response_model=ConversionStartOut)

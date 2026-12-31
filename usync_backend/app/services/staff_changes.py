@@ -12,7 +12,7 @@ from app.services.admin_audit import log_staff_action, old_and_new
 from app.services.event_actions import Action
 from app.services.event_identity import EventAndBracket
 from app.services.event_permissions import ActingOn, ActingOnWhole, Actor
-from app.services.notifications import notify
+from app.services.notifications import about_event, notify
 
 # What uSync staff change on someone's event: each change is in the admin audit log under whoever
 # made it, and the event's owner is told that uSync staff did, never who, so they contact uSync and
@@ -69,7 +69,7 @@ async def record(
     """
 
     if await log(actor, action, target, change, db, details):
-        tell_owner(target, change, actor.account_id, db)
+        await tell_owner(target, change, actor.account_id, db)
 
 
 async def record_edit(
@@ -128,7 +128,7 @@ async def log(
     return True
 
 
-def tell_owner(
+async def tell_owner(
     target: EventAndBracket, change: StaffChange, staff_id: str | None, db: AsyncSession
 ) -> None:
     """
@@ -144,8 +144,7 @@ def tell_owner(
         [owner],
         "staff_changed_event",
         {
-            "event_id": target.public_id,
-            "event_name": target.name,
+            **await about_event(target, db),
             "summary": _TOLD[change].format(event=target.name),
         },
     )
