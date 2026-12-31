@@ -173,6 +173,9 @@ class TournamentOut(InformationPage):
     description: str
     # The profile shown as the host, if there is one.
     host: ProfileSummary | None
+    has_owner: bool = Field(
+        description="Whether an account can manage it. One with none can be claimed if it's listed"
+    )
     game: str
     game_title: str | None
     game_mode: str | None

@@ -151,6 +151,7 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
         "name": event.name,
         "description": event.description,
         "host": profile_summary(host) if host else None,
+        "has_owner": event.user_id is not None,
         "game": game,
         "game_title": game_title,
         "game_mode": game_mode,
