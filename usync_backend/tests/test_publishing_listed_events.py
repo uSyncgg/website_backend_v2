@@ -87,6 +87,7 @@ async def test_a_published_tournament_shows_what_its_host_posted(client: httpx.A
             "public_id": host.profile_public_id,
             "profile_picture": None,
         },
+        "has_owner": True,
         "game": "Call of Duty",
         "game_title": "Black Ops 7",
         "game_mode": "Hardpoint",

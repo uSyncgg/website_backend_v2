@@ -5,6 +5,7 @@ import pytest
 
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.completed_events import complete_event
+from tests.support.converting import listed_tournament
 from tests.support.event_images import DEFAULT_BANNER, LAN_HEADER, OTHER_HEADER
 from tests.support.event_records import stored_bracket
 from tests.support.hosted_events import (
@@ -22,6 +23,7 @@ from tests.support.listed_brackets import create_bracket
 from tests.support.money import fund_wallet
 from tests.support.passes import add_tier, create_lan
 from tests.support.responses import json_object
+from tests.support.staff_listings import STAFF_TOURNAMENT, post_listing
 from tests.support.whole_events import cancel
 
 # A LAN's or tournament's information page, found by its path however the event is hosted. What a
@@ -139,6 +141,7 @@ async def test_a_hosted_tournament_has_an_information_page(client: httpx.AsyncCl
             "public_id": host.profile_public_id,
             "profile_picture": None,
         },
+        "has_owner": True,
         "game": "Call of Duty",
         "game_title": "Black Ops 7",
         "game_mode": "Hardpoint",
@@ -300,18 +303,50 @@ async def test_a_hosted_lans_bracket_link_shows_once_its_bracket_is_published(
     assert await page_at(client, link) == {"public_id": event.public_id, "status": "published"}
 
 
-async def test_the_sitemap_has_hosted_lans_until_theyre_cancelled(client: httpx.AsyncClient):
+async def test_a_tournaments_page_says_whether_it_has_an_owner_but_never_who(
+    client: httpx.AsyncClient,
+):
+    owner = await create_account("host")
+    owned = await listed_tournament(client, owner, name="Owned Cup")
+    json_object(await post_listing(client, await create_staff(), STAFF_TOURNAMENT), 201)
+
+    owned_page = await page_at(client, "/events/tournaments/owned-cup/information")
+    ownerless_page = await page_at(client, TOURNAMENT_PAGE)
+
+    assert (owned_page["event_id"], owned_page["has_owner"]) == (owned, True)
+    assert str(owner.id) not in str(owned_page)
+    assert ownerless_page["has_owner"] is False
+
+
+async def test_the_sitemap_has_hosted_events_until_theyre_cancelled(client: httpx.AsyncClient):
     host = await create_account("host")
     # So the sitemap is cached without them.
     assert "-cup" not in (await client.get("/sitemap.xml")).text
 
-    await posted(client, host, name="Online Cup")
-    public_id = await posted_lan(client, host)
+    tournament = await posted(client, host, name="Online Cup")
+    lan = await posted_lan(client, host)
 
     sitemap = (await client.get("/sitemap.xml")).text
     assert "https://www.usync.gg/lans/friday-cup<" in sitemap
-    assert "online-cup" not in sitemap
+    assert "https://www.usync.gg/tournaments/online-cup<" in sitemap
+    # ADR 0003: search engines are only sent to Event Pages.
+    assert "/brackets/" not in sitemap
 
-    json_object(await cancel(client, public_id, host))
+    json_object(await cancel(client, tournament, host))
+    json_object(await cancel(client, lan, host))
+
+    assert "-cup" not in (await client.get("/sitemap.xml")).text
+
+
+async def test_the_sitemap_has_a_listed_tournament_until_its_cancelled(client: httpx.AsyncClient):
+    host = await create_account("host")
+    assert "friday-cup" not in (await client.get("/sitemap.xml")).text
+
+    event_id = await listed_tournament(client, host)
+
+    url = "<loc>https://www.usync.gg/tournaments/friday-cup</loc>"
+    assert (await client.get("/sitemap.xml")).text.count(url) == 1
+
+    json_object(await cancel(client, event_id, host))
 
     assert "friday-cup" not in (await client.get("/sitemap.xml")).text

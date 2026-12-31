@@ -182,6 +182,7 @@ async def test_a_tournament_staff_post_shows_right_away(client: httpx.AsyncClien
         "details": ["Double elimination"],
         "fee_details": ["Entry: a season pass"],
         "host": None,
+        "has_owner": False,
         "game": "Call of Duty",
         "game_title": "Black Ops 7",
         "game_mode": "Hardpoint",
