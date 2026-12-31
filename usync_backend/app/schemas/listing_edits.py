@@ -94,7 +94,7 @@ class ListingValues(CamelModel):
 
 
 class ListingToEditOut(OwnImagesOut, ListingValues):
-    """What uSync staff see of a listed event before they change it."""
+    """What there is to edit of a listed event, and what to know before changing it."""
 
     id: uuid.UUID
     event_type: DraftEventType
@@ -104,6 +104,17 @@ class ListingToEditOut(OwnImagesOut, ListingValues):
     has_host: bool = Field(description="Its host decides whether it's verified")
     has_staff_built_bracket: bool = Field(description="Its game and team size can't change then")
     paid_passes: int = Field(description="Passes people have paid for and not had refunded")
+
+
+class OwnListingToEditOut(ListingToEditOut):
+    """What an event's owner sees of it before they change it."""
+
+    league_parent_name: str | None = Field(description="Null unless it's a league in one")
+    between_seasons: bool = Field(
+        description="Whether a seasonal league's dates are the last season's. The next season needs"
+        " both a start and a last day"
+    )
+    cant_move_start_reason: str | None = Field(description="Null while its owner can move it")
 
 
 ListingSearch = Annotated[

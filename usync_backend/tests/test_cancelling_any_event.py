@@ -153,12 +153,14 @@ async def test_only_events_can_be_cancelled(client: httpx.AsyncClient):
 
 async def test_a_listed_events_owner_is_told_when_staff_cancel_it(client: httpx.AsyncClient):
     owner, staff = await create_account("host"), await create_staff(can_manage_money=False)
-    lan = await lan_starting(DAY, owner=owner, name="Frag Fest")
+    lan = await lan_starting(DAY, owner=owner, name="Frag Fest", path="/frag-fest")
 
     json_object(await staff_cancel(client, lan.event_id, staff))
 
     about = {"event_id": str(lan.event_id), "event_name": "Frag Fest"}
-    assert await notifications(client, owner) == {"event_cancelled": about | {"reason": "admin"}}
+    assert await notifications(client, owner) == {
+        "event_cancelled": about | {"event_path": "/lans/frag-fest", "reason": "admin"}
+    }
     assert await staff_actions_logged("event_cancel") == [
         (staff.email, about | {"reason": "The venue closed"})
     ]
@@ -275,6 +277,33 @@ async def lan_with_bracket(
     for name in ("Alpha", "Bravo"):
         entrants = (await add_listed_entrant(client, staff, lan, name))["entrants"]
     return lan, ListedBracket(public_id, staff, [entrant["id"] for entrant in entrants])
+
+
+async def test_everyone_running_a_listed_lan_with_a_bracket_is_told_where_its_event_page_is(
+    client: httpx.AsyncClient,
+):
+    owner, admin, staff = await create_account("host"), await create_account(), await create_staff()
+    lan, bracket = await lan_with_bracket(client, owner, staff)
+    invited = json_object(await invite_event_admin(client, bracket, owner, admin))
+    accepted = await client.post(
+        f"/brackets/admin-invites/{invited['admins'][0]['id']}",
+        json={"accept": True},
+        headers=admin.headers,
+    )
+    assert accepted.status_code == 200, accepted.text
+
+    json_object(await staff_cancel(client, lan.event_id, staff))
+
+    about = {
+        "event_id": bracket.public_id,
+        "event_name": invited["name"],
+        "event_path": f"/lans/{lan.slug}",
+    }
+    cancelled = {"event_cancelled": about | {"reason": "admin"}}
+    assert await notifications(client, admin) == cancelled
+    assert await notifications(client, owner) == cancelled | {
+        "admin_joined": about | {"player": admin.username}
+    }
 
 
 @pytest.mark.parametrize("route", ["event", "bracket", "staff by event", "staff by bracket"])
