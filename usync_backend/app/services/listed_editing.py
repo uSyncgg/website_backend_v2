@@ -24,6 +24,7 @@ from app.services import (
     league_parents,
     listed_rules,
     lookups,
+    search_text,
     staff_changes,
 )
 from app.services.event_actions import Action
@@ -217,6 +218,7 @@ async def edit_listing(
             raise league_path_taken("league") from error
         raise
     after = await listing_values(event.id, db)
+    search_text.clear_if_outdated(event, locked, now, after)
     await staff_changes.record_edit(locked, as_record(now), as_record(after), db)
     await db.commit()
     after_commit.listing_caches.clear()

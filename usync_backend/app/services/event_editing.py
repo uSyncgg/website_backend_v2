@@ -9,7 +9,7 @@ from app.core.errors import FieldProblems
 from app.models.host_data import LanEvents
 from app.schemas.addresses import AddressPickIn
 from app.schemas.event_images import OwnImagesOut
-from app.services import event_images, lan_address, staff_changes
+from app.services import event_images, lan_address, search_text, staff_changes
 from app.services import event_permissions as permissions
 from app.services.address_lookup import HOSTS_COUNTRIES, STAFF_COUNTRIES, Country
 from app.services.entries import accounts_entered
@@ -104,7 +104,7 @@ async def change_address(
         user_id, str(event.id), permissions.editing_details, db
     )
     event, address = locked.target.event, LanAddress(picked.address, match)
-    before = as_record(await listing_values(event.id, db))
+    before = await listing_values(event.id, db)
     problems = FieldProblems()
     starts_at = await lan_address.start_after_move(
         event, address, lambda: permissions.require_moving_start(locked, db), problems
@@ -112,8 +112,9 @@ async def change_address(
     problems.raise_if_any()
     lan = await lan_address.change_address(event, address, starts_at, db)
     await db.flush()
-    after = as_record(await listing_values(event.id, db))
-    await staff_changes.record_edit(locked, before, after, db)
+    after = await listing_values(event.id, db)
+    search_text.clear_if_outdated(event, locked, before, after)
+    await staff_changes.record_edit(locked, as_record(before), as_record(after), db)
     if after != before:
         await tell_entrants_of_move(locked.target, lan, db)
     await db.commit()
