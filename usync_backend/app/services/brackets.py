@@ -60,6 +60,7 @@ from app.schemas.brackets import (
     SignupForm,
 )
 from app.schemas.event_drafts import HostedDraftFields
+from app.schemas.event_images import OwnImagesOut
 from app.schemas.staff_passes import StaffPlayoffBuild
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
@@ -94,7 +95,7 @@ from app.services.entries import (
 )
 from app.services.event_actions import Action
 from app.services.event_identity import EventAndBracket, facts_of
-from app.services.event_images import shown_images
+from app.services.event_images import images_out, own_images, shown_images
 from app.services.event_occasions import CONVERTING, OPENING_SIGN_UPS, POSTING, HostingOccasion
 from app.services.lan_address import LanAddress
 from app.services.listing_values import listing_values
@@ -303,6 +304,7 @@ class HostedEventView(EventImagesView, event_identity.PlaceView):
     canDelete: bool
     isEventOwner: bool
     admins: list[EventAdminView]
+    ownImages: OwnImagesOut | None
     openIssues: int
     viewerEntrantId: str | None
     viewerCanAct: bool
@@ -783,6 +785,7 @@ async def _event_out(
         ]
         if can_manage
         else [],
+        "ownImages": images_out(own_images(event.event)) if can_manage else None,
         "openIssues": (await issues.open_counts([event.id], db)).get(event.id, 0)
         if can_manage
         else 0,
