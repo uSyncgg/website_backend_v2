@@ -642,6 +642,17 @@ def editing_details(actor: Actor, target: EventAndBracket) -> lifecycle.WholeEve
     return "edit_any_listed_details" if as_staff else "edit_listed_details"
 
 
+def editing_own_details(actor: Actor, target: EventAndBracket) -> lifecycle.WholeEventAction:
+    """
+    editing_details, for the owner of a listed event alone: anyone else gets a Not Found, uSync
+    staff included.
+    """
+
+    if target.event.hosting == "listed" and can(actor, "edit_listed_details"):
+        return editing_details(actor, target)
+    return "edit_listed_details"
+
+
 async def require_moving_start(acting: ActingOnWhole, db: AsyncSession) -> bool:
     """
     For an edit of the whole event, already allowed and with the event locked, that moves a LAN to
