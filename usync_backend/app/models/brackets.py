@@ -74,6 +74,79 @@ class IssueData(TypedDict):
     against: NotRequired[str]
 
 
+# Every notification type, with the `data` keys each one sets. An account can't read any of its
+# notifications if one's type isn't here, so removing one needs a migration deleting its rows.
+NotificationType = Literal[
+    # { team_id, team_name, who }: someone accepted an invite to your team
+    "team_joined",
+    # { event_id, event_name, team_name }: your entry has its full roster again
+    "team_signed_up",
+    # { event_id, event_name, team_name, have, need }: your entry lost a player; pick another (it
+    # keeps its spot)
+    "team_pending",
+    # { event_id, event_name, team_name }: the bracket was published while your entry was still
+    # short
+    "entry_dropped",
+    # { event_id, event_name, team_name? }: sign-ups closed and seeding started; team_name: your
+    # team still needs players
+    "sign_ups_closed",
+    # { event_id, event_name, starts_at, reason }
+    "event_delayed",
+    # { event_id, event_name, location, starts_at, timezone }: a LAN has a new place; location: only
+    # its city and state, as only those who run it see the address, or null if its place is only
+    # text; timezone: null if it isn't known. The start can be earlier or later, or the same
+    "event_moved",
+    # { event_id, event_name, match_id, opponent }: you have a match to play
+    "match_ready",
+    # { event_id, event_name, match_id, opponent }: the other side reported a score - confirm yours
+    "opponent_reported",
+    # { event_id, event_name, match_id, opponent }: the two reports disagree; the host or an event
+    # admin decides
+    "score_disputed",
+    # { event_id, event_name, match_id, opponent }: you were reported as a no-show
+    "no_show_reported",
+    # { event_id, event_name, issue_type, label, match_id, summary }: host and event admins:
+    # something's in the Event Issue Queue
+    "issue_opened",
+    # { event_id, event_name, player }: your event admin invite was accepted
+    "admin_joined",
+    # { team_id, team_name }: you now own a team
+    "team_ownership",
+    # { event_id, event_name, amount_cents, placement }: your prize is in your Earnings
+    "prize_paid",
+    # { event_id, event_name, amount_cents }: host: your share is in your Earnings
+    "host_payout",
+    # { event_id, event_name, team_name, from, amount_cents }: your captain asks you to turn
+    # Auto-Pay on
+    "auto_pay_requested",
+    # { event_id, event_name, team_name, amount_cents }: your Wallet paid Entry Fees: yours, or your
+    # team's
+    "entry_fee_paid",
+    # { event_id, event_name, amount_cents }: an Entry Fee you paid is back in your Wallet
+    "entry_refunded",
+    # { event_id, event_name, reason }: reason: 'host', 'admin' or 'min_entrants' (too few entered)
+    "event_cancelled",
+    # { event_id, event_name, summary }: uSync Staff changed your event; summary: the message, which
+    # never says who
+    "staff_changed_event",
+    # { event_id, event_name }: uSync Staff deleted it, so there's no page to open
+    "event_deleted",
+    # { amount_cents }: your Deposit is in your Wallet
+    "wallet_deposit",
+    # { amount_cents }: a charged back Deposit left your Wallet below zero
+    "wallet_frozen",
+    # { amount_cents, reason }: uSync Staff added money, or took it (negative)
+    "wallet_adjusted",
+    # { amount_cents }: your Deposit and its fee went back to your card
+    "deposit_refunded",
+    # { amount_cents }: your Withdrawal is waiting for uSync Staff
+    "withdrawal_requested",
+    # { amount_cents }: uSync Staff sent it
+    "withdrawal_completed",
+    # { amount_cents, reason }: uSync Staff didn't send it; it's back in your Earnings
+    "withdrawal_returned",
+]
+
 # Every field any notification type uses. Each one sets only some of them.
 NotificationData = TypedDict(
     "NotificationData",
@@ -856,7 +929,7 @@ class Notifications(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    type: Mapped[str] = mapped_column()
+    type: Mapped[NotificationType] = mapped_column(String)
     data: Mapped[NotificationData] = mapped_column(
         JSONB, default=dict, server_default=text("'{}'::jsonb")
     )

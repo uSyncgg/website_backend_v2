@@ -184,3 +184,39 @@ async def test_the_api_schema_has_one_notification_type_with_every_key_optional(
     assert data == {"$ref": "#/components/schemas/NotificationData"}
     assert "required" not in schemas["NotificationData"]
     assert {"from", "amount_cents", "placement"} <= set(schemas["NotificationData"]["properties"])
+
+
+async def test_the_api_schema_lists_every_notification_type(client: httpx.AsyncClient):
+    schemas = await api_schemas(client)
+
+    assert set(schemas["NotificationOut"]["properties"]["type"].get("enum", [])) == {
+        "team_joined",
+        "team_signed_up",
+        "team_pending",
+        "entry_dropped",
+        "sign_ups_closed",
+        "event_delayed",
+        "event_moved",
+        "match_ready",
+        "opponent_reported",
+        "score_disputed",
+        "no_show_reported",
+        "issue_opened",
+        "admin_joined",
+        "team_ownership",
+        "prize_paid",
+        "host_payout",
+        "auto_pay_requested",
+        "entry_fee_paid",
+        "entry_refunded",
+        "event_cancelled",
+        "staff_changed_event",
+        "event_deleted",
+        "wallet_deposit",
+        "wallet_frozen",
+        "wallet_adjusted",
+        "deposit_refunded",
+        "withdrawal_requested",
+        "withdrawal_completed",
+        "withdrawal_returned",
+    }
