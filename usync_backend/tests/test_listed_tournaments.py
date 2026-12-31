@@ -7,7 +7,7 @@ import pytest
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.converting import conversion_form, convert, listed_tournament
 from tests.support.hosted_events import posted
-from tests.support.listings import create_league
+from tests.support.listings import autumn_league
 from tests.support.passes import create_lan
 from tests.support.responses import json_list, json_object
 from tests.support.staff_listings import STAFF_TOURNAMENT, post_listing
@@ -97,10 +97,9 @@ async def test_a_games_page_leaves_out_other_kinds_of_events(client: httpx.Async
     await listed_tournament(client, host, name="Listed")
     await posted(client, host, name="Hosted")
     converted = await listed_tournament(client, host, name="Converted")
-    form = conversion_form(host, name="Converted")
-    json_object(await convert(client, converted, host, form))
+    json_object(await convert(client, converted, host, conversion_form(host)))
     await create_lan(name="LAN", game="Call of Duty")
-    await create_league(name="League", path="/league", game="Call of Duty")
+    await autumn_league(game="Call of Duty")
 
     assert await names_on_page(client) == ["Listed"]
 
