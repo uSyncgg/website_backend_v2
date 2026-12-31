@@ -61,7 +61,7 @@ async def test_an_owner_reads_their_tournament_as_its_form_would_have_it(
 @pytest.mark.parametrize("form", [LISTED_TOURNAMENT, LISTED_LAN, LISTED_CONVENTION])
 async def test_an_owner_reads_the_same_values_as_staff(
     client: httpx.AsyncClient,
-    fake_supabase: FakeSupabase,
+    storage: FakeSupabase,
     owner: Account,
     form: dict[str, object],
 ):
