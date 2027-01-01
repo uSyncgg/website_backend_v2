@@ -10,7 +10,7 @@ from app.models.games import GameModes, Games, GameTitles
 from app.models.host_data import Events, LanEvents, PrizeBasis, Region, TournamentEvents
 from app.models.users import Profiles
 from app.schemas.brackets import DEFAULT_ENTRY_FEE_TEXT
-from app.schemas.events import LanInformationOut, TournamentOut
+from app.schemas.events import LanInformationOut, ListedTournamentOut, TournamentOut
 from app.services import BASE_URL
 from app.services import event_lifecycle as lifecycle
 from app.services.bracket_access import bracket_event_of
@@ -191,6 +191,42 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
             "fee_details": shown_fee_details(event),
         }
     )
+
+
+async def listed_tournaments(game: str, db: AsyncSession) -> list[ListedTournamentOut]:
+    """
+    A game's listed tournaments, without Past and Cancelled Events, soonest first.
+
+    ::param game the name of one of uSync's games
+    """
+
+    events = await db.scalars(
+        select(Events)
+        .join(Events.game)
+        .where(
+            Events.event_type == "tournament",
+            Events.hosting == "listed",
+            Games.name == game,
+            lifecycle.in_listings_clause(),
+        )
+        .order_by(Events.starts_at, Events.id)
+    )
+    return [
+        ListedTournamentOut.model_validate(
+            _listed_cost(event)
+            | {
+                "event_id": event.id,
+                "name": event.name,
+                "path": event.path,
+                "hosting": "listed",
+                "bracket_public_id": None,
+                "stage": lifecycle.listed_stage_of(event),
+                "team_size": _team_size(event),
+                "starts_at": event.starts_at,
+            }
+        )
+        for event in events
+    ]
 
 
 def _team_size(event: Events) -> str | None:
