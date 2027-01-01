@@ -13,7 +13,7 @@ from app.models.users import Profiles
 from app.schemas.event_conversion import ConversionForm
 from app.schemas.event_drafts import HostedDraftFields
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
-from app.services import brackets
+from app.services import brackets, event_posting
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account
 from app.services.bracket_access import is_listed_lan_bracket
@@ -172,6 +172,14 @@ async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> Non
         raise Conflict(
             "uSync can't host events in Canada yet, so this one can't be converted to hosted."
         )
+    # Older ones can be for another game, which the form has no way to change.
+    if event.event_type == "tournament" and not event_posting.has_tournaments(
+        await _game_key(event, db)
+    ):
+        raise Conflict(
+            "uSync can only host Call of Duty tournaments for now, so this one can't be converted "
+            "to hosted."
+        )
     # Before passes, as staff only build a bracket for a LAN that has some.
     if target.bracket is not None and is_listed_lan_bracket(target.bracket):
         raise _ExplainedToOwner(
@@ -185,6 +193,9 @@ async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> Non
 async def _hosted_form(form: ConversionForm, event: Events, db: AsyncSession) -> HostedDraftFields:
     """The form as publishing takes it, with what the event already settles."""
 
-    game = (await db.scalars(select(Games.key).where(Games.id == event.game_id))).one()
-    settled = {"event_type": event.event_type, "game": game}
+    settled = {"event_type": event.event_type, "game": await _game_key(event, db)}
     return HostedDraftFields.model_validate(form.model_dump(exclude_unset=True) | settled)
+
+
+async def _game_key(event: Events, db: AsyncSession) -> str:
+    return (await db.scalars(select(Games.key).where(Games.id == event.game_id))).one()
