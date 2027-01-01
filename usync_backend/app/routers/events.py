@@ -210,8 +210,9 @@ async def host_profile_events(
     db: AsyncSession = Depends(get_db),
 ) -> ProfileEventsOut:
     """
-    The events a profile is shown as the host of, hosted and listed, a page at a time: current ones,
-    then Past Events. Cancelled Events are left out.
+    What a profile is shown as the host of, a page at a time: hosted and listed events, League Parents
+    and listed platforms. Current ones first, then Past Events. Cancelled Events are left out, and so
+    are the divisions a League Parent in the list has on its own page.
 
     ::param public_id the host profile's (404 if there is none)
     ::param cursor the previous page's nextCursor
