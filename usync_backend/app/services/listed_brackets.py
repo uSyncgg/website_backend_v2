@@ -5,6 +5,8 @@ from fastapi import HTTPException
 from sqlalchemy import ColumnElement, delete, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import Conflict, DomainError
+from app.models.admin import ActionDetails
 from app.models.brackets import (
     BracketEntries,
     BracketEntrySource,
@@ -30,7 +32,8 @@ from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
-from app.services import lookups
+from app.services import event_posting, lookups, search_text, staff_changes
+from app.services.admin_audit import old_and_new
 from app.services.event_actions import Action
 from app.services.event_identity import (
     EventAndBracket,
@@ -38,6 +41,7 @@ from app.services.event_identity import (
     facts_of,
     lock_events,
 )
+from app.services.event_permissions import ActingOn
 from app.services.listed_lans import (
     CONVENTIONS,
     lan_or_404,
@@ -46,7 +50,7 @@ from app.services.listed_lans import (
 )
 from app.services.naming import new_public_id
 
-# The bracket uSync staff build for a listed LAN's main event (spec #148). It's on the LAN's own
+# The bracket of a listed LAN's main event (spec #148), which its owner or uSync staff create. It's on the LAN's own
 # event and reuses the hosted bracket stack, but isn't a hosted event: hosted listings leave it out.
 
 PASS_ORDER: BracketEntrySource = "pass_order"
@@ -120,7 +124,7 @@ class EntrantList:
 
 async def linked_bracket(lan_id: uuid.UUID, db: AsyncSession) -> StaffPassBracket | None:
     """
-    The listed LAN's bracket, or None if staff haven't created one.
+    The listed LAN's bracket, or None if it has none yet.
 
     ::param lan_id the listed LAN's event id
     ::param db the database session (read-only is fine)
@@ -193,9 +197,11 @@ async def create_listed_bracket(
     bracket plays Modern Warfare 4 under CDL Competitive Settings; other games get no title or
     ruleset. No seeding is saved yet.
 
-    ::param user_id the signed in staff account
+    The start has to be the LAN's own where the account couldn't move that, or the LAN's owner could
+    bring one that has started back to Upcoming by creating its bracket.
+
+    ::param user_id the signed in account
     ::param lan_id the listed LAN's event id
-    ::param body staff's settings
     ::param db the database session
 
     ::return the new bracket, or 404 for an unknown LAN or one without pass tiers, 409 if it
@@ -212,15 +218,17 @@ async def create_listed_bracket(
     )
     if lan is None:
         raise HTTPException(status_code=404, detail="No listed LAN with pass tiers has this id.")
-    if await linked_bracket(lan_id, db) is not None:
-        raise HTTPException(status_code=409, detail="This listed LAN already has a bracket.")
-    target = EventAndBracket(lan.event, None)
+    event = lan.event
+    target = EventAndBracket(event, None)
     actor = await permissions.actor_on_whole(user_id, target, db)
-    await permissions.require_on_whole(actor, target, "create_listed_bracket", db, lock=True)
+    acting = await permissions.require_on_whole(
+        actor, target, "create_listed_bracket", db, lock=True
+    )
+    # After who may, as a draft is hidden from everyone else.
+    if await linked_bracket(lan_id, db) is not None:
+        raise Conflict("This listed LAN already has a bracket.")
 
-    team_size = await _competitor_team_size(lan_id, db)
-    game = _game_of(lan)
-    title_id, ruleset_id = await _title_and_ruleset(game, db)
+    from_lan = await _taken_from_lan(event, db)
     bracket_format = await lookups.bracket_format(body.format, db)
     final_best_of = body.final_best_of if bracket_format.has_final else None
     if body.best_of % 2 == 0 or (final_best_of is not None and final_best_of % 2 == 0):
@@ -230,8 +238,8 @@ async def create_listed_bracket(
     bracket = BracketEvents(
         id=uuid.uuid4(),
         public_id=new_public_id("evt-"),
-        game_title_id=title_id,
-        ruleset_id=ruleset_id,
+        game_title_id=from_lan.title_id,
+        ruleset_id=from_lan.ruleset_id,
         format=bracket_format.key,
         best_of=body.best_of,
         final_best_of=final_best_of,
@@ -241,9 +249,54 @@ async def create_listed_bracket(
     )
     # Its entrants come from the listed LAN's passes, never from sign-ups.
     lifecycle.start_sign_ups(bracket, False)
-    await add_listed_lan_bracket(bracket, lan, db, starts_at=body.starts_at, team_size=team_size)
+    if body.starts_at != event.starts_at:
+        await permissions.require_moving_start(acting, db)
+        if not permissions.can(actor, "set_past_listed_start"):
+            event_posting.refuse_past_start(body.starts_at)
+    async with search_text.keeping_current(event, acting, db):
+        await add_listed_lan_bracket(
+            bracket, event, db, starts_at=body.starts_at, team_size=from_lan.team_size
+        )
+    await staff_changes.record_created_bracket(
+        acting,
+        bracket,
+        db,
+        {"format": bracket.format, "starts_at": body.starts_at.isoformat()},
+    )
     await db.commit()
     return StaffPassBracket(public_id=bracket.public_id, status="draft")
+
+
+async def can_create_listed_bracket(
+    actor: permissions.Actor, target: EventAndBracket, db: AsyncSession
+) -> bool:
+    """Whether create_listed_bracket would take settings from the account now."""
+
+    if target.bracket is not None:
+        return False
+    try:
+        await permissions.require_on_whole(actor, target, "create_listed_bracket", db, lock=False)
+        await _taken_from_lan(target.event, db)
+    except DomainError:
+        return False
+    return True
+
+
+@dataclass(frozen=True)
+class _TakenFromLan:
+    """What a bracket gets from its LAN rather than from whoever creates it."""
+
+    team_size: int
+    title_id: int | None
+    ruleset_id: int | None
+
+
+async def _taken_from_lan(event: Events, db: AsyncSession) -> _TakenFromLan:
+    """Refused (Conflict) if the LAN can't have a bracket."""
+
+    team_size = await _competitor_team_size(event.id, db)
+    title_id, ruleset_id = await _title_and_ruleset(await _game_of(event, db), db)
+    return _TakenFromLan(team_size, title_id, ruleset_id)
 
 
 def _check_group_stage(format_key: str, body: StaffPassBracketCreate) -> None:
@@ -279,26 +332,18 @@ async def _competitor_team_size(lan_id: uuid.UUID, db: AsyncSession) -> int:
         .all()
     )
     if not sizes:
-        raise HTTPException(
-            status_code=409, detail="This listed LAN has no pass tier that needs a team."
-        )
+        raise Conflict("This listed LAN has no pass tier that needs a team.")
     if len(sizes) > 1:
-        raise HTTPException(
-            status_code=409,
-            detail="This listed LAN's pass tiers that need a team have different team sizes.",
-        )
+        raise Conflict("This listed LAN's pass tiers that need a team have different team sizes.")
     if not 1 <= sizes[0] <= 10:
-        raise HTTPException(status_code=409, detail="Brackets take teams of 1 to 10 players.")
+        raise Conflict("Brackets take teams of 1 to 10 players.")
     return sizes[0]
 
 
-def _game_of(lan: LanEvents) -> Games:
-    if lan.event.game is None:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Brackets don't support this listed LAN's game, {CONVENTIONS}.",
-        )
-    return lan.event.game
+async def _game_of(event: Events, db: AsyncSession) -> Games:
+    if event.game_id is None:
+        raise Conflict(f"Brackets don't support this listed LAN's game, {CONVENTIONS}.")
+    return await db.get_one(Games, event.game_id)
 
 
 async def _title_and_ruleset(game: Games, db: AsyncSession) -> tuple[int | None, int | None]:
@@ -319,10 +364,7 @@ async def _title_and_ruleset(game: Games, db: AsyncSession) -> tuple[int | None,
         select(Rulesets.id).where(Rulesets.game_id == game.id, Rulesets.key == CALL_OF_DUTY_RULESET)
     )
     if title_id is None or ruleset_id is None:
-        raise HTTPException(
-            status_code=409,
-            detail="Call of Duty's Modern Warfare 4 title or CDL ruleset is missing.",
-        )
+        raise Conflict("Call of Duty's Modern Warfare 4 title or CDL ruleset is missing.")
     return title_id, ruleset_id
 
 
@@ -338,7 +380,7 @@ async def list_entrants(user_id: str, key: BracketKey, db: AsyncSession) -> Entr
     ::return the entrants, or 404 if the LAN has no bracket
     """
 
-    event = await _reconciled_event(user_id, key, "see_listed_bracket_entrants", db)
+    event = (await _reconciled(user_id, key, "see_listed_bracket_entrants", db)).event
     await db.commit()
     return await _entrant_list(event, db)
 
@@ -359,7 +401,8 @@ async def add_entrant(
     or the name is taken, 422 for too many gamertags
     """
 
-    event = await _editable_event(user_id, key, "add_listed_bracket_entrant", db)
+    acting = await _editable(user_id, key, "add_listed_bracket_entrant", db)
+    event = acting.event
     gamertags = _checked_gamertags(body.gamertags, facts_of(event).team_size)
     await _check_name_free(event, body.name, None, db)
     db.add(
@@ -372,6 +415,7 @@ async def add_entrant(
             gamertags=gamertags,
         )
     )
+    await staff_changes.record_on_bracket(acting, "event_entrant_add", db, {"entrant": body.name})
     await db.commit()
     return await _entrant_list(event, db)
 
@@ -398,8 +442,10 @@ async def change_entrant(
     a draft, the name is taken or a hand-added entrant is excluded, 422 for too many gamertags
     """
 
-    event = await _editable_event(user_id, key, "change_listed_bracket_entrant", db)
+    acting = await _editable(user_id, key, "change_listed_bracket_entrant", db)
+    event = acting.event
     entry = await _entrant(event, entrant_id, db)
+    before = _entrant_record(entry)
     if body.name is not None and body.name != entry.name:
         await _check_name_free(event, body.name, entry.id, db)
         entry.name = body.name
@@ -414,8 +460,23 @@ async def change_entrant(
         entry.excluded = body.excluded
         if body.excluded:
             await db.execute(delete(BracketSeeds).where(BracketSeeds.entry_id == entry.id))
+    changes = old_and_new(before, _entrant_record(entry))
+    if changes:
+        await staff_changes.record_on_bracket(
+            acting, "event_entrant_edit", db, {"entrant": entry.name, **changes}
+        )
     await db.commit()
     return await _entrant_list(event, db)
+
+
+def _entrant_record(entry: BracketEntries) -> ActionDetails:
+    """Everything change_entrant can change, as the audit log says it."""
+
+    return {
+        "name": entry.name,
+        "gamertags": ", ".join(entry.gamertags),
+        "excluded": entry.excluded,
+    }
 
 
 async def remove_entrant(
@@ -433,24 +494,26 @@ async def remove_entrant(
     a draft or the entrant came from a pass order
     """
 
-    event = await _editable_event(user_id, key, "remove_listed_bracket_entrant", db)
+    acting = await _editable(user_id, key, "remove_listed_bracket_entrant", db)
+    event = acting.event
     entry = await _entrant(event, entrant_id, db)
     if entry.source != HAND_ADDED:
         raise HTTPException(
             status_code=409,
             detail="Pass order entrants can't be removed. Exclude it instead.",
         )
+    await staff_changes.record_on_bracket(
+        acting, "event_entrant_remove", db, {"entrant": entry.name}
+    )
     await db.delete(entry)
     await db.commit()
     return await _entrant_list(event, db)
 
 
-async def _reconciled_event(
-    user_id: str, key: BracketKey, action: Action, db: AsyncSession
-) -> BracketEvents:
+async def _reconciled(user_id: str, key: BracketKey, action: Action, db: AsyncSession) -> ActingOn:
     """
-    The listed LAN's bracket event, row-locked and reconciled (uncommitted). 404 if none; the
-    action's refusal unless the account may do it, or if the LAN was cancelled.
+    The account acting on the listed LAN's bracket, row-locked and reconciled (uncommitted). 404 if
+    none; the action's refusal unless the account may do it, or if the LAN was cancelled.
     """
 
     locked = await lock_events(select(BracketEvents).where(_is_bracket_of(key)), db)
@@ -463,23 +526,21 @@ async def _reconciled_event(
         raise HTTPException(status_code=404, detail=detail)
     [event] = locked
     actor = await permissions.actor_for(user_id, event, db)
-    await permissions.require_on_bracket(actor, event, action, db, lock=False)
+    acting = await permissions.require_on_bracket(actor, event, action, db, lock=False)
     await reconcile_entrants(event, db)
-    return event
+    return acting
 
 
-async def _editable_event(
-    user_id: str, key: BracketKey, action: Action, db: AsyncSession
-) -> BracketEvents:
-    """Like _reconciled_event, but 409 once the bracket isn't a draft: its entrants are final."""
+async def _editable(user_id: str, key: BracketKey, action: Action, db: AsyncSession) -> ActingOn:
+    """Like _reconciled, but 409 once the bracket isn't a draft: its entrants are final."""
 
-    event = await _reconciled_event(user_id, key, action, db)
-    if not await _is_draft(event, db):
+    acting = await _reconciled(user_id, key, action, db)
+    if not await _is_draft(acting.event, db):
         raise HTTPException(
             status_code=409,
             detail="The bracket is published, so its entrants can't change. Unpublish it first.",
         )
-    return event
+    return acting
 
 
 async def _is_draft(event: BracketEvents, db: AsyncSession) -> bool:

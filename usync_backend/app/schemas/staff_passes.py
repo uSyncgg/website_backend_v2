@@ -110,7 +110,7 @@ class StaffPassOrder(BaseModel):
 
 
 class StaffPassBracket(BaseModel):
-    """The bracket uSync staff build for a listed LAN's main event, on a hidden hosted event."""
+    """The bracket of a listed LAN's main event, on the LAN's own event."""
 
     public_id: str = Field(
         description="The hosted event's public id: seeded at /host/events/{public_id}/seeding, "
@@ -130,14 +130,16 @@ class StaffPassBracketFormat(BaseModel):
 
 
 class StaffPassBracketFormatsOut(BaseModel):
-    """Every format a listed LAN bracket can use, including the listed-only ones hosts never see."""
+    """Every format a listed LAN bracket can use, including the listed-only ones."""
 
     formats: list[StaffPassBracketFormat]
 
 
 class StaffPassBracketCreate(BaseModel):
     format: str = Field(
-        min_length=1, max_length=40, description="A format key from /admin/passes/bracket-formats"
+        min_length=1,
+        max_length=40,
+        description="A format key from /admin/passes/bracket-formats or /brackets/lan-formats",
     )
     best_of: int = Field(ge=1, le=9)
     final_best_of: int | None = Field(
@@ -255,7 +257,7 @@ class StaffPassEventOut(BaseModel):
         description="Newest paid first; pass orders never paid come after, newest placed first."
     )
     bracket: StaffPassBracket | None = Field(
-        description="The main event's bracket. Null until staff create one."
+        description="The main event's bracket. Null until it's created."
     )
 
 

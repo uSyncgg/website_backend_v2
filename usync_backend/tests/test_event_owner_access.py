@@ -14,6 +14,7 @@ from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, add_player_profile, create_account, create_staff
 from tests.support.completed_events import complete_event, remove_profile
 from tests.support.event_records import is_stored, stored_event
+from tests.support.fake_stripe import FakeStripe
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import (
     HostedEvent,
@@ -32,7 +33,7 @@ from tests.support.listed_brackets import create_bracket
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.money import fund_wallet
 from tests.support.outside_services import OutsideServices
-from tests.support.passes import Lan, add_tier, create_lan
+from tests.support.passes import Lan, add_tier, buy_pass, create_lan
 from tests.support.wallets import WalletBalances, wallet_balances
 
 # Whoever owns an event runs it, can't play in it and holds its money. The profile shown as its
@@ -267,9 +268,8 @@ async def test_a_listed_lans_owner_runs_its_staff_built_bracket(
         response.text for response in ran
     ]
 
-    # Staff built it, so only they can delete it.
-    assert (await delete(client, public_id, owner)).status_code == 404
-    assert await is_stored(lan.event_id, public_id) == (True, True)
+    assert (await delete(client, public_id, owner)).status_code == 204
+    assert await is_stored(lan.event_id, public_id) == (True, False)
 
 
 async def test_a_listed_lans_owner_can_cancel_its_staff_built_bracket(client: httpx.AsyncClient):
@@ -369,7 +369,11 @@ async def test_staff_changes_to_a_staff_built_bracket_are_logged(client: httpx.A
     await remove_admin(client, public_id, staff, invited.json()["admins"][0]["id"])
     assert (await delete(client, public_id, staff)).status_code == 204
 
+    created = {"format": "single_elim", "starts_at": "2030-01-01T18:00:00+00:00"}
     assert await staff_changes_logged() == [
+        (staff.email, "event_bracket_create", event | created),
+        (staff.email, "event_entrant_add", event | {"entrant": "Alpha"}),
+        (staff.email, "event_entrant_add", event | {"entrant": "Bravo"}),
         (staff.email, "event_admin_invite", event | {"player": admin.username}),
         (staff.email, "event_admin_remove", event | {"player": admin.username}),
         (staff.email, "event_delete", event),
@@ -384,13 +388,9 @@ async def test_only_staff_acting_as_staff_are_logged(client: httpx.AsyncClient):
     await remove_admin(client, public_id, admin, stepped_down.json()["admins"][0]["id"])
     removed = await invite(client, public_id, staff, admin)
     await remove_admin(client, public_id, staff, removed.json()["admins"][0]["id"])
-    assert await staff_changes_logged() == []
-
-    # Owning the LAN doesn't let anyone delete its bracket, so this is always done as staff.
     assert (await delete(client, public_id, staff)).status_code == 204
 
-    event = {"event_id": public_id, "event_name": "Test LAN"}
-    assert await staff_changes_logged() == [(staff.email, "event_delete", event)]
+    assert await staff_changes_logged() == []
 
 
 async def test_staff_with_money_access_cancel_a_staff_built_bracket_their_own_way(
@@ -409,11 +409,13 @@ async def test_staff_with_money_access_cancel_a_staff_built_bracket_their_own_wa
 
 
 async def test_staff_can_cancel_a_claimed_lans_bracket_while_its_owner_deletes_their_account(
-    client: httpx.AsyncClient, outside_services: OutsideServices
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, outside_services: OutsideServices
 ):
     outside_services.allow("supabase.invalid", FakeSupabase())
     owner, staff = await create_account("host"), await create_staff()
     lan, public_id = await staff_built_bracket(client, staff, owner=owner)
+    # Otherwise it's deleted with the account.
+    await buy_pass(client, fake_stripe, await add_tier(lan, tier_name="Day Pass"))
 
     # The cancel gets the event first, then tells the owner, whose account is being deleted.
     async with rows_held(select(Events).where(Events.id == lan.event_id)):

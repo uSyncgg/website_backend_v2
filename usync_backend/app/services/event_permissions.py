@@ -323,17 +323,11 @@ RULES: dict[Action, Rule] = {
     "delete_event": Rule(
         OWNER,
         EVENT_NOT_FOUND,
-        # Staff entered its results, so its owner can't erase them by deleting the whole LAN.
-        listed_refusal=Refusal(
-            Conflict,
-            "uSync staff built this event's bracket, so only uSync can delete it. Contact uSync "
-            "support.",
-        ),
     ),
     "delete_any_event": Rule(STAFF, EVENT_NOT_FOUND),
-    # Not the LAN's owner: staff built the bracket and entered its results.
-    "delete_listed_bracket": Rule(frozenset(), EVENT_NOT_FOUND, MONEY_STAFF),
-    # Money staff on a listed LAN's bracket too: staff built it, and it may have no owner.
+    # Its owner even if staff built it, but not its event admins: its results go with it.
+    "delete_listed_bracket": Rule(frozenset(), EVENT_NOT_FOUND, OWNER | MONEY_STAFF),
+    # Money staff on a listed LAN's bracket too, as it may have no owner.
     "invite_event_admin": Rule(OWNER, EVENT_NOT_FOUND, MONEY_STAFF),
     "remove_event_admin": Rule(OWNER, ADMIN_NOT_FOUND, MONEY_STAFF),
     "step_down_as_event_admin": Rule(INVITEE, ADMIN_NOT_FOUND),
@@ -377,8 +371,9 @@ RULES: dict[Action, Rule] = {
     "find_listed_events": Rule(STAFF, STAFF_ONLY),
     "see_event_claims": Rule(STAFF, STAFF_ONLY),
     "approve_event_claim": _reviewing_claim(),
+    "reject_event_claim": _reviewing_claim(),
     **ENTRANT_RULES,
-    "create_listed_bracket": Rule(STAFF, STAFF_ONLY),
+    "create_listed_bracket": Rule(OWNER | STAFF, STAFF_ONLY),
     "see_listed_bracket_entrants": _running_listed_bracket(),
     "add_listed_bracket_entrant": _running_listed_bracket(),
     "change_listed_bracket_entrant": _running_listed_bracket(),
@@ -581,16 +576,25 @@ def _acts_as_staff(actor: Actor, as_staff: Action, as_itself: Action) -> bool:
     return refusal is None or (refusal is ENTERED_STAFF and not can(actor, as_itself))
 
 
-def delaying(actor: Actor) -> Action:
-    """Which action an account delays an event by."""
+def delaying(actor: Actor, event: BracketEvents) -> Action:
+    """
+    Which action an account delays an event by. Staff who run the LAN do it as themselves until it
+    has started, when only staff can.
+    """
 
+    runs_it = can(actor, "delay") and not only_as_staff(actor, "delay")
+    not_started = (
+        is_listed_lan_bracket(event) and lifecycle.listed_stage_of(event.event) == "upcoming"
+    )
+    if runs_it and not_started:
+        return "delay"
     return "delay_any_lan" if _acts_as_staff(actor, "delay_any_lan", "delay") else "delay"
 
 
 async def event_for_action(
     user_id: str | None,
     public_id: str,
-    action: Action | Callable[[Actor], Action],
+    action: Action | Callable[[Actor, BracketEvents], Action],
     db: AsyncSession,
     *,
     lock: bool = False,
@@ -600,14 +604,14 @@ async def event_for_action(
     The event, its bracket (both row-locked when lock = True) and the signed in account acting on
     it, once it may do the action: who, then when. An unknown event is refused first.
 
-    ::param action the action, or how to pick it from the actor (delaying)
+    ::param action the action, or how to pick it from the actor and event (delaying)
     ::param when the action whose stage rule applies, if not `action`: a side action names the
         side's own action
     """
 
     event = await event_by_public_id(public_id, db, lock=lock)
     actor = await actor_for(user_id, event, db)
-    chosen = action(actor) if callable(action) else action
+    chosen = action(actor, event) if callable(action) else action
     return await require_on_bracket(actor, event, chosen, db, lock=lock, when=when)
 
 
@@ -678,9 +682,9 @@ def editing_own_details(actor: Actor, target: EventAndBracket) -> lifecycle.Whol
 
 async def require_moving_start(acting: ActingOnWhole, db: AsyncSession) -> bool:
     """
-    For an edit of the whole event, already allowed, that moves a LAN to another timezone, or
-    changes when it starts: whether the account may still move its start. Lock the event before
-    moving it, or the answer can be out of date by then.
+    For an edit of the whole event or creating its bracket, already allowed, that moves a LAN to
+    another timezone, or changes when it starts: whether the account may still move its start. Lock
+    the event before moving it, or the answer can be out of date by then.
 
     ::return whether the event has begun already, which only uSync staff get past
     """
@@ -690,6 +694,9 @@ async def require_moving_start(acting: ActingOnWhole, db: AsyncSession) -> bool:
         "edit_details": "move_any_hosted_start" if acting.only_as_staff else "move_hosted_start",
         "edit_listed_details": "move_listed_start",
         "edit_any_listed_details": "move_any_listed_start",
+        "create_listed_bracket": "move_any_listed_start"
+        if _acts_as_staff(acting.actor, "move_any_listed_start", "move_listed_start")
+        else "move_listed_start",
     }
     await require_on_whole(acting.actor, acting.target, moving[acting.action], db, lock=True)
     return await lifecycle.has_begun(acting.target, db)

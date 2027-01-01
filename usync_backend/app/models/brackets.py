@@ -135,8 +135,9 @@ NotificationType = Literal[
     # so you own the listing; contact_to_change: only uSync can change its details, as it's a
     # platform or League Parent
     "event_claim_approved",
-    # { event_id, event_name, event_path, reason }: uSync Staff rejected your Event Claim; reason: the
-    # text to show, which never says who
+    # { event_id, event_name, event_path, reason }: uSync Staff rejected your Event Claim, or its
+    # event was cancelled or deleted; reason: the text to show, which never says who; no event_path
+    # once there's no page to link to
     "event_claim_rejected",
     # { amount_cents }: your Deposit is in your Wallet
     "wallet_deposit",
@@ -155,7 +156,8 @@ NotificationType = Literal[
 ]
 
 # Every field any notification type uses. Each one sets only some of them. Those about a listed event
-# or platform also have its event_path, except event_deleted, as its page is gone.
+# or platform also have its event_path, except event_deleted, as its page is gone, and a
+# staff_changed_event about its bracket, which links to the bracket.
 NotificationData = TypedDict(
     "NotificationData",
     {
@@ -230,7 +232,7 @@ class BracketEvents(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     public_id: Mapped[str] = mapped_column()
-    # Deleting the event deletes its bracket. A bracket uSync staff built for a listed LAN's main
+    # Deleting the event deletes its bracket. The bracket of a listed LAN's main
     # event has the LAN's own event.
     event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"))
     # A title only exists for some games. The mode becomes required once modes are seeded.

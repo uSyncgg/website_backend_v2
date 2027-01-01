@@ -11,11 +11,14 @@ from app.services import BASE_URL, pass_holds
 from app.services import event_money as money
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action
+from app.services.claim_outcomes import OutcomeEmail, send_after_commit
+from app.services.claim_review import reject_claims_on_cancelled
 from app.services.event_identity import EventAndBracket
 from app.services.money_alerts import format_money, send_money_alert
 
 # Cancelling an event, listed or hosted: one cancel covers everything in it, a listed LAN's
-# staff-built bracket included, and nothing undoes it. Cancelling it again changes nothing.
+# staff-built bracket included, and nothing undoes it. Cancelling it again changes nothing. The Event
+# Claims waiting on it are rejected with it.
 #
 # Entry fees and guarantees are refunded with the cancel (event_money.cancel). Passes wait until it
 # has committed: from then on no order can be placed or start its payment, so looking for unpaid and
@@ -41,7 +44,8 @@ async def cancel_as_owner(
     acting = await permissions.whole_event_for_action(user_id, event_id, "cancel_event", db)
     if not acting.no_op:
         await money.cancel(acting.target, "host", db)
-        await _commit_and_follow_up(acting.target, db, after_commit)
+        claim_emails = await reject_claims_on_cancelled(acting.target.event.id, db)
+        await _commit_and_follow_up(acting.target, claim_emails, db, after_commit)
     return _cancelled(acting.target)
 
 
@@ -80,7 +84,8 @@ async def cancel_as_staff(
         "event_cancel",
         {"event_id": target.public_id, "event_name": target.name, "reason": reason},
     )
-    await _commit_and_follow_up(target, db, after_commit)
+    claim_emails = await reject_claims_on_cancelled(target.event.id, db)
+    await _commit_and_follow_up(target, claim_emails, db, after_commit)
     return _cancelled(target)
 
 
@@ -93,10 +98,14 @@ def _cancelled(target: EventAndBracket) -> CancelledEvent:
 
 
 async def _commit_and_follow_up(
-    target: EventAndBracket, db: AsyncSession, after_commit: AfterCommit
+    target: EventAndBracket,
+    claim_emails: list[OutcomeEmail],
+    db: AsyncSession,
+    after_commit: AfterCommit,
 ) -> None:
     await db.commit()
     after_commit.listing_caches.clear()
+    send_after_commit(claim_emails, after_commit)
     # After the response, as Stripe is asked about one order at a time.
     after_commit.background_tasks.add_task(
         pass_holds.release_cancelled_event, target.event.id, after_commit.stripe

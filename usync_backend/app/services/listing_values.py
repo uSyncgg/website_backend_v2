@@ -19,7 +19,7 @@ from app.schemas.listing_edits import ListingValues
 from app.services.event_dates import first_day
 from app.services.event_identity import team_size_of
 from app.services.lan_address import entered_place
-from app.services.league_parents import league_type_of
+from app.services.league_types import league_type_of
 from app.services.listed_lans import is_convention
 from app.services.listed_leagues import in_year_order
 

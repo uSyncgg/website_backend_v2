@@ -17,19 +17,38 @@ class ListedBracket:
     seeds: list[str]
 
 
-async def create_bracket(
-    client: httpx.AsyncClient, staff: Account, lan: Lan, **settings: Any
-) -> httpx.Response:
-    """Staff create the listed LAN's bracket: single elimination, best of 3, unless overridden."""
+def bracket_settings(**settings: Any) -> dict[str, Any]:
+    """Single elimination, best of 3, unless overridden."""
 
-    body = {
+    return {
         "format": "single_elim",
         "best_of": 3,
         "final_best_of": None,
         "starts_at": "2030-01-01T18:00:00Z",
     } | settings
+
+
+async def create_bracket(
+    client: httpx.AsyncClient, staff: Account, lan: Lan, **settings: Any
+) -> httpx.Response:
+    """Staff create the listed LAN's bracket, with bracket_settings."""
+
     return await client.post(
-        f"/admin/passes/events/{lan.event_id}/bracket", json=body, headers=staff.headers
+        f"/admin/passes/events/{lan.event_id}/bracket",
+        json=bracket_settings(**settings),
+        headers=staff.headers,
+    )
+
+
+async def create_own_bracket(
+    client: httpx.AsyncClient, account: Account, lan: Lan, **settings: Any
+) -> httpx.Response:
+    """create_bracket, as the listed LAN's owner does it."""
+
+    return await client.post(
+        f"/events/{lan.event_id}/bracket",
+        json=bracket_settings(**settings),
+        headers=account.headers,
     )
 
 

@@ -8,9 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
 from app.core.results import affected_rows
-from app.models.brackets import NotificationData, Notifications, NotificationType
+from app.models.brackets import BracketEvents, NotificationData, Notifications, NotificationType
 from app.models.games import Games
-from app.services.event_identity import EventAndBracket
+from app.services.event_identity import EventAndBracket, facts_of
 from app.services.event_page_paths import own_event_page_path
 
 # Account notifications for the navbar bell. Team invites aren't stored here (they're their own
@@ -44,10 +44,20 @@ def notify(
         db.add(Notifications(id=uuid.uuid4(), account_id=account_id, type=type_, data=data))
 
 
+def about_bracket(bracket: BracketEvents) -> NotificationData:
+    """
+    What a notification about an event's bracket says of its event. With no event_path, the site
+    links to the bracket by its id, even for a listed LAN, whose Event Page doesn't show a draft.
+    """
+
+    return {"event_id": bracket.public_id, "event_name": facts_of(bracket).name}
+
+
 async def about_event(target: EventAndBracket, db: AsyncSession) -> NotificationData:
     """
-    What a notification says of its event. A listed one's has its Event Page's site path too: only
-    a bracket has a page under its id, and a league's path needs its game, which the site can't tell.
+    What a notification says of its event, unless it's about its bracket (about_bracket). A listed
+    one's has its Event Page's site path too: only a bracket has a page under its id, and a league's
+    path needs its game, which the site can't tell.
     """
 
     event = target.event

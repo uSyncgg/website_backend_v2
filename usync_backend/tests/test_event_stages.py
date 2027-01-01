@@ -131,6 +131,7 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "approve_event_claim": stages(
         Refused(409, "uSync hosts this event now, so it can't be claimed.")
     ),
+    "reject_event_claim": stages(ALLOWED),
     # ---- entering and playing ----
     # Flipped (#263): Seeding is refused with SIGNUPS_CLOSED.
     "register": read_only(SIGNUPS_CLOSED, registration=ALLOWED),
@@ -170,7 +171,6 @@ CONTACT_USYNC = Refused(
 CANT_DELETE_STARTED = Refused(
     409, "This event has started, so only uSync can delete it. Contact uSync support."
 )
-STAFF_BUILT = Refused(409, "uSync staff built this event's bracket, so only uSync can delete it.")
 CANT_DELAY_STARTED = Refused(
     409, "This event has started, so only uSync can delay it. Contact uSync support."
 )
@@ -200,6 +200,12 @@ UNTIL_OVER = listed_stages(
     cancelled=CANCELLED,
 )
 
+DELETING = listed_stages(
+    CANCEL_FIRST,
+    underway=CANT_DELETE_STARTED,
+    complete=CANT_DELETE_STARTED,
+    cancelled=ALLOWED,
+)
 LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     # Cancelling a cancelled event is a 2xx that changes nothing.
     "cancel_event": listed_stages(ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC),
@@ -224,17 +230,13 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     "approve_event_claim": listed_stages(
         ALLOWED, cancelled=Refused(409, "This event was cancelled, so it can't be claimed.")
     ),
+    "reject_event_claim": listed_stages(ALLOWED),
     "convert_event": CONVERTING,
     "see_conversion_form": CONVERTING,
     "cancel_any_event": listed_stages(ALLOWED),
-    # A LAN without a bracket. The cancelled world was cancelled long before its start.
-    "delete_event": listed_stages(
-        CANCEL_FIRST,
-        underway=CANT_DELETE_STARTED,
-        complete=CANT_DELETE_STARTED,
-        cancelled=ALLOWED,
-    ),
-    "delete_event_with_a_bracket": listed_stages(STAFF_BUILT),
+    # The cancelled world was cancelled long before its start.
+    "delete_event": DELETING,
+    "delete_event_with_a_bracket": DELETING,
     "delete_any_event": listed_stages(ALLOWED),
     # Its owner can't make a LAN that has started Upcoming again.
     "delay": listed_stages(

@@ -1337,6 +1337,65 @@
         }
       }
     },
+    "/events/{event_id}/bracket": {
+      "post": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Create Lan Bracket",
+        "description": "The owner of a listed LAN that sells team passes creates its bracket, with the settings uSync\nstaff have. The LAN starts when its bracket does, so a different start is refused where its\nowner couldn't move it: 409 once it has started, 422 if the new one has passed.\n\n::param event_id the LAN's own id",
+        "operationId": "create_lan_bracket_events__event_id__bracket_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffPassBracketCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedLanBracketOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/events/{event_id}/images/{image}": {
       "put": {
         "tags": [
@@ -4382,6 +4441,58 @@
         }
       }
     },
+    "/admin/event-claims/{claim_id}/reject": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Rejectclaim",
+        "description": "Rejects one waiting claim, and tells its host why in the app and by email. They can file a new one.\n409 if it's been reviewed already, 403 if this staff member can't. Audit logged.",
+        "operationId": "rejectClaim_admin_event_claims__claim_id__reject_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Claim Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimRejectionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/event-drafts": {
       "get": {
         "tags": [
@@ -5741,6 +5852,18 @@
               "default": 50,
               "title": "Limit"
             }
+          },
+          {
+            "name": "own_listed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "False leaves out the brackets of listed LANs the account owns, which GET /events/listed links to. Those it only helps run as an event admin stay.",
+              "default": true,
+              "title": "Own Listed"
+            },
+            "description": "False leaves out the brackets of listed LANs the account owns, which GET /events/listed links to. Those it only helps run as an event admin stay."
           }
         ],
         "responses": {
@@ -6084,6 +6207,33 @@
         }
       }
     },
+    "/brackets/lan-formats": {
+      "get": {
+        "tags": [
+          "Brackets"
+        ],
+        "summary": "Getlanbracketformats",
+        "description": "The formats a listed LAN's owner can create its bracket with, in display order.",
+        "operationId": "getLanBracketFormats_brackets_lan_formats_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanBracketFormatsOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/brackets/{event_id}": {
       "get": {
         "tags": [
@@ -6190,7 +6340,7 @@
           "Brackets"
         ],
         "summary": "Deleteevent",
-        "description": "DELETE /events/{id} by a hosted event's public id. For a listed LAN's bracket, it deletes only\nthe bracket, and only for staff allowed to manage money.",
+        "description": "DELETE /events/{id} by a hosted event's public id. For a listed LAN's bracket, it deletes only\nthe bracket, for the LAN's owner and staff allowed to manage money.",
         "operationId": "deleteEvent_brackets__event_id__delete",
         "security": [
           {
@@ -10080,6 +10230,53 @@
         ],
         "title": "ClaimOut"
       },
+      "ClaimRefusalOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "rejected",
+              "revoked"
+            ],
+            "title": "Status",
+            "description": "Revoked: it was approved, and uSync staff undid that"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "What uSync staff told the host. Null for one reviewed before they had to say"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "reason"
+        ],
+        "title": "ClaimRefusalOut"
+      },
+      "ClaimRejectionIn": {
+        "properties": {
+          "reasonForHost": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reasonforhost",
+            "description": "The host is sent it, and sees it on the claim page"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reasonForHost"
+        ],
+        "title": "ClaimRejectionIn"
+      },
       "ClaimTargetOut": {
         "properties": {
           "event_id": {
@@ -10102,6 +10299,21 @@
           "pending_claim": {
             "type": "boolean",
             "title": "Pending Claim"
+          },
+          "cancelled": {
+            "type": "boolean",
+            "title": "Cancelled"
+          },
+          "last_refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClaimRefusalOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this account's last claim on it was turned down. Null if that one is waiting or approved, or there is none"
           }
         },
         "type": "object",
@@ -10110,10 +10322,12 @@
           "name",
           "event_type",
           "owned",
-          "pending_claim"
+          "pending_claim",
+          "cancelled",
+          "last_refusal"
         ],
         "title": "ClaimTargetOut",
-        "description": "GET /host/event-claims/events/{event_id}: what the claim page needs to show before the form.\n`owned` means another account already owns it; `pending_claim` means this account already has a\nclaim under review. Either one means the form shouldn't be shown."
+        "description": "GET /host/event-claims/events/{event_id}: what the claim page needs to show before the form.\n`owned` means another account already owns it; `pending_claim` means this account already has a\nclaim under review. `cancelled` means the event was called off. Any of them means the form\nshouldn't be shown."
       },
       "ClaimedDivisionOut": {
         "properties": {
@@ -11026,6 +11240,20 @@
         ],
         "title": "ConvertedEventOut"
       },
+      "CreatedLanBracketOut": {
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "title": "Public Id",
+            "description": "Run at /host/events/{public_id}, public at /brackets/{public_id}."
+          }
+        },
+        "type": "object",
+        "required": [
+          "public_id"
+        ],
+        "title": "CreatedLanBracketOut"
+      },
       "DecisionResultView": {
         "properties": {
           "status": {
@@ -11626,6 +11854,18 @@
             "title": "Cantapprovereason",
             "description": "Why the staff member asking can't approve it now. Null if they can, and once it's reviewed"
           },
+          "cantRejectReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cantrejectreason",
+            "description": "As cantApproveReason, for rejecting it"
+          },
           "losesBadge": {
             "type": "boolean",
             "title": "Losesbadge",
@@ -11661,6 +11901,7 @@
           "staffNote",
           "reasonForHost",
           "cantApproveReason",
+          "cantRejectReason",
           "losesBadge",
           "losesHeaderImage",
           "divisions"
@@ -14742,6 +14983,23 @@
           "closedAt"
         ],
         "title": "IssueOut"
+      },
+      "LanBracketFormatsOut": {
+        "properties": {
+          "formats": {
+            "items": {
+              "$ref": "#/components/schemas/FormatMeta"
+            },
+            "type": "array",
+            "title": "Formats"
+          }
+        },
+        "type": "object",
+        "required": [
+          "formats"
+        ],
+        "title": "LanBracketFormatsOut",
+        "description": "Every format a listed LAN's bracket can use, which are more than a hosted event's."
       },
       "LanBracketOut": {
         "properties": {
@@ -17962,6 +18220,23 @@
           "canDelete": {
             "type": "boolean",
             "title": "Candelete"
+          },
+          "bracketId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bracketid",
+            "description": "A LAN's bracket, which its owner runs at /host/events/{bracket_id}"
+          },
+          "canCreateBracket": {
+            "type": "boolean",
+            "title": "Cancreatebracket",
+            "description": "A LAN with a team pass and no bracket yet, by POST /events/{id}/bracket"
           }
         },
         "type": "object",
@@ -17980,7 +18255,9 @@
           "canConvert",
           "cantConvertReason",
           "canCancel",
-          "canDelete"
+          "canDelete",
+          "bracketId",
+          "canCreateBracket"
         ],
         "title": "OwnListingOut"
       },
@@ -21508,7 +21785,7 @@
           "status"
         ],
         "title": "StaffPassBracket",
-        "description": "The bracket uSync staff build for a listed LAN's main event, on a hidden hosted event."
+        "description": "The bracket of a listed LAN's main event, on the LAN's own event."
       },
       "StaffPassBracketCreate": {
         "properties": {
@@ -21517,7 +21794,7 @@
             "maxLength": 40,
             "minLength": 1,
             "title": "Format",
-            "description": "A format key from /admin/passes/bracket-formats"
+            "description": "A format key from /admin/passes/bracket-formats or /brackets/lan-formats"
           },
           "best_of": {
             "type": "integer",
@@ -21630,7 +21907,7 @@
           "formats"
         ],
         "title": "StaffPassBracketFormatsOut",
-        "description": "Every format a listed LAN bracket can use, including the listed-only ones hosts never see."
+        "description": "Every format a listed LAN bracket can use, including the listed-only ones."
       },
       "StaffPassEntrant": {
         "properties": {
@@ -21886,7 +22163,7 @@
                 "type": "null"
               }
             ],
-            "description": "The main event's bracket. Null until staff create one."
+            "description": "The main event's bracket. Null until it's created."
           }
         },
         "type": "object",
