@@ -7,6 +7,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from app.core import clock
 from app.models.host_data import Events
 from tests.support.accounts import Account, add_player_profile, create_account
 from tests.support.claim_review import (
@@ -92,7 +93,9 @@ async def test_cancelling_an_event_rejects_its_waiting_claims(
     lan = await lan_starting(DAY, owner=owner, name="Frag Fest", path="/frag-fest")
     named = lan.event_id
     if way.by_bracket:
-        named = json_object(await create_bracket(client, staff, lan), 201)["public_id"]
+        starts_at = (clock.now() + DAY).isoformat()
+        bracket = await create_bracket(client, staff, lan, starts_at=starts_at)
+        named = json_object(bracket, 201)["public_id"]
     # Left waiting by an approval from before the site had them.
     hosts = [await create_account("host"), await create_account("host")]
     claims = [str(await store_claim(lan.event_id, host)) for host in hosts]

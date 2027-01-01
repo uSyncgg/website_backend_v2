@@ -39,6 +39,8 @@ async def test_a_past_tournament_left_by_a_deleted_account_can_be_claimed(
         "event_type": "tournament",
         "owned": False,
         "pending_claim": False,
+        "cancelled": False,
+        "last_refusal": None,
     }
 
     claim = json_object(await file_claim(client, event_id, host), 201)
