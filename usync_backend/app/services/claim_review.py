@@ -31,10 +31,10 @@ from app.services.claim_outcomes import (
     tell_rejected,
 )
 from app.services.claimed_listings import ClaimedListing, claimed_listings
-from app.services.event_claims import sign_proof
 from app.services.event_identity import ClaimedOwner, give_owner, lock_listings
 from app.services.naming import profile_summary
 from app.services.paging import TimeAndId, read_page
+from app.services.proof_pictures import sign_link
 
 # uSync staff reviewing Event Claims (GLOSSARY.md). event_permissions has who may review one.
 #
@@ -234,7 +234,7 @@ async def proof_link(
     if claim.proof_path is None:
         raise NotFound("This claim's proof picture was deleted.")
     try:
-        return await sign_proof(claim.proof_path, _PROOF_LINK_SECONDS, supabase)
+        return await sign_link(claim.proof_path, _PROOF_LINK_SECONDS, supabase)
     except Exception:
         logger.exception("Could not sign the proof link of claim %s", claim_id)
         raise HTTPException(502, "Could not open the proof picture. Try again.") from None

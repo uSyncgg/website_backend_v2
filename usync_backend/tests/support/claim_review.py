@@ -3,6 +3,7 @@
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -55,6 +56,17 @@ async def store_claim(event_id: uuid.UUID, host: Account) -> uuid.UUID:
     async with AsyncSessionLocal.begin() as db:
         db.add(claim)
     return claim.id
+
+
+async def backdate_claim(claim_id: str, *, days: int) -> None:
+    """Moves when the claim was filed, and reviewed if it was, that much further back."""
+
+    by = timedelta(days=days)
+    async with AsyncSessionLocal.begin() as db:
+        claim = await db.get_one(EventClaims, uuid.UUID(claim_id))
+        claim.created_at -= by
+        if claim.reviewed_at is not None:
+            claim.reviewed_at -= by
 
 
 async def approve(

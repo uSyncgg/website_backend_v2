@@ -16,9 +16,10 @@ from app.models.host_data import Events, LeagueEvents, LeagueParentEvents
 from app.schemas.event_images import OwnImagesOut
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.league_parents import LeagueParentForm, LeagueParentOut, LeagueType
-from app.services import event_images, lookups
+from app.services import event_images, lookups, proof_pictures
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action, old_and_new
+from app.services.event_files import EventFiles, delete_event_files
 from app.services.event_identity import league_paths, require_league_path_free
 from app.services.event_images import ChangedImages, EventImage
 from app.services.event_paths import candidate_paths
@@ -111,7 +112,7 @@ async def edit_league_parent(
 async def delete_league_parent(
     staff: LoginClaims, parent_id: uuid.UUID, db: AsyncSession, after_commit: AfterCommit
 ) -> None:
-    """Deletes one without divisions, with its claims and image files."""
+    """Deletes one without divisions, with its claims and stored files."""
 
     parent = await _parent_to_manage(staff["sub"], parent_id, db, lock=True)
     if await _has_divisions(parent, db):
@@ -120,13 +121,16 @@ async def delete_league_parent(
             "count too."
         )
     log_staff_action(db, staff, "league_parent_delete", _about(parent))
-    files = event_images.own_files(parent.id, [parent.banner_img, parent.header_img])
+    files = EventFiles(
+        images=event_images.own_files(parent.id, [parent.banner_img, parent.header_img]),
+        proofs=await proof_pictures.of_events([parent_id], db),
+    )
     await db.delete(parent)
     await db.flush()
     await db.execute(delete(Events).where(Events.id == parent_id))
     await db.commit()
     after_commit.listing_caches.clear()
-    await event_images.delete_files(files, after_commit.supabase)
+    await delete_event_files(files, after_commit.supabase)
 
 
 async def parent_to_join(
