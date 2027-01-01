@@ -172,14 +172,8 @@ async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> Non
         raise Conflict(
             "uSync can't host events in Canada yet, so this one can't be converted to hosted."
         )
-    # Older ones can be for another game, which the form has no way to change.
-    if event.event_type == "tournament" and not event_posting.has_tournaments(
-        await _game_key(event, db)
-    ):
-        raise Conflict(
-            "uSync can only host Call of Duty tournaments for now, so this one can't be converted "
-            "to hosted."
-        )
+    if event.event_type == "tournament":
+        event_posting.refuse_converting_tournament(await _game_key(event, db))
     # Before passes, as staff only build a bracket for a LAN that has some.
     if target.bracket is not None and is_listed_lan_bracket(target.bracket):
         raise _ExplainedToOwner(
