@@ -15,9 +15,9 @@ from app.schemas.addresses import STATES, PickedMatch
 from app.schemas.brackets import DEFAULT_PLATFORM
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.listing_edits import ListingEditForm, ListingValues, PickedPlaceFields
-from app.services import event_lifecycle as lifecycle
-from app.services import event_permissions as permissions
 from app.services import (
+    claim_review,
+    claimed_divisions,
     event_posting,
     lan_address,
     league_details,
@@ -27,6 +27,9 @@ from app.services import (
     search_text,
     staff_changes,
 )
+from app.services import event_lifecycle as lifecycle
+from app.services import event_permissions as permissions
+from app.services.claim_outcomes import OutcomeEmail, send_after_commit
 from app.services.event_actions import Action
 from app.services.event_editing import countries_for
 from app.services.event_identity import (
@@ -96,12 +99,17 @@ class _LeagueColumns(TypedDict, total=False):
 
 @dataclass
 class _Changes:
-    """What to save, once nothing is wrong with it."""
+    """
+    What to save, once nothing is wrong with it.
+
+    ::param joins the name of the League Parent a league moves into
+    """
 
     event: _EventColumns = field(default_factory=_EventColumns)
     tournament: _TournamentColumns = field(default_factory=_TournamentColumns)
     league: _LeagueColumns = field(default_factory=_LeagueColumns)
     address: LanAddress | None = None
+    joins: str | None = None
 
 
 @dataclass(frozen=True)
@@ -176,7 +184,8 @@ async def edit_listing(
 ) -> PublishedEventView:
     """
     Changes what the form sends of a listed event, or refuses it with every problem at once and
-    changes nothing. A change by uSync staff is audit logged, and the event's owner told.
+    changes nothing. A change by uSync staff is audit logged, and the event's owner told. A league
+    without an owner that staff move into a League Parent becomes the parent's owner's.
 
     ::param event_id the event's own id, or its bracket's public id
     """
@@ -200,6 +209,11 @@ async def edit_listing(
         if refusal is not None:
             problems.add("name", refusal)
 
+    parents_owner = (
+        await claimed_divisions.owner_of_new_division(form.league_parent, db)
+        if form.league_parent is not None
+        else None
+    )
     # Again, as the event can be cancelled, converted or change hands meanwhile.
     locked = await permissions.whole_event_for_action(
         user_id, str(event.id), permissions.editing_details, db
@@ -219,8 +233,15 @@ async def edit_listing(
     await staff_changes.record_edit(
         locked, as_record(changing.before), as_record(changing.after), db
     )
+    claim_emails: list[OutcomeEmail] = []
+    # Once the edit is recorded, or the new owner is told of a change to an event that wasn't theirs.
+    if changes.joins is not None and parents_owner is not None and event.user_id is None:
+        claim_emails = await claim_review.give_moved_division(
+            event, parents_owner, changes.joins, db
+        )
     await db.commit()
     after_commit.listing_caches.clear()
+    send_after_commit(claim_emails, after_commit)
     return published_view(event)
 
 
@@ -461,12 +482,15 @@ async def _check_moving_league(edit: _Edit, changes: _Changes, db: AsyncSession)
         changes.league["group"] = None
     elif parent_id is not None and (changes_parent or changes_game):
         with problems.gathering():
-            changes.league["group"] = await league_parents.parent_to_join(
+            name = await league_parents.parent_to_join(
                 parent_id,
                 wanted.game,
                 db,
                 mismatch_on="leagueParent" if changes_parent else "game",
             )
+            changes.league["group"] = name
+            if changes_parent:
+                changes.joins = name
 
 
 async def _check_lan(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:

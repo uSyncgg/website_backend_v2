@@ -582,11 +582,16 @@ async def delete_events(event_ids: Collection[uuid.UUID], db: AsyncSession) -> E
 
 @dataclass(frozen=True, kw_only=True)
 class ClaimedOwner:
-    """Who an approved Event Claim makes the owner of a listing."""
+    """
+    Who an approved Event Claim makes the owner of a listing.
+
+    ::param host_profile_id one of the account's own. None, like `claim_id`, only for a division of a
+        League Parent whose owner was set by hand, before uSync staff reviewed claims on the site
+    """
 
     account_id: uuid.UUID
-    host_profile_id: uuid.UUID  # One of the account's own.
-    claim_id: uuid.UUID
+    host_profile_id: uuid.UUID | None
+    claim_id: uuid.UUID | None
 
 
 async def give_owner(listings: Collection[Events], owner: ClaimedOwner, db: AsyncSession) -> None:

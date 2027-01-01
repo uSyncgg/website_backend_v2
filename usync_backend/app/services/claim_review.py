@@ -37,6 +37,7 @@ from app.services.claimed_divisions import (
     ClaimedDivision,
     PickedDivisions,
     divisions_of,
+    hold_owner,
     require_unchanged,
 )
 from app.services.claimed_listings import ClaimedListing, claimed_listings
@@ -47,9 +48,9 @@ from app.services.proof_pictures import sign_link
 
 # uSync staff reviewing Event Claims (GLOSSARY.md). event_permissions has who may review one.
 #
-# Lock order: the claimant's account, the listings (a League Parent's with its divisions, all at
-# once), the parent's own row against new divisions, the other claimants' accounts (only against being
-# deleted), and a claim only once its account is locked. Converting an event and deleting an account
+# Lock order: the listing's owner (claimed_divisions.hold_owner), the claimant's account, the listings
+# (a League Parent's with its divisions, all at once), the parent's own row, the other claimants'
+# accounts (only against being deleted), and a claim only once its account is locked. Converting an event and deleting an account
 # also take the account before the event, and deleting an account reaches its claims last.
 
 logger = logging.getLogger(__name__)
@@ -352,9 +353,9 @@ async def approve_claim(
             **_picked_in_log(picked),
         },
     )
-    await _approve_own_claims_on(divisions, claim, listing, db)
-    # Before looking for the claims still waiting.
-    await db.flush()
+    await _approve_own_claims_on(
+        divisions, claim.account.id, f"Approved with this host's claim on {listing.name}.", db
+    )
     emails = [
         tell_approved(claim.row, listing, claim.account.email, db),
         *await reject_waiting_claims([event.id for event in given], _LOST_TO_ANOTHER, db),
@@ -374,27 +375,65 @@ def _picked_in_log(picked: PickedDivisions) -> dict[str, str]:
 
 
 async def _approve_own_claims_on(
-    divisions: Collection[Events], claim: _Claim, parent: ClaimedListing, db: AsyncSession
-) -> None:
+    divisions: Collection[Events], account_id: uuid.UUID, staff_note: str, db: AsyncSession
+) -> Sequence[EventClaims]:
     """
-    The claimant may have claimed a division before its parent. That claim can't wait or lose to
-    another host's any more, and they're told once, about the parent.
+    The owner of a League Parent may have claimed a division themselves. That claim can't wait or
+    lose to another host's once the division is theirs. The caller tells them.
     """
 
-    own = await db.scalars(
-        select(EventClaims)
-        .where(
-            _is_waiting(),
-            EventClaims.account_id == claim.account.id,
-            EventClaims.event_id.in_([event.id for event in divisions]),
+    own = (
+        await db.scalars(
+            select(EventClaims)
+            .where(
+                _is_waiting(),
+                EventClaims.account_id == account_id,
+                EventClaims.event_id.in_([event.id for event in divisions]),
+            )
+            .order_by(EventClaims.id)
+            .with_for_update()
         )
-        .order_by(EventClaims.id)
-        .with_for_update()
-    )
+    ).all()
     for each in own:
         each.status = "approved"
         each.reviewed_at = clock.now()
-        each.review_note = f"Approved with this host's claim on {parent.name}."
+        each.review_note = staff_note
+    # Before looking for the claims still waiting.
+    await db.flush()
+    return own
+
+
+async def give_moved_division(
+    division: Events, owner: ClaimedOwner, parent_name: str, db: AsyncSession
+) -> list[OutcomeEmail]:
+    """
+    Gives a division nobody owns to the owner of the League Parent uSync staff moved it into, and
+    settles the claims waiting on it. The caller has the owner from
+    claimed_divisions.owner_of_new_division, then locked the division, and commits.
+
+    ::return the emails, for claim_outcomes.send_after_commit
+    """
+
+    await give_owner([division], owner, db)
+    own_claims = await _approve_own_claims_on(
+        [division],
+        owner.account_id,
+        f"Approved by moving it into {parent_name}, which this host owns.",
+        db,
+    )
+    listing = (await claimed_listings([division.id], db))[division.id]
+    email = (
+        await db.execute(select(UsersParent.email).where(UsersParent.id == owner.account_id))
+    ).scalar_one()
+    return [
+        *(tell_approved(claim, listing, email, db) for claim in own_claims),
+        *await reject_waiting_claims(
+            [division.id],
+            f"uSync staff moved it into {parent_name}, which has another host on uSync. If you "
+            f"think that's a mistake, {CONTACT_USYNC}.",
+            db,
+        ),
+    ]
 
 
 async def reject_claim(
@@ -520,6 +559,7 @@ async def _lock_to_review(
     if found is None:
         raise NotFound(_CLAIM_GONE)
     account_id, event_id = found
+    await hold_owner(event_id, db)
     # Before the listing, as deleting the account or its host profile does.
     await lock_account_if_any(account_id, db)
     await lock_listings([event_id, *with_listings], db)
