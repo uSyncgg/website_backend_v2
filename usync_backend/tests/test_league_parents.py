@@ -102,7 +102,7 @@ async def test_staff_create_a_league_parent_and_its_page_is_live(
         "headerImg": OTHER_HEADER,
     }
     assert json_object(await client.get(SCHOLARS_PAGE)) == UNCLAIMED | {
-        "event_id": None,
+        "event_id": parent["id"],
         "name": "Scholars League",
         "banner_img": DEFAULT_BANNER,
         "header_img": OTHER_HEADER,
