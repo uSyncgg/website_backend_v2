@@ -19,7 +19,7 @@ from tests.support.league_parents import (
     edit_league_parent,
     new_league_parent,
 )
-from tests.support.listings import AUTUMN_LEAGUE_PAGE, create_league_parent
+from tests.support.listings import AUTUMN_LEAGUE_PAGE, UNCLAIMED, create_league_parent
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.responses import assert_refused_for, json_list, json_object
 from tests.support.staff_listings import (
@@ -38,6 +38,12 @@ from tests.support.whole_events import DAY, EASTERN, HONOLULU, KIRITIMATI
 
 async def assert_not_posted(client: httpx.AsyncClient) -> None:
     assert (await client.get(AUTUMN_LEAGUE_PAGE)).status_code == 404
+
+
+def as_listed(page: dict[str, Any]) -> dict[str, Any]:
+    """An unclaimed league as lists show it, from its page."""
+
+    return {name: value for name, value in page.items() if name not in UNCLAIMED}
 
 
 async def test_a_league_staff_post_is_listed_right_away(client: httpx.AsyncClient, staff: Account):
@@ -59,7 +65,7 @@ async def test_a_league_staff_post_is_listed_right_away(client: httpx.AsyncClien
     page = await league_page(client)
     header = page.pop("header_img")
     assert header.startswith("https://")
-    assert page == {
+    assert page == UNCLAIMED | {
         "event_id": posted["id"],
         "name": "Autumn League",
         "seasonality": "Annual Spring and Fall Seasons",
@@ -85,7 +91,7 @@ async def test_a_league_staff_post_is_listed_right_away(client: httpx.AsyncClien
         "seo_title": "Autumn League - Halo",
         "seo_description": "4v4 Halo league. Double elimination playoffs.",
     }
-    listed = page | {"header_img": header}
+    listed = as_listed(page) | {"header_img": header}
     assert json_list(await client.get("/events/leagues/Halo")) == [listed]
     assert json_object(await client.get("/events/Halo/verified"))["league_events"] == [listed]
     assert "autumn-league" in (await client.get("/sitemap.xml")).text
@@ -337,9 +343,9 @@ async def test_a_division_shows_under_its_league_parent(client: httpx.AsyncClien
 
     page = await league_page(client)
     assert (page["event_id"], page["group"]) == (division["id"], "Scholars League")
-    assert json_object(await client.get(SCHOLARS_PAGE))["leagues"] == [page]
+    assert json_object(await client.get(SCHOLARS_PAGE))["leagues"] == [as_listed(page)]
     [listed] = json_list(await client.get("/events/leagues/Halo"))
-    assert (listed["name"], listed["leagues"]) == ("Scholars League", [page])
+    assert (listed["name"], listed["leagues"]) == ("Scholars League", [as_listed(page)])
 
 
 async def test_a_division_has_the_same_game_as_its_league_parent(

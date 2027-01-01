@@ -9,7 +9,6 @@ from app.core.errors import NotFound
 from app.models.brackets import BracketEvents
 from app.models.games import GameModes, Games, GameTitles
 from app.models.host_data import Events, LanEvents, PrizeBasis, Region, TournamentEvents
-from app.models.users import Profiles
 from app.schemas.brackets import DEFAULT_ENTRY_FEE_TEXT
 from app.schemas.events import LanInformationOut, ListedTournamentOut, TournamentOut
 from app.services import BASE_URL
@@ -28,7 +27,7 @@ from app.services.listed_lans import (
     shown_details,
     shown_fee_details,
 )
-from app.services.naming import profile_summary
+from app.services.page_host import page_host
 from app.services.pass_orders import tiers_on_sale
 from app.services.seo_text import seo_text
 from app.services.stage_names import Stage
@@ -79,6 +78,7 @@ async def lan_information_page(path: str, db: AsyncSession) -> LanInformationOut
     return LanInformationOut.model_validate(
         lan_page(lan).model_dump()
         | _listed_cost(lan.event)
+        | await page_host(lan.event_id, db)
         | {
             "hosting": "listed",
             "bracket_public_id": None,
@@ -97,6 +97,7 @@ async def _hosted_lan_page(lan: LanEvents, db: AsyncSession) -> LanInformationOu
             **lan_facts(lan),
             **await _hosted_facts(bracket, db),
             **_hosted_cost(bracket),
+            **await page_host(event.id, db),
             "team_size": team_size_of(event),
             "details": host_written_details(event),
             "fee_details": _hosted_fee_details(bracket),
@@ -124,7 +125,6 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
                 Games.name,
                 GameTitles.name,
                 GameModes.name,
-                Profiles,
             )
             .join(Games, Games.id == Events.game_id)
             .outerjoin(TournamentEvents, TournamentEvents.event_id == Events.id)
@@ -139,7 +139,6 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
                 GameModes.id
                 == func.coalesce(TournamentEvents.game_mode_id, BracketEvents.game_mode_id),
             )
-            .outerjoin(Profiles, Profiles.id == Events.host_profile_id)
             .where(Events.event_type == "tournament", Events.path == f"/{path}")
             # A bracket's own join to its event would leave out events with no bracket.
             .options(contains_eager(BracketEvents.event))
@@ -147,13 +146,12 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
     ).first()
     if row is None:
         raise NotFound(f"Event not found: /{path}")
-    event, listed, bracket, game, game_title, game_mode, host = row
+    event, listed, bracket, game, game_title, game_mode = row
     facts = {
         "event_id": event.id,
         "name": event.name,
         "description": event.description,
-        "host": profile_summary(host) if host else None,
-        "has_owner": event.user_id is not None,
+        **await page_host(event.id, db),
         "game": game,
         "game_title": game_title,
         "game_mode": game_mode,
