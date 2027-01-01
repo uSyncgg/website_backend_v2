@@ -320,7 +320,8 @@ async def add_listed_lan_bracket(
     bracket: BracketEvents, event: Events, db: AsyncSession, *, starts_at: datetime, team_size: int
 ) -> None:
     """
-    Adds a listed LAN's bracket, on the LAN's own event, which takes the bracket's start time and team size. Refused if the bracket starts after the LAN's last day.
+    Adds a listed LAN's bracket, on the LAN's own event, which takes the bracket's start time and
+    team size. Refused if the bracket starts after the LAN's last day.
     Flushes; the caller commits.
 
     ::param bracket the new row, without its event, not yet added to the session
