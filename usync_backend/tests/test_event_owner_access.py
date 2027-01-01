@@ -369,7 +369,11 @@ async def test_staff_changes_to_a_staff_built_bracket_are_logged(client: httpx.A
     await remove_admin(client, public_id, staff, invited.json()["admins"][0]["id"])
     assert (await delete(client, public_id, staff)).status_code == 204
 
+    created = {"format": "single_elim", "starts_at": "2030-01-01T18:00:00+00:00"}
     assert await staff_changes_logged() == [
+        (staff.email, "event_bracket_create", event | created),
+        (staff.email, "event_entrant_add", event | {"entrant": "Alpha"}),
+        (staff.email, "event_entrant_add", event | {"entrant": "Bravo"}),
         (staff.email, "event_admin_invite", event | {"player": admin.username}),
         (staff.email, "event_admin_remove", event | {"player": admin.username}),
         (staff.email, "event_delete", event),

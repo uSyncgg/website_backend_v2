@@ -25,3 +25,16 @@ async def logged_details(action: str, staff: Account) -> dict[str, object]:
     assert email == staff.email
     assert isinstance(details, dict)
     return details
+
+
+async def staff_changes_by(staff: Account) -> list[tuple[str, object]]:
+    """Every change the staff member made, under any name, oldest first. Not the pages it opened."""
+
+    async with AsyncSessionLocal() as db:
+        rows = await db.scalars(
+            select(AdminAuditLog)
+            .where(AdminAuditLog.admin_email == staff.email)
+            .where(AdminAuditLog.action.not_like("view:%"))
+            .order_by(AdminAuditLog.id)
+        )
+        return [(row.action, row.details) for row in rows]

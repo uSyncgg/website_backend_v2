@@ -575,16 +575,25 @@ def _acts_as_staff(actor: Actor, as_staff: Action, as_itself: Action) -> bool:
     return refusal is None or (refusal is ENTERED_STAFF and not can(actor, as_itself))
 
 
-def delaying(actor: Actor) -> Action:
-    """Which action an account delays an event by."""
+def delaying(actor: Actor, event: BracketEvents) -> Action:
+    """
+    Which action an account delays an event by. Staff who run the LAN do it as themselves until it
+    has started, when only staff can.
+    """
 
+    runs_it = can(actor, "delay") and not only_as_staff(actor, "delay")
+    not_started = (
+        is_listed_lan_bracket(event) and lifecycle.listed_stage_of(event.event) == "upcoming"
+    )
+    if runs_it and not_started:
+        return "delay"
     return "delay_any_lan" if _acts_as_staff(actor, "delay_any_lan", "delay") else "delay"
 
 
 async def event_for_action(
     user_id: str | None,
     public_id: str,
-    action: Action | Callable[[Actor], Action],
+    action: Action | Callable[[Actor, BracketEvents], Action],
     db: AsyncSession,
     *,
     lock: bool = False,
@@ -594,14 +603,14 @@ async def event_for_action(
     The event, its bracket (both row-locked when lock = True) and the signed in account acting on
     it, once it may do the action: who, then when. An unknown event is refused first.
 
-    ::param action the action, or how to pick it from the actor (delaying)
+    ::param action the action, or how to pick it from the actor and event (delaying)
     ::param when the action whose stage rule applies, if not `action`: a side action names the
         side's own action
     """
 
     event = await event_by_public_id(public_id, db, lock=lock)
     actor = await actor_for(user_id, event, db)
-    chosen = action(actor) if callable(action) else action
+    chosen = action(actor, event) if callable(action) else action
     return await require_on_bracket(actor, event, chosen, db, lock=lock, when=when)
 
 
