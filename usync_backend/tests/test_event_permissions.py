@@ -145,6 +145,12 @@ def staff_route(hosted: Refused | None = None) -> dict[EventKind, dict[Role, Out
     return {"hosted": row(STAFF_ONLY, usync_staff=hosted, money_staff=hosted), "listed": listed}
 
 
+def running_listed_bracket() -> dict[EventKind, dict[Role, Outcome]]:
+    """Managers may, on a listed LAN's bracket; a hosted event has none, whoever asks."""
+
+    return {"hosted": row(NOT_A_LISTED_BRACKET), "listed": managers(STAFF_ONLY, ALLOWED)}
+
+
 OWNER_OR_STAFF = row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED)
 
 PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
@@ -450,12 +456,23 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             accepted_event_admin=Shows(True, False),
         ),
     },
-    # Staff build a listed LAN's bracket from its paid pass orders, which only they see.
     "reconcile_listed_bracket_entrants": {
-        "listed": row(
-            Reconciles(False), usync_staff=Reconciles(True), money_staff=Reconciles(True)
-        ),
+        "listed": managers(Reconciles(False), Reconciles(True)),
     },
+    # ---- running a listed LAN's bracket, outside the admin routes (#352) ----
+    "see_listed_bracket_entrants": running_listed_bracket(),
+    "add_listed_bracket_entrant": running_listed_bracket(),
+    "change_listed_bracket_entrant": running_listed_bracket(),
+    "remove_listed_bracket_entrant": running_listed_bracket(),
+    # A hosted event's host still can't.
+    "reset_published_bracket": {
+        "hosted": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+        "listed": managers(STAFF_ONLY, ALLOWED),
+    },
+    "preview_playoff": running_listed_bracket(),
+    "check_playoff": running_listed_bracket(),
+    "build_playoff": running_listed_bracket(),
+    "reset_playoff": running_listed_bracket(),
     # ---- uSync staff's admin routes ----
     "staff_create_listed_bracket": staff_route(),
     "staff_list_entrants": staff_route(),
@@ -557,15 +574,15 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "sign_up_to_play": ("register_own_team",),
     "be_published_playing": ("publish_with_them_playing",),
     "create_listed_bracket": ("staff_create_listed_bracket",),
-    "see_listed_bracket_entrants": ("staff_list_entrants",),
-    "add_listed_bracket_entrant": ("staff_add_entrant",),
-    "change_listed_bracket_entrant": ("staff_change_entrant",),
-    "remove_listed_bracket_entrant": ("staff_remove_entrant",),
-    "reset_published_bracket": ("staff_reset_bracket",),
-    "preview_playoff": ("staff_preview_playoff",),
-    "check_playoff": ("staff_check_playoff",),
-    "build_playoff": ("staff_build_playoff",),
-    "reset_playoff": ("staff_reset_playoff",),
+    "see_listed_bracket_entrants": ("see_listed_bracket_entrants", "staff_list_entrants"),
+    "add_listed_bracket_entrant": ("add_listed_bracket_entrant", "staff_add_entrant"),
+    "change_listed_bracket_entrant": ("change_listed_bracket_entrant", "staff_change_entrant"),
+    "remove_listed_bracket_entrant": ("remove_listed_bracket_entrant", "staff_remove_entrant"),
+    "reset_published_bracket": ("reset_published_bracket", "staff_reset_bracket"),
+    "preview_playoff": ("preview_playoff", "staff_preview_playoff"),
+    "check_playoff": ("check_playoff", "staff_check_playoff"),
+    "build_playoff": ("build_playoff", "staff_build_playoff"),
+    "reset_playoff": ("reset_playoff", "staff_reset_playoff"),
     "delete_event": ("delete_event", "delete_event_by_event_id"),
     "delete_any_event": ("delete_event_before_cancelling_it",),
     "cancel_event": ("cancel_event", "cancel_event_by_event_id"),

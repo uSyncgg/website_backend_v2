@@ -373,8 +373,8 @@ class BracketEntries(Base):
 
     Entrants of a listed LAN's bracket have a source instead:
     'pass_order' (pass_order_id is the paid pass order it came from, nulled if that order is
-    deleted) or 'hand_added' by uSync staff. They have no team, profile or picked players; name
-    and gamertags are their own copy, so staff edits never touch the pass order. Their names are
+    deleted) or 'hand_added' by whoever runs the bracket. They have no team, profile or picked players; name
+    and gamertags are their own copy, so edits never touch the pass order. Their names are
     unique per event ignoring case (uq_bracket_entries_listed_name). Only pass-order entrants can
     be excluded, which keeps them out of the bracket without deleting them.
     """

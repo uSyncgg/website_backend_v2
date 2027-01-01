@@ -11,7 +11,7 @@ Action = Literal[
     "act_as_event_owner",
     # What a host typed can be more than the public pin says, such as a unit number.
     "see_address",
-    # A listed LAN's bracket takes its entrants from paid pass orders, which only staff see.
+    # A listed LAN's bracket takes its entrants from paid pass orders. A read does it, so not anyone's.
     "reconcile_listed_bracket_entrants",
     "edit_best_of",
     # Split from edit_best_of because a listed LAN's bracket only lets its best of change.
@@ -107,8 +107,8 @@ Action = Literal[
     "sign_up_to_play",
     "be_picked_to_play",
     "be_published_playing",
-    # Restated per event although require_admin only lets staff through, so staff rules sit
-    # next to everyone else's.
+    # Restated per event although require_admin only lets staff through its own routes, so staff rules
+    # sit next to everyone else's.
     "create_listed_bracket",
     "see_listed_bracket_entrants",
     "add_listed_bracket_entrant",

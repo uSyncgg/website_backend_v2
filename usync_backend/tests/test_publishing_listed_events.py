@@ -175,6 +175,13 @@ async def test_a_published_lan_is_listed_right_away(client: httpx.AsyncClient):
     }
     page = json_object(await client.get("/events/lans/friday-cup/information"))
     assert page == listed | {
+        "host": {
+            "type": "host",
+            "username": host.username,
+            "public_id": host.profile_public_id,
+            "profile_picture": None,
+        },
+        "has_owner": True,
         "hosting": "listed",
         "bracket_public_id": None,
         "passes_on_sale": False,

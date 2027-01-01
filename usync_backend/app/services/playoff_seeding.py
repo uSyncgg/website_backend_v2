@@ -21,12 +21,12 @@ from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 
 # Playoff seeding of a Groups + Double Elimination bracket (spec #159, ADR backend-0005): worked
-# out from the final group standings, outside the bracket engine, and confirmed by staff.
+# out from the final group standings, outside the bracket engine, and confirmed by whoever runs it.
 
 
 class PlayoffTie(TypedDict):
     """
-    Entrants the rules can't order. Staff may swap them among the seeds they hold in the
+    Entrants the rules can't order. Whoever runs it may swap them among the seeds they hold in the
     proposal; nothing else may move.
     """
 
@@ -192,7 +192,7 @@ async def playoff_preview(user_id: str, public_id: str, db: AsyncSession) -> Sta
     """
     The proposed playoff seeding of a listed LAN's Groups + Double Elimination bracket.
 
-    ::param user_id the signed in staff account
+    ::param user_id the signed in account
     ::param public_id the bracket's hosted event public id
     ::param db the database session (read-only is fine)
 
@@ -226,10 +226,10 @@ async def check_playoff(
     user_id: str, public_id: str, body: StaffPlayoffBuild, db: AsyncSession
 ) -> StaffPlayoffCheckOut:
     """
-    The winners round 1 group rematches the seeding staff are settling leads to, so the preview
+    The winners round 1 group rematches the seeding being settled leads to, so the preview
     can warn before they confirm it. Builds nothing.
 
-    ::param user_id the signed in staff account
+    ::param user_id the signed in account
     ::param public_id the bracket's hosted event public id
     ::param body the winners and losers seeds, the proposal's with tied entrants reordered
     ::param db the database session (read-only is fine)
@@ -250,10 +250,10 @@ async def build_playoff(
     user_id: str, public_id: str, body: StaffPlayoffBuild, db: AsyncSession
 ) -> BracketEvents:
     """
-    Builds a listed LAN's Groups + Double Elimination playoff bracket from the seeding staff
+    Builds a listed LAN's Groups + Double Elimination playoff bracket from the seeding that was
     confirmed: stores it (ADR backend-0005), then sync creates and links its matches.
 
-    ::param user_id the signed in staff account
+    ::param user_id the signed in account
     ::param public_id the bracket's hosted event public id
     ::param body the winners and losers seeds, the proposal's with tied entrants reordered
     ::param db the database session; committed here
@@ -283,9 +283,9 @@ async def build_playoff(
 async def reset_playoff(user_id: str, public_id: str, db: AsyncSession) -> BracketEvents:
     """
     Throws a listed LAN's Groups + Double Elimination playoff bracket away (its stored seeding and
-    its matches) so staff can correct a group result and build it again.
+    its matches) so a group result can be corrected and it can be built again.
 
-    ::param user_id the signed in staff account
+    ::param user_id the signed in account
     ::param public_id the bracket's hosted event public id
     ::param db the database session; committed here
 
