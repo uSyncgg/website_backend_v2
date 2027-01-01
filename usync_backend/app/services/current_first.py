@@ -40,14 +40,16 @@ class _Position(NamedTuple):
 
 
 class EventsPage(NamedTuple):
-    """::param events each with the name of its game, None for a convention"""
+    """
+    ::param events each with the name of its game, None for a convention, league parent or platform
+    """
 
     events: Sequence[tuple[Events, str | None]]
     next_cursor: str | None
 
 
 class EventRow(TypedDict):
-    """The fields of an EventRowOut."""
+    """The fields of an EventRowOut, and its type."""
 
     id: uuid.UUID
     name: str
@@ -60,7 +62,11 @@ class EventRow(TypedDict):
 
 
 def event_row(target: EventAndBracket, game: str | None) -> EventRow:
-    """What every list of a host's events says of one. ::param game its name"""
+    """
+    What every list of a host's events says of one. Not for a league parent or platform.
+
+    ::param game its name
+    """
 
     event = target.event
     dates = lifecycle.shown_dates(event)
@@ -87,9 +93,10 @@ async def read_current_first(
 ) -> EventsPage:
     """
     A page of events: current ones, then Past and Cancelled ones. In each, one with no dates comes
-    first, then the latest to start.
+    first, then the latest to start. League parents and listed platforms have none and are never over,
+    so they're among the first.
 
-    ::param condition which events, as a condition on Events. Not listed platforms or league parents
+    ::param condition which events, as a condition on Events
     ::param cursor the previous page's, None for the first page
     """
 
