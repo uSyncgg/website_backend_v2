@@ -25,6 +25,17 @@ def event_page_path(event: Events, *, game: str | None = None) -> str | None:
     ::param game the name of the event's game, which only a listed league needs
     """
 
+    if event.event_type == "league" and event.hosting == "hosted":
+        return None
+    return own_event_page_path(event, game=game)
+
+
+def own_event_page_path(event: Events, *, game: str | None = None) -> str:
+    """
+    event_page_path, for an event that has an Event Page: any listed one, and a hosted LAN or
+    tournament.
+    """
+
     match event.event_type:
         case "lan":
             return f"/lans{path_of(event)}"
@@ -32,7 +43,7 @@ def event_page_path(event: Events, *, game: str | None = None) -> str | None:
             return f"/tournaments{path_of(event)}"
         case "league":
             if event.hosting == "hosted":
-                return None
+                raise ValueError(f"League {event.id} is hosted, so it has no Event Page")
             if game not in _GAME_SLUGS:
                 raise ValueError(f"League {event.id}'s game, {game}, has no page on the site")
             return f"/games/{_GAME_SLUGS[game]}/leagues{path_of(event)}"
