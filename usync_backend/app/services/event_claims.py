@@ -21,6 +21,8 @@ from app.models.users import Profiles
 from app.schemas.event_claims import ClaimTargetOut, EventClaimIn
 from app.services import event_lifecycle as lifecycle
 from app.services.email import send_event_claim_notification
+from app.services.event_identity import EventAndBracket, lock_listings
+from app.services.event_pages import listed_tournament
 from app.services.images import read_image_upload
 from app.services.listed_lans import lan_page, listed_lan
 from app.services.listed_leagues import league_page, listed_league
@@ -34,7 +36,8 @@ PROOF_MAX_SIDE = 2048
 # How long the proof link in the team's notification email works.
 PROOF_LINK_SECONDS = 7 * 24 * 60 * 60
 
-# The listings a host can claim besides LANs and leagues, and the type name the API reports for each.
+# The listings a host can claim besides LANs, leagues and tournaments, and the type name the API
+# reports for each.
 _CLAIMABLE = (
     (LeagueParentEvents, LeagueParentEvents.id, "league"),
     (WagerEvents, WagerEvents.event_id, "wager"),
@@ -86,6 +89,15 @@ async def _find_event(event_id: uuid.UUID, db: AsyncSession) -> ClaimTarget:
             lifecycle.is_cancelled(league.event),
         )
 
+    tournament = await listed_tournament(event_id, db)
+    if tournament is not None:
+        return ClaimTarget(
+            EventAndBracket(tournament, bracket=None).name,
+            "tournament",
+            tournament.user_id,
+            lifecycle.is_cancelled(tournament),
+        )
+
     listings = union_all(
         *(
             select(table.name.label("name"), literal(label).label("event_type")).where(
@@ -109,6 +121,13 @@ async def _find_event(event_id: uuid.UUID, db: AsyncSession) -> ClaimTarget:
 
     # Listed platforms and league parents aren't events, so they can't be cancelled.
     return ClaimTarget(row.name, row.event_type, row.user_id, cancelled=False)
+
+
+def _require_claimable(target: ClaimTarget) -> None:
+    if target.cancelled:
+        raise Conflict(lifecycle.CANCELLED_CANT_CLAIM)
+    if target.owner_id is not None:
+        raise Conflict("This event already has an owner on uSync.")
 
 
 async def _has_pending_claim(event_id: uuid.UUID, account_id: str, db: AsyncSession) -> bool:
@@ -154,6 +173,16 @@ async def get_claim_target(
     )
 
 
+async def sign_proof(path: str, seconds: int, supabase: AsyncClient) -> str:
+    """A link that opens a proof picture for anyone who has it, until it expires."""
+
+    signed = await supabase.storage.from_(PROOF_BUCKET).create_signed_url(path, seconds)
+    url = signed["signedURL"]
+    if url is None:
+        raise ValueError(f"Supabase signed no link for {path}")
+    return url
+
+
 async def _remove_proof(path: str, supabase: AsyncClient) -> None:
     try:
         await supabase.storage.from_(PROOF_BUCKET).remove([path])
@@ -181,11 +210,7 @@ async def submit_event_claim(
 
     target = await _find_event(claim.event_id, db)
 
-    if target.cancelled:
-        raise Conflict("This event was cancelled, so it can't be claimed.")
-
-    if target.owner_id is not None:
-        raise HTTPException(status_code=409, detail="This event already has an owner on uSync.")
+    _require_claimable(target)
 
     if await _has_pending_claim(claim.event_id, account_id, db):
         raise HTTPException(
@@ -217,6 +242,10 @@ async def submit_event_claim(
     )
 
     try:
+        # Again, as it can get an owner during the upload. An approval locks the listing before it
+        # rejects the claims waiting on it, so it can't miss this one.
+        await lock_listings([claim.event_id], db)
+        _require_claimable(await _find_event(claim.event_id, db))
         db.add(row)
         await db.commit()
     except IntegrityError:
@@ -247,7 +276,7 @@ async def submit_event_claim(
         contact_method=row.contact_method,
         contact=row.contact,
         description=row.description,
-        proof_path=row.proof_path,
+        proof_path=path,
     )
 
     return row
@@ -262,10 +291,7 @@ async def _notify_team(supabase: AsyncClient, **claim: Unpack[ClaimNotification]
     proof_url = None
 
     try:
-        signed = await supabase.storage.from_(PROOF_BUCKET).create_signed_url(
-            claim["proof_path"], PROOF_LINK_SECONDS
-        )
-        proof_url = signed.get("signedURL") or signed.get("signedUrl")
+        proof_url = await sign_proof(claim["proof_path"], PROOF_LINK_SECONDS, supabase)
     except Exception:
         logger.exception("Could not sign proof link for claim %s", claim["claim_id"])
 

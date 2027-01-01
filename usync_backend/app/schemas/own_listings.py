@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import Field
 
 from app.schemas.brackets import CamelModel
+from app.schemas.event_drafts import DraftEventType
 from app.schemas.event_rows import EventRowOut
 from app.services.stage_names import ListedStage
 
@@ -11,6 +12,7 @@ ListedGroup = Literal["current", "finished"]
 
 
 class OwnListingOut(EventRowOut):
+    event_type: DraftEventType
     stage: ListedStage
     paid_passes: int = Field(
         description="How many are paid and not refunded. uSync staff refund them if it's cancelled"

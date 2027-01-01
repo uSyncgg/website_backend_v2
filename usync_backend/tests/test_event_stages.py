@@ -127,6 +127,10 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "cancel_event": read_only(complete=FINISHED, cancelled=ALLOWED),
     # Only a listed event converts.
     "convert_event": stages(Refused(409, "This event is already hosted on uSync.")),
+    # Only a listing can be claimed.
+    "approve_event_claim": stages(
+        Refused(409, "uSync hosts this event now, so it can't be claimed.")
+    ),
     # ---- entering and playing ----
     # Flipped (#263): Seeding is refused with SIGNUPS_CLOSED.
     "register": read_only(SIGNUPS_CLOSED, registration=ALLOWED),
@@ -221,6 +225,10 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     "move_any_to_another_timezone": listed_stages(ALLOWED, cancelled=CANCELLED),
     # Staff look at any of them, to cancel or delete it too.
     "see_listed_details": listed_stages(ALLOWED),
+    # Past Events too.
+    "approve_event_claim": listed_stages(
+        ALLOWED, cancelled=Refused(409, "This event was cancelled, so it can't be claimed.")
+    ),
     "convert_event": CONVERTING,
     "see_conversion_form": CONVERTING,
     "cancel_any_event": listed_stages(ALLOWED),
@@ -301,6 +309,7 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
         "post_unowned_event",
         "search_addresses_as_staff",
         "find_listed_events",
+        "see_event_claims",
         # Only on a listed LAN's bracket, in any stage of either.
         "reconcile_listed_bracket_entrants",
         "preview_playoff",

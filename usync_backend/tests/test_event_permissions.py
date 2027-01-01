@@ -77,6 +77,8 @@ ALREADY_HOSTED = Refused(409, "This event is already hosted on uSync.")
 STAFF_BUILT_CANT_CONVERT = Refused(
     409, "uSync staff built this event's bracket, so it can't be converted to hosted."
 )
+HOSTED_CANT_BE_CLAIMED = Refused(409, "uSync hosts this event now, so it can't be claimed.")
+OWN_CLAIM = Refused(403, "This is your own claim. Ask another staff member to review it.")
 ALREADY_RUNS_IT = Refused(409, "You already run this event.")
 ALREADY_AN_ADMIN = Refused(409, "is already an admin.")
 ALREADY_INVITED = Refused(409, "is already invited.")
@@ -250,6 +252,12 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "post_unowned_event": staff_route(),
     "search_addresses_as_staff": staff_route(),
     "find_listed_events": staff_route(),
+    "see_event_claims": staff_route(),
+    # Another host's, on the world's event once nobody owns it.
+    "approve_event_claim": staff_route(hosted=HOSTED_CANT_BE_CLAIMED),
+    "approve_own_event_claim": {
+        "listed": row(STAFF_ONLY, usync_staff=OWN_CLAIM, money_staff=OWN_CLAIM),
+    },
     # Once its owner has cancelled it, before it began.
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
@@ -557,6 +565,7 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
         "dispute_after_advancing",
         "call_admin",
     ),
+    "approve_event_claim": ("approve_event_claim", "approve_own_event_claim"),
     "sign_up_to_play": ("register_own_team",),
     "be_published_playing": ("publish_with_them_playing",),
     "create_listed_bracket": ("create_listed_bracket", "staff_create_listed_bracket"),
@@ -641,6 +650,7 @@ def entered_staff_outcome(action: str, kind: EventKind, staff: EnteredStaff) -> 
         "manage_league_parent",
         "search_addresses_as_staff",
         "find_listed_events",
+        "see_event_claims",
         "move_league_between_parents",
     ):
         # Of another LAN, a new event, a league, or no event at all, so not one they're entered in.

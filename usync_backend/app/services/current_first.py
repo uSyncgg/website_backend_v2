@@ -12,7 +12,7 @@ from app.schemas.event_drafts import DraftEventType
 from app.services import event_lifecycle as lifecycle
 from app.services.event_identity import EventAndBracket, path_of
 from app.services.listing_values import type_in_form
-from app.services.paging import StartAndId, bad_cursor, read_page
+from app.services.paging import TimeAndId, bad_cursor, read_page
 
 # The order of a host's events, listed and hosted, wherever they're listed together: on the Event
 # Dashboard (own_listings) and on a host profile (profile_events).
@@ -26,28 +26,30 @@ class _Position(NamedTuple):
     """Where an event comes in the list, which is sorted by these, all descending."""
 
     is_current: bool
-    in_group: StartAndId
+    in_group: TimeAndId
 
     @classmethod
     def from_cursor(cls, cursor: str) -> Self:
         group, _, in_group = cursor.partition("|")
         if group not in ("0", "1"):
             raise bad_cursor()
-        return cls(group == "1", StartAndId.from_cursor(in_group))
+        return cls(group == "1", TimeAndId.from_cursor(in_group))
 
     def cursor(self) -> str:
         return f"{int(self.is_current)}|{self.in_group.cursor()}"
 
 
 class EventsPage(NamedTuple):
-    """::param events each with the name of its game, None for a convention"""
+    """
+    ::param events each with the name of its game, None for a convention, league parent or platform
+    """
 
     events: Sequence[tuple[Events, str | None]]
     next_cursor: str | None
 
 
 class EventRow(TypedDict):
-    """The fields of an EventRowOut."""
+    """The fields of an EventRowOut, and its type."""
 
     id: uuid.UUID
     name: str
@@ -60,7 +62,11 @@ class EventRow(TypedDict):
 
 
 def event_row(target: EventAndBracket, game: str | None) -> EventRow:
-    """What every list of a host's events says of one. ::param game its name"""
+    """
+    What every list of a host's events says of one. Not for a league parent or platform.
+
+    ::param game its name
+    """
 
     event = target.event
     dates = lifecycle.shown_dates(event)
@@ -87,9 +93,10 @@ async def read_current_first(
 ) -> EventsPage:
     """
     A page of events: current ones, then Past and Cancelled ones. In each, one with no dates comes
-    first, then the latest to start.
+    first, then the latest to start. League parents and listed platforms have none and are never over,
+    so they're among the first.
 
-    ::param condition which events, as a condition on Events. Not listed platforms or league parents
+    ::param condition which events, as a condition on Events
     ::param cursor the previous page's, None for the first page
     """
 
@@ -107,7 +114,7 @@ async def read_current_first(
             tuple_(is_current, starts_at, Events.id)
             < tuple_(
                 literal(after.is_current),
-                literal(after.in_group.starts_at),
+                literal(after.in_group.at),
                 literal(after.in_group.id),
             )
         )
@@ -115,5 +122,5 @@ async def read_current_first(
     next_cursor = None
     if page.last is not None:
         last, _, last_is_current, last_starts_at = page.last
-        next_cursor = _Position(last_is_current, StartAndId(last_starts_at, last.id)).cursor()
+        next_cursor = _Position(last_is_current, TimeAndId(last_starts_at, last.id)).cursor()
     return EventsPage([(event, game) for event, game, _, _ in page.rows], next_cursor)

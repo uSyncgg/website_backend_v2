@@ -39,6 +39,7 @@ from tests.support.fake_openai import FakeOpenAI
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import posted as posted_hosted
 from tests.support.information_pages import LAN_PAGE, TOURNAMENT_PAGE
+from tests.support.listings import UNCLAIMED
 from tests.support.passes import create_lan
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
 from tests.support.staff_listings import (
@@ -101,7 +102,7 @@ async def test_a_lan_staff_post_is_listed_right_away(client: httpx.AsyncClient):
         "usync_pass": False,
     }
     page = json_object(await client.get(LAN_PAGE))
-    assert page == listed | {
+    assert page == listed | UNCLAIMED | {
         "hosting": "listed",
         "bracket_public_id": None,
         "passes_on_sale": False,

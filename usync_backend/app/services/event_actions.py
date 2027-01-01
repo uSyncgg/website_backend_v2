@@ -85,6 +85,10 @@ Action = Literal[
     "search_addresses_as_staff",
     # Past and Cancelled Events too, which listings leave out.
     "find_listed_events",
+    # Who claimed what, with their contact and proof picture.
+    "see_event_claims",
+    # On the listing the claim is for: a listed event, platform or league parent.
+    "approve_event_claim",
     # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
     "side_action",
     "register",
