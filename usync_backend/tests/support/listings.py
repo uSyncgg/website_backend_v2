@@ -101,39 +101,54 @@ async def make_league_hosted(league_id: uuid.UUID) -> None:
 
 
 async def create_league_parent(
-    *, owner: Account | None = None, updated_at: datetime | None = None, **fields: Any
+    *,
+    owner: Account | None = None,
+    host: Account | None = None,
+    updated_at: datetime | None = None,
+    **fields: Any,
 ) -> uuid.UUID:
     event_id = uuid.uuid4()
     await _save(
         event_id,
         "league_parent",
         owner,
+        host,
         LeagueParentEvents(id=event_id, updated_at=_last_updated(updated_at), **fields),
     )
     return event_id
 
 
 async def create_wager(
-    *, owner: Account | None = None, updated_at: datetime | None = None, **fields: Any
+    *,
+    owner: Account | None = None,
+    host: Account | None = None,
+    updated_at: datetime | None = None,
+    **fields: Any,
 ) -> uuid.UUID:
     event_id = uuid.uuid4()
     await _save(
         event_id,
         "WAGER",
         owner,
+        host,
         WagerEvents(event_id=event_id, updated_at=_last_updated(updated_at), **fields),
     )
     return event_id
 
 
 async def create_head_to_head(
-    *, owner: Account | None = None, updated_at: datetime | None = None, **fields: Any
+    *,
+    owner: Account | None = None,
+    host: Account | None = None,
+    updated_at: datetime | None = None,
+    **fields: Any,
 ) -> uuid.UUID:
     event_id = uuid.uuid4()
     await _save(
         event_id,
         "XP",
         owner,
+        host,
         XpEvents(event_id=event_id, updated_at=_last_updated(updated_at), **fields),
     )
     return event_id
@@ -147,9 +162,17 @@ async def _save(
     event_id: uuid.UUID,
     event_type: EventType,
     owner: Account | None,
+    host: Account | None,
     listing: LeagueParentEvents | WagerEvents | XpEvents,
 ) -> None:
     async with AsyncSessionLocal.begin() as db:
-        db.add(Events(id=event_id, event_type=event_type, user_id=owner.id if owner else None))
+        db.add(
+            Events(
+                id=event_id,
+                event_type=event_type,
+                user_id=owner.id if owner else None,
+                host_profile_id=host.profile_id if host else None,
+            )
+        )
         await db.flush()
         db.add(listing)
