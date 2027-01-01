@@ -14,6 +14,7 @@ from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, add_player_profile, create_account, create_staff
 from tests.support.completed_events import complete_event, remove_profile
 from tests.support.event_records import is_stored, stored_event
+from tests.support.fake_stripe import FakeStripe
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import (
     HostedEvent,
@@ -32,7 +33,7 @@ from tests.support.listed_brackets import create_bracket
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.money import fund_wallet
 from tests.support.outside_services import OutsideServices
-from tests.support.passes import Lan, add_tier, create_lan
+from tests.support.passes import Lan, add_tier, buy_pass, create_lan
 from tests.support.wallets import WalletBalances, wallet_balances
 
 # Whoever owns an event runs it, can't play in it and holds its money. The profile shown as its
@@ -404,11 +405,13 @@ async def test_staff_with_money_access_cancel_a_staff_built_bracket_their_own_wa
 
 
 async def test_staff_can_cancel_a_claimed_lans_bracket_while_its_owner_deletes_their_account(
-    client: httpx.AsyncClient, outside_services: OutsideServices
+    client: httpx.AsyncClient, fake_stripe: FakeStripe, outside_services: OutsideServices
 ):
     outside_services.allow("supabase.invalid", FakeSupabase())
     owner, staff = await create_account("host"), await create_staff()
     lan, public_id = await staff_built_bracket(client, staff, owner=owner)
+    # Otherwise it's deleted with the account.
+    await buy_pass(client, fake_stripe, await add_tier(lan))
 
     # The cancel gets the event first, then tells the owner, whose account is being deleted.
     async with rows_held(select(Events).where(Events.id == lan.event_id)):
