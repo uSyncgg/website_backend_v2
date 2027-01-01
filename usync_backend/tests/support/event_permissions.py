@@ -37,6 +37,7 @@ from tests.support.accounts import (
     turn_off_bracket_hosting,
 )
 from tests.support.address_search import change_address, reference_to, search_address_as_staff
+from tests.support.claim_review import CLAIMS, approve, store_claim
 from tests.support.converting import conversion_form, convert, listed_tournament, starting_values
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_images import remove_event_image
@@ -955,6 +956,30 @@ async def _find_listed_events(client: httpx.AsyncClient, world: World, actor: Ac
     return outcome_of(await find_listings(client, actor, "Friday"))
 
 
+async def _see_event_claims(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await client.get(CLAIMS, headers=actor.headers))
+
+
+async def _approve_claim(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """Another host's claim on the world's event, which nobody owns by then."""
+
+    return await _approve_claim_by(client, world, actor, await create_account("host"))
+
+
+async def _approve_own_claim(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return await _approve_claim_by(client, world, actor, actor)
+
+
+async def _approve_claim_by(
+    client: httpx.AsyncClient, world: World, actor: Account, host: Account
+) -> Outcome:
+    event_id = await _whole_event_id(world)
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(Events, event_id)).user_id = None
+    claim_id = await store_claim(event_id, host)
+    return outcome_of(await approve(client, claim_id, actor))
+
+
 async def _search_addresses_as_staff(
     client: httpx.AsyncClient, world: World, actor: Account
 ) -> Outcome:
@@ -1131,6 +1156,9 @@ ACTIONS: dict[str, Action] = {
     "post_unowned_event": Action(_post_unowned),
     "search_addresses_as_staff": Action(_search_addresses_as_staff),
     "find_listed_events": Action(_find_listed_events),
+    "see_event_claims": Action(_see_event_claims),
+    "approve_event_claim": Action(_approve_claim),
+    "approve_own_event_claim": Action(_approve_own_claim),
     "delete_event": Action(_once_cancelled(_delete_by_bracket)),
     "delete_event_by_event_id": Action(_once_cancelled(_delete_by_event_id)),
     "delete_event_before_cancelling_it": Action(_delete_by_event_id),

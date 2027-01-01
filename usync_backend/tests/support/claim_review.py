@@ -1,0 +1,183 @@
+"""uSync staff reviewing Event Claims, and a listing of each kind to claim."""
+
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+import pytest
+
+from app.core.db import AsyncSessionLocal
+from app.models.event_claims import EventClaims
+from tests.support.accounts import Account, create_account, create_staff
+from tests.support.event_claims import file_claim
+from tests.support.listings import (
+    autumn_league,
+    create_head_to_head,
+    create_league_parent,
+    create_wager,
+)
+from tests.support.passes import create_lan
+from tests.support.responses import json_object
+from tests.support.staff_listings import STAFF_TOURNAMENT, post_listing
+
+CLAIMS = "/admin/event-claims"
+
+
+async def filed_claim(client: httpx.AsyncClient, event_id: object, host: Account) -> str:
+    """The id of a new claim. Needs the `storage` fixture, for its proof picture."""
+
+    claim_id: str = json_object(await file_claim(client, event_id, host), 201)["id"]
+    return claim_id
+
+
+async def new_claim(client: httpx.AsyncClient, event_id: object) -> tuple[str, Account]:
+    """filed_claim by a new host. The claim's id, and the host."""
+
+    host = await create_account("host")
+    return await filed_claim(client, event_id, host), host
+
+
+async def store_claim(event_id: uuid.UUID, host: Account) -> uuid.UUID:
+    """A waiting claim of the host's on any listing, even one that can't be claimed any more."""
+
+    claim = EventClaims(
+        id=uuid.uuid4(),
+        event_id=event_id,
+        account_id=host.id,
+        role="owner",
+        description="I run this event with the same crew every year.",
+        contact_method="discord",
+        contact="fragfest",
+        proof_path=f"{host.id}/proof.webp",
+    )
+    async with AsyncSessionLocal.begin() as db:
+        db.add(claim)
+    return claim.id
+
+
+async def approve(
+    client: httpx.AsyncClient, claim_id: object, staff: Account, *, note: str | None = None
+) -> httpx.Response:
+    return await client.post(
+        f"{CLAIMS}/{claim_id}/approve", json={"staffNote": note}, headers=staff.headers
+    )
+
+
+async def approved(client: httpx.AsyncClient, claim_id: object, staff: Account) -> None:
+    response = await approve(client, claim_id, staff)
+    assert response.status_code == 204, response.text
+
+
+async def claims_page(
+    client: httpx.AsyncClient, staff: Account, which: str = "waiting", **params: str | int
+) -> dict[str, Any]:
+    """One page of a list on the Claims tab. ::param which "waiting" or "reviewed" """
+
+    return json_object(
+        await client.get(CLAIMS, params={"list": which, **params}, headers=staff.headers)
+    )
+
+
+async def claim_in(
+    client: httpx.AsyncClient, staff: Account, claim_id: str, which: str = "waiting"
+) -> dict[str, Any]:
+    """The claim as it's on the list's first page."""
+
+    page = await claims_page(client, staff, which)
+    [claim] = [
+        claim
+        for listed in page["listings"]
+        for claim in listed["claims"]
+        if claim["id"] == claim_id
+    ]
+    shown: dict[str, Any] = claim
+    return shown
+
+
+@dataclass(frozen=True)
+class ClaimableKind:
+    """
+    ::param create a listing of this kind called Frag Fest with no owner
+    ::param path its page's on the site
+    ::param page where the API answers with its page
+    """
+
+    kind: str
+    create: Callable[..., Awaitable[uuid.UUID | str]]
+    path: str
+    page: str
+
+
+async def _lan(client: httpx.AsyncClient, **fields: Any) -> uuid.UUID:
+    return (await create_lan(name="Frag Fest", path="/frag-fest", **fields)).event_id
+
+
+async def _convention(client: httpx.AsyncClient, **fields: Any) -> uuid.UUID:
+    return await _lan(client, game="Conventions", **fields)
+
+
+async def _league(client: httpx.AsyncClient, **fields: Any) -> uuid.UUID:
+    return await autumn_league(name="Frag Fest", path="/frag-fest", **fields)
+
+
+async def _tournament(client: httpx.AsyncClient, **fields: Any) -> str:
+    """::param fields only `verified`, as uSync staff post it through the API"""
+
+    form = STAFF_TOURNAMENT | {"name": "Frag Fest"} | fields
+    event_id: str = json_object(await post_listing(client, await create_staff(), form), 201)["id"]
+    return event_id
+
+
+async def _wager(client: httpx.AsyncClient, **fields: Any) -> uuid.UUID:
+    return await create_wager(
+        name="Frag Fest", path="/frag-fest", game="Halo", url="https://example.com", **fields
+    )
+
+
+async def _head_to_head(client: httpx.AsyncClient, **fields: Any) -> uuid.UUID:
+    return await create_head_to_head(
+        name="Frag Fest", path="/frag-fest", game="Halo", url="https://example.com", **fields
+    )
+
+
+async def _league_parent(client: httpx.AsyncClient, **fields: Any) -> uuid.UUID:
+    return await create_league_parent(name="Frag Fest", path="/frag-fest", game="Halo", **fields)
+
+
+LAN = ClaimableKind("lan", _lan, "/lans/frag-fest", "/events/lans/frag-fest/information")
+CONVENTION = ClaimableKind(
+    "convention", _convention, "/lans/frag-fest", "/events/lans/frag-fest/information"
+)
+LEAGUE = ClaimableKind(
+    "league",
+    _league,
+    "/games/halo/leagues/frag-fest",
+    "/events/leagues/Halo/frag-fest/information",
+)
+TOURNAMENT = ClaimableKind(
+    "tournament",
+    _tournament,
+    "/tournaments/frag-fest",
+    "/events/tournaments/frag-fest/information",
+)
+WAGER = ClaimableKind(
+    "wager", _wager, "/games/halo/wagers/frag-fest", "/events/wagers/Halo/frag-fest"
+)
+HEAD_TO_HEAD = ClaimableKind(
+    "head_to_head",
+    _head_to_head,
+    "/games/halo/head-to-head/frag-fest",
+    "/events/head-to-head/Halo/frag-fest",
+)
+LEAGUE_PARENT = ClaimableKind(
+    "league_parent",
+    _league_parent,
+    "/games/halo/leagues/frag-fest",
+    "/events/leagues/Halo/frag-fest/information",
+)
+# What one claim covers alone: a League Parent's divisions come with it.
+_SINGLE = (LAN, CONVENTION, LEAGUE, TOURNAMENT, WAGER, HEAD_TO_HEAD)
+EVERY_LISTING = (*_SINGLE, LEAGUE_PARENT)
+single_listings = pytest.mark.parametrize("listing", _SINGLE, ids=lambda listing: listing.kind)

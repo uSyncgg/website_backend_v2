@@ -62,6 +62,8 @@ Role = Literal[
     "event_admin",
     "pending_event_admin",
     "invitee",
+    # Held on one Event Claim: it's the account's own.
+    "claimant",
     # Plays for an entry or entered one: such an account can't also help run the event.
     "signed_up",
     "usync_staff",
@@ -249,6 +251,19 @@ def _managing(listed_refusal: Refusal | None = None) -> Rule:
     return Rule(MANAGERS | STAFF, EVENT_NOT_FOUND, listed_refusal=listed_refusal)
 
 
+def _reviewing_claim() -> Rule:
+    """Any uSync staff, as it moves no money, but never on their own claim."""
+
+    return Rule(
+        STAFF,
+        STAFF_ONLY,
+        barred=frozenset({"claimant"}),
+        barred_refusal=Refusal(
+            NotAllowed, "This is your own claim. Ask another staff member to review it."
+        ),
+    )
+
+
 def _running_listed_bracket() -> Rule:
     """Whoever runs a listed LAN runs its bracket; of a hosted event, it stays staff's."""
 
@@ -360,6 +375,8 @@ RULES: dict[Action, Rule] = {
     "post_unowned_event": Rule(STAFF, STAFF_ONLY),
     "search_addresses_as_staff": Rule(STAFF, STAFF_ONLY),
     "find_listed_events": Rule(STAFF, STAFF_ONLY),
+    "see_event_claims": Rule(STAFF, STAFF_ONLY),
+    "approve_event_claim": _reviewing_claim(),
     **ENTRANT_RULES,
     "create_listed_bracket": Rule(STAFF, STAFF_ONLY),
     "see_listed_bracket_entrants": _running_listed_bracket(),
@@ -750,6 +767,17 @@ async def actors_on_whole(
     return actors
 
 
+def reviewing_claim_of(actor: Actor, claimant_id: uuid.UUID) -> Actor:
+    """
+    The actor on a listing, as it reviews one of the Event Claims on it. Require a claim action on
+    this one, or staff could review their own claim.
+    """
+
+    if actor.account_id is None or uuid.UUID(actor.account_id) != claimant_id:
+        return actor
+    return replace(actor, roles=actor.roles | {"claimant"})
+
+
 async def require_on_whole(
     actor: Actor,
     target: EventAndBracket,
@@ -837,6 +865,7 @@ async def require_staff_action(
         "manage_league_parent",
         "search_addresses_as_staff",
         "find_listed_events",
+        "see_event_claims",
     ],
     db: AsyncSession,
 ) -> None:
