@@ -243,7 +243,8 @@ class WagersOut(BaseModel):
     url: str
     header_img: str
     banner_img: str
-    verified: bool
+    # The row's own `verified` doesn't count once it has a host.
+    verified: bool = Field(validation_alias=AliasChoices("is_verified", "verified"))
     path: str
     seo_title: str | None
     seo_description: str | None
@@ -268,7 +269,8 @@ class XpsOut(BaseModel):
     url: str
     header_img: str
     banner_img: str
-    verified: bool
+    # The row's own `verified` doesn't count once it has a host.
+    verified: bool = Field(validation_alias=AliasChoices("is_verified", "verified"))
     path: str
     seo_title: str | None
     seo_description: str | None

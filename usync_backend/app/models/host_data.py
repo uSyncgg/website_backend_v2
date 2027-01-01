@@ -4,6 +4,7 @@ from typing import Literal
 
 from sqlalchemy import (
     CheckConstraint,
+    ColumnElement,
     Computed,
     DateTime,
     ForeignKey,
@@ -23,7 +24,13 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
+from sqlalchemy.orm import (
+    Mapped,
+    MappedSQLExpression,
+    column_property,
+    mapped_column,
+    relationship,
+)
 
 from app.models.base import Base
 from app.models.games import Games
@@ -48,6 +55,33 @@ PinState = Literal["exact", "approximate_match", "city", "waiting", "city_not_fo
 
 # LeagueEvents' table, for Events, which is defined before it.
 _LEAGUES = table("league_events", column("event_id"), column("seasons"), column("seasonality"))
+
+
+def _verified_through_host(
+    host_profile_id: Mapped[uuid.UUID | None] | ColumnElement[uuid.UUID | None],
+    own_flag: Mapped[bool],
+) -> MappedSQLExpression[bool]:
+    """
+    Whether a listing shows the Verified badge, for queries and loaded rows alike: with a host, while
+    its host is verified. Worked out on each load, so it follows its host's verification with nothing
+    to update on it.
+
+    ::param own_flag only counts without a host
+    """
+
+    return column_property(
+        case(
+            (host_profile_id.is_(None), own_flag),
+            else_=select(UsersParent.verified)
+            .join(Profiles, Profiles.account_id == UsersParent.id)
+            .where(Profiles.id == host_profile_id)
+            .correlate_except(Profiles, UsersParent)
+            .scalar_subquery(),
+        ),
+        # Or saving any change to a loaded row would unload this, and async code can't fetch it
+        # again when it's next read.
+        expire_on_flush=False,
+    )
 
 
 class Events(Base):
@@ -111,21 +145,8 @@ class Events(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
-    # Whether it's a Verified Event, for queries and loaded events alike. Worked out on each load, so
-    # an event follows its host's verification with nothing to update on it.
-    is_verified: Mapped[bool] = column_property(
-        case(
-            (host_profile_id.is_(None), verified),
-            else_=select(UsersParent.verified)
-            .join(Profiles, Profiles.account_id == UsersParent.id)
-            .where(Profiles.id == host_profile_id)
-            .correlate_except(Profiles, UsersParent)
-            .scalar_subquery(),
-        ),
-        # Or saving any change to a loaded event would unload this, and async code can't fetch it
-        # again when it's next read.
-        expire_on_flush=False,
-    )
+    # Whether it's a Verified Event.
+    is_verified: Mapped[bool] = _verified_through_host(host_profile_id, verified)
 
     # Whether it's a Seasonal League, which one with old season text is too. Worked out on each load,
     # like is_verified.
@@ -359,6 +380,17 @@ class EventDrafts(Base):
     )
 
 
+def _host_profile_of(listing_id: Mapped[uuid.UUID]) -> ColumnElement[uuid.UUID | None]:
+    """The host of a listing that keeps its facts in its own table, which is on its event."""
+
+    return (
+        select(Events.host_profile_id)
+        .where(Events.id == listing_id)
+        .correlate_except(Events)
+        .scalar_subquery()
+    )
+
+
 class LeagueParentEvents(Base):
     """
     SQL Alchemy model describing the league_parent_events table.
@@ -373,6 +405,7 @@ class LeagueParentEvents(Base):
     name: Mapped[str] = mapped_column(unique=True)
     banner_img: Mapped[str] = mapped_column(default="pending")
     header_img: Mapped[str] = mapped_column(default="pending", server_default=text("'pending'"))
+    # Only counts without a host. Read `is_verified` instead.
     verified: Mapped[bool] = mapped_column(default=False)
     game: Mapped[str] = mapped_column()
     path: Mapped[str] = mapped_column()
@@ -382,6 +415,8 @@ class LeagueParentEvents(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
     seo_title: Mapped[str | None] = mapped_column()
     seo_description: Mapped[str | None] = mapped_column()
+
+    is_verified: Mapped[bool] = _verified_through_host(_host_profile_of(id), verified)
 
 
 class LeagueEvents(Base):
@@ -441,6 +476,7 @@ class XpEvents(Base):
     url: Mapped[str] = mapped_column()
     header_img: Mapped[str] = mapped_column(default="pending")
     banner_img: Mapped[str] = mapped_column(default="pending")
+    # Only counts without a host. Read `is_verified` instead.
     verified: Mapped[bool] = mapped_column(default=False)
     game: Mapped[str] = mapped_column()
     drop_val: Mapped[bool] = mapped_column(server_default=text("true"))
@@ -448,6 +484,8 @@ class XpEvents(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
     seo_title: Mapped[str | None] = mapped_column()
     seo_description: Mapped[str | None] = mapped_column()
+
+    is_verified: Mapped[bool] = _verified_through_host(_host_profile_of(event_id), verified)
 
 
 class WagerEvents(Base):
@@ -469,6 +507,7 @@ class WagerEvents(Base):
     url: Mapped[str] = mapped_column()
     header_img: Mapped[str] = mapped_column(default="pending")
     banner_img: Mapped[str] = mapped_column(default="pending")
+    # Only counts without a host. Read `is_verified` instead.
     verified: Mapped[bool] = mapped_column(default=False)
     game: Mapped[str] = mapped_column()
     drop_val: Mapped[bool] = mapped_column(server_default=text("true"))
@@ -476,6 +515,8 @@ class WagerEvents(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
     seo_title: Mapped[str | None] = mapped_column()
     seo_description: Mapped[str | None] = mapped_column()
+
+    is_verified: Mapped[bool] = _verified_through_host(_host_profile_of(event_id), verified)
 
 
 # Listings that keep all their facts in their own table.

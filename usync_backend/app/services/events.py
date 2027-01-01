@@ -124,7 +124,7 @@ def league_parent_page(
     return LeagueParentsOut(
         name=parent.name,
         **shown_parent_images(parent),
-        verified=parent.verified,
+        verified=parent.is_verified,
         path=parent.path,
         game=parent.game,
         leagues=list(divisions),
@@ -279,7 +279,7 @@ async def get_league_parents(game: str, db: AsyncSession) -> Sequence[LeaguePare
     stmt = (
         select(LeagueParentEvents)
         .where(LeagueParentEvents.game == game)
-        .order_by(LeagueParentEvents.verified.desc())
+        .order_by(LeagueParentEvents.is_verified.desc())
     )
 
     result = await db.execute(stmt)
@@ -391,7 +391,9 @@ async def get_wagers(game: str, db: AsyncSession) -> Sequence[WagerEvents]:
     ::return all wager events validated by the WagerEvents schema
     """
 
-    stmt = select(WagerEvents).where(WagerEvents.game == game).order_by(WagerEvents.verified.desc())
+    stmt = (
+        select(WagerEvents).where(WagerEvents.game == game).order_by(WagerEvents.is_verified.desc())
+    )
 
     result = await db.execute(stmt)
     return result.scalars().all()
@@ -409,7 +411,7 @@ async def get_xps(game: str, db: AsyncSession) -> Sequence[XpEvents]:
     NOTE: XP events = Head-to-Head events
     """
 
-    stmt = select(XpEvents).where(XpEvents.game == game).order_by(XpEvents.verified.desc())
+    stmt = select(XpEvents).where(XpEvents.game == game).order_by(XpEvents.is_verified.desc())
 
     result = await db.execute(stmt)
     return result.scalars().all()
@@ -448,7 +450,7 @@ async def _verified_rows[Listing: ListedEvent](
 ) -> Sequence[Listing]:
     """The verified listings of a table that keeps its own facts, from every game unless given one."""
 
-    stmt = select(table).where(table.verified.is_(True))
+    stmt = select(table).where(table.is_verified)
     if game is not None:
         stmt = stmt.where(table.game == game)
     return (await db.scalars(stmt)).all()
