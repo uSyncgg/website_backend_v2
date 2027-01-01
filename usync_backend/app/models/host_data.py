@@ -72,6 +72,17 @@ class Events(Base):
     host_profile_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("profiles.id", ondelete="SET NULL"), index=True
     )
+    # The approved Event Claim the owner came from. Null for one who posted the event. Always cleared with
+    # the owner.
+    approved_claim_id: Mapped[uuid.UUID | None] = mapped_column(
+        # use_alter, as event_claims points at this table too.
+        ForeignKey(
+            "event_claims.id",
+            name="events_approved_claim_id_fkey",
+            ondelete="SET NULL",
+            use_alter=True,
+        )
+    )
     # Null for a convention.
     game_id: Mapped[int | None] = mapped_column(
         SmallInteger, ForeignKey("games.id", ondelete="RESTRICT"), index=True
@@ -219,6 +230,11 @@ class Events(Base):
             "path",
             unique=True,
             postgresql_where=text("event_type = 'league'"),
+        ),
+        Index(
+            "ix_events_approved_claim_id",
+            "approved_claim_id",
+            postgresql_where=text("approved_claim_id IS NOT NULL"),
         ),
         # What a game's page lists (discover), soonest first.
         Index(
