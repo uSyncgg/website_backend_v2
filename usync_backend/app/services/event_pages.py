@@ -1,6 +1,7 @@
+import uuid
 from typing import Literal, TypedDict
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
@@ -194,6 +195,16 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
     )
 
 
+def _every_listed_tournament() -> Select[tuple[Events]]:
+    """Past and Cancelled Events included."""
+
+    return select(Events).where(Events.event_type == "tournament", Events.hosting == "listed")
+
+
+async def listed_tournament(event_id: uuid.UUID, db: AsyncSession) -> Events | None:
+    return (await db.scalars(_every_listed_tournament().where(Events.id == event_id))).first()
+
+
 async def listed_tournaments(game: str, db: AsyncSession) -> list[ListedTournamentOut]:
     """
     A game's listed tournaments, without Past and Cancelled Events, soonest first.
@@ -202,14 +213,9 @@ async def listed_tournaments(game: str, db: AsyncSession) -> list[ListedTourname
     """
 
     events = await db.scalars(
-        select(Events)
+        _every_listed_tournament()
         .join(Events.game)
-        .where(
-            Events.event_type == "tournament",
-            Events.hosting == "listed",
-            Games.name == game,
-            lifecycle.in_listings_clause(),
-        )
+        .where(Games.name == game, lifecycle.in_listings_clause())
         .order_by(Events.starts_at, Events.id)
     )
     return [

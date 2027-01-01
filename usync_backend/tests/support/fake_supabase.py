@@ -11,7 +11,8 @@ _PUBLIC = f"{_BUCKETS}public/"
 
 class FakeSupabase:
     """
-    Accepts the calls that delete an account's login, and keeps the files uploaded to storage.
+    Accepts the calls that delete an account's login, and keeps the files uploaded to storage,
+    which it signs links to.
 
     ::param files { bucket and path: what's stored there }
     ::param is_down storage refuses every call
@@ -40,6 +41,8 @@ class FakeSupabase:
         path = request.path.removeprefix(_BUCKETS)
         if request.method == "POST" and path.startswith("list/"):
             return OutsideResponse(200, self._listed(path.removeprefix("list/"), request))
+        if request.method == "POST" and path.startswith("sign/"):
+            return OutsideResponse(200, {"signedURL": f"/object/{path}?token=signed"})
         if request.method == "POST":
             self.files[path] = _uploaded_file(request)
             return OutsideResponse(200, {"Key": path, "Id": "file"}, self.before_uploaded)
