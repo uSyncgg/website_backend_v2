@@ -1026,13 +1026,23 @@ async def _summaries(
 
 
 async def hosting_events(
-    user_id: str, db: AsyncSession, cursor: str | None = None, limit: int = PAGE_SIZE
+    user_id: str,
+    db: AsyncSession,
+    cursor: str | None = None,
+    limit: int = PAGE_SIZE,
+    *,
+    own_listed: bool = True,
 ) -> EventSummaryListView:
     """
     Events the signed in account owns or is an admin of, latest start first.
+
+    ::param own_listed include the brackets of listed LANs it owns, which own_listings has too
     """
 
-    return await _page(permissions.managed_by_clause(user_id), user_id, db, cursor, limit)
+    shown = permissions.managed_by_clause(user_id)
+    if not own_listed:
+        shown &= ~(permissions.owned_by_clause(user_id) & access.listed_lan_bracket_clause())
+    return await _page(shown, user_id, db, cursor, limit)
 
 
 async def entered_events(

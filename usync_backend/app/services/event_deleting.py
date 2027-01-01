@@ -21,8 +21,8 @@ from app.services.naming import joined_names
 from app.services.notifications import notify
 
 # Deleting an event, listed or hosted, with everything in it. Only one that never held money can go,
-# so the money history stays whole. The bracket uSync staff built for a listed LAN can also be
-# deleted on its own.
+# so the money history stays whole. A listed LAN's bracket can also be deleted on its own,
+# by its owner too.
 #
 # can_delete and can_delete_whole ask the same checks as the deletes, so a canDelete can't disagree.
 # So does deleting an account or host profile, which takes along only what its owner could delete.
@@ -84,12 +84,13 @@ async def delete_by_bracket(
         account["sub"], public_id, "delete_listed_bracket", db, lock=True
     )
     await _require_no_bracket_money(acting.event, db)
-    log_staff_action(
-        db,
-        account,
-        "event_delete",
-        {"event_id": public_id, "event_name": facts_of(acting.event).name},
-    )
+    if permissions.only_as_staff(acting.actor, acting.action):
+        log_staff_action(
+            db,
+            account,
+            "event_delete",
+            {"event_id": public_id, "event_name": facts_of(acting.event).name},
+        )
     await event_identity.delete_brackets([acting.event.id], db)
     await db.commit()
 

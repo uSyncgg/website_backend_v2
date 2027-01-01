@@ -12,6 +12,7 @@ from app.core.dependencies import (
     get_after_commit,
     get_db,
     get_openai,
+    get_readonly_db,
     get_sitemap_cache,
     optional_supabase_jwt,
     verify_supabase_jwt,
@@ -42,6 +43,7 @@ from app.schemas.brackets import (
     SeedsUpdate,
 )
 from app.schemas.chats import ChatOut
+from app.schemas.lan_brackets import LanBracketFormatsOut
 from app.schemas.lan_entrants import LanEntrantsOut
 from app.schemas.staff_passes import (
     StaffPassEntrantAdd,
@@ -54,7 +56,7 @@ from app.services import brackets as svc
 from app.services import event_issues, listed_brackets, match_chats, playoff_seeding
 from app.services.chats import ChatView
 from app.services.event_deleting import delete_by_bracket
-from app.services.lookups import BracketMeta, bracket_meta
+from app.services.lookups import BracketMeta, bracket_meta, format_options
 from app.services.notifications import NotificationView, list_notifications, mark_read
 from app.services.sitemap import invalidate_sitemap_cache
 
@@ -82,10 +84,15 @@ async def getMeta(db: AsyncSession = Depends(get_db)) -> BracketMeta:
 async def getHostingEvents(
     cursor: str | None = None,
     limit: int = Query(50, ge=1, le=50),
+    own_listed: bool = Query(
+        True,
+        description="False leaves out the brackets of listed LANs the account owns, which GET "
+        "/events/listed links to. Those it only helps run as an event admin stay.",
+    ),
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
 ) -> svc.EventSummaryListView:
-    return await svc.hosting_events(claims["sub"], db, cursor, limit)
+    return await svc.hosting_events(claims["sub"], db, cursor, limit, own_listed=own_listed)
 
 
 @router.get("/entered", response_model=EventPage)
@@ -139,6 +146,17 @@ async def getDiscoverEvents(
     return await svc.discover_events(game, type, db, cursor, limit)
 
 
+@router.get("/lan-formats", response_model=LanBracketFormatsOut)
+async def getLanBracketFormats(
+    _: LoginClaims = Depends(verify_supabase_jwt), db: AsyncSession = Depends(get_readonly_db)
+) -> LanBracketFormatsOut:
+    """The formats a listed LAN's owner can create its bracket with, in display order."""
+
+    return LanBracketFormatsOut.model_validate(
+        {"formats": await format_options(db, include_listed_only=True)}
+    )
+
+
 @router.get("/{event_id}", response_model=EventOut)
 async def getEvent(
     event_id: str,
@@ -188,7 +206,7 @@ async def deleteEvent(
 ) -> None:
     """
     DELETE /events/{id} by a hosted event's public id. For a listed LAN's bracket, it deletes only
-    the bracket, and only for staff allowed to manage money.
+    the bracket, for the LAN's owner and staff allowed to manage money.
     """
 
     await delete_by_bracket(claims, event_id, db, after_commit)

@@ -267,9 +267,8 @@ async def test_a_listed_lans_owner_runs_its_staff_built_bracket(
         response.text for response in ran
     ]
 
-    # Staff built it, so only they can delete it.
-    assert (await delete(client, public_id, owner)).status_code == 404
-    assert await is_stored(lan.event_id, public_id) == (True, True)
+    assert (await delete(client, public_id, owner)).status_code == 204
+    assert await is_stored(lan.event_id, public_id) == (True, False)
 
 
 async def test_a_listed_lans_owner_can_cancel_its_staff_built_bracket(client: httpx.AsyncClient):
@@ -384,13 +383,9 @@ async def test_only_staff_acting_as_staff_are_logged(client: httpx.AsyncClient):
     await remove_admin(client, public_id, admin, stepped_down.json()["admins"][0]["id"])
     removed = await invite(client, public_id, staff, admin)
     await remove_admin(client, public_id, staff, removed.json()["admins"][0]["id"])
-    assert await staff_changes_logged() == []
-
-    # Owning the LAN doesn't let anyone delete its bracket, so this is always done as staff.
     assert (await delete(client, public_id, staff)).status_code == 204
 
-    event = {"event_id": public_id, "event_name": "Test LAN"}
-    assert await staff_changes_logged() == [(staff.email, "event_delete", event)]
+    assert await staff_changes_logged() == []
 
 
 async def test_staff_with_money_access_cancel_a_staff_built_bracket_their_own_way(

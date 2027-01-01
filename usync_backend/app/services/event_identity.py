@@ -35,7 +35,7 @@ from app.services.lan_address import LanAddress, pin_is_approximate, set_free_te
 # Until the next migration drops them, bracket_events and the listing tables also have their old
 # columns for the shared facts. The models leave those out, as nothing reads or writes them.
 #
-# A bracket uSync staff build for a listed LAN has the LAN's own event, which stays when the bracket
+# A listed LAN's bracket has the LAN's own event, which stays when the bracket
 # is deleted.
 #
 # Lock order, everywhere: events, then bracket_events, then anything else (wallets last).
@@ -111,7 +111,7 @@ class EventAndBracket:
     """
     A whole event, listed or hosted.
 
-    ::param bracket None for a listed event, unless it's a LAN uSync staff built a bracket for
+    ::param bracket None for a listed event, unless it's a LAN with a bracket
     """
 
     event: Events
@@ -316,18 +316,16 @@ async def _add_at_free_path(
 
 
 async def add_listed_lan_bracket(
-    bracket: BracketEvents, lan: LanEvents, db: AsyncSession, *, starts_at: datetime, team_size: int
+    bracket: BracketEvents, event: Events, db: AsyncSession, *, starts_at: datetime, team_size: int
 ) -> None:
     """
-    Adds the bracket uSync staff build for a listed LAN, on the LAN's own event, which takes the
-    bracket's start time and team size. Refused if the bracket starts after the LAN's last day.
+    Adds a listed LAN's bracket, on the LAN's own event, which takes the bracket's start time and team size. Refused if the bracket starts after the LAN's last day.
     Flushes; the caller commits.
 
     ::param bracket the new row, without its event, not yet added to the session
-    ::param lan the LAN, with its event loaded and locked by the caller
+    ::param event the LAN's, locked by the caller
     """
 
-    event = lan.event
     if event.name is None or event.game_id is None:
         raise ValueError(f"Event {event.id} has no name or game, so it can't have a bracket")
     check_starts_by_end_date(event, starts_at)
@@ -565,7 +563,7 @@ async def remove_owner(event_ids: Collection[uuid.UUID], db: AsyncSession) -> No
 
 async def delete_brackets(bracket_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
     """
-    Deletes the brackets uSync staff built for listed LANs, whose listings stay. The caller has
+    Deletes the brackets of listed LANs, whose listings stay. The caller has
     locked them.
     """
 
