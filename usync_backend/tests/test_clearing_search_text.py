@@ -1,4 +1,3 @@
-import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -19,7 +18,7 @@ from tests.support.fake_nominatim import (
     FakeNominatim,
 )
 from tests.support.fake_supabase import FakeSupabase
-from tests.support.hosted_events import HostedEvent, add_event_admin, hosted_events, posted
+from tests.support.hosted_events import add_event_admin_to, delay, hosted_events, posted
 from tests.support.information_pages import LAN_PAGE, TOURNAMENT_PAGE
 from tests.support.listed_brackets import create_bracket
 from tests.support.listings import AUTUMN_LEAGUE_PAGE, autumn_league
@@ -285,17 +284,7 @@ class HostedLan:
 async def hosted_lan(client: httpx.AsyncClient, host: Account) -> HostedLan:
     event_id = await published(client, host, HOSTED_LAN)
     [event] = await hosted_events(client, host)
-    admin = await add_event_admin(
-        client,
-        HostedEvent(
-            id=uuid.UUID(event_id),
-            public_id=event["id"],
-            name="Friday Cup",
-            host=host,
-            team_size=4,
-            entry_fee_cents=0,
-        ),
-    )
+    admin = await add_event_admin_to(client, event["id"], host)
     await write_search_text(event_id)
     return HostedLan(event["id"], host, admin, await create_staff())
 
@@ -304,18 +293,6 @@ async def edit_hosted(
     client: httpx.AsyncClient, public_id: str, account: Account, **changes: Any
 ) -> None:
     json_object(await client.patch(f"/brackets/{public_id}", json=changes, headers=account.headers))
-
-
-async def delay(
-    client: httpx.AsyncClient, public_id: str, account: Account, starts_at: str
-) -> None:
-    json_object(
-        await client.post(
-            f"/brackets/{public_id}/delays",
-            json={"startsAt": starts_at},
-            headers=account.headers,
-        )
-    )
 
 
 RUNNING_IT = pytest.mark.parametrize("who", ["owner", "event admin"])
@@ -337,7 +314,9 @@ async def test_renaming_a_hosted_event_clears_its_search_text(
 async def test_delaying_a_hosted_event_clears_its_search_text(
     client: httpx.AsyncClient, hosted_lan: HostedLan, who: str
 ):
-    await delay(client, hosted_lan.public_id, hosted_lan.account(who), "2030-01-02T18:00:00Z")
+    json_object(
+        await delay(client, hosted_lan.public_id, hosted_lan.account(who), "2030-01-02T18:00:00Z")
+    )
 
     assert await search_text(client, LAN_PAGE) == (
         "Friday Cup - Halo",
@@ -385,7 +364,7 @@ async def test_other_changes_to_a_hosted_event_keep_its_search_text(
     await edit_hosted(
         client, hosted_lan.public_id, host, name="Friday Cup", description="Bring a pad.", bestOf=5
     )
-    await delay(client, hosted_lan.public_id, host, "2030-01-01T18:00:00Z")
+    json_object(await delay(client, hosted_lan.public_id, host, "2030-01-01T18:00:00Z"))
     await uploaded_to_event(client, host, hosted_lan.public_id, "banner")
 
     assert await search_text(client, LAN_PAGE) == WRITTEN
@@ -398,7 +377,7 @@ async def test_staff_changing_a_hosted_event_keep_its_search_text(
     reference = await reference_to_new_address(client, fake_nominatim, staff)
 
     await edit_hosted(client, hosted_lan.public_id, staff, name="Saturday Cup")
-    await delay(client, hosted_lan.public_id, staff, "2030-01-02T18:00:00Z")
+    json_object(await delay(client, hosted_lan.public_id, staff, "2030-01-02T18:00:00Z"))
     json_object(await change_address(client, staff, hosted_lan.public_id, NEW_ADDRESS, reference))
 
     assert await search_text(client, LAN_PAGE) == WRITTEN
@@ -418,7 +397,7 @@ async def test_an_owner_delaying_the_bracket_of_their_listed_lan_clears_its_sear
     created = json_object(await create_bracket(client, await create_staff(), lan), 201)
     await write_search_text(lan.event_id)
 
-    await delay(client, created["public_id"], host, "2030-01-02T18:00:00Z")
+    json_object(await delay(client, created["public_id"], host, "2030-01-02T18:00:00Z"))
 
     assert await search_text(client, LAN_PAGE) == (
         "Friday Cup - Halo",

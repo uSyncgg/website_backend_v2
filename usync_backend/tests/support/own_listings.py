@@ -5,7 +5,7 @@ from typing import Any
 import httpx
 
 from tests.support.accounts import Account
-from tests.support.responses import as_object, json_object
+from tests.support.responses import every_page_of_events
 
 OWN_LISTED = "/events/listed"
 
@@ -19,17 +19,13 @@ async def own_listed(
     ::param only "current" or "finished", or None for both
     """
 
-    events: list[dict[str, Any]] = []
-    params: dict[str, str | int] = {"limit": page_size}
-    if only is not None:
-        params["only"] = only
-    while True:
-        page = json_object(await client.get(OWN_LISTED, params=params, headers=account.headers))
-        assert len(page["events"]) <= page_size
-        events += [as_object(event) for event in page["events"]]
-        if page["nextCursor"] is None:
-            return events
-        params["cursor"] = page["nextCursor"]
+    return await every_page_of_events(
+        client,
+        OWN_LISTED,
+        page_size=page_size,
+        params={"only": only} if only is not None else None,
+        headers=account.headers,
+    )
 
 
 async def own_listing_to_edit(

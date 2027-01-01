@@ -536,10 +536,11 @@ async def revert_decision(
 
 
 async def invite_event_admin(
-    client: httpx.AsyncClient, event: EventWithBracket, inviter: Account, invited: Account
+    client: httpx.AsyncClient, event: EventWithBracket | str, inviter: Account, invited: Account
 ) -> httpx.Response:
+    public_id = event if isinstance(event, str) else event.public_id
     return await client.post(
-        f"/brackets/{event.public_id}/admins",
+        f"/brackets/{public_id}/admins",
         json={"profile": invited.profile_public_id},
         headers=inviter.headers,
     )
@@ -554,8 +555,20 @@ async def admin_invites(client: httpx.AsyncClient, player: Account) -> list[dict
 async def add_event_admin(client: httpx.AsyncClient, event: HostedEvent) -> Account:
     """A new account the host invites to be an event admin, who accepts."""
 
+    return await add_event_admin_to(client, event, event.host)
+
+
+async def add_event_admin_to(
+    client: httpx.AsyncClient, event: EventWithBracket | str, inviter: Account
+) -> Account:
+    """
+    add_event_admin, invited by whoever runs the event.
+
+    ::param event the event, or its public id
+    """
+
     admin = await create_account()
-    invited = json_object(await invite_event_admin(client, event, event.host, admin))
+    invited = json_object(await invite_event_admin(client, event, inviter, admin))
     accepted = await client.post(
         f"/brackets/admin-invites/{invited['admins'][0]['id']}",
         json={"accept": True},
@@ -563,6 +576,14 @@ async def add_event_admin(client: httpx.AsyncClient, event: HostedEvent) -> Acco
     )
     assert accepted.status_code == 200, accepted.text
     return admin
+
+
+async def delay(
+    client: httpx.AsyncClient, public_id: str, account: Account, starts_at: str
+) -> httpx.Response:
+    return await client.post(
+        f"/brackets/{public_id}/delays", json={"startsAt": starts_at}, headers=account.headers
+    )
 
 
 async def give_to(event: HostedEvent, owner: Account) -> None:
