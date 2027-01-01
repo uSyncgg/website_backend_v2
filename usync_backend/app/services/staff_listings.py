@@ -14,6 +14,7 @@ from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.staff_listings import PickedStaffListingFields, StaffListingForm
 from app.services import (
     address_lookup,
+    claimed_divisions,
     event_posting,
     lan_address,
     league_details,
@@ -25,6 +26,7 @@ from app.services.address_lookup import STAFF_COUNTRIES, AddressMatch
 from app.services.admin_audit import log_staff_action
 from app.services.event_identity import (
     PublishedEventView,
+    give_owner,
     published_view,
 )
 from app.services.event_lifecycle import ListedDates
@@ -33,7 +35,8 @@ from app.services.listed_publishing import ListedDetails
 
 # uSync staff posting a listed event in one request. It follows the rules of a host's
 # (listed_publishing), and what only staff may or have to do is here. It has no owner and no host
-# profile, so the real host can claim it (ADR backend-0007). Finding any listed event to edit
+# profile, so the real host can claim it (ADR backend-0007), except a League Division, which is its
+# League Parent's owner's from the start. Finding any listed event to edit
 # is in finding_listings.
 
 
@@ -62,6 +65,11 @@ async def post_listing(
     # So the same event sent twice at once, by one person or two, can't get past the check for
     # duplicates.
     await take_turn("posting listings", db)
+    owner = (
+        await claimed_divisions.owner_of_new_division(form.league_parent, db)
+        if form.league_parent is not None
+        else None
+    )
     with problems.gathering():
         checked = await event_posting.check_facts(
             form, lambda: _check_details(form, db), event_posting.POSTED_BY_STAFF
@@ -75,7 +83,10 @@ async def post_listing(
         seo_title=form.seo_title or None,
         seo_description=form.seo_description or None,
     )
-    posted = published_view(await listed_publishing.create(facts, checked.details, db))
+    event = await listed_publishing.create(facts, checked.details, db)
+    if owner is not None:
+        await give_owner([event], owner, db)
+    posted = published_view(event)
     log_staff_action(
         db,
         staff,

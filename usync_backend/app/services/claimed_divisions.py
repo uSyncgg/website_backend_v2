@@ -7,13 +7,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict
+from app.core.turns import take_turn_on
 from app.models.event_claims import EventClaims
 from app.models.host_data import Events, LeagueEvents, LeagueParentEvents
 from app.services import event_lifecycle as lifecycle
+from app.services.account_lock import lock_account_if_any
 from app.services.claimed_listings import ClaimedListing, claimed_listings
+from app.services.event_identity import ClaimedOwner
 from app.services.listed_leagues import listed_leagues
 
-# The League Divisions that come with an Event Claim on their League Parent (GLOSSARY.md).
+# The League Divisions that come with an Event Claim on their League Parent (GLOSSARY.md): those it has
+# when the claim is approved, and those that join it later.
 
 
 @dataclass(frozen=True)
@@ -119,3 +123,47 @@ async def require_unchanged(
             "This league's divisions have changed since you opened the claim. Check them again."
         )
     return [ownerless[event_id] for event_id in picked.included]
+
+
+async def hold_owner(listing_id: uuid.UUID, db: AsyncSession) -> None:
+    """
+    Keeps others from giving the listing an owner or undoing that, and divisions from joining it if
+    it's a League Parent, until the transaction ends. Call it before locking anything else: a
+    division's new owner has to be known before their account can be locked, which comes before any
+    event.
+    """
+
+    await take_turn_on("changing who owns a listing", listing_id, db)
+
+
+async def owner_of_new_division(parent_id: uuid.UUID, db: AsyncSession) -> ClaimedOwner | None:
+    """
+    Who gets a division without an owner that joins the parent: the parent's owner, who stays so
+    until the transaction ends. Call it before locking any event.
+
+    ::return None if nobody owns the parent, or there's no such parent
+    """
+
+    await hold_owner(parent_id, db)
+    owner = await _owner_of(parent_id, db)
+    if owner is None:
+        return None
+    # Deleting an account or its host profile takes the parent off it without hold_owner, but locks
+    # the account first. So it's either done by now, or waits and then finds the new division.
+    await lock_account_if_any(owner.account_id, db)
+    return await _owner_of(parent_id, db)
+
+
+async def _owner_of(parent_id: uuid.UUID, db: AsyncSession) -> ClaimedOwner | None:
+    row = (
+        await db.execute(
+            select(Events.user_id, Events.host_profile_id, Events.approved_claim_id).where(
+                Events.id == parent_id, Events.event_type == "league_parent"
+            )
+        )
+    ).first()
+    if row is None or row.user_id is None:
+        return None
+    return ClaimedOwner(
+        account_id=row.user_id, host_profile_id=row.host_profile_id, claim_id=row.approved_claim_id
+    )
