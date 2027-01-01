@@ -148,7 +148,7 @@ async def test_a_division_with_an_owner_keeps_it(
     client: httpx.AsyncClient, staff: Account, parent: OwnedParent
 ):
     owner = await create_account("host")
-    league = await autumn_league(owner=owner, host=owner)
+    league = await autumn_league(owner=owner, host_profile_id=owner.profile_id)
 
     json_object(await edit_listing(client, staff, league, leagueParent=str(parent.id)))
 
