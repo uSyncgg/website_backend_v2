@@ -24,6 +24,7 @@ from tests.support.passes import (
 )
 from tests.support.responses import json_object
 from tests.support.staff_listings import edit_listing
+from tests.support.tournaments import make_older_tournament
 from tests.support.whole_events import DAY, cancel, delete, lan_starting
 
 # What the owner's list of listed events says each one allows, checked against what the action then
@@ -202,6 +203,19 @@ async def test_a_canadian_lan_doesnt_offer_to_convert(client: httpx.AsyncClient)
 
     assert (event["canConvert"], event["cantConvertReason"]) == (False, None)
     await assert_answer_is_true(client, owner, lan.event_id, "canConvert")
+
+
+async def test_an_older_tournament_for_another_game_doesnt_offer_to_convert(
+    client: httpx.AsyncClient,
+):
+    owner = await create_account("host")
+    event_id = await listed_tournament(client, owner)
+    await make_older_tournament(event_id, game="halo", skills=["Pro"])
+
+    [event] = await own_listed(client, owner)
+
+    assert (event["canConvert"], event["cantConvertReason"]) == (False, None)
+    await assert_answer_is_true(client, owner, event_id, "canConvert")
 
 
 # ---- passes and staff-built brackets ---------------------------------------------------

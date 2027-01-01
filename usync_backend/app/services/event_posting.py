@@ -214,10 +214,16 @@ def _event_type(event_type: str | None, rules: PostingRules) -> str:
     return event_type
 
 
+def has_tournaments(game: str) -> bool:
+    """Whether uSync has a tournaments section for the game."""
+
+    return game == "call_of_duty"
+
+
 def check_tournament_game(event_type: str | None, game: str | None) -> None:
     """Refuses a tournament for a game uSync has no tournaments section for."""
 
-    if event_type == "tournament" and game not in (None, "call_of_duty"):
+    if event_type == "tournament" and game is not None and not has_tournaments(game):
         raise InvalidFields.one("game", "Only Call of Duty tournaments can be posted for now.")
 
 

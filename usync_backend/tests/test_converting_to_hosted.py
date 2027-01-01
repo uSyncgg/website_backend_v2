@@ -58,6 +58,7 @@ from tests.support.passes import (
 )
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
 from tests.support.staff_listings import edit_listing
+from tests.support.tournaments import make_older_tournament
 from tests.support.wallets import WalletBalances, freeze_wallet, wallet_balances
 from tests.support.whole_events import DAY, cached_listings_with, cancel, lan_starting
 
@@ -497,6 +498,27 @@ async def test_a_canadian_lan_cant_convert(client: httpx.AsyncClient, looked_up:
         assert_refused(refused, 409, IN_CANADA)
 
     assert json_object(await client.get(LAN_PAGE)) == listed
+    assert await hosted_events(client, owner) == []
+
+
+async def test_an_older_tournament_for_another_game_cant_convert(client: httpx.AsyncClient):
+    owner = await create_account("host")
+    event_id = await listed_tournament(client, owner)
+    await make_older_tournament(event_id, game="halo", skills=["Pro"])
+    listed = json_object(await client.get(TOURNAMENT_PAGE))
+
+    for refused in (
+        await starting_values(client, event_id, owner),
+        await convert(client, event_id, owner, conversion_form(owner, **HALO_FORM)),
+    ):
+        assert_refused(
+            refused,
+            409,
+            "uSync can only host Call of Duty tournaments for now, so this one can't be converted "
+            "to hosted.",
+        )
+
+    assert json_object(await client.get(TOURNAMENT_PAGE)) == listed
     assert await hosted_events(client, owner) == []
 
 
