@@ -58,9 +58,9 @@ from app.services.admin import (
 )
 from app.services.brackets import (
     HostedEventView,
-    admin_reset_bracket,
     build_playoff,
     reset_playoff,
+    reset_published_bracket,
 )
 from app.services.event_cancelling import CancelledEvent, cancel_as_staff
 from app.services.event_identity import PublishedEventView
@@ -301,7 +301,7 @@ async def staffListedBracketEntrants(
     no bracket.
     """
 
-    return await list_entrants(claims["sub"], event_id, db)
+    return (await list_entrants(claims["sub"], event_id, db)).for_staff()
 
 
 @router.post(
@@ -323,7 +323,7 @@ async def staffAddListedBracketEntrant(
     name is taken (ignoring case) or the bracket is published.
     """
 
-    return await add_entrant(claims["sub"], event_id, body, db)
+    return (await add_entrant(claims["sub"], event_id, body, db)).for_staff()
 
 
 @router.patch(
@@ -345,7 +345,7 @@ async def staffChangeListedBracketEntrant(
     order entrant, while the bracket is a draft. Returns the entrant list.
     """
 
-    return await change_entrant(claims["sub"], event_id, entrant_id, body, db)
+    return (await change_entrant(claims["sub"], event_id, entrant_id, body, db)).for_staff()
 
 
 @router.delete(
@@ -366,7 +366,7 @@ async def staffRemoveListedBracketEntrant(
     instead). Returns the entrant list.
     """
 
-    return await remove_entrant(claims["sub"], event_id, entrant_id, db)
+    return (await remove_entrant(claims["sub"], event_id, entrant_id, db)).for_staff()
 
 
 @router.delete("/events/{event_id}/bracket", status_code=status.HTTP_204_NO_CONTENT)
@@ -380,10 +380,10 @@ async def adminResetBracket(
 ) -> None:
     """
     Support: throws a published bracket away so the host can reseed it, until any match has a
-    result. Hosts can only reset a draft. Audit logged.
+    result. Of a hosted event, hosts can only reset a draft. Audit logged.
     """
 
-    await admin_reset_bracket(claims, event_id, db)
+    await reset_published_bracket(claims, event_id, db)
 
 
 @router.get("/events/{event_id}/bracket/playoff", response_model=StaffPlayoffPreviewOut)
