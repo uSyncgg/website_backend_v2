@@ -201,13 +201,19 @@ async def _require_finished(event_ids: Collection[uuid.UUID], db: AsyncSession) 
 
 
 async def delete_or_disown(
-    user_id: str, leaving: Collection[EventAndBracket], db: AsyncSession
+    user_id: str,
+    profile_id: uuid.UUID | None,
+    leaving: Collection[EventAndBracket],
+    db: AsyncSession,
 ) -> list[EventFile]:
     """
     Deletes those of the events lock_events_left_by returned that their owner could delete now. The
     rest stay up without an owner, so another host can claim the listed ones; deleting the profile
-    takes it off them as their host. The caller commits.
+    takes it off them as their host. So do the listed platforms and league parents that show it.
+    The caller commits.
 
+    ::param profile_id as lock_events_left_by. Deleting a whole account takes it off everything else
+        it owns
     ::return the deleted ones' images' files, for event_images.delete_files once that's committed
     """
 
@@ -220,6 +226,8 @@ async def delete_or_disown(
             going.add(target.event.id)
     files = await event_identity.delete_events(going, db)
     await event_identity.remove_owner({target.event.id for target in leaving} - going, db)
+    if profile_id is not None:
+        await event_identity.remove_owner_of_platforms(uuid.UUID(user_id), profile_id, db)
     return files
 
 

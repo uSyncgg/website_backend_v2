@@ -131,6 +131,13 @@ NotificationType = Literal[
     "staff_changed_event",
     # { event_id, event_name }: uSync Staff deleted it, so there's no page to open
     "event_deleted",
+    # { event_id, event_name, event_path, contact_to_change }: uSync Staff approved your Event Claim,
+    # so you own the listing; contact_to_change: only uSync can change its details, as it's a
+    # platform or League Parent
+    "event_claim_approved",
+    # { event_id, event_name, event_path, reason }: uSync Staff rejected your Event Claim; reason: the
+    # text to show, which never says who
+    "event_claim_rejected",
     # { amount_cents }: your Deposit is in your Wallet
     "wallet_deposit",
     # { amount_cents }: a charged back Deposit left your Wallet below zero
@@ -148,7 +155,7 @@ NotificationType = Literal[
 ]
 
 # Every field any notification type uses. Each one sets only some of them. Those about a listed event
-# also have its event_path, except event_deleted, as its page is gone.
+# or platform also have its event_path, except event_deleted, as its page is gone.
 NotificationData = TypedDict(
     "NotificationData",
     {
@@ -173,6 +180,7 @@ NotificationData = TypedDict(
         "summary": str,
         "amount_cents": int | None,
         "placement": int | None,
+        "contact_to_change": bool,
     },
     total=False,
 )

@@ -1,6 +1,7 @@
 import html
 import os
 import uuid
+from collections.abc import Sequence
 
 import resend
 
@@ -198,4 +199,30 @@ async def send_event_claim_notification(
             "subject": f"New event claim: {event_name}",
             "html": body,
         }
+    )
+
+
+async def send_event_claim_outcome(
+    to: str, subject: str, paragraphs: Sequence[str], link: tuple[str, str] | None
+) -> None:
+    """
+    Tells a host what became of their Event Claim. Everything is HTML-escaped, as staff type some of
+    it.
+
+    ::param link its text and where it goes, or None for no link
+    """
+
+    text = "".join(f"<p>{escape_html(paragraph)}</p>" for paragraph in paragraphs)
+    button = f'<p><a href="{escape_html(link[1])}">{escape_html(link[0])}</a></p>' if link else ""
+    body = f"""
+    <html>
+    <body style="font-family: sans-serif; color: #111111;">
+        {text}
+        {button}
+    </body>
+    </html>
+    """
+
+    await resend.Emails.send_async(
+        {"from": FROM_EMAIL, "to": [to], "subject": subject, "html": body}
     )

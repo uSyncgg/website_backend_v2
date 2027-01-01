@@ -13,26 +13,26 @@ from app.core.errors import Invalid
 # its cursor holds, stays with the list.
 
 
-class StartAndId(NamedTuple):
-    """Where an event comes among others sorted by their start, then by an id."""
+class TimeAndId(NamedTuple):
+    """Where a row comes among others sorted by a time, such as an event's start, then by an id."""
 
-    starts_at: datetime
+    at: datetime
     id: uuid.UUID
 
     @classmethod
     def from_cursor(cls, cursor: str) -> Self:
         try:
-            starts_at, id = cursor.split("|")
-            position = cls(datetime.fromisoformat(starts_at), uuid.UUID(id))
+            at, id = cursor.split("|")
+            position = cls(datetime.fromisoformat(at), uuid.UUID(id))
         except ValueError:
             raise bad_cursor() from None
         # Postgres would read it in whatever timezone this server is in.
-        if position.starts_at.tzinfo is None:
+        if position.at.tzinfo is None:
             raise bad_cursor()
         return position
 
     def cursor(self) -> str:
-        return f"{self.starts_at.isoformat()}|{self.id}"
+        return f"{self.at.isoformat()}|{self.id}"
 
 
 def bad_cursor() -> Invalid:
