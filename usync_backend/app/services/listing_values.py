@@ -35,7 +35,7 @@ _FORM_TYPES: dict[EventType, DraftEventType] = {
 
 
 def type_in_form(event: Events) -> DraftEventType:
-    """A listed event's type as its form names it, which tells a convention from a LAN."""
+    """An event's type as its form names it, which tells a convention from a LAN."""
 
     return "convention" if is_convention(event) else _FORM_TYPES[event.event_type]
 

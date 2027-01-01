@@ -168,6 +168,9 @@ class EventOut(ShownImagesOut, PinOut):
     bracket: BracketOut | None
     # The bracket uSync staff run for a listed LAN's main event: no sign-ups, reports or chats.
     listedLan: bool = False
+    # Its Event Page's path on the site, such as "/lans/friday-cup". Null for a hosted league, which
+    # has none.
+    eventPagePath: str | None
     seoTitle: str
     seoDescription: str
 
