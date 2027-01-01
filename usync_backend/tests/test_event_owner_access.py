@@ -415,7 +415,7 @@ async def test_staff_can_cancel_a_claimed_lans_bracket_while_its_owner_deletes_t
     owner, staff = await create_account("host"), await create_staff()
     lan, public_id = await staff_built_bracket(client, staff, owner=owner)
     # Otherwise it's deleted with the account.
-    await buy_pass(client, fake_stripe, await add_tier(lan))
+    await buy_pass(client, fake_stripe, await add_tier(lan, tier_name="Day Pass"))
 
     # The cancel gets the event first, then tells the owner, whose account is being deleted.
     async with rows_held(select(Events).where(Events.id == lan.event_id)):
