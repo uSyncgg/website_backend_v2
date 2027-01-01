@@ -22,6 +22,21 @@ class ClaimedListingOut(CamelModel):
     verified: bool
 
 
+class ClaimedDivisionOut(CamelModel):
+    """A League Division of the League Parent a claim is for."""
+
+    listing: ClaimedListingOut
+    has_owner: bool = Field(description="It stays its owner's, so it isn't one to pick")
+    claimed_by_others: bool = Field(
+        description="Whether another host has a claim waiting on the division itself. Giving it away"
+        " rejects that claim"
+    )
+    loses_badge: bool = Field(description="The claim's `losesBadge`, for this division")
+    loses_header_image: bool = Field(
+        description="The claim's `losesHeaderImage`, for this division"
+    )
+
+
 class EventClaimToReviewOut(CamelModel):
     id: uuid.UUID
     status: ClaimStatus
@@ -51,6 +66,10 @@ class EventClaimToReviewOut(CamelModel):
         description="Whether approving it hides the listing's own Header Image, as only a verified"
         " event shows one"
     )
+    divisions: list[ClaimedDivisionOut] = Field(
+        description="A waiting claim's League Parent's divisions that aren't cancelled, by name."
+        " Empty for any other claim"
+    )
 
 
 class ClaimsOnListingOut(CamelModel):
@@ -65,9 +84,19 @@ class ClaimsToReviewOut(CamelModel):
     next_cursor: str | None = Field(description="Null on the last page")
 
 
+class PickedDivisionsIn(CamelModel):
+    """Together, every division that was shown without an owner."""
+
+    included: list[uuid.UUID] = Field(max_length=500, description="Given to the claimant too")
+    left_out: list[uuid.UUID] = Field(max_length=500, description="Still nobody's")
+
+
 class ClaimApprovalIn(CamelModel):
     staff_note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = (
         Field(default=None, description="Only uSync staff ever see it")
+    )
+    divisions: PickedDivisionsIn | None = Field(
+        default=None, description="Needed for a League Parent that has divisions without an owner"
     )
 
 

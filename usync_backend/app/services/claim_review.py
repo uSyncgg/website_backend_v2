@@ -13,8 +13,10 @@ from app.core import clock
 from app.core.dependencies import AfterCommit, LoginClaims
 from app.core.errors import Conflict, DomainError, NotFound
 from app.models.event_claims import EventClaims
+from app.models.host_data import Events
 from app.models.users import Profiles, UsersParent
 from app.schemas.claim_review import (
+    ClaimedDivisionOut,
     ClaimedListingOut,
     ClaimsOnListingOut,
     ClaimsToReviewOut,
@@ -30,6 +32,12 @@ from app.services.claim_outcomes import (
     tell_approved,
     tell_rejected,
 )
+from app.services.claimed_divisions import (
+    ClaimedDivision,
+    PickedDivisions,
+    divisions_of,
+    require_unchanged,
+)
 from app.services.claimed_listings import ClaimedListing, claimed_listings
 from app.services.event_identity import ClaimedOwner, give_owner, lock_listings
 from app.services.naming import profile_summary
@@ -38,7 +46,8 @@ from app.services.proof_pictures import sign_link
 
 # uSync staff reviewing Event Claims (GLOSSARY.md). event_permissions has who may review one.
 #
-# Lock order: the claimant's account, the listings, the other claimants' accounts (only against being
+# Lock order: the claimant's account, the listings (a League Parent's with its divisions, all at
+# once), the parent's own row against new divisions, the other claimants' accounts (only against being
 # deleted), and a claim only once its account is locked. Converting an event and deleting an account
 # also take the account before the event, and deleting an account reaches its claims last.
 
@@ -67,12 +76,19 @@ class _Claim:
 
 
 async def claims_to_review(
-    staff_id: str, which: ClaimList, db: AsyncSession, *, cursor: str | None, limit: int
+    staff_id: str,
+    which: ClaimList,
+    db: AsyncSession,
+    *,
+    on_listing: uuid.UUID | None,
+    cursor: str | None,
+    limit: int,
 ) -> ClaimsToReviewOut:
     """
     A page of the claims waiting for a review, by listing, the one that has waited longest first. Or of
     the reviewed ones, the latest review first.
 
+    ::param on_listing only the claims on this one, None for every listing's
     ::param cursor the previous page's, None for the first page
     ::param limit how many listings a page has, or how many reviewed claims
     """
@@ -80,19 +96,27 @@ async def claims_to_review(
     await permissions.require_staff_action(staff_id, "see_event_claims", db)
     after = TimeAndId.from_cursor(cursor) if cursor else None
     if which == "waiting":
-        groups, next_cursor = await _waiting(after, limit, db)
+        groups, next_cursor = await _waiting(on_listing, after, limit, db)
     else:
-        groups, next_cursor = await _reviewed(after, limit, db)
+        groups, next_cursor = await _reviewed(on_listing, after, limit, db)
     listings = await claimed_listings({event_id for event_id, _ in groups}, db)
     actors = await permissions.actors_on_whole(
         staff_id, [listing.target for listing in listings.values()], db
     )
+    # Only a waiting claim has some to pick.
+    divisions = await divisions_of(listings, db) if which == "waiting" else {}
     return ClaimsToReviewOut(
         listings=[
             ClaimsOnListingOut(
                 listing=_listing_view(listings[event_id]),
                 claims=[
-                    await _claim_view(claim, listings[event_id], actors[event_id], db)
+                    await _claim_view(
+                        claim,
+                        listings[event_id],
+                        divisions.get(event_id, []),
+                        actors[event_id],
+                        db,
+                    )
                     for claim in claims
                 ],
             )
@@ -106,7 +130,7 @@ type _Groups = Sequence[tuple[uuid.UUID, Sequence[_Claim]]]
 
 
 async def _waiting(
-    after: TimeAndId | None, limit: int, db: AsyncSession
+    on_listing: uuid.UUID | None, after: TimeAndId | None, limit: int, db: AsyncSession
 ) -> tuple[_Groups, str | None]:
     waiting_since = func.min(EventClaims.created_at)
     query = (
@@ -115,6 +139,8 @@ async def _waiting(
         .group_by(EventClaims.event_id)
         .order_by(waiting_since, EventClaims.event_id)
     )
+    if on_listing is not None:
+        query = query.where(EventClaims.event_id == on_listing)
     if after is not None:
         query = query.having(tuple_(waiting_since, EventClaims.event_id) > _position(after))
     page = await read_page(query, limit, db)
@@ -129,7 +155,7 @@ async def _waiting(
 
 
 async def _reviewed(
-    after: TimeAndId | None, limit: int, db: AsyncSession
+    on_listing: uuid.UUID | None, after: TimeAndId | None, limit: int, db: AsyncSession
 ) -> tuple[_Groups, str | None]:
     # Those reviewed by hand, before the site did it, can have no review time.
     reviewed_at = func.coalesce(EventClaims.reviewed_at, EventClaims.created_at)
@@ -138,6 +164,8 @@ async def _reviewed(
         .where(~_is_waiting())
         .order_by(reviewed_at.desc(), EventClaims.id.desc())
     )
+    if on_listing is not None:
+        query = query.where(EventClaims.event_id == on_listing)
     if after is not None:
         query = query.where(tuple_(reviewed_at, EventClaims.id) < _position(after))
     page = await read_page(query, limit, db)
@@ -179,12 +207,31 @@ def _listing_view(listing: ClaimedListing) -> ClaimedListingOut:
     )
 
 
+def _division_view(division: ClaimedDivision, claim: _Claim) -> ClaimedDivisionOut:
+    loses_badge = not division.has_owner and _would_lose_badge(division.listing, claim)
+    return ClaimedDivisionOut(
+        listing=_listing_view(division.listing),
+        has_owner=division.has_owner,
+        claimed_by_others=bool(division.claimant_ids - {claim.account.id}),
+        loses_badge=loses_badge,
+        loses_header_image=loses_badge and division.listing.shows_own_header,
+    )
+
+
+def _would_lose_badge(listing: ClaimedListing, claim: _Claim) -> bool:
+    return listing.is_verified and not claim.account.verified
+
+
 async def _claim_view(
-    claim: _Claim, listing: ClaimedListing, actor: permissions.Actor, db: AsyncSession
+    claim: _Claim,
+    listing: ClaimedListing,
+    divisions: Sequence[ClaimedDivision],
+    actor: permissions.Actor,
+    db: AsyncSession,
 ) -> EventClaimToReviewOut:
     row = claim.row
     is_waiting = row.status == "pending"
-    loses_badge = is_waiting and listing.is_verified and not claim.account.verified
+    loses_badge = is_waiting and _would_lose_badge(listing, claim)
     return EventClaimToReviewOut.model_validate(
         {
             "id": row.id,
@@ -205,6 +252,7 @@ async def _claim_view(
             else None,
             "loses_badge": loses_badge,
             "loses_header_image": loses_badge and listing.shows_own_header,
+            "divisions": [_division_view(division, claim) for division in divisions],
         }
     )
 
@@ -247,21 +295,26 @@ async def approve_claim(
     staff: LoginClaims,
     claim_id: uuid.UUID,
     staff_note: str | None,
+    picked: PickedDivisions,
     db: AsyncSession,
     after_commit: AfterCommit,
 ) -> None:
     """
-    Makes the claimant the listing's owner and its host, rejects the other claims waiting on it, and
-    tells them all. Refused with what GET gives as the claim's cantApproveReason.
+    Makes the claimant the owner and host of the listing, and of the League Divisions picked with it.
+    Rejects the other claims waiting on those, and tells every host once. Refused with what GET gives
+    as the claim's cantApproveReason, or if the divisions without an owner changed since staff saw
+    them.
 
     ::param staff_note only staff see it
     """
 
-    claim, listing = await _lock_to_review(claim_id, db)
+    claim, listing = await _lock_to_review(claim_id, db, with_listings=picked.shown)
     actor = await permissions.actor_on_whole(staff["sub"], listing.target, db)
     host_profile = await _require_approvable(claim, listing, actor, db, lock=True)
+    divisions = await require_unchanged(listing.event.id, picked, db)
+    given = [listing.event, *divisions]
     await give_owner(
-        [listing.event],
+        given,
         ClaimedOwner(
             account_id=claim.account.id, host_profile_id=host_profile.id, claim_id=claim_id
         ),
@@ -280,17 +333,52 @@ async def approve_claim(
             "event_name": listing.name,
             "account_id": str(claim.account.id),
             "note": claim.row.review_note,
+            **_picked_in_log(picked),
         },
     )
+    await _approve_own_claims_on(divisions, claim, listing, db)
     # Before looking for the claims still waiting.
     await db.flush()
     emails = [
         tell_approved(claim.row, listing, claim.account.email, db),
-        *await reject_waiting_claims([listing.event.id], _LOST_TO_ANOTHER, db),
+        *await reject_waiting_claims([event.id for event in given], _LOST_TO_ANOTHER, db),
     ]
     await db.commit()
     after_commit.listing_caches.clear()
     send_after_commit(emails, after_commit)
+
+
+def _picked_in_log(picked: PickedDivisions) -> dict[str, str]:
+    if not picked.shown:
+        return {}
+    return {
+        "divisions": ", ".join(str(event_id) for event_id in picked.included),
+        "divisions_left_out": ", ".join(str(event_id) for event_id in picked.left_out),
+    }
+
+
+async def _approve_own_claims_on(
+    divisions: Collection[Events], claim: _Claim, parent: ClaimedListing, db: AsyncSession
+) -> None:
+    """
+    The claimant may have claimed a division before its parent. That claim can't wait or lose to
+    another host's any more, and they're told once, about the parent.
+    """
+
+    own = await db.scalars(
+        select(EventClaims)
+        .where(
+            _is_waiting(),
+            EventClaims.account_id == claim.account.id,
+            EventClaims.event_id.in_([event.id for event in divisions]),
+        )
+        .order_by(EventClaims.id)
+        .with_for_update()
+    )
+    for each in own:
+        each.status = "approved"
+        each.reviewed_at = clock.now()
+        each.review_note = f"Approved with this host's claim on {parent.name}."
 
 
 async def reject_waiting_claims(
@@ -334,10 +422,14 @@ async def reject_waiting_claims(
     ]
 
 
-async def _lock_to_review(claim_id: uuid.UUID, db: AsyncSession) -> tuple[_Claim, ClaimedListing]:
+async def _lock_to_review(
+    claim_id: uuid.UUID, db: AsyncSession, *, with_listings: Collection[uuid.UUID] = ()
+) -> tuple[_Claim, ClaimedListing]:
     """
     The claim and its listing as they are once the claimant's account, the listing and the claim are
     locked. Not Found if any of them is gone.
+
+    ::param with_listings others to lock with it. Later would be out of lock_listings' order
     """
 
     found = (
@@ -350,7 +442,7 @@ async def _lock_to_review(claim_id: uuid.UUID, db: AsyncSession) -> tuple[_Claim
     account_id, event_id = found
     # Before the listing, as deleting the account or its host profile does.
     await lock_account_if_any(account_id, db)
-    await lock_listings([event_id], db)
+    await lock_listings([event_id, *with_listings], db)
     await db.execute(select(EventClaims.id).where(EventClaims.id == claim_id).with_for_update())
     claims = await _claims(EventClaims.id == claim_id, db)
     if not claims:
@@ -382,8 +474,6 @@ async def _require_approvable(
     )
     if listing.event.user_id is not None:
         raise Conflict("This listing already has an owner on uSync.")
-    if listing.kind == "league_parent":
-        raise Conflict("Claims on league parents can't be approved yet.")
     if claim.host_profile is None:
         raise Conflict(
             "The claimant has deleted their host profile. You can approve this once they make a new "
