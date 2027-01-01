@@ -611,7 +611,7 @@ async def give_owner(listings: Collection[Events], owner: ClaimedOwner, db: Asyn
 
 
 async def remove_owner(event_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
-    """Leaves events up with nobody owning them. The caller has locked them."""
+    """Leaves listings up with no owner and no host. The caller has locked them."""
 
     await _without_owner(Events.id.in_(event_ids), db)
 
@@ -635,7 +635,11 @@ async def remove_owner_of_platforms(
 
 
 async def _without_owner(condition: ColumnElement[bool], db: AsyncSession) -> None:
-    await db.execute(update(Events).where(condition).values(user_id=None, approved_claim_id=None))
+    await db.execute(
+        update(Events)
+        .where(condition)
+        .values(user_id=None, host_profile_id=None, approved_claim_id=None)
+    )
 
 
 async def delete_brackets(bracket_ids: Collection[uuid.UUID], db: AsyncSession) -> None:

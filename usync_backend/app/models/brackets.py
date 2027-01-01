@@ -139,6 +139,9 @@ NotificationType = Literal[
     # event was cancelled or deleted; reason: the text to show, which never says who; no event_path
     # once there's no page to link to
     "event_claim_rejected",
+    # { event_id, event_name, event_path, reason }: uSync Staff undid the approval of your Event
+    # Claim, so you don't own the listing any more; reason: as above
+    "event_claim_undone",
     # { amount_cents }: your Deposit is in your Wallet
     "wallet_deposit",
     # { amount_cents }: a charged back Deposit left your Wallet below zero

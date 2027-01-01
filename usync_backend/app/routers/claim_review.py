@@ -19,6 +19,9 @@ from app.schemas.claim_review import (
     ClaimApprovalIn,
     ClaimRejectionIn,
     ClaimsToReviewOut,
+    ClaimToUndoOut,
+    ClaimUndoIn,
+    PickedDivisionsIn,
     ProofLinkOut,
 )
 from app.services import claim_review
@@ -87,9 +90,13 @@ async def approveClaim(
     exactly those that have no owner now, as the claim's own `divisions` gave them.
     """
 
-    sent = body.divisions
-    picked = PickedDivisions(sent.included, sent.left_out) if sent else PickedDivisions()
-    await claim_review.approve_claim(claims, claim_id, body.staff_note, picked, db, after_commit)
+    await claim_review.approve_claim(
+        claims, claim_id, body.staff_note, _picked(body.divisions), db, after_commit
+    )
+
+
+def _picked(sent: PickedDivisionsIn | None) -> PickedDivisions:
+    return PickedDivisions(sent.included, sent.left_out) if sent else PickedDivisions()
 
 
 @router.post("/{claim_id}/reject", status_code=status.HTTP_204_NO_CONTENT)
@@ -109,3 +116,46 @@ async def rejectClaim(
     """
 
     await claim_review.reject_claim(claims, claim_id, body.reason_for_host, db, after_commit)
+
+
+@router.get("/{claim_id}/undo", response_model=ClaimToUndoOut)
+@limiter.limit(MODERATE)
+async def claimToUndo(
+    request: Request,
+    response: Response,
+    claim_id: uuid.UUID,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> ClaimToUndoOut:
+    """
+    What undoing an approved claim would take back, with the images and address each listing has now.
+    Refused as undoing it would be.
+    """
+
+    return await claim_review.claim_to_undo(claims["sub"], claim_id, db)
+
+
+@router.post("/{claim_id}/undo", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit(MODERATE)
+async def undoClaim(
+    request: Request,
+    response: Response,
+    claim_id: uuid.UUID,
+    body: ClaimUndoIn,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> None:
+    """
+    Undoes an approval: the listing has no owner or host again, its bracket's event admins and pending
+    invites are removed, and the host is told why in the app and by email. Its bracket, images, address
+    and text stay as they are. 409 with the claim's `cantUndoReason` if it can't be undone, 403 if this
+    staff member can't. Audit logged.
+
+    The divisions in `divisions.included` are taken back too. 409 unless `divisions` has exactly those
+    GET gives now.
+    """
+
+    await claim_review.undo_claim(
+        claims, claim_id, body.reason_for_host, _picked(body.divisions), db, after_commit
+    )

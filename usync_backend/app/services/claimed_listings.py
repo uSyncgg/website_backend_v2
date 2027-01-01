@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -10,7 +10,7 @@ from app.models.games import Games
 from app.models.host_data import Events, LeagueParentEvents, ListedEvent, WagerEvents, XpEvents
 from app.schemas.event_drafts import DraftEventType
 from app.services.event_identity import EventAndBracket, with_brackets
-from app.services.event_images import loses_header_unverified
+from app.services.event_images import EventImage, loses_header_unverified, own_images
 from app.services.event_page_paths import own_event_page_path, platform_page_path
 from app.services.listing_values import type_in_form
 
@@ -26,6 +26,7 @@ class ClaimedListing:
     ::param target for event_permissions. Its `name` only works for an event, so use this one's
     ::param path its page's on the site. None for an event that's hosted by now, whose claims can't be
         approved
+    ::param own_images what it has instead of uSync's defaults, shown or not (event_images.own_images)
     ::param shows_own_header whether it would show uSync's header instead if it weren't verified
     """
 
@@ -34,6 +35,7 @@ class ClaimedListing:
     name: str
     path: str | None
     is_verified: bool
+    own_images: Mapping[EventImage, str]
     shows_own_header: bool
 
     @property
@@ -77,6 +79,7 @@ def _event(target: EventAndBracket, game: str | None) -> ClaimedListing:
         name=target.name,
         path=own_event_page_path(event, game=game) if event.hosting == "listed" else None,
         is_verified=event.is_verified,
+        own_images=own_images(event),
         shows_own_header=loses_header_unverified(event),
     )
 
@@ -88,6 +91,7 @@ def _platform(target: EventAndBracket, listing: ListedEvent) -> ClaimedListing:
         name=listing.name,
         path=platform_page_path(listing),
         is_verified=listing.is_verified,
+        own_images=own_images(listing),
         # Theirs shows whether or not they're verified.
         shows_own_header=False,
     )

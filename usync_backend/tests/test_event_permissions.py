@@ -79,6 +79,7 @@ STAFF_BUILT_CANT_CONVERT = Refused(
     409, "uSync staff built this event's bracket, so it can't be converted to hosted."
 )
 HOSTED_CANT_BE_CLAIMED = Refused(409, "uSync hosts this event now, so it can't be claimed.")
+HOSTED_KEEPS_ITS_OWNER = Refused(409, "uSync hosts this event now, so its owner can't be removed.")
 OWN_CLAIM = Refused(403, "This is your own claim. Ask another staff member to review it.")
 ALREADY_RUNS_IT = Refused(409, "You already run this event.")
 ALREADY_AN_ADMIN = Refused(409, "is already an admin.")
@@ -265,6 +266,11 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "listed": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
     },
     "reject_own_event_claim": {
+        "listed": row(STAFF_ONLY, usync_staff=OWN_CLAIM, money_staff=OWN_CLAIM),
+    },
+    # Of a claim that made another host its owner.
+    "undo_event_claim": staff_route(hosted=HOSTED_KEEPS_ITS_OWNER),
+    "undo_own_event_claim": {
         "listed": row(STAFF_ONLY, usync_staff=OWN_CLAIM, money_staff=OWN_CLAIM),
     },
     # Once its owner has cancelled it, before it began.
@@ -571,6 +577,7 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     ),
     "approve_event_claim": ("approve_event_claim", "approve_own_event_claim"),
     "reject_event_claim": ("reject_event_claim", "reject_own_event_claim"),
+    "undo_event_claim": ("undo_event_claim", "undo_own_event_claim"),
     "sign_up_to_play": ("register_own_team",),
     "be_published_playing": ("publish_with_them_playing",),
     "create_listed_bracket": ("staff_create_listed_bracket",),

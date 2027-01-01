@@ -132,6 +132,10 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
         Refused(409, "uSync hosts this event now, so it can't be claimed.")
     ),
     "reject_event_claim": stages(ALLOWED),
+    # Its entries and money need someone behind them.
+    "undo_event_claim": stages(
+        Refused(409, "uSync hosts this event now, so its owner can't be removed.")
+    ),
     # ---- entering and playing ----
     # Flipped (#263): Seeding is refused with SIGNUPS_CLOSED.
     "register": read_only(SIGNUPS_CLOSED, registration=ALLOWED),
@@ -226,6 +230,7 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
         ALLOWED, cancelled=Refused(409, "This event was cancelled, so it can't be claimed.")
     ),
     "reject_event_claim": listed_stages(ALLOWED),
+    "undo_event_claim": listed_stages(ALLOWED),
     "convert_event": CONVERTING,
     "see_conversion_form": CONVERTING,
     "cancel_any_event": listed_stages(ALLOWED),
