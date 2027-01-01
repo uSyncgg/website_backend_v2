@@ -10,13 +10,13 @@ from app.models.brackets import BracketEvents
 from app.models.host_data import Events
 from app.models.users import Profiles
 from app.services import bracket_access as access
-from app.services import event_identity, pass_holds
+from app.services import event_identity, pass_holds, staff_changes
 from app.services import event_lifecycle as lifecycle
 from app.services import event_money as money
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action
 from app.services.event_files import EventFiles, delete_event_files
-from app.services.event_identity import EventAndBracket, facts_of
+from app.services.event_identity import EventAndBracket
 from app.services.naming import joined_names
 from app.services.notifications import notify
 
@@ -84,13 +84,13 @@ async def delete_by_bracket(
         account["sub"], public_id, "delete_listed_bracket", db, lock=True
     )
     await _require_no_bracket_money(acting.event, db)
-    log_staff_action(
-        db,
-        account,
-        "event_delete",
-        {"event_id": public_id, "event_name": facts_of(acting.event).name},
-    )
-    await event_identity.delete_brackets([acting.event.id], db)
+    event = acting.event
+    target = EventAndBracket(event.event, event)
+    if await staff_changes.log(acting.actor, acting.action, target, "event_delete", db):
+        await staff_changes.tell_owner(
+            EventAndBracket(event.event, None), "event_bracket_delete", account["sub"], db
+        )
+    await event_identity.delete_brackets([event.id], db)
     await db.commit()
 
 

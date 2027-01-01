@@ -446,12 +446,19 @@ async def test_the_owner_is_told_staff_reset_their_published_bracket(client: htt
     assert len(await staff_actions_logged("event_bracket_reset")) == 1
 
 
-async def test_running_a_listed_lans_bracket_isnt_logged_or_told(client: httpx.AsyncClient):
+async def test_running_a_listed_lans_bracket_is_logged_and_told_too(client: httpx.AsyncClient):
     world = await build_world(client, "listed", "open", entered=False)
+    name = (await event_page(client, world.public_id))["name"]
+    told_before = await told_of_staff(client, world.owner)
 
-    for name in ("save_draft", "publish", "rule_on_match"):
-        assert await ACTIONS[name].perform(client, world, world.manager) == ALLOWED, name
+    for action in ("save_draft", "publish", "rule_on_match"):
+        assert await ACTIONS[action].perform(client, world, world.manager) == ALLOWED, action
 
-    assert await told_of_staff(client, world.owner) == []
-    for logged_as in {action.logged_as for action in STAFF_ACTIONS}:
-        assert await staff_actions_logged(logged_as) == []
+    told = await told_of_staff(client, world.owner)
+    assert [data["summary"] for data in told[: len(told) - len(told_before)]] == [
+        f"uSync staff ruled on a match in {name}.",
+        f"uSync staff published the bracket for {name}.",
+        f"uSync staff seeded the bracket for {name}.",
+    ]
+    for logged_as in ("event_draft_save", "event_publish", "event_match_ruling"):
+        assert len(await staff_actions_logged(logged_as)) == 1
