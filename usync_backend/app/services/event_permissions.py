@@ -193,20 +193,7 @@ SIDE_ACTIONS = Refusal(
 )
 
 PICKED_PLAYER: frozenset[Who] = frozenset({"picked_player"})
-ENTRANT_def _reviewing_claim() -> Rule:
-    """Any uSync staff, as it moves no money, but never on their own claim."""
-
-    return Rule(
-        STAFF,
-        STAFF_ONLY,
-        barred=frozenset({"claimant"}),
-        barred_refusal=Refusal(
-            NotAllowed, "This is your own claim. Ask another staff member to review it."
-        ),
-    )
-
-
-RULES: dict[Action, Rule] = {
+ENTRANT_RULES: dict[Action, Rule] = {
     "side_action": Rule(ANYONE, SIDE_ACTIONS, listed_refusal=SIDE_ACTIONS),
     "register": _entering(),
     "request_auto_pay": _entering(),
@@ -262,6 +249,19 @@ def _managing(listed_refusal: Refusal | None = None) -> Rule:
     """
 
     return Rule(MANAGERS | STAFF, EVENT_NOT_FOUND, listed_refusal=listed_refusal)
+
+
+def _reviewing_claim() -> Rule:
+    """Any uSync staff, as it moves no money, but never on their own claim."""
+
+    return Rule(
+        STAFF,
+        STAFF_ONLY,
+        barred=frozenset({"claimant"}),
+        barred_refusal=Refusal(
+            NotAllowed, "This is your own claim. Ask another staff member to review it."
+        ),
+    )
 
 
 RULES: dict[Action, Rule] = {

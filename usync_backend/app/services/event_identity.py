@@ -455,9 +455,7 @@ async def lock_whole_events(
     """
 
     return [
-        target
-        for target in await _lock_rows(condition, db)
-        if target.event.hosting is not None
+        target for target in await _lock_rows(condition, db) if target.event.hosting is not None
     ]
 
 
@@ -587,23 +585,20 @@ class ClaimedOwner:
     claim_id: uuid.UUID
 
 
-async def give_owner(
-    event_ids: Collection[uuid.UUID], owner: ClaimedOwner, db: AsyncSession
-) -> None:
+async def give_owner(listings: Collection[Events], owner: ClaimedOwner, db: AsyncSession) -> None:
     """
     Gives listings nobody owns to a host, and shows them as its host. The caller has locked the
     account and then the listings, and checked that they have no owner.
     """
 
-    await db.execute(
-        update(Events)
-        .where(Events.id.in_(event_ids))
-        .values(
-            user_id=owner.account_id,
-            host_profile_id=owner.host_profile_id,
-            approved_claim_id=owner.claim_id,
-        )
-    )
+    for listing in listings:
+        listing.user_id = owner.account_id
+        listing.host_profile_id = owner.host_profile_id
+        listing.approved_claim_id = owner.claim_id
+    await db.flush()
+    for listing in listings:
+        # It follows the host, but is only worked out when the row is loaded.
+        await db.refresh(listing, ["is_verified"])
 
 
 async def remove_owner(event_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
@@ -631,9 +626,7 @@ async def remove_owner_of_platforms(
 
 
 async def _without_owner(condition: ColumnElement[bool], db: AsyncSession) -> None:
-    await db.execute(
-        update(Events).where(condition).values(user_id=None, approved_claim_id=None)
-    )
+    await db.execute(update(Events).where(condition).values(user_id=None, approved_claim_id=None))
 
 
 async def delete_brackets(bracket_ids: Collection[uuid.UUID], db: AsyncSession) -> None:

@@ -62,9 +62,7 @@ def test_deleting_an_account_clears_the_owner_and_the_claim_they_came_from(
     database: MigrationDatabase,
 ):
     profile_id, account_id = add_host(database)
-    lan_id = add_listed_lan(
-        database, "/frag-fest", user_id=account_id, host_profile_id=profile_id
-    )
+    lan_id = add_listed_lan(database, "/frag-fest", user_id=account_id, host_profile_id=profile_id)
     database.upgrade(AFTER)
     claim_id = add_claim(database, lan_id, account_id, "approved")
     database.execute("UPDATE public.events SET approved_claim_id = %s", [claim_id])

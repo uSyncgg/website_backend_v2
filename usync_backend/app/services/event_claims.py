@@ -166,7 +166,10 @@ async def sign_proof(path: str, seconds: int, supabase: AsyncClient) -> str:
     """A link that opens a proof picture for anyone who has it, until it expires."""
 
     signed = await supabase.storage.from_(PROOF_BUCKET).create_signed_url(path, seconds)
-    return signed["signedURL"]
+    url = signed["signedURL"]
+    if url is None:
+        raise ValueError(f"Supabase signed no link for {path}")
+    return url
 
 
 async def _remove_proof(path: str, supabase: AsyncClient) -> None:
