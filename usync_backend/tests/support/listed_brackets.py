@@ -74,6 +74,16 @@ async def listed_bracket(
     return ListedBracket(public_id, staff, [ids[name] for name in names])
 
 
+def lan_entrants_url(event: EventWithBracket) -> str:
+    """Where whoever runs a listed LAN's bracket manages its entrants."""
+
+    return f"/brackets/{event.public_id}/lan-entrants"
+
+
+def hosts_playoff_url(event: EventWithBracket) -> str:
+    return f"/brackets/{event.public_id}/bracket/playoff"
+
+
 def playoff_url(event: EventWithBracket) -> str:
     return f"/admin/events/{event.public_id}/bracket/playoff"
 

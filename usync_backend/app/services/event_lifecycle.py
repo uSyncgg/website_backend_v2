@@ -21,7 +21,6 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
-from app.core.dependencies import LoginClaims
 from app.core.errors import Conflict, NotFound
 from app.models.brackets import (
     BracketEvents,
@@ -32,6 +31,7 @@ from app.models.brackets import (
 from app.models.host_data import CancelReason, Events, EventType
 from app.services import bracket_resets
 from app.services.bracket_access import bracket_event_of, bracket_of, is_listed_lan_bracket
+from app.services.bracket_resets import ResetBy
 from app.services.entries import notify_sign_ups_closed
 from app.services.event_actions import Action
 from app.services.event_dates import (
@@ -751,7 +751,7 @@ def _cancelled_after_start(event: Events) -> bool:
 async def _went_live(event: BracketEvents, bracket: Brackets | None, db: AsyncSession) -> bool:
     """
     Whether the event was ever Live. A published bracket still says so once the event is cancelled,
-    but staff can throw one away first (throw_away_bracket).
+    but one can be thrown away first (throw_away_bracket).
     """
 
     return bracket_published(bracket) or await bracket_resets.had_published_reset(event, db)
@@ -996,20 +996,19 @@ def publish(event: BracketEvents, bracket: Brackets) -> None:
 
 
 async def throw_away_bracket(
-    event: BracketEvents, bracket: Brackets, db: AsyncSession, *, staff: LoginClaims | None
+    event: BracketEvents, bracket: Brackets, db: AsyncSession, *, by: ResetBy | None
 ) -> None:
     """
     Back to before seeding: the bracket goes, with its matches. Sign-ups stay as they are. A
     published bracket's reset is audit logged, as that's then all that says the event was Live.
 
-    ::param staff the uSync staff doing it, or None for whoever runs the event, who can only throw a
-        draft away
+    ::param by who may throw a published one away, or None if only a draft may go
     """
 
     if bracket_published(bracket):
-        if staff is None:
-            raise ValueError(f"Only staff can reset event {event.public_id}'s published bracket")
-        bracket_resets.record_published_reset(staff, event, db)
+        if by is None:
+            raise ValueError(f"Event {event.public_id}'s published bracket can't go as a draft")
+        bracket_resets.record_published_reset(by, event, db)
     await db.delete(bracket)
     await db.flush()
 
