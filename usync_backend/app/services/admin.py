@@ -201,7 +201,7 @@ async def get_admin_events(db: AsyncSession) -> AdminEventsOut:
             literal(event_type),
             table.game,
             table.path,
-            table.verified,
+            table.is_verified,
             table.updated_at,
             Events.user_id.is_not(None),
         ).join(Events, Events.id == table_id)
