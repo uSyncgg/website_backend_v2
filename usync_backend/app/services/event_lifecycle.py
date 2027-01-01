@@ -162,7 +162,7 @@ def between_seasons(event: Events) -> bool:
 
 @dataclass(frozen=True)
 class ShownDates:
-    """When a listed event runs, as players are shown it."""
+    """When an event runs, as players are shown it."""
 
     starts_at: datetime
     end_date: date | None
@@ -170,7 +170,7 @@ class ShownDates:
 
 
 def shown_dates(event: Events) -> ShownDates | None:
-    """None if a listed event has no dates to show: it has no start, or is between seasons."""
+    """None if an event has no dates to show: it has no start, or is between seasons."""
 
     if event.starts_at is None or between_seasons(event):
         return None

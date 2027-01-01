@@ -23,6 +23,7 @@ from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import (
     HostedEvent,
     add_entry,
+    add_event_admin_to,
     assert_holds_no_money,
     create_event,
     create_team,
@@ -282,21 +283,15 @@ async def lan_with_bracket(
 async def test_everyone_running_a_listed_lan_with_a_bracket_is_told_where_its_event_page_is(
     client: httpx.AsyncClient,
 ):
-    owner, admin, staff = await create_account("host"), await create_account(), await create_staff()
+    owner, staff = await create_account("host"), await create_staff()
     lan, bracket = await lan_with_bracket(client, owner, staff)
-    invited = json_object(await invite_event_admin(client, bracket, owner, admin))
-    accepted = await client.post(
-        f"/brackets/admin-invites/{invited['admins'][0]['id']}",
-        json={"accept": True},
-        headers=admin.headers,
-    )
-    assert accepted.status_code == 200, accepted.text
+    admin = await add_event_admin_to(client, bracket, owner)
 
     json_object(await staff_cancel(client, lan.event_id, staff))
 
     about = {
         "event_id": bracket.public_id,
-        "event_name": invited["name"],
+        "event_name": "Test LAN",
         "event_path": f"/lans/{lan.slug}",
     }
     cancelled = {"event_cancelled": about | {"reason": "admin"}}

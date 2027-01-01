@@ -6,9 +6,8 @@ from app.models.host_data import Events
 from app.models.users import Profiles
 from app.schemas.profile_events import ProfileEventOut, ProfileEventsOut
 from app.services import event_lifecycle as lifecycle
-from app.services.current_first import read_current_first
-from app.services.event_identity import EventAndBracket, path_of, with_brackets
-from app.services.listing_values import type_in_form
+from app.services.current_first import event_row, read_current_first
+from app.services.event_identity import EventAndBracket, with_brackets
 from app.services.stage_names import ListedStage, Stage
 
 # The events a host profile runs, as its public page lists them: everyone sees the same.
@@ -44,17 +43,8 @@ async def profile_events(
 def _shown(
     target: EventAndBracket, game: str | None, stage: Stage | ListedStage
 ) -> ProfileEventOut:
-    event = target.event
-    dates = lifecycle.shown_dates(event)
     return ProfileEventOut(
-        id=event.id,
-        bracket_public_id=target.public_id if event.hosting == "hosted" else None,
-        name=target.name,
-        event_type=type_in_form(event),
-        game=game,
-        starts_at=dates.starts_at if dates else None,
-        end_date=dates.end_date if dates else None,
-        timezone=dates.timezone if dates else None,
+        **event_row(target, game),
+        bracket_public_id=target.public_id if target.event.hosting == "hosted" else None,
         stage=stage,
-        path=path_of(event),
     )

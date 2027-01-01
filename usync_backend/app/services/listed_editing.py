@@ -42,7 +42,6 @@ from app.services.listed_leagues import in_year_order
 from app.services.listed_publishing import refuse_unfitting_fields
 from app.services.listing_values import (
     as_record,
-    listing_values,
     require_editable,
     type_in_form,
 )
@@ -207,19 +206,19 @@ async def edit_listing(
     )
     event = locked.target.event
     require_editable(event)
-    now = await listing_values(event.id, db)
-    changes = await _checked(_Edit(locked, form, now, match, problems), db)
-    try:
-        await _save(event.id, changes, locked, db)
-        await db.flush()
-    except IntegrityError as error:
-        # Another league took its URL in the new game since that was checked.
-        if "uq_events_league_game_path" in str(error.orig):
-            raise league_path_taken("league") from error
-        raise
-    after = await listing_values(event.id, db)
-    search_text.clear_if_outdated(event, locked, now, after)
-    await staff_changes.record_edit(locked, as_record(now), as_record(after), db)
+    async with search_text.keeping_current(event, locked, db) as changing:
+        changes = await _checked(_Edit(locked, form, changing.before, match, problems), db)
+        try:
+            await _save(event.id, changes, locked, db)
+            await db.flush()
+        except IntegrityError as error:
+            # Another league took its URL in the new game since that was checked.
+            if "uq_events_league_game_path" in str(error.orig):
+                raise league_path_taken("league") from error
+            raise
+    await staff_changes.record_edit(
+        locked, as_record(changing.before), as_record(changing.after), db
+    )
     await db.commit()
     after_commit.listing_caches.clear()
     return published_view(event)

@@ -28,6 +28,27 @@ def as_object(value: object) -> dict[str, Any]:
     return value
 
 
+async def every_page_of_events(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    page_size: int,
+    params: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """The events on every page of a list the API sends a page at a time."""
+
+    events: list[dict[str, Any]] = []
+    asked: dict[str, str | int] = {**(params or {}), "limit": page_size}
+    while True:
+        page = json_object(await client.get(url, params=asked, headers=headers))
+        assert len(page["events"]) <= page_size
+        events += [as_object(event) for event in page["events"]]
+        if page["nextCursor"] is None:
+            return events
+        asked["cursor"] = page["nextCursor"]
+
+
 def assert_refused(response: httpx.Response, status_code: int, detail: str) -> None:
     assert json_object(response, status_code)["detail"] == detail
 

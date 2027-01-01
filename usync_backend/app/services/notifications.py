@@ -11,7 +11,7 @@ from app.core.results import affected_rows
 from app.models.brackets import NotificationData, Notifications, NotificationType
 from app.models.games import Games
 from app.services.event_identity import EventAndBracket
-from app.services.event_page_paths import event_page_path
+from app.services.event_page_paths import own_event_page_path
 
 # Account notifications for the navbar bell. Team invites aren't stored here (they're their own
 # table and shown alongside); these are everything else: NotificationType lists them.
@@ -55,10 +55,7 @@ async def about_event(target: EventAndBracket, db: AsyncSession) -> Notification
     if event.hosting != "listed":
         return about
     game = await db.scalar(select(Games.name).where(Games.id == event.game_id))
-    page_path = event_page_path(event, game=game)
-    if page_path is None:
-        raise ValueError(f"Listed event {event.id} has no Event Page")
-    return {**about, "event_path": page_path}
+    return {**about, "event_path": own_event_page_path(event, game=game)}
 
 
 async def list_notifications(user_id: str, db: AsyncSession) -> list[NotificationView]:

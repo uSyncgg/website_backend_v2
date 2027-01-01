@@ -99,7 +99,6 @@ from app.services.event_images import images_out, own_images, shown_images
 from app.services.event_occasions import CONVERTING, OPENING_SIGN_UPS, POSTING, HostingOccasion
 from app.services.event_page_paths import event_page_path
 from app.services.lan_address import LanAddress
-from app.services.listing_values import listing_values
 from app.services.naming import joined_names, moderate_name, new_public_id
 from app.services.notifications import about_event, notify
 from app.services.paging import StartAndId, read_page
@@ -1522,7 +1521,6 @@ async def update_event(
     if _changes_hosts_money(body, event):
         permissions.require(acting.actor, "change_hosts_money")
     before = await _edit_record(event, db)
-    values_before = await listing_values(event.event_id, db)
     entries = await entries_of(event.id, db, lock=True)
     values = lifecycle.allowed_edits(acting.stage, values)
     bracket_format = await lookups.bracket_format(event.format, db)
@@ -1572,7 +1570,8 @@ async def update_event(
         shared["description"] = values.pop("description")
     if "venue" in values:
         shared["venue"] = values.pop("venue")
-    await event_identity.change_facts(event, db, **shared)
+    async with search_text.keeping_current(event.event, acting, db):
+        await event_identity.change_facts(event, db, **shared)
     if "registration_open" in values:
         await lifecycle.set_sign_ups(event, values.pop("registration_open"), db)
     for key, value in values.items():
@@ -1580,8 +1579,6 @@ async def update_event(
     await db.flush()
     if lifecycle.sign_ups_open(event):
         await money.fund_guarantee(event, OPENING_SIGN_UPS, db)
-    values_after = await listing_values(event.event_id, db)
-    search_text.clear_if_outdated(event.event, acting, values_before, values_after)
     changes = old_and_new(before, await _edit_record(event, db))
     if changes:
         await staff_changes.record_on_bracket(acting, "event_edit", db, changes)
@@ -1652,7 +1649,6 @@ async def delay_start(
     )
     event = acting.event
     old_start = facts_of(event).starts_at
-    before = await listing_values(event.event_id, db)
     event.delays = [
         *(event.delays or []),
         {
@@ -1662,9 +1658,8 @@ async def delay_start(
             "at": _iso(clock.now()),
         },
     ]
-    await event_identity.change_facts(event, db, starts_at=body.starts_at)
-    after = await listing_values(event.event_id, db)
-    search_text.clear_if_outdated(event.event, acting, before, after)
+    async with search_text.keeping_current(event.event, acting, db):
+        await event_identity.change_facts(event, db, starts_at=body.starts_at)
     notify(
         db,
         await accounts_entered(event.id, db),

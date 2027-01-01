@@ -17,7 +17,7 @@ from app.services import brackets, event_posting
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account
 from app.services.bracket_access import is_listed_lan_bracket
-from app.services.event_identity import EventAndBracket, path_of, team_size_label
+from app.services.event_identity import EventAndBracket, path_of, team_size_of
 from app.services.lan_address import is_in_canada
 from app.services.listed_lans import is_convention
 from app.services.pass_holds import has_passes
@@ -97,7 +97,7 @@ async def conversion_start(user_id: str, event_id: str, db: AsyncSession) -> Con
     return {
         "hostProfile": await _own_host_profile(user_id, event, db),
         "entryFeeCents": event.entry_fee_cents,
-        "teamSize": team_size_label(event.team_size) if event.team_size else None,
+        "teamSize": team_size_of(event),
         "gameTitle": game_title,
         "gameMode": game_mode,
         "bestOf": listed.best_of if listed else None,
@@ -172,14 +172,8 @@ async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> Non
         raise Conflict(
             "uSync can't host events in Canada yet, so this one can't be converted to hosted."
         )
-    # Older ones can be for another game, which the form has no way to change.
-    if event.event_type == "tournament" and not event_posting.has_tournaments(
-        await _game_key(event, db)
-    ):
-        raise Conflict(
-            "uSync can only host Call of Duty tournaments for now, so this one can't be converted "
-            "to hosted."
-        )
+    if event.event_type == "tournament":
+        event_posting.refuse_converting_tournament(await _game_key(event, db))
     # Before passes, as staff only build a bracket for a LAN that has some.
     if target.bracket is not None and is_listed_lan_bracket(target.bracket):
         raise _ExplainedToOwner(

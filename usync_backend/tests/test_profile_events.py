@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import httpx
 
@@ -12,11 +12,9 @@ from tests.support.listings import autumn_league
 from tests.support.passes import add_tier, create_lan
 from tests.support.profile_events import profile_events, profile_events_url
 from tests.support.responses import assert_refused
-from tests.support.whole_events import cancel
+from tests.support.whole_events import DAY, cancel
 
 # The events a host profile runs, hosted and listed in one list, as visitors to it see them.
-
-DAY = timedelta(days=1)
 
 
 async def names(client: httpx.AsyncClient, host: Account, *, page_size: int = 50) -> list[str]:

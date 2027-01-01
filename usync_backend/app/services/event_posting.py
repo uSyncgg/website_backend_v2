@@ -8,7 +8,7 @@ from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
-from app.core.errors import FieldProblems, InvalidFields, required
+from app.core.errors import Conflict, FieldProblems, InvalidFields, required
 from app.models.users import Profiles
 from app.schemas.brackets import ONE_TEAM_SIZE, EventCreate
 from app.schemas.event_drafts import SharedDraftFields, SharedEventFields
@@ -214,7 +214,7 @@ def _event_type(event_type: str | None, rules: PostingRules) -> str:
     return event_type
 
 
-def has_tournaments(game: str) -> bool:
+def _has_tournaments(game: str) -> bool:
     """Whether uSync has a tournaments section for the game."""
 
     return game == "call_of_duty"
@@ -223,8 +223,21 @@ def has_tournaments(game: str) -> bool:
 def check_tournament_game(event_type: str | None, game: str | None) -> None:
     """Refuses a tournament for a game uSync has no tournaments section for."""
 
-    if event_type == "tournament" and game is not None and not has_tournaments(game):
+    if event_type == "tournament" and game is not None and not _has_tournaments(game):
         raise InvalidFields.one("game", "Only Call of Duty tournaments can be posted for now.")
+
+
+def refuse_converting_tournament(game: str) -> None:
+    """
+    check_tournament_game, for a listed tournament that would convert to hosted. Older ones can be
+    for another game, which the form has no way to change.
+    """
+
+    if not _has_tournaments(game):
+        raise Conflict(
+            "uSync can only host Call of Duty tournaments for now, so this one can't be converted "
+            "to hosted."
+        )
 
 
 def require_entry_fee(event_type: str | None, entry_fee_cents: int | None) -> None:

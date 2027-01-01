@@ -15,7 +15,7 @@ from app.models.host_data import (
 )
 from app.services import BASE_URL
 from app.services import event_lifecycle as lifecycle
-from app.services.event_page_paths import event_page_path
+from app.services.event_page_paths import own_event_page_path
 from app.services.listed_leagues import league_page, listed_leagues
 
 EVENT_TYPE_LOOKUP: dict[str, type[ListedEvent]] = {
@@ -69,9 +69,8 @@ async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[SitemapPa
             )
         )
         return [
-            {"path": page_path, "updated_at": listing.updated_at}
+            {"path": own_event_page_path(listing), "updated_at": listing.updated_at}
             for listing in found
-            if (page_path := event_page_path(listing)) is not None
         ]
 
     if event == "leagues":

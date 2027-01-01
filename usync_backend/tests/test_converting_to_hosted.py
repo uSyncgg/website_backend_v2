@@ -36,6 +36,7 @@ from tests.support.hosted_events import (
     admin_invites,
     assert_holds_no_money,
     create_team,
+    delay,
     entered_teams,
     event_page,
     hosted_events,
@@ -298,14 +299,6 @@ async def test_a_converted_lan_cant_be_delayed_past_its_last_day(client: httpx.A
     )
     page = await event_page(client, public_id, owner)
     assert datetime.fromisoformat(page["startsAt"]) == datetime(2030, 1, 7, 3, tzinfo=UTC)
-
-
-async def delay(
-    client: httpx.AsyncClient, public_id: str, account: Account, starts_at: str
-) -> httpx.Response:
-    return await client.post(
-        f"/brackets/{public_id}/delays", json={"startsAt": starts_at}, headers=account.headers
-    )
 
 
 # ---- money and admins ------------------------------------------------------------------

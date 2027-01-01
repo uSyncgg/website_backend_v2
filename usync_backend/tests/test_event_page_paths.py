@@ -2,7 +2,7 @@ import httpx
 import pytest
 
 from app.models.host_data import Events, EventType, Hosting
-from app.services.event_page_paths import event_page_path
+from app.services.event_page_paths import event_page_path, own_event_page_path
 from tests.support.accounts import create_staff
 from tests.support.hosted_events import create_event, event_page
 from tests.support.listed_brackets import create_bracket
@@ -45,7 +45,11 @@ def test_a_listed_leagues_event_page_is_under_its_game(game: str, path: str):
 
 
 def test_a_hosted_league_has_no_event_page():
-    assert event_page_path(event("league", "hosted"), game="Halo") is None
+    hosted_league = event("league", "hosted")
+
+    assert event_page_path(hosted_league, game="Halo") is None
+    with pytest.raises(ValueError, match="no Event Page"):
+        own_event_page_path(hosted_league, game="Halo")
 
 
 @pytest.mark.parametrize("game", [None, "Chess"])

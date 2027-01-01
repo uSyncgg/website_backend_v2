@@ -16,7 +16,7 @@ from app.services.entries import accounts_entered
 from app.services.event_identity import EventAndBracket
 from app.services.event_images import ChangedImages, EventImage
 from app.services.lan_address import LanAddress
-from app.services.listing_values import as_record, listing_values
+from app.services.listing_values import as_record
 from app.services.notifications import notify
 from app.services.published_address import EventAddressView, address_view
 
@@ -104,18 +104,17 @@ async def change_address(
         user_id, str(event.id), permissions.editing_details, db
     )
     event, address = locked.target.event, LanAddress(picked.address, match)
-    before = await listing_values(event.id, db)
-    problems = FieldProblems()
-    starts_at = await lan_address.start_after_move(
-        event, address, lambda: permissions.require_moving_start(locked, db), problems
+    async with search_text.keeping_current(event, locked, db) as changing:
+        problems = FieldProblems()
+        starts_at = await lan_address.start_after_move(
+            event, address, lambda: permissions.require_moving_start(locked, db), problems
+        )
+        problems.raise_if_any()
+        lan = await lan_address.change_address(event, address, starts_at, db)
+    await staff_changes.record_edit(
+        locked, as_record(changing.before), as_record(changing.after), db
     )
-    problems.raise_if_any()
-    lan = await lan_address.change_address(event, address, starts_at, db)
-    await db.flush()
-    after = await listing_values(event.id, db)
-    search_text.clear_if_outdated(event, locked, before, after)
-    await staff_changes.record_edit(locked, as_record(before), as_record(after), db)
-    if after != before:
+    if changing.after != changing.before:
         await tell_entrants_of_move(locked.target, lan, db)
     await db.commit()
     after_commit.listing_caches.clear()

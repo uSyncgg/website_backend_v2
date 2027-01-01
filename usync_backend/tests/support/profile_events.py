@@ -4,7 +4,7 @@ from typing import Any
 
 import httpx
 
-from tests.support.responses import as_object, json_object
+from tests.support.responses import every_page_of_events
 
 
 def profile_events_url(profile_public_id: str) -> str:
@@ -16,12 +16,6 @@ async def profile_events(
 ) -> list[dict[str, Any]]:
     """The events on every page of the list, as a visitor who isn't signed in sees them."""
 
-    events: list[dict[str, Any]] = []
-    params: dict[str, str | int] = {"limit": page_size}
-    while True:
-        page = json_object(await client.get(profile_events_url(profile_public_id), params=params))
-        assert len(page["events"]) <= page_size
-        events += [as_object(event) for event in page["events"]]
-        if page["nextCursor"] is None:
-            return events
-        params["cursor"] = page["nextCursor"]
+    return await every_page_of_events(
+        client, profile_events_url(profile_public_id), page_size=page_size
+    )

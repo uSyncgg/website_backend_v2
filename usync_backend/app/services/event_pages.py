@@ -14,7 +14,7 @@ from app.schemas.events import LanInformationOut, ListedTournamentOut, Tournamen
 from app.services import BASE_URL
 from app.services import event_lifecycle as lifecycle
 from app.services.bracket_access import bracket_event_of
-from app.services.event_identity import team_size_label
+from app.services.event_identity import team_size_of
 from app.services.event_images import shown_images
 from app.services.listed_lans import (
     entry_fee_line,
@@ -34,7 +34,8 @@ from app.services.stage_names import Stage
 
 # LANs' and tournaments' information pages, whose address stays the same when a listed event
 # converts to hosted. The live site shows `url` as "Join Now" for either kind, so a hosted event's
-# is its bracket's public page.
+# is its bracket's public page. Also a game's listed tournaments, whose cards say what those pages
+# do.
 
 
 class _HostedFacts(TypedDict):
@@ -80,7 +81,7 @@ async def lan_information_page(path: str, db: AsyncSession) -> LanInformationOut
         | {
             "hosting": "listed",
             "bracket_public_id": None,
-            "team_size": _team_size(lan.event),
+            "team_size": team_size_of(lan.event),
             "passes_on_sale": bool(await tiers_on_sale(lan.event_id, db)),
         }
     )
@@ -95,7 +96,7 @@ async def _hosted_lan_page(lan: LanEvents, db: AsyncSession) -> LanInformationOu
             **lan_facts(lan),
             **await _hosted_facts(bracket, db),
             **_hosted_cost(bracket),
-            "team_size": _team_size(event),
+            "team_size": team_size_of(event),
             "details": host_written_details(event),
             "fee_details": _hosted_fee_details(bracket),
             "archived": is_past.one(),
@@ -155,7 +156,7 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
         "game": game,
         "game_title": game_title,
         "game_mode": game_mode,
-        "team_size": _team_size(event),
+        "team_size": team_size_of(event),
         "starts_at": event.starts_at,
         "end_date": event.end_date,
         "timezone": event.timezone,
@@ -221,16 +222,12 @@ async def listed_tournaments(game: str, db: AsyncSession) -> list[ListedTourname
                 "hosting": "listed",
                 "bracket_public_id": None,
                 "stage": lifecycle.listed_stage_of(event),
-                "team_size": _team_size(event),
+                "team_size": team_size_of(event),
                 "starts_at": event.starts_at,
             }
         )
         for event in events
     ]
-
-
-def _team_size(event: Events) -> str | None:
-    return team_size_label(event.team_size) if event.team_size else None
 
 
 def _listed_cost(event: Events) -> _Cost:
