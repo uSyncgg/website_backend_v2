@@ -21,7 +21,8 @@ from app.models.users import Profiles
 from app.schemas.event_claims import ClaimTargetOut, EventClaimIn
 from app.services import event_lifecycle as lifecycle
 from app.services.email import send_event_claim_notification
-from app.services.event_identity import lock_listings
+from app.services.event_identity import EventAndBracket, lock_listings
+from app.services.event_pages import listed_tournament
 from app.services.images import read_image_upload
 from app.services.listed_lans import lan_page, listed_lan
 from app.services.listed_leagues import league_page, listed_league
@@ -35,7 +36,8 @@ PROOF_MAX_SIDE = 2048
 # How long the proof link in the team's notification email works.
 PROOF_LINK_SECONDS = 7 * 24 * 60 * 60
 
-# The listings a host can claim besides LANs and leagues, and the type name the API reports for each.
+# The listings a host can claim besides LANs, leagues and tournaments, and the type name the API
+# reports for each.
 _CLAIMABLE = (
     (LeagueParentEvents, LeagueParentEvents.id, "league"),
     (WagerEvents, WagerEvents.event_id, "wager"),
@@ -85,6 +87,15 @@ async def _find_event(event_id: uuid.UUID, db: AsyncSession) -> ClaimTarget:
             "league",
             league.event.user_id,
             lifecycle.is_cancelled(league.event),
+        )
+
+    tournament = await listed_tournament(event_id, db)
+    if tournament is not None:
+        return ClaimTarget(
+            EventAndBracket(tournament, bracket=None).name,
+            "tournament",
+            tournament.user_id,
+            lifecycle.is_cancelled(tournament),
         )
 
     listings = union_all(

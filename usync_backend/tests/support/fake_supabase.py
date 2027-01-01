@@ -11,7 +11,8 @@ _PUBLIC = f"{_BUCKETS}public/"
 
 class FakeSupabase:
     """
-    Accepts the calls that delete an account's login, and keeps the files uploaded to storage.
+    Accepts the calls that delete an account's login, and keeps the files uploaded to storage,
+    which it signs links to.
 
     ::param files { bucket and path: what's stored there }
     ::param signed_for_seconds how long each signed link works, in the order they were signed
