@@ -42,6 +42,7 @@ async def test_a_host_finds_a_match_for_an_address(
         "city": "Chicago",
         "state": "IL",
         "exact": True,
+        "timezone": "America/Chicago",
     }
 
 
@@ -299,6 +300,7 @@ async def test_a_staff_search_finds_canadian_addresses(
         "city": "Windsor",
         "state": "ON",
         "exact": True,
+        "timezone": "America/Toronto",
     }
 
 

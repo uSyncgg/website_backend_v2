@@ -17,15 +17,15 @@ from app.models.host_data import (
 from app.schemas.event_drafts import DraftEventType
 from app.schemas.listing_edits import ListingValues
 from app.services.event_dates import first_day
-from app.services.event_identity import team_size_label
+from app.services.event_identity import team_size_of
 from app.services.lan_address import entered_place
 from app.services.league_parents import league_type_of
 from app.services.listed_lans import is_convention
 from app.services.listed_leagues import in_year_order
 
 # A listed event as its form would have it now: what an edit starts from (listed_editing), what the
-# audit log says of it before and after, and what uSync staff see before they edit it
-# (finding_listings).
+# audit log says of it before and after, and what its owner and uSync staff see before they edit it
+# (finding_listings). search_text compares them too, of hosted events as well.
 
 _FORM_TYPES: dict[EventType, DraftEventType] = {
     "league": "league",
@@ -35,7 +35,7 @@ _FORM_TYPES: dict[EventType, DraftEventType] = {
 
 
 def type_in_form(event: Events) -> DraftEventType:
-    """A listed event's type as its form names it, which tells a convention from a LAN."""
+    """An event's type as its form names it, which tells a convention from a LAN."""
 
     return "convention" if is_convention(event) else _FORM_TYPES[event.event_type]
 
@@ -86,7 +86,7 @@ async def listing_values(event_id: uuid.UUID, db: AsyncSession) -> ListingValues
     own_tournament: TournamentEvents | None = tournament
     own_league: LeagueEvents | None = league
     place = entered_place(own_lan) if own_lan else None
-    team_size = team_size_label(event.team_size) if event.team_size else None
+    team_size = team_size_of(event)
     if own_league and team_size is None:
         team_size = own_league.team_size or None
     return ListingValues(

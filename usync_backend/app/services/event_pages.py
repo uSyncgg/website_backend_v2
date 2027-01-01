@@ -10,11 +10,11 @@ from app.models.games import GameModes, Games, GameTitles
 from app.models.host_data import Events, LanEvents, PrizeBasis, Region, TournamentEvents
 from app.models.users import Profiles
 from app.schemas.brackets import DEFAULT_ENTRY_FEE_TEXT
-from app.schemas.events import LanInformationOut, TournamentOut
+from app.schemas.events import LanInformationOut, ListedTournamentOut, TournamentOut
 from app.services import BASE_URL
 from app.services import event_lifecycle as lifecycle
 from app.services.bracket_access import bracket_event_of
-from app.services.event_identity import team_size_label
+from app.services.event_identity import team_size_of
 from app.services.event_images import shown_images
 from app.services.listed_lans import (
     entry_fee_line,
@@ -28,12 +28,14 @@ from app.services.listed_lans import (
     shown_fee_details,
 )
 from app.services.naming import profile_summary
+from app.services.pass_orders import tiers_on_sale
 from app.services.seo_text import seo_text
 from app.services.stage_names import Stage
 
 # LANs' and tournaments' information pages, whose address stays the same when a listed event
 # converts to hosted. The live site shows `url` as "Join Now" for either kind, so a hosted event's
-# is its bracket's public page.
+# is its bracket's public page. Also a game's listed tournaments, whose cards say what those pages
+# do.
 
 
 class _HostedFacts(TypedDict):
@@ -52,6 +54,12 @@ class _HostedTournamentFacts(TypedDict):
     best_of: int
     regions: list[Region]
     skills: list[str]
+
+
+class _Cost(TypedDict):
+    """The fields of an InformationPage that say what an event costs and pays."""
+
+    staff_fee_details: list[str]
     entry_fee_cents: int | None
     prize_cents: int | None
     prize_basis: PrizeBasis | None
@@ -68,7 +76,14 @@ async def lan_information_page(path: str, db: AsyncSession) -> LanInformationOut
     if lan.event.hosting == "hosted":
         return await _hosted_lan_page(lan, db)
     return LanInformationOut.model_validate(
-        lan_page(lan).model_dump() | {"hosting": "listed", "bracket_public_id": None}
+        lan_page(lan).model_dump()
+        | _listed_cost(lan.event)
+        | {
+            "hosting": "listed",
+            "bracket_public_id": None,
+            "team_size": team_size_of(lan.event),
+            "passes_on_sale": bool(await tiers_on_sale(lan.event_id, db)),
+        }
     )
 
 
@@ -80,11 +95,14 @@ async def _hosted_lan_page(lan: LanEvents, db: AsyncSession) -> LanInformationOu
         {
             **lan_facts(lan),
             **await _hosted_facts(bracket, db),
+            **_hosted_cost(bracket),
+            "team_size": team_size_of(event),
             "details": host_written_details(event),
             "fee_details": _hosted_fee_details(bracket),
             "archived": is_past.one(),
             # Or the live site's "Join Now" would lead to the LAN's passes instead of `url`.
             "usync_pass": False,
+            "passes_on_sale": False,
         }
     )
 
@@ -134,10 +152,11 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
         "name": event.name,
         "description": event.description,
         "host": profile_summary(host) if host else None,
+        "has_owner": event.user_id is not None,
         "game": game,
         "game_title": game_title,
         "game_mode": game_mode,
-        "team_size": team_size_label(event.team_size) if event.team_size else None,
+        "team_size": team_size_of(event),
         "starts_at": event.starts_at,
         "end_date": event.end_date,
         "timezone": event.timezone,
@@ -151,6 +170,7 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
             facts
             | await _hosted_facts(bracket, db)
             | _hosted_tournament_facts(bracket)
+            | _hosted_cost(bracket)
             | {
                 "details": host_written_details(event),
                 "fee_details": _hosted_fee_details(bracket),
@@ -158,6 +178,7 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
         )
     return TournamentOut.model_validate(
         facts
+        | _listed_cost(event)
         | {
             "hosting": "listed",
             "bracket_public_id": None,
@@ -169,13 +190,55 @@ async def tournament_information_page(path: str, db: AsyncSession) -> Tournament
             "skills": listed.skills,
             "details": shown_details(event),
             "fee_details": shown_fee_details(event),
-            "entry_fee_cents": event.entry_fee_cents,
-            "prize_cents": event.prize_cents,
-            "prize_basis": event.prize_basis,
-            "entry_fee_text": None,
-            "prize_text": None,
         }
     )
+
+
+async def listed_tournaments(game: str, db: AsyncSession) -> list[ListedTournamentOut]:
+    """
+    A game's listed tournaments, without Past and Cancelled Events, soonest first.
+
+    ::param game the name of one of uSync's games
+    """
+
+    events = await db.scalars(
+        select(Events)
+        .join(Events.game)
+        .where(
+            Events.event_type == "tournament",
+            Events.hosting == "listed",
+            Games.name == game,
+            lifecycle.in_listings_clause(),
+        )
+        .order_by(Events.starts_at, Events.id)
+    )
+    return [
+        ListedTournamentOut.model_validate(
+            _listed_cost(event)
+            | {
+                "event_id": event.id,
+                "name": event.name,
+                "path": event.path,
+                "hosting": "listed",
+                "bracket_public_id": None,
+                "stage": lifecycle.listed_stage_of(event),
+                "team_size": team_size_of(event),
+                "starts_at": event.starts_at,
+            }
+        )
+        for event in events
+    ]
+
+
+def _listed_cost(event: Events) -> _Cost:
+    return {
+        "staff_fee_details": event.fee_details,
+        "entry_fee_cents": event.entry_fee_cents,
+        "prize_cents": event.prize_cents,
+        "prize_basis": event.prize_basis,
+        "entry_fee_text": None,
+        "prize_text": None,
+    }
 
 
 def _hosted_tournament_facts(bracket: BracketEvents) -> _HostedTournamentFacts:
@@ -184,6 +247,12 @@ def _hosted_tournament_facts(bracket: BracketEvents) -> _HostedTournamentFacts:
         "best_of": bracket.best_of,
         "regions": [],
         "skills": [],
+    }
+
+
+def _hosted_cost(bracket: BracketEvents) -> _Cost:
+    return {
+        "staff_fee_details": [],
         "entry_fee_cents": 0 if _has_no_entry_fee(bracket) else bracket.entry_fee_cents,
         "prize_cents": bracket.guarantee_cents,
         "prize_basis": _prize_basis(bracket),

@@ -127,7 +127,7 @@ class LansOut(LanFields):
 
 
 class InformationPage(BaseModel):
-    """What an information page also says of an event, as it can be listed or hosted."""
+    """What an event's page and its card also say of it, as it can be listed or hosted."""
 
     hosting: Hosting
     bracket_public_id: str | None = Field(
@@ -136,10 +136,33 @@ class InformationPage(BaseModel):
     )
     # The first is a listed event's, the second a hosted one's.
     stage: ListedStage | Stage
+    team_size: str | None
+    staff_fee_details: list[str] = Field(
+        description="What uSync staff wrote of a listed event's cost, shown instead of its entry fee"
+        " and prize. Empty if they wrote nothing, and for a hosted event."
+    )
+    # Per player, or per person at a convention. 0 is free, and null is an event that doesn't say.
+    entry_fee_cents: int | None
+    # Null with a basis is a prize pool that entry fees pay for, so it has no set amount.
+    prize_cents: int | None
+    prize_basis: PrizeBasis | None
+    entry_fee_text: str | None = Field(
+        description="What a hosted event's host says of its fee, such as one paid outside uSync."
+        " Null if they say nothing, and for a listed event."
+    )
+    prize_text: str | None = Field(
+        description="What a hosted event's host says of its prize. Null if they say nothing, and"
+        " for a listed event."
+    )
 
 
 class LanInformationOut(LanFields, InformationPage):
     """A LAN's information page. A hosted one's `url` is its bracket's public page."""
+
+    passes_on_sale: bool = Field(
+        description="Whether its pass page has any pass to show now, sold out or not. Always false"
+        " for a hosted LAN, which has no pass page."
+    )
 
 
 class TournamentOut(InformationPage):
@@ -150,11 +173,13 @@ class TournamentOut(InformationPage):
     description: str
     # The profile shown as the host, if there is one.
     host: ProfileSummary | None
+    has_owner: bool = Field(
+        description="Whether an account can manage it. One with none can be claimed if it's listed"
+    )
     game: str
     game_title: str | None
     game_mode: str | None
     platform: str
-    team_size: str | None
     best_of: int
     # Both empty for a hosted tournament.
     regions: list[Region]
@@ -168,19 +193,6 @@ class TournamentOut(InformationPage):
     starts_at: datetime
     end_date: date | None = Field(description="Its last day, in `timezone`. Null if it doesn't say")
     timezone: str | None
-    # Per player. 0 is free, and null is a tournament that doesn't say.
-    entry_fee_cents: int | None
-    # Null with a basis is a prize pool that entry fees pay for, so it has no set amount.
-    prize_cents: int | None
-    prize_basis: PrizeBasis | None
-    entry_fee_text: str | None = Field(
-        description="What a hosted event's host says of its fee, such as one paid outside uSync."
-        " Null if they say nothing, and for a listed event."
-    )
-    prize_text: str | None = Field(
-        description="What a hosted event's host says of its prize. Null if they say nothing, and"
-        " for a listed event."
-    )
     url: str
     header_img: str
     banner_img: str
@@ -189,6 +201,15 @@ class TournamentOut(InformationPage):
     path: str
     seo_title: str
     seo_description: str
+
+
+class ListedTournamentOut(InformationPage):
+    """A listed tournament's card on its game's tournaments page."""
+
+    event_id: uuid.UUID
+    name: str
+    starts_at: datetime
+    path: str
 
 
 class WagersOut(BaseModel):

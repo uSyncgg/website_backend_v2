@@ -60,6 +60,7 @@ from app.schemas.brackets import (
     SignupForm,
 )
 from app.schemas.event_drafts import HostedDraftFields
+from app.schemas.event_images import OwnImagesOut
 from app.schemas.staff_passes import StaffPlayoffBuild
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
@@ -75,6 +76,7 @@ from app.services import (
     lookups,
     match_chats,
     playoff_seeding,
+    search_text,
     staff_changes,
 )
 from app.services import event_issues as issues
@@ -93,11 +95,12 @@ from app.services.entries import (
 )
 from app.services.event_actions import Action
 from app.services.event_identity import EventAndBracket, facts_of
-from app.services.event_images import shown_images
+from app.services.event_images import images_out, own_images, shown_images
 from app.services.event_occasions import CONVERTING, OPENING_SIGN_UPS, POSTING, HostingOccasion
+from app.services.event_page_paths import event_page_path
 from app.services.lan_address import LanAddress
 from app.services.naming import joined_names, moderate_name, new_public_id
-from app.services.notifications import notify
+from app.services.notifications import about_event, notify
 from app.services.paging import StartAndId, read_page
 from app.services.seo_text import seo_text
 
@@ -301,12 +304,14 @@ class HostedEventView(EventImagesView, event_identity.PlaceView):
     canDelete: bool
     isEventOwner: bool
     admins: list[EventAdminView]
+    ownImages: OwnImagesOut | None
     openIssues: int
     viewerEntrantId: str | None
     viewerCanAct: bool
     viewerActsFor: list[str]
     bracket: EventBracketView | None
     listedLan: bool
+    eventPagePath: str | None
     seoTitle: str
     seoDescription: str
 
@@ -781,6 +786,7 @@ async def _event_out(
         ]
         if can_manage
         else [],
+        "ownImages": images_out(own_images(event.event)) if can_manage else None,
         "openIssues": (await issues.open_counts([event.id], db)).get(event.id, 0)
         if can_manage
         else 0,
@@ -789,6 +795,7 @@ async def _event_out(
         "viewerActsFor": acts_for,
         "bracket": bracket_out,
         "listedLan": access.is_listed_lan_bracket(event),
+        "eventPagePath": event_page_path(event.event),
         "seoTitle": seo["seo_title"],
         "seoDescription": seo["seo_description"],
     }
@@ -1563,7 +1570,8 @@ async def update_event(
         shared["description"] = values.pop("description")
     if "venue" in values:
         shared["venue"] = values.pop("venue")
-    await event_identity.change_facts(event, db, **shared)
+    async with search_text.keeping_current(event.event, acting, db):
+        await event_identity.change_facts(event, db, **shared)
     if "registration_open" in values:
         await lifecycle.set_sign_ups(event, values.pop("registration_open"), db)
     for key, value in values.items():
@@ -1650,7 +1658,8 @@ async def delay_start(
             "at": _iso(clock.now()),
         },
     ]
-    await event_identity.change_facts(event, db, starts_at=body.starts_at)
+    async with search_text.keeping_current(event.event, acting, db):
+        await event_identity.change_facts(event, db, starts_at=body.starts_at)
     notify(
         db,
         await accounts_entered(event.id, db),
@@ -2459,7 +2468,7 @@ async def admin_reset_bracket(staff: LoginClaims, public_id: str, db: AsyncSessi
         )
     if not access.is_listed_lan_bracket(event):
         # The reset itself writes the audit log (bracket_resets).
-        staff_changes.tell_owner(
+        await staff_changes.tell_owner(
             EventAndBracket(event.event, event), "event_bracket_reset", staff["sub"], db
         )
     await _throw_away_bracket(event, bracket, db, staff=staff)
@@ -2647,8 +2656,7 @@ async def respond_admin_invite(
             [event.event.user_id],
             "admin_joined",
             {
-                "event_id": event.public_id,
-                "event_name": facts_of(event).name,
+                **await about_event(EventAndBracket(event.event, event), db),
                 "player": me.username,
             },
         )

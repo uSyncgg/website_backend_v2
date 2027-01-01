@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import SitemapCache
 from app.models.host_data import (
+    Events,
     LeagueParentEvents,
     ListedEvent,
     WagerEvents,
@@ -14,8 +15,7 @@ from app.models.host_data import (
 )
 from app.services import BASE_URL
 from app.services import event_lifecycle as lifecycle
-from app.services.event_identity import path_of
-from app.services.listed_lans import lan_game, listed_and_hosted_lans
+from app.services.event_page_paths import own_event_page_path
 from app.services.listed_leagues import league_page, listed_leagues
 
 EVENT_TYPE_LOOKUP: dict[str, type[ListedEvent]] = {
@@ -27,12 +27,11 @@ EVENT_TYPE_LOOKUP: dict[str, type[ListedEvent]] = {
 
 class SitemapPage(TypedDict):
     """
-    A page to put in the sitemap, as stored.
+    A page to put in the sitemap, by its path on the site.
     """
 
     path: str
     updated_at: datetime
-    game: str
 
 
 class SitemapUrl(TypedDict):
@@ -44,34 +43,18 @@ class SitemapUrl(TypedDict):
     lastmod: str
 
 
-def _format_sitemap_entries(entries: dict[str, list[SitemapPage]]) -> list[SitemapUrl]:
-    """
-    Helper function to format sitemap entires appropriately.
-
-    ::param entries the dictionary containing all sitemap entries
-
-    ::return an formatted list dictionaries
-    """
-
-    sitemap_entries: list[SitemapUrl] = []
-
-    for table, table_entries in entries.items():
-        for entry in table_entries:
-            if table != "lans":
-                loc = f"{BASE_URL}/games/{entry['game']}{entry['path']}"
-            else:
-                loc = f"{BASE_URL}/lans{entry['path']}"
-
-            sitemap_entries.append({"loc": loc, "lastmod": entry["updated_at"].isoformat()})
-
-    return sitemap_entries
+def _format_sitemap_entries(pages: list[SitemapPage]) -> list[SitemapUrl]:
+    return [
+        {"loc": f"{BASE_URL}{page['path']}", "lastmod": page["updated_at"].isoformat()}
+        for page in pages
+    ]
 
 
 async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[SitemapPage]:
     """
     Asynchronous helper function to fetch all sitemap entries based on event. Past Events stay, as they
-    keep bringing in search traffic; Cancelled ones go. Of hosted events, only LANs have a page on
-    the site to put here.
+    keep bringing in search traffic; Cancelled ones go. Of hosted events, only LANs and tournaments
+    have an Event Page to put here.
 
     ::param db the Asynchronous database Session
     ::param event the string containing the event
@@ -79,24 +62,23 @@ async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[SitemapPa
     ::return a list of dictionaries containing all fetched entries
     """
 
-    if event == "lans":
-        lans = await db.scalars(listed_and_hosted_lans().where(~lifecycle.cancelled_clause()))
+    if event == "lans-and-tournaments":
+        found = await db.scalars(
+            select(Events).where(
+                Events.event_type.in_(("lan", "tournament")), ~lifecycle.cancelled_clause()
+            )
+        )
         return [
-            {
-                "path": path_of(lan.event),
-                "updated_at": lan.event.updated_at,
-                "game": lan_game(lan.event),
-            }
-            for lan in lans
+            {"path": own_event_page_path(listing), "updated_at": listing.updated_at}
+            for listing in found
         ]
 
     if event == "leagues":
         leagues = (await db.scalars(listed_leagues().where(~lifecycle.cancelled_clause()))).all()
         return [
             {
-                "path": (league_out := league_page(league)).path,
+                "path": f"/games/{(league_out := league_page(league)).game}{league_out.path}",
                 "updated_at": league.event.updated_at,
-                "game": league_out.game,
             }
             for league in leagues
         ]
@@ -104,7 +86,7 @@ async def _fetch_sitemap_entries(db: AsyncSession, event: str) -> list[SitemapPa
     table = EVENT_TYPE_LOOKUP[event]
     result = await db.execute(select(table.path, table.updated_at, table.game))
     return [
-        {"path": path, "updated_at": updated_at, "game": game}
+        {"path": f"/games/{game}{path}", "updated_at": updated_at}
         for path, updated_at, game in result.tuples()
     ]
 
@@ -118,10 +100,10 @@ async def _to_sitemap_xml(db: AsyncSession) -> bytes:
     ::return the bytes of the generated sitemap
     """
 
-    entries: dict[str, list[SitemapPage]] = {}
+    entries: list[SitemapPage] = []
 
-    for event in ["leagues", "wagers", "lans", "head-to-head", "league-parents"]:
-        entries[event] = await _fetch_sitemap_entries(db, event)
+    for event in ["leagues", "wagers", "lans-and-tournaments", "head-to-head", "league-parents"]:
+        entries += await _fetch_sitemap_entries(db, event)
 
     xml_list = _format_sitemap_entries(entries)
 

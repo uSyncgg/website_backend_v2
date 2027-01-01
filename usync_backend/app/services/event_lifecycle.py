@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Literal, TypeGuard, get_args
@@ -162,7 +162,7 @@ def between_seasons(event: Events) -> bool:
 
 @dataclass(frozen=True)
 class ShownDates:
-    """When a listed event runs, as players are shown it."""
+    """When an event runs, as players are shown it."""
 
     starts_at: datetime
     end_date: date | None
@@ -170,7 +170,7 @@ class ShownDates:
 
 
 def shown_dates(event: Events) -> ShownDates | None:
-    """None if a listed event has no dates to show: it has no start, or is between seasons."""
+    """None if an event has no dates to show: it has no start, or is between seasons."""
 
     if event.starts_at is None or between_seasons(event):
         return None
@@ -376,6 +376,38 @@ async def hosted_stage_of(event: BracketEvents, db: AsyncSession) -> Stage:
     """stage_of, for a caller that hasn't loaded the event's bracket."""
 
     return stage_of(event, await bracket_of(event.id, db))
+
+
+async def stages_of(
+    targets: Sequence[EventAndBracket], db: AsyncSession
+) -> dict[uuid.UUID, Stage | ListedStage]:
+    """Each event's own stage, by its id: a listed LAN's, not its staff-built bracket's."""
+
+    listed = {
+        target.event.id: listed_stage_of(target.event)
+        for target in targets
+        if target.event.hosting == "listed"
+    }
+    brackets = [
+        target.bracket
+        for target in targets
+        if target.bracket is not None and target.event.hosting == "hosted"
+    ]
+    statuses = dict(
+        (
+            await db.execute(
+                select(Brackets.event_id, Brackets.status).where(
+                    Brackets.event_id.in_([bracket.id for bracket in brackets])
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    hosted = {
+        bracket.event_id: stage_of_status(bracket, statuses.get(bracket.id)) for bracket in brackets
+    }
+    return listed | hosted
 
 
 # ---- the stage table -------------------------------------------------------------------

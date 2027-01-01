@@ -28,12 +28,14 @@ from app.schemas.events import (
     LansOut,
     LeagueParentsOut,
     LeaguesOut,
+    ListedTournamentOut,
     TournamentOut,
     WagersOut,
     XpsOut,
 )
-from app.schemas.listing_edits import SentListingEdit
-from app.schemas.own_listings import OwnListingsOut
+from app.schemas.listing_edits import OwnListingToEditOut, SentListingEdit
+from app.schemas.own_listings import ListedGroup, OwnListingsOut
+from app.schemas.profile_events import ProfileEventsOut
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
 from app.services.event_converting import (
     ConversionStartView,
@@ -45,7 +47,11 @@ from app.services.event_deleting import delete_event as delete_whole_event
 from app.services.event_editing import change_address, remove_image, upload_image
 from app.services.event_identity import PublishedEventView
 from app.services.event_images import EventImage
-from app.services.event_pages import lan_information_page, tournament_information_page
+from app.services.event_pages import (
+    lan_information_page,
+    listed_tournaments,
+    tournament_information_page,
+)
 from app.services.events import (
     EventUnion,
     get_all_lans,
@@ -66,9 +72,11 @@ from app.services.events import (
     league_nesting,
     league_parent_page,
 )
+from app.services.finding_listings import own_listing_to_edit
 from app.services.listed_brackets import published_bracket
 from app.services.listed_editing import edit_listing
 from app.services.own_listings import own_listings
+from app.services.profile_events import profile_events
 from app.services.published_address import EventAddressView, published_address
 
 router = APIRouter(prefix="/events", tags=["Events"])
@@ -164,6 +172,7 @@ async def all_lans(db: AsyncSession = Depends(get_db)) -> Sequence[LansOut]:
 
 @router.get("/listed", response_model=OwnListingsOut)
 async def own_listed_events(
+    only: ListedGroup | None = None,
     cursor: str | None = None,
     limit: int = Query(50, ge=1, le=50),
     claims: LoginClaims = Depends(verify_supabase_jwt),
@@ -173,10 +182,45 @@ async def own_listed_events(
     The signed in account's own listed events, a page at a time: current ones, then Past and
     Cancelled ones. The hosted ones are at GET /brackets/hosting.
 
+    ::param only current ones, or finished ones: Past and Cancelled. Both if left out
+    ::param cursor the previous page's nextCursor, for the same `only`
+    """
+
+    return await own_listings(claims["sub"], db, only=only, cursor=cursor, limit=limit)
+
+
+@router.get("/listed/tournaments/{game}", response_model=list[ListedTournamentOut])
+async def current_listed_tournaments(
+    game: str, db: AsyncSession = Depends(get_db)
+) -> list[ListedTournamentOut]:
+    """
+    A game's listed tournaments but Past and Cancelled Events, soonest first. The hosted ones are at
+    GET /brackets/discover.
+
+    ::param game the game's name, such as "Call of Duty"
+    """
+
+    return await listed_tournaments(game, db)
+
+
+# Not under /users/profiles/{public_id}/events: the live site already calls that, gets a 404, and
+# would add an answer to the hosted events it lists itself.
+@router.get("/by-host/{public_id}", response_model=ProfileEventsOut)
+async def host_profile_events(
+    public_id: str,
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=50),
+    db: AsyncSession = Depends(get_db),
+) -> ProfileEventsOut:
+    """
+    The events a profile is shown as the host of, hosted and listed, a page at a time: current ones,
+    then Past Events. Cancelled Events are left out.
+
+    ::param public_id the host profile's (404 if there is none)
     ::param cursor the previous page's nextCursor
     """
 
-    return await own_listings(claims["sub"], db, cursor=cursor, limit=limit)
+    return await profile_events(public_id, db, cursor=cursor, limit=limit)
 
 
 @router.get("/lans/{path}/information", response_model=LanInformationOut)
@@ -400,6 +444,24 @@ async def edit_listed_event(
     """
 
     return await edit_listing(claims["sub"], event_id, body, db, openai, after_commit)
+
+
+@router.get("/{event_id}/listing", response_model=OwnListingToEditOut)
+async def own_listed_event(
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> OwnListingToEditOut:
+    """
+    A listed event as it is now, for its owner to change with PATCH /events/{event_id}: its fields,
+    its own images, how many passes people have paid for, and what can't be changed. A field can
+    have an older value that's refused if it's sent back, so send only what changes. 404 for anyone
+    but its owner, and a 409 that says why for an event that's over, cancelled or hosted.
+
+    ::param event_id the event's own id, or its bracket's public id
+    """
+
+    return await own_listing_to_edit(claims["sub"], event_id, db)
 
 
 @router.get("/{event_id}/conversion", response_model=ConversionStartOut)

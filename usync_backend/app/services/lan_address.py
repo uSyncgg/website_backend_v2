@@ -7,7 +7,6 @@ from typing import TypedDict
 from pydantic.alias_generators import to_camel
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from timezonefinder import timezone_at
 
 from app.core import clock
 from app.core.errors import Conflict, FieldProblems, InvalidFields, required
@@ -188,9 +187,6 @@ async def pick(reference: str, countries: Collection[Country]) -> PickedMatch:
         raise InvalidFields.one(
             "reference", "That address can't be found any more. Search for it again."
         )
-    timezone = timezone_at(lng=match.longitude, lat=match.latitude)
-    if timezone is None:
-        raise ValueError(f"No timezone at {match.latitude}, {match.longitude}")
     return PickedMatch(
         address=match.address,
         city=match.city,
@@ -198,7 +194,7 @@ async def pick(reference: str, countries: Collection[Country]) -> PickedMatch:
         exact=match.exact,
         latitude=match.latitude,
         longitude=match.longitude,
-        timezone=timezone,
+        timezone=match.timezone,
     )
 
 

@@ -642,10 +642,22 @@ def editing_details(actor: Actor, target: EventAndBracket) -> lifecycle.WholeEve
     return "edit_any_listed_details" if as_staff else "edit_listed_details"
 
 
+def editing_own_details(actor: Actor, target: EventAndBracket) -> lifecycle.WholeEventAction:
+    """
+    editing_details, for the owner of a listed event alone: anyone else gets a Not Found, uSync
+    staff included.
+    """
+
+    if target.event.hosting == "listed" and can(actor, "edit_listed_details"):
+        return editing_details(actor, target)
+    return "edit_listed_details"
+
+
 async def require_moving_start(acting: ActingOnWhole, db: AsyncSession) -> bool:
     """
-    For an edit of the whole event, already allowed and with the event locked, that moves a LAN to
-    another timezone, or changes when it starts: whether the account may still move its start.
+    For an edit of the whole event, already allowed, that moves a LAN to another timezone, or
+    changes when it starts: whether the account may still move its start. Lock the event before
+    moving it, or the answer can be out of date by then.
 
     ::return whether the event has begun already, which only uSync staff get past
     """
@@ -710,11 +722,26 @@ async def locked_whole_event(
 async def actor_on_whole(user_id: str, target: EventAndBracket, db: AsyncSession) -> Actor:
     """actor_for, for an event with or without a bracket."""
 
-    if target.bracket is not None:
-        return await actor_for(user_id, target.bracket, db)
-    staff_roles, money_access = await _staff(user_id, db)
-    roles = staff_roles | _owner_roles(user_id, target.event)
-    return Actor(user_id, roles, money_access, on_listed_lan_bracket=False)
+    return (await actors_on_whole(user_id, [target], db))[target.event.id]
+
+
+async def actors_on_whole(
+    user_id: str, targets: Collection[EventAndBracket], db: AsyncSession
+) -> dict[uuid.UUID, Actor]:
+    """actor_on_whole for many events (a list page), by the events' own ids."""
+
+    brackets = [target.bracket for target in targets if target.bracket is not None]
+    on_brackets = await actors_for(user_id, brackets, db) if brackets else {}
+    actors = {bracket.event_id: on_brackets[bracket.id] for bracket in brackets}
+    if len(actors) < len(targets):
+        staff_roles, money_access = await _staff(user_id, db)
+        for target in targets:
+            if target.bracket is None:
+                roles = staff_roles | _owner_roles(user_id, target.event)
+                actors[target.event.id] = Actor(
+                    user_id, roles, money_access, on_listed_lan_bracket=False
+                )
+    return actors
 
 
 async def require_on_whole(

@@ -36,6 +36,7 @@ from tests.support.hosted_events import (
     admin_invites,
     assert_holds_no_money,
     create_team,
+    delay,
     entered_teams,
     event_page,
     hosted_events,
@@ -58,6 +59,7 @@ from tests.support.passes import (
 )
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
 from tests.support.staff_listings import edit_listing
+from tests.support.tournaments import make_older_tournament
 from tests.support.wallets import WalletBalances, freeze_wallet, wallet_balances
 from tests.support.whole_events import DAY, cached_listings_with, cancel, lan_starting
 
@@ -245,6 +247,8 @@ async def test_a_converted_lan_keeps_its_place_dates_and_page(client: httpx.Asyn
         "url": f"https://www.usync.gg/brackets/{public_id}",
         "details": ["Bring a pad.", "4v4"],
         "fee_details": ["Free entry"],
+        "team_size": "4v4",
+        "entry_fee_cents": 0,
     }
     assert (page["date"], page["lat"], page["long"]) == ("January 4 - 6, 2030", 21.3, -157.9)
     bracket_page = await event_page(client, public_id)
@@ -295,14 +299,6 @@ async def test_a_converted_lan_cant_be_delayed_past_its_last_day(client: httpx.A
     )
     page = await event_page(client, public_id, owner)
     assert datetime.fromisoformat(page["startsAt"]) == datetime(2030, 1, 7, 3, tzinfo=UTC)
-
-
-async def delay(
-    client: httpx.AsyncClient, public_id: str, account: Account, starts_at: str
-) -> httpx.Response:
-    return await client.post(
-        f"/brackets/{public_id}/delays", json={"startsAt": starts_at}, headers=account.headers
-    )
 
 
 # ---- money and admins ------------------------------------------------------------------
@@ -495,6 +491,27 @@ async def test_a_canadian_lan_cant_convert(client: httpx.AsyncClient, looked_up:
         assert_refused(refused, 409, IN_CANADA)
 
     assert json_object(await client.get(LAN_PAGE)) == listed
+    assert await hosted_events(client, owner) == []
+
+
+async def test_an_older_tournament_for_another_game_cant_convert(client: httpx.AsyncClient):
+    owner = await create_account("host")
+    event_id = await listed_tournament(client, owner)
+    await make_older_tournament(event_id, game="halo", skills=["Pro"])
+    listed = json_object(await client.get(TOURNAMENT_PAGE))
+
+    for refused in (
+        await starting_values(client, event_id, owner),
+        await convert(client, event_id, owner, conversion_form(owner, **HALO_FORM)),
+    ):
+        assert_refused(
+            refused,
+            409,
+            "uSync can only host Call of Duty tournaments for now, so this one can't be converted "
+            "to hosted.",
+        )
+
+    assert json_object(await client.get(TOURNAMENT_PAGE)) == listed
     assert await hosted_events(client, owner) == []
 
 

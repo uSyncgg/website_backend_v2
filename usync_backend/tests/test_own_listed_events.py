@@ -17,37 +17,22 @@ from tests.support.listings import (
     create_wager,
     make_league_hosted,
 )
+from tests.support.own_listings import OWN_LISTED, own_listed
 from tests.support.passes import create_lan
-from tests.support.responses import as_object, assert_refused, json_object
+from tests.support.responses import assert_refused, json_object
 from tests.support.whole_events import cancel
 
 # The listed events an account owns, as its Event Dashboard lists them.
 
-OWN_LISTED = "/events/listed"
 DAY = timedelta(days=1)
 EVENT_ID = uuid.uuid5(uuid.NAMESPACE_URL, "event")
 
 
-async def own_listed(
-    client: httpx.AsyncClient, account: Account, *, page_size: int = 50
-) -> list[dict[str, Any]]:
-    """The events on every page of the account's list."""
-
-    events: list[dict[str, Any]] = []
-    params: dict[str, str | int] = {"limit": page_size}
-    while True:
-        page = json_object(await client.get(OWN_LISTED, params=params, headers=account.headers))
-        assert len(page["events"]) <= page_size
-        events += [as_object(event) for event in page["events"]]
-        if page["nextCursor"] is None:
-            return events
-        params["cursor"] = page["nextCursor"]
-
-
 async def own_listed_names(
-    client: httpx.AsyncClient, account: Account, *, page_size: int = 50
+    client: httpx.AsyncClient, account: Account, *, page_size: int = 50, only: str | None = None
 ) -> list[str]:
-    return [event["name"] for event in await own_listed(client, account, page_size=page_size)]
+    events = await own_listed(client, account, page_size=page_size, only=only)
+    return [event["name"] for event in events]
 
 
 @pytest.mark.parametrize(
@@ -60,6 +45,7 @@ async def own_listed_names(
                 "game": "Halo",
                 "endDate": "2030-01-06",
                 "timezone": "America/New_York",
+                "canConvert": True,
             },
         ),
         (
@@ -69,6 +55,7 @@ async def own_listed_names(
                 "game": None,
                 "endDate": "2030-01-06",
                 "timezone": "America/New_York",
+                "canConvert": False,
             },
         ),
         (
@@ -78,6 +65,7 @@ async def own_listed_names(
                 "game": "Call of Duty",
                 "endDate": "2030-01-05",
                 "timezone": "America/Chicago",
+                "canConvert": True,
             },
         ),
     ],
@@ -97,6 +85,11 @@ async def test_a_host_finds_the_listed_event_they_posted(
         "name": "Friday Cup",
         "stage": "upcoming",
         "path": "/friday-cup",
+        "paidPasses": 0,
+        "canEdit": True,
+        "cantConvertReason": None,
+        "canCancel": True,
+        "canDelete": False,
     }
 
 
@@ -136,6 +129,25 @@ async def test_current_events_come_before_past_and_cancelled_ones(client: httpx.
     }
 
 
+@pytest.mark.parametrize("page_size", [1, 50])
+async def test_the_list_can_be_only_current_or_only_finished_events(
+    client: httpx.AsyncClient, page_size: int
+):
+    owner = await create_account("host")
+    now = clock.now()
+    today = now.date()
+    await create_lan(name="Past", owner=owner, first_day=today - 9 * DAY)
+    await create_lan(name="Cancelled", owner=owner, first_day=today + 90 * DAY, cancelled_at=now)
+    await create_lan(name="Soon", owner=owner, first_day=today + 9 * DAY)
+    await autumn_league(name="No start", owner=owner)
+
+    current = await own_listed_names(client, owner, page_size=page_size, only="current")
+    finished = await own_listed_names(client, owner, page_size=page_size, only="finished")
+
+    assert current == ["No start", "Soon"]
+    assert finished == ["Cancelled", "Past"]
+
+
 async def test_events_with_the_same_start_or_none_are_each_listed_once(client: httpx.AsyncClient):
     owner = await create_account("host")
     lans = [await create_lan(owner=owner, first_day=date(2030, 1, 1)) for _ in range(3)]
@@ -163,6 +175,12 @@ async def test_an_owned_league_is_listed_without_dates_if_it_has_none(client: ht
             "timezone": None,
             "stage": "upcoming",
             "path": "/autumn-league",
+            "paidPasses": 0,
+            "canEdit": True,
+            "cantConvertReason": None,
+            "canCancel": True,
+            "canDelete": False,
+            "canConvert": False,
         }
     ]
 

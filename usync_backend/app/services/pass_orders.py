@@ -49,13 +49,22 @@ async def get_event_passes(path: str, db: AsyncSession) -> Sequence[EventPassTie
     if lan is None:
         raise HTTPException(status_code=404, detail=f"LAN event not found: /{path}")
 
+    return await tiers_on_sale(lan.event_id, db)
+
+
+async def tiers_on_sale(event_id: uuid.UUID, db: AsyncSession) -> list[EventPassTiers]:
+    """
+    The pass tiers a listed LAN's pass page shows, with their shared pass capacities loaded.
+    Sold-out ones are included, as the page says they're sold out.
+    """
+
     pass_stmt = (
         select(EventPassTiers)
         .options(selectinload(EventPassTiers.pool))
-        .where(EventPassTiers.event_id == lan.event_id, EventPassTiers.is_active.is_(True))
+        .where(EventPassTiers.event_id == event_id, EventPassTiers.is_active.is_(True))
     )
     tiers = await db.scalars(pass_stmt)
-    sales = await lifecycle.pass_sales(lan.event_id, db)
+    sales = await lifecycle.pass_sales(event_id, db)
 
     return [tier for tier in tiers if sales.on_sale(needs_team=tier.requires_team)]
 

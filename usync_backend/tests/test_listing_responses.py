@@ -240,7 +240,18 @@ async def test_a_lan_has_its_own_page(visitor: httpx.AsyncClient, fields: dict[s
     lan = await list_lan(**fields)
 
     information = await get(visitor, f"/events/lans{lan['path']}/information")
-    assert information == lan | {"hosting": "listed", "bracket_public_id": None}
+    assert information == lan | {
+        "hosting": "listed",
+        "bracket_public_id": None,
+        "passes_on_sale": False,
+        "team_size": None,
+        "staff_fee_details": lan["fee_details"],
+        "entry_fee_cents": None,
+        "entry_fee_text": None,
+        "prize_cents": None,
+        "prize_basis": None,
+        "prize_text": None,
+    }
     assert await get(visitor, f"/events/lans/{lan['game']}{lan['path']}") == lan
 
 

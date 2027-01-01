@@ -1,22 +1,23 @@
 import uuid
+from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit
-from app.core.errors import Conflict, FieldProblems
+from app.core.errors import Conflict, DomainError, FieldProblems
 from app.models.games import GameModes, Games, GameTitles
 from app.models.host_data import Events, LanEvents, PrizeBasis, TournamentEvents
 from app.models.users import Profiles
 from app.schemas.event_conversion import ConversionForm
 from app.schemas.event_drafts import HostedDraftFields
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
-from app.services import brackets
+from app.services import brackets, event_posting
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account
 from app.services.bracket_access import is_listed_lan_bracket
-from app.services.event_identity import EventAndBracket, path_of, team_size_label
+from app.services.event_identity import EventAndBracket, path_of, team_size_of
 from app.services.lan_address import is_in_canada
 from app.services.listed_lans import is_convention
 from app.services.pass_holds import has_passes
@@ -24,6 +25,25 @@ from app.services.pass_holds import has_passes
 # Convert to Hosted (GLOSSARY.md): an event owner turning their listed event into a hosted one
 # before it starts. Whether an event can convert at all is decided here, before looking at the form.
 # What a hosted event needs is checked by the same rules as publishing one (brackets).
+
+
+class _ExplainedToOwner(Conflict):
+    """
+    What stops an event that could otherwise convert, and that its owner wouldn't expect to. The
+    rest just can't, so its owner isn't offered it.
+    """
+
+
+@dataclass(frozen=True)
+class ConversionAnswer:
+    """
+    Whether an event can convert now, before looking at the form.
+
+    ::param reason why it can't, if its owner should be told
+    """
+
+    allowed: bool
+    reason: str | None = None
 
 
 class ConvertedEventView(TypedDict):
@@ -45,6 +65,21 @@ class ConversionStartView(TypedDict):
     prizeBasis: PrizeBasis | None
 
 
+async def can_convert(
+    actor: permissions.Actor, target: EventAndBracket, db: AsyncSession
+) -> ConversionAnswer:
+    """Whether the account could start converting the event now."""
+
+    try:
+        await permissions.require_on_whole(actor, target, "convert_event", db, lock=False)
+        await _require_convertible(target, db)
+    except _ExplainedToOwner as refused:
+        return ConversionAnswer(allowed=False, reason=refused.message)
+    except DomainError:
+        return ConversionAnswer(allowed=False)
+    return ConversionAnswer(allowed=True)
+
+
 async def conversion_start(user_id: str, event_id: str, db: AsyncSession) -> ConversionStartView:
     """What the form starts with, from the listing. Refused as converting the event would be."""
 
@@ -62,7 +97,7 @@ async def conversion_start(user_id: str, event_id: str, db: AsyncSession) -> Con
     return {
         "hostProfile": await _own_host_profile(user_id, event, db),
         "entryFeeCents": event.entry_fee_cents,
-        "teamSize": team_size_label(event.team_size) if event.team_size else None,
+        "teamSize": team_size_of(event),
         "gameTitle": game_title,
         "gameMode": game_mode,
         "bestOf": listed.best_of if listed else None,
@@ -137,19 +172,24 @@ async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> Non
         raise Conflict(
             "uSync can't host events in Canada yet, so this one can't be converted to hosted."
         )
+    if event.event_type == "tournament":
+        event_posting.refuse_converting_tournament(await _game_key(event, db))
     # Before passes, as staff only build a bracket for a LAN that has some.
     if target.bracket is not None and is_listed_lan_bracket(target.bracket):
-        raise Conflict(
+        raise _ExplainedToOwner(
             "uSync staff built this event's bracket, so it can't be converted to hosted. "
             "Contact uSync support."
         )
     if await has_passes(event.id, db):
-        raise Conflict("LANs with passes on uSync can't be converted to hosted yet.")
+        raise _ExplainedToOwner("LANs with passes on uSync can't be converted to hosted yet.")
 
 
 async def _hosted_form(form: ConversionForm, event: Events, db: AsyncSession) -> HostedDraftFields:
     """The form as publishing takes it, with what the event already settles."""
 
-    game = (await db.scalars(select(Games.key).where(Games.id == event.game_id))).one()
-    settled = {"event_type": event.event_type, "game": game}
+    settled = {"event_type": event.event_type, "game": await _game_key(event, db)}
     return HostedDraftFields.model_validate(form.model_dump(exclude_unset=True) | settled)
+
+
+async def _game_key(event: Events, db: AsyncSession) -> str:
+    return (await db.scalars(select(Games.key).where(Games.id == event.game_id))).one()

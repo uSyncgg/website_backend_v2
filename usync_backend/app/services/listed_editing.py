@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit
-from app.core.errors import FieldProblems, InvalidFields, required
+from app.core.errors import DomainError, FieldProblems, InvalidFields, required
 from app.models.host_data import LeagueEvents, PrizeBasis, Region, Season, TournamentEvents
 from app.schemas.addresses import STATES, PickedMatch
 from app.schemas.brackets import DEFAULT_PLATFORM
@@ -24,11 +24,13 @@ from app.services import (
     league_parents,
     listed_rules,
     lookups,
+    search_text,
     staff_changes,
 )
 from app.services.event_actions import Action
 from app.services.event_editing import countries_for
 from app.services.event_identity import (
+    EventAndBracket,
     PublishedEventView,
     league_path_taken,
     path_of,
@@ -40,7 +42,6 @@ from app.services.listed_leagues import in_year_order
 from app.services.listed_publishing import refuse_unfitting_fields
 from app.services.listing_values import (
     as_record,
-    listing_values,
     require_editable,
     type_in_form,
 )
@@ -152,6 +153,19 @@ class _Edit:
         return refusal is None
 
 
+async def can_edit(actor: permissions.Actor, target: EventAndBracket, db: AsyncSession) -> bool:
+    """Whether edit_listing would take a change from the account now, if nothing is wrong with it."""
+
+    try:
+        await permissions.require_on_whole(
+            actor, target, permissions.editing_details(actor, target), db, lock=False
+        )
+        require_editable(target.event)
+    except DomainError:
+        return False
+    return True
+
+
 async def edit_listing(
     user_id: str,
     event_id: str,
@@ -192,18 +206,19 @@ async def edit_listing(
     )
     event = locked.target.event
     require_editable(event)
-    now = await listing_values(event.id, db)
-    changes = await _checked(_Edit(locked, form, now, match, problems), db)
-    try:
-        await _save(event.id, changes, locked, db)
-        await db.flush()
-    except IntegrityError as error:
-        # Another league took its URL in the new game since that was checked.
-        if "uq_events_league_game_path" in str(error.orig):
-            raise league_path_taken("league") from error
-        raise
-    after = await listing_values(event.id, db)
-    await staff_changes.record_edit(locked, as_record(now), as_record(after), db)
+    async with search_text.keeping_current(event, locked, db) as changing:
+        changes = await _checked(_Edit(locked, form, changing.before, match, problems), db)
+        try:
+            await _save(event.id, changes, locked, db)
+            await db.flush()
+        except IntegrityError as error:
+            # Another league took its URL in the new game since that was checked.
+            if "uq_events_league_game_path" in str(error.orig):
+                raise league_path_taken("league") from error
+            raise
+    await staff_changes.record_edit(
+        locked, as_record(changing.before), as_record(changing.after), db
+    )
     await db.commit()
     after_commit.listing_caches.clear()
     return published_view(event)

@@ -81,6 +81,7 @@ class AddressMatchOut(BaseModel):
     city: str
     state: str
     exact: MatchIsExact
+    timezone: str = Field(description="The one the event gets if this match is picked")
 
 
 class AddressMatchesOut(BaseModel):

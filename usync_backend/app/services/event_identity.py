@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from typing import Literal, NamedTuple, TypedDict, Unpack
@@ -89,6 +89,12 @@ class NewListedFacts:
 
 def team_size_label(team_size: int) -> str:
     return f"{team_size}v{team_size}"
+
+
+def team_size_of(event: Events) -> str | None:
+    """An event's team size as its label, None for one that doesn't say."""
+
+    return team_size_label(event.team_size) if event.team_size else None
 
 
 class SharedFacts(TypedDict, total=False):
@@ -409,6 +415,20 @@ async def find_event(event_id: str, db: AsyncSession) -> EventAndBracket | None:
     return EventAndBracket(found[0], found[1]) if found else None
 
 
+async def with_brackets(events: Sequence[Events], db: AsyncSession) -> list[EventAndBracket]:
+    """The events, already loaded, each with its bracket if it has one, in the same order."""
+
+    brackets = await db.scalars(
+        select(BracketEvents).where(BracketEvents.event_id.in_([event.id for event in events]))
+    )
+    return _matched(events, brackets)
+
+
+def _matched(events: Iterable[Events], brackets: Iterable[BracketEvents]) -> list[EventAndBracket]:
+    bracket_of_event = {bracket.event_id: bracket for bracket in brackets}
+    return [EventAndBracket(event, bracket_of_event.get(event.id)) for event in events]
+
+
 async def lock_event(
     event_id: str, db: AsyncSession, *, by_listed_bracket: bool = True
 ) -> EventAndBracket | None:
@@ -449,12 +469,7 @@ async def lock_whole_events(
         .with_for_update(of=BracketEvents)
         .execution_options(populate_existing=True)
     )
-    bracket_of_event = {bracket.event_id: bracket for bracket in brackets}
-    return [
-        EventAndBracket(event, bracket_of_event.get(event.id))
-        for event in rows
-        if event.hosting is not None
-    ]
+    return _matched((event for event in rows if event.hosting is not None), brackets)
 
 
 async def lock_events(

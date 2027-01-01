@@ -9,6 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import clock
 from app.core.results import affected_rows
 from app.models.brackets import NotificationData, Notifications, NotificationType
+from app.models.games import Games
+from app.services.event_identity import EventAndBracket
+from app.services.event_page_paths import own_event_page_path
 
 # Account notifications for the navbar bell. Team invites aren't stored here (they're their own
 # table and shown alongside); these are everything else: NotificationType lists them.
@@ -39,6 +42,20 @@ def notify(
 ) -> None:
     for account_id in {str(a) for a in account_ids if a}:
         db.add(Notifications(id=uuid.uuid4(), account_id=account_id, type=type_, data=data))
+
+
+async def about_event(target: EventAndBracket, db: AsyncSession) -> NotificationData:
+    """
+    What a notification says of its event. A listed one's has its Event Page's site path too: only
+    a bracket has a page under its id, and a league's path needs its game, which the site can't tell.
+    """
+
+    event = target.event
+    about: NotificationData = {"event_id": target.public_id, "event_name": target.name}
+    if event.hosting != "listed":
+        return about
+    game = await db.scalar(select(Games.name).where(Games.id == event.game_id))
+    return {**about, "event_path": own_event_page_path(event, game=game)}
 
 
 async def list_notifications(user_id: str, db: AsyncSession) -> list[NotificationView]:

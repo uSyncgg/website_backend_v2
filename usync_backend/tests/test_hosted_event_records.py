@@ -15,12 +15,15 @@ from app.models.wallet import LedgerAccounts
 from app.services.event_money import auto_cancel_due
 from tests.support.accounts import Account, add_player_profile, create_account, create_staff
 from tests.support.event_records import is_stored, stored_bracket, stored_event, stored_lan
+from tests.support.fake_openai import FakeOpenAI
 from tests.support.hosted_events import (
     add_entry,
+    add_event_admin,
     cancel_as_host,
     cancel_as_staff,
     create_event,
     create_team,
+    event_page,
     post_event,
     posted,
 )
@@ -28,6 +31,7 @@ from tests.support.listed_brackets import create_bracket
 from tests.support.listings import create_league_parent
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.passes import Lan, add_tier, create_lan
+from tests.support.responses import assert_refused_for, json_object
 
 # Every hosted event is one event in `events`, next to its bracket. Nothing in the API shows its
 # path or its owner yet, so these tests read the stored rows.
@@ -133,9 +137,10 @@ async def test_hosted_events_arent_in_the_listings(client: httpx.AsyncClient):
     assert all(response.status_code == 200 for response in everywhere)
     assert all("friday-cup" not in response.text.lower() for response in everywhere)
     assert all("Friday Cup" not in response.text for response in everywhere)
-    # Only the LAN has a page on the site.
+    # Only the LAN and the tournament have a page on the site.
     sitemap = (await client.get("/sitemap.xml")).text
-    assert (sitemap.count("friday-cup"), sitemap.count("/lans/friday-cup")) == (1, 1)
+    assert sitemap.count("friday-cup") == 2
+    assert (sitemap.count("/lans/friday-cup"), sitemap.count("/tournaments/friday-cup")) == (1, 1)
 
 
 async def test_an_event_that_cant_be_created_leaves_nothing_behind(client: httpx.AsyncClient):
@@ -286,6 +291,32 @@ async def test_edits_and_delays_reach_the_event_but_keep_its_path(client: httpx.
     lan = await stored_lan(event.id)
     assert lan is not None
     assert lan.location == "Toledo, OH"
+
+
+async def test_a_refused_new_name_changes_nothing_and_says_why(
+    client: httpx.AsyncClient, fake_openai: FakeOpenAI
+):
+    event = await create_event(name="Friday Cup", description="Doors at 8.")
+    admin = await add_event_admin(client, event)
+
+    async def rename(name: str | None) -> httpx.Response:
+        return await client.patch(
+            f"/brackets/{event.public_id}",
+            json={"name": name, "description": "Doors at 9."},
+            headers=admin.headers,
+        )
+
+    assert_refused_for(await rename(None), {"name": "Give the event a name."})
+    fake_openai.flags_everything = True
+    flagged = json_object(await rename("Rude Cup"), 422)
+
+    [problem] = flagged["detail"]
+    assert (problem["loc"], problem["msg"]) == (
+        ["body", "name"],
+        "This event name is not allowed. Please choose another.",
+    )
+    page = await event_page(client, event)
+    assert (page["name"], page["description"]) == ("Friday Cup", "Doors at 8.")
 
 
 async def test_a_cancelled_event_has_the_reason_on_its_event(client: httpx.AsyncClient):
