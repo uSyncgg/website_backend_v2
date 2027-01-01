@@ -127,7 +127,7 @@ class LansOut(LanFields):
 
 
 class InformationPage(BaseModel):
-    """What an information page also says of an event, as it can be listed or hosted."""
+    """What an event's page and its card also say of it, as it can be listed or hosted."""
 
     hosting: Hosting
     bracket_public_id: str | None = Field(
@@ -201,6 +201,15 @@ class TournamentOut(InformationPage):
     path: str
     seo_title: str
     seo_description: str
+
+
+class ListedTournamentOut(InformationPage):
+    """A listed tournament's card on its game's tournaments page."""
+
+    event_id: uuid.UUID
+    name: str
+    starts_at: datetime
+    path: str
 
 
 class WagersOut(BaseModel):
