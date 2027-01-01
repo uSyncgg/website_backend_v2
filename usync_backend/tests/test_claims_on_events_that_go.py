@@ -30,6 +30,7 @@ from tests.support.league_parents import delete_league_parent
 from tests.support.listed_brackets import create_bracket
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.notifications import notifications
+from tests.support.passes import add_tier
 from tests.support.responses import assert_refused, json_object
 from tests.support.whole_events import DAY, cancel, delete, lan_starting, staff_cancel
 
@@ -90,6 +91,7 @@ async def test_cancelling_an_event_rejects_its_waiting_claims(
     lan = await lan_starting(DAY, owner=owner, name="Frag Fest", path="/frag-fest")
     named = lan.event_id
     if way.by_bracket:
+        await add_tier(lan, tier_name="Team", requires_team=True, team_size=4)
         starts_at = (clock.now() + DAY).isoformat()
         bracket = await create_bracket(client, staff, lan, starts_at=starts_at)
         named = json_object(bracket, 201)["public_id"]
