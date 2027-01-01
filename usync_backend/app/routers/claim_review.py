@@ -1,0 +1,78 @@
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from supabase import AsyncClient
+
+from app.core.dependencies import (
+    AfterCommit,
+    LoginClaims,
+    get_after_commit,
+    get_db,
+    get_readonly_db,
+    get_supabase,
+    require_admin,
+)
+from app.core.limiter import MODERATE, limiter
+from app.schemas.claim_review import ClaimApprovalIn, ClaimsToReviewOut, ProofLinkOut
+from app.services import claim_review
+from app.services.claim_review import ClaimList
+
+# uSync staff only. Hosts file claims through event_claims.py.
+router = APIRouter(prefix="/admin/event-claims", tags=["Admin"])
+
+
+@router.get("", response_model=ClaimsToReviewOut)
+@limiter.limit(MODERATE)
+async def claimsToReview(
+    request: Request,
+    response: Response,
+    which: Annotated[ClaimList, Query(alias="list")] = "waiting",
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+) -> ClaimsToReviewOut:
+    """
+    The Event Claims waiting for a review, a page of listings at a time, the one waiting longest first,
+    each with every claim waiting on it. With `list=reviewed`, the reviewed ones, latest first, one claim
+    to a listing.
+    """
+
+    return await claim_review.claims_to_review(claims["sub"], which, db, cursor=cursor, limit=limit)
+
+
+@router.get("/{claim_id}/proof", response_model=ProofLinkOut)
+@limiter.limit(MODERATE)
+async def claimProof(
+    request: Request,
+    response: Response,
+    claim_id: uuid.UUID,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_readonly_db),
+    supabase: AsyncClient = Depends(get_supabase),
+) -> ProofLinkOut:
+    """A link to the claim's proof picture, which works for 10 minutes. 404 once it's deleted."""
+
+    return ProofLinkOut(url=await claim_review.proof_link(claims["sub"], claim_id, db, supabase))
+
+
+@router.post("/{claim_id}/approve", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit(MODERATE)
+async def approveClaim(
+    request: Request,
+    response: Response,
+    claim_id: uuid.UUID,
+    body: ClaimApprovalIn,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> None:
+    """
+    Makes the claimant the listing's owner, with their host profile as its host, and rejects the other
+    claims waiting on it. Every host is told in the app and by email. 409 with the claim's
+    `cantApproveReason` if it can't be approved, 403 if this staff member can't. Audit logged.
+    """
+
+    await claim_review.approve_claim(claims, claim_id, body.staff_note, db, after_commit)
