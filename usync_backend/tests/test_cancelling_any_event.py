@@ -296,9 +296,9 @@ async def test_everyone_running_a_listed_lan_with_a_bracket_is_told_where_its_ev
     }
     cancelled = {"event_cancelled": about | {"reason": "admin"}}
     assert await notifications(client, admin) == cancelled
-    assert await notifications(client, owner) == cancelled | {
-        "admin_joined": about | {"player": admin.username}
-    }
+    # Staff building the bracket was announced too.
+    told = await notifications(client, owner, besides="staff_changed_event")
+    assert told == cancelled | {"admin_joined": about | {"player": admin.username}}
 
 
 @pytest.mark.parametrize("route", ["event", "bracket", "staff by event", "staff by bracket"])
