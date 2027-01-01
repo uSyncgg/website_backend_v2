@@ -18,7 +18,7 @@ from app.models.host_data import (
     XpEvents,
 )
 from app.models.users import Profiles
-from app.schemas.event_claims import ClaimTargetOut, EventClaimIn
+from app.schemas.event_claims import ClaimRefusalOut, ClaimTargetOut, EventClaimIn
 from app.services import event_lifecycle as lifecycle
 from app.services.email import send_event_claim_notification
 from app.services.event_identity import EventAndBracket, lock_listings
@@ -130,6 +130,22 @@ def _require_claimable(target: ClaimTarget) -> None:
         raise Conflict("This event already has an owner on uSync.")
 
 
+async def _last_refusal(
+    event_id: uuid.UUID, account_id: str, db: AsyncSession
+) -> ClaimRefusalOut | None:
+    """Why the account's last claim on the listing was turned down, if it was."""
+
+    last = await db.scalar(
+        select(EventClaims)
+        .where(EventClaims.event_id == event_id, EventClaims.account_id == account_id)
+        .order_by(EventClaims.created_at.desc(), EventClaims.id.desc())
+        .limit(1)
+    )
+    if last is None or last.status not in ("rejected", "revoked"):
+        return None
+    return ClaimRefusalOut.model_validate({"status": last.status, "reason": last.reason_for_host})
+
+
 async def _has_pending_claim(event_id: uuid.UUID, account_id: str, db: AsyncSession) -> bool:
     stmt = select(EventClaims.id).where(
         EventClaims.event_id == event_id,
@@ -170,6 +186,8 @@ async def get_claim_target(
         event_type=target.event_type,
         owned=target.owner_id is not None,
         pending_claim=await _has_pending_claim(event_id, account_id, db),
+        cancelled=target.cancelled,
+        last_refusal=await _last_refusal(event_id, account_id, db),
     )
 
 

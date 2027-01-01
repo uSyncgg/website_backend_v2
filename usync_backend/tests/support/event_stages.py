@@ -273,6 +273,7 @@ ACTIONS: dict[str, Action] = {
     "cancel_event": _named("cancel_event"),
     "convert_event": _named("convert_event"),
     "approve_event_claim": _named("approve_event_claim", role="usync_staff"),
+    "reject_event_claim": _named("reject_event_claim", role="usync_staff"),
     # ---- entering and playing ----
     # A team nobody in the world is on, entered by its owner.
     "register": _named("register_own_team", role="stranger"),
@@ -351,6 +352,7 @@ LISTED_ACTIONS: dict[str, ListedAction] = {
     "move_any_to_another_timezone": ListedAction("move_to_another_timezone", "usync_staff"),
     "see_listed_details": ListedAction("see_listed_details", "usync_staff"),
     "approve_event_claim": ListedAction("approve_event_claim", "usync_staff"),
+    "reject_event_claim": ListedAction("reject_event_claim", "usync_staff"),
     "convert_event": ListedAction("convert_event", "event_owner", with_bracket=False),
     "see_conversion_form": ListedAction("see_conversion_form", "event_owner", with_bracket=False),
     "cancel_any_event": ListedAction("staff_cancel_event_by_event_id", "usync_staff"),

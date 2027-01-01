@@ -89,6 +89,8 @@ Action = Literal[
     "see_event_claims",
     # On the listing the claim is for: a listed event, platform or league parent.
     "approve_event_claim",
+    # Split from approve_event_claim because one that can't be approved any more can still be rejected.
+    "reject_event_claim",
     # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
     "side_action",
     "register",

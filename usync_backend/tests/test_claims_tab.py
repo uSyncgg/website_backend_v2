@@ -69,6 +69,7 @@ async def test_a_waiting_claim_shows_everything_staff_need_to_judge_it(
         "staffNote": None,
         "reasonForHost": None,
         "cantApproveReason": None,
+        "cantRejectReason": None,
         "losesBadge": False,
         "losesHeaderImage": False,
     }

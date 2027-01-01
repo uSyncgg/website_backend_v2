@@ -1,7 +1,6 @@
 import asyncio
 import uuid
 from datetime import date, datetime
-from typing import Any
 
 import httpx
 import pytest
@@ -33,8 +32,10 @@ from tests.support.claim_review import (
     ClaimableKind,
     approve,
     approved,
+    change_event,
     claim_in,
     claims_page,
+    emails_to,
     new_claim,
     single_listings,
 )
@@ -62,19 +63,6 @@ LOST = (
 @pytest.fixture(autouse=True)
 def outside(storage: FakeSupabase, fake_resend: FakeResend) -> None:
     """Every claim has a picture, and uSync is emailed about it."""
-
-
-def emails_to(fake_resend: FakeResend, account: Account) -> list[dict[str, Any]]:
-    return [email for email in fake_resend.emails if email["to"] == [account.email]]
-
-
-async def change_event(event_id: object, **columns: object) -> None:
-    """Puts an event in a state its claim has to cope with."""
-
-    async with AsyncSessionLocal.begin() as db:
-        event = await db.get_one(Events, event_id)
-        for column, value in columns.items():
-            setattr(event, column, value)
 
 
 def over() -> dict[str, datetime | date]:

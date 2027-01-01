@@ -10,8 +10,10 @@ import pytest
 
 from app.core.db import AsyncSessionLocal
 from app.models.event_claims import EventClaims
+from app.models.host_data import Events
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.event_claims import file_claim
+from tests.support.fake_resend import FakeResend
 from tests.support.listings import (
     autumn_league,
     create_head_to_head,
@@ -94,6 +96,38 @@ async def claim_in(
     ]
     shown: dict[str, Any] = claim
     return shown
+
+
+async def reject(
+    client: httpx.AsyncClient,
+    claim_id: object,
+    staff: Account,
+    *,
+    reason: str = "The picture doesn't show your name.",
+) -> httpx.Response:
+    return await client.post(
+        f"{CLAIMS}/{claim_id}/reject", json={"reasonForHost": reason}, headers=staff.headers
+    )
+
+
+async def rejected(
+    client: httpx.AsyncClient, claim_id: object, staff: Account, **fields: str
+) -> None:
+    response = await reject(client, claim_id, staff, **fields)
+    assert response.status_code == 204, response.text
+
+
+def emails_to(fake_resend: FakeResend, account: Account) -> list[dict[str, Any]]:
+    return [email for email in fake_resend.emails if email["to"] == [account.email]]
+
+
+async def change_event(event_id: object, **columns: object) -> None:
+    """Puts an event in a state its claim has to cope with."""
+
+    async with AsyncSessionLocal.begin() as db:
+        event = await db.get_one(Events, event_id)
+        for column, value in columns.items():
+            setattr(event, column, value)
 
 
 @dataclass(frozen=True)

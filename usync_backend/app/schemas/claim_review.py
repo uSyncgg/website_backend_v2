@@ -44,6 +44,7 @@ class EventClaimToReviewOut(CamelModel):
         description="Why the staff member asking can't approve it now. Null if they can, and once"
         " it's reviewed"
     )
+    cant_reject_reason: str | None = Field(description="As cantApproveReason, for rejecting it")
     loses_badge: bool = Field(
         description="Whether approving it takes the listing's Verified badge away"
     )
@@ -69,6 +70,12 @@ class ClaimApprovalIn(CamelModel):
     staff_note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = (
         Field(default=None, description="Only uSync staff ever see it")
     )
+
+
+class ClaimRejectionIn(CamelModel):
+    reason_for_host: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+    ] = Field(description="The host is sent it, and sees it on the claim page")
 
 
 class ProofLinkOut(CamelModel):

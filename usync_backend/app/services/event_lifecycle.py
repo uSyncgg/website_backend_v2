@@ -551,6 +551,7 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "approve_event_claim": StageRule(
         dict.fromkeys(STAGES, "uSync hosts this event now, so it can't be claimed.")
     ),
+    "reject_event_claim": _every_stage(),
     # Checked inside cancelling any event, whose row decides when.
     "cancel_event_that_held_money": _every_stage(),
     # Checked before every side action; the side's own action has the stage rule.
@@ -612,6 +613,7 @@ WholeEventAction = Literal[
     "create_listed_bracket",
     # Also on a listed platform or league parent, which has no stages.
     "approve_event_claim",
+    "reject_event_claim",
 ]
 
 _OVER = "This event is over, so it can't be changed."
@@ -677,6 +679,7 @@ LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
     ),
     # Past Events too, so a host's history on uSync is complete.
     "approve_event_claim": StageRule({"cancelled": CANCELLED_CANT_CLAIM}),
+    "reject_event_claim": StageRule({}),
 }
 
 _WITHOUT_RULE = set(get_args(Action)) - set(STAGE_RULES)
