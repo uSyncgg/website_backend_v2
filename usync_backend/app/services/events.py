@@ -16,14 +16,24 @@ from app.models.host_data import (
     WagerEvents,
     XpEvents,
 )
-from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
+from app.schemas.events import (
+    LansOut,
+    LeagueInformationOut,
+    LeagueParentInformationOut,
+    LeagueParentsOut,
+    LeaguesOut,
+    PlatformInformationOut,
+    WagersOut,
+    XpsOut,
+)
 from app.services import GAMES
 from app.services import event_lifecycle as lifecycle
 from app.services.event_images import shown_parent_images
 from app.services.listed_lans import lan_or_404, lan_page, listed_lans, listed_lans_of
 from app.services.listed_leagues import league_page, listed_leagues, listed_leagues_of
+from app.services.page_host import page_host
 
-type EventUnion = LansOut | LeaguesOut | WagerEvents | XpEvents
+type EventUnion = LansOut | LeaguesOut | PlatformInformationOut
 type EventOut = LansOut | LeaguesOut | WagersOut | XpsOut
 type ListedEventView = ListedEvent | EventOut | LeagueParentsOut
 
@@ -176,9 +186,32 @@ async def get_league_parent(path: str, game: str, db: AsyncSession) -> LeaguePar
     return (await db.scalars(stmt)).first()
 
 
-async def get_league_information(path: str, game: str, db: AsyncSession) -> LeaguesOut:
+async def league_information_page(
+    path: str, game: str, db: AsyncSession
+) -> LeagueInformationOut | LeagueParentInformationOut:
     """
-    Asynchronous function to get league information based on provided params.
+    The page of a league or a League Parent, whichever has this path (404 if neither does).
+
+    ::param path the path, without its leading slash
+    ::param game the name of one of uSync's games
+    """
+
+    parent = await get_league_parent(path, game, db)
+    if parent:
+        divisions = await get_current_divisions(game, parent.name, db)
+        return LeagueParentInformationOut.model_validate(
+            league_parent_page(parent, divisions or []).model_dump()
+            | await page_host(parent.id, db)
+        )
+    league = await _listed_league_at(path, game, db)
+    return LeagueInformationOut.model_validate(
+        league_page(league).model_dump() | await page_host(league.event_id, db)
+    )
+
+
+async def _listed_league_at(path: str, game: str, db: AsyncSession) -> LeagueEvents:
+    """
+    Asynchronous function to get a listed league by its path.
 
     ::param path the string param containing the path for the league
     ::param game the string containing the game of the league
@@ -192,7 +225,7 @@ async def get_league_information(path: str, game: str, db: AsyncSession) -> Leag
     if league is None:
         raise HTTPException(status_code=404, detail=f"Event not found: /{path}")
 
-    return league_page(league)
+    return league
 
 
 async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSession) -> EventUnion:
@@ -211,7 +244,7 @@ async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSess
         return lan_page(await lan_or_404(listed_lans_of(game), path, db))
 
     if event_type == "leagues":
-        return await get_league_information(path, game, db)
+        return league_page(await _listed_league_at(path, game, db))
 
     event_class = EVENT_TYPE_LOOKUP.get(event_type)
     path = f"/{path}"
@@ -228,7 +261,9 @@ async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSess
     if event is None:
         raise HTTPException(status_code=404, detail=f"Event not found: {path}")
 
-    return event
+    return PlatformInformationOut.model_validate(
+        WagersOut.model_validate(event).model_dump() | await page_host(event.event_id, db)
+    )
 
 
 async def get_league_parents(game: str, db: AsyncSession) -> Sequence[LeagueParentEvents]:
