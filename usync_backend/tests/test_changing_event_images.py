@@ -135,6 +135,38 @@ async def test_an_unverified_hosts_header_is_kept_but_not_shown(
     assert await tournament_images(client) == (DEFAULT_BANNER, header)
 
 
+async def test_the_manage_page_has_a_hosted_events_own_images_for_those_who_manage_it(
+    client: httpx.AsyncClient, storage: FakeSupabase
+):
+    event = await create_event()
+    managers = [event.host, await add_event_admin(client, event), await create_staff()]
+    for manager in managers:
+        page = await event_page(client, event, manager)
+        assert page["bannerImg"] == DEFAULT_BANNER
+        assert page["ownImages"] == {"bannerImg": None, "headerImg": None}
+
+    banner = await uploaded_to_event(client, event.host, event.public_id, "banner")
+    header = await uploaded_to_event(client, event.host, event.public_id, "header")
+
+    for manager in managers:
+        page = await event_page(client, event, manager)
+        assert page["ownImages"] == {"bannerImg": banner, "headerImg": header}
+        # Its host isn't verified.
+        assert page["headerImg"] == OTHER_HEADER
+
+
+async def test_visitors_arent_sent_a_header_that_isnt_shown(
+    client: httpx.AsyncClient, storage: FakeSupabase
+):
+    event = await create_event()
+    header = await uploaded_to_event(client, event.host, event.public_id, "header")
+
+    for visitor in (None, await create_account("host")):
+        page = await event_page(client, event, visitor)
+        assert page["ownImages"] is None
+        assert header not in str(page)
+
+
 @both_images
 @not_accepted_images
 async def test_a_file_that_isnt_an_accepted_image_is_refused(

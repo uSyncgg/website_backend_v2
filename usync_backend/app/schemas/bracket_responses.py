@@ -11,6 +11,7 @@ from app.models.brackets import (
     PaymentsData,
     SignupFormData,
 )
+from app.schemas.event_images import OwnImagesOut
 from app.schemas.responses import Out
 from app.services.bracket_sync import BracketView
 from app.services.brackets import (
@@ -161,6 +162,9 @@ class EventOut(ShownImagesOut, PinOut):
     canDelete: bool
     isEventOwner: bool
     admins: list[AdminOut]
+    # What there is to replace or remove. Null for anyone who can't manage the event, as its header can
+    # be one that isn't shown.
+    ownImages: OwnImagesOut | None
     openIssues: int
     viewerEntrantId: str | None
     viewerCanAct: bool
