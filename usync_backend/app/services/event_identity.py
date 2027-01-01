@@ -23,8 +23,10 @@ from app.models.host_data import (
     TournamentEvents,
 )
 from app.models.pass_orders import EventPassTiers, PassOrders, PassPools
+from app.services import proof_pictures
 from app.services.event_dates import check_starts_by_end_date
-from app.services.event_images import EventFile, own_files
+from app.services.event_files import EventFiles
+from app.services.event_images import own_files
 from app.services.event_paths import candidate_paths
 from app.services.lan_address import LanAddress, pin_is_approximate, set_free_text
 
@@ -552,15 +554,16 @@ async def change_facts(
         event.venue = facts["venue"]
 
 
-async def delete_events(event_ids: Collection[uuid.UUID], db: AsyncSession) -> list[EventFile]:
+async def delete_events(event_ids: Collection[uuid.UUID], db: AsyncSession) -> EventFiles:
     """
     Deletes events, listed or hosted, with everything in them: their brackets, pass tiers, shared
     pass capacity and pass orders. Postgres refuses to delete one with ledger entries, but not one
     whose passes were paid for, so check that first. The caller has locked them, and commits.
 
-    ::return their images' files, for event_images.delete_files once that's committed
+    ::return their stored files, for event_files.delete_event_files once that's committed
     """
 
+    proofs = await proof_pictures.of_events(event_ids, db)
     # Orders, tiers, then pools: the order releasing a pass order locks them in.
     for table in (PassOrders, EventPassTiers, PassPools, LanEvents, LeagueEvents):
         await db.execute(delete(table).where(table.event_id.in_(event_ids)))
@@ -569,11 +572,12 @@ async def delete_events(event_ids: Collection[uuid.UUID], db: AsyncSession) -> l
         .where(Events.id.in_(event_ids))
         .returning(Events.id, Events.banner_img, Events.header_img)
     )
-    return [
+    images = [
         file
         for event_id, banner, header in deleted.tuples()
         for file in own_files(event_id, [banner, header])
     ]
+    return EventFiles(images, proofs)
 
 
 @dataclass(frozen=True, kw_only=True)

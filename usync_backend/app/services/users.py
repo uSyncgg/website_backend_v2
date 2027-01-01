@@ -49,9 +49,8 @@ from app.schemas.users import (
     VenueSettings,
     VenueUpdate,
 )
-from app.services import event_deleting, event_drafts, event_images, event_money
+from app.services import event_deleting, event_drafts, event_images, event_money, proof_pictures
 from app.services.account_lock import lock_account_if_any
-from app.services.event_claims import PROOF_BUCKET
 from app.services.naming import (
     canonical_username,
     get_own_profile,
@@ -64,6 +63,7 @@ from app.services.naming import (
     split_words,
 )
 from app.services.pictures import PFP_BUCKET, copy_pfp, process_pfp, remove_pfps, storage_path
+from app.services.proof_pictures import PROOF_BUCKET
 from app.services.teams import (
     after_profiles_deleted,
     before_profiles_deleted,
@@ -1129,8 +1129,8 @@ async def delete_profile(
 
 async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterCommit) -> None:
     """
-    Deletes the user's app data and the images of the events and Draft Events that go with it, then
-    their Supabase auth user, then their other stored files.
+    Deletes the user's app data and the files of the events, Draft Events and Event Claims that go
+    with it, then their Supabase auth user, then their other stored files.
     The FK rules on users.id cascade to the user's own rows and null out shared event data.
     App data goes first so a failure never leaves a public profile nobody can log into.
     Every step is safe to retry: a missing users row just deletes nothing.
@@ -1155,6 +1155,7 @@ async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterComm
         .all()
     )
     teams_losing_a_member = await before_profiles_deleted(profile_ids, db)
+    own_proofs = await proof_pictures.of_account(uuid.UUID(user_id), db)
     draft_files = await event_drafts.delete_all(uuid.UUID(user_id), db)
     await db.execute(delete(UsersParent).where(UsersParent.id == user_id))
     await after_profiles_deleted(teams_losing_a_member, db)
@@ -1164,6 +1165,7 @@ async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterComm
     # Before the steps below, which can fail: a retry would no longer know of these files.
     await event_deleting.follow_up(deleted_events, after_commit)
     await event_images.delete_files(draft_files, supabase)
+    await proof_pictures.delete_pictures(own_proofs, supabase)
 
     try:
         await supabase.auth.admin.delete_user(user_id)

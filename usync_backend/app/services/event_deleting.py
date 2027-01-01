@@ -11,15 +11,15 @@ from app.models.brackets import BracketEvents
 from app.models.host_data import Events
 from app.models.users import Profiles
 from app.services import bracket_access as access
-from app.services import event_identity, event_images, pass_holds
+from app.services import event_identity, pass_holds
 from app.services import event_lifecycle as lifecycle
 from app.services import event_money as money
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action
 from app.services.claim_outcomes import OutcomeEmail, send_after_commit
 from app.services.claim_review import reject_claims_on_deleted
+from app.services.event_files import EventFiles, delete_event_files
 from app.services.event_identity import EventAndBracket, facts_of
-from app.services.event_images import EventFile
 from app.services.naming import joined_names
 from app.services.notifications import notify
 
@@ -44,11 +44,10 @@ class DeletedEvents:
     """
     What's left to do once deleting events has committed (follow_up).
 
-    ::param files their images'
     ::param claim_emails to the hosts whose Event Claims were waiting on them
     """
 
-    files: list[EventFile]
+    files: EventFiles
     claim_emails: list[OutcomeEmail]
 
 
@@ -98,7 +97,7 @@ async def follow_up(deleted: DeletedEvents, after_commit: AfterCommit) -> None:
     """Call it once the deletes have committed."""
 
     send_after_commit(deleted.claim_emails, after_commit)
-    await event_images.delete_files(deleted.files, after_commit.supabase)
+    await delete_event_files(deleted.files, after_commit.supabase)
 
 
 async def delete_by_bracket(

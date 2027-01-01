@@ -1,5 +1,4 @@
 import asyncio
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -9,7 +8,7 @@ from sqlalchemy import select
 
 from app.core import clock
 from app.models.host_data import Events
-from tests.support.accounts import Account, add_player_profile, create_account
+from tests.support.accounts import Account, create_account
 from tests.support.claim_review import (
     LAN,
     LEAGUE,
@@ -24,13 +23,13 @@ from tests.support.claim_review import (
     store_claim,
 )
 from tests.support.event_claims import claim_page, file_claim
+from tests.support.event_endings import End, every_ending
 from tests.support.fake_resend import FakeResend
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.league_parents import delete_league_parent
 from tests.support.listed_brackets import create_bracket
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.notifications import notifications
-from tests.support.passes import Lan
 from tests.support.responses import assert_refused, json_object
 from tests.support.whole_events import DAY, cancel, delete, lan_starting, staff_cancel
 
@@ -38,8 +37,6 @@ from tests.support.whole_events import DAY, cancel, delete, lan_starting, staff_
 
 CANCELLED = "This event was cancelled, so it can't be claimed."
 DELETED = "This listing was deleted from uSync, so it can't be claimed."
-
-type GoneWith = Callable[[httpx.AsyncClient, Lan, Account], Awaitable[httpx.Response]]
 
 
 @pytest.fixture(autouse=True)
@@ -174,32 +171,17 @@ async def test_a_claim_filed_while_the_event_is_being_cancelled_isnt_left_waitin
 # ---- deleting ----------------------------------------------------------------------------
 
 
-async def _delete_as_owner(client: httpx.AsyncClient, lan: Lan, owner: Account) -> httpx.Response:
-    return await delete(client, lan.event_id, owner)
-
-
-async def _delete_account(client: httpx.AsyncClient, lan: Lan, owner: Account) -> httpx.Response:
-    return await client.delete("/users/me", headers=owner.headers)
-
-
-async def _delete_profile(client: httpx.AsyncClient, lan: Lan, owner: Account) -> httpx.Response:
-    return await client.delete("/users/me/profiles/host", headers=owner.headers)
-
-
-@pytest.mark.parametrize(
-    "goes_with", [_delete_as_owner, _delete_account, _delete_profile], ids=lambda way: way.__name__
-)
-async def test_an_event_its_owner_takes_along_tells_the_hosts_waiting_on_it(
-    client: httpx.AsyncClient, fake_resend: FakeResend, goes_with: GoneWith
+@every_ending
+async def test_every_way_an_event_is_deleted_tells_the_hosts_waiting_on_it(
+    client: httpx.AsyncClient, fake_resend: FakeResend, end: End
 ):
     owner, host = await create_account("host"), await create_account("host")
-    await add_player_profile(owner)
     lan = await lan_starting(DAY, host=owner, name="Frag Fest", path="/frag-fest")
+    # Cancelled first, or its owner doing that would reject the claim before the delete.
     json_object(await cancel(client, lan.event_id, owner))
-    # One from before cancelling an event rejected them.
     await store_claim(lan.event_id, host)
 
-    gone = await goes_with(client, lan, owner)
+    gone = await end(client, owner, lan)
 
     assert gone.is_success, gone.text
     await assert_told(client, fake_resend, host, lan.event_id, DELETED, path=None)
