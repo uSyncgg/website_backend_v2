@@ -97,6 +97,7 @@ from app.services.event_actions import Action
 from app.services.event_identity import EventAndBracket, facts_of
 from app.services.event_images import images_out, own_images, shown_images
 from app.services.event_occasions import CONVERTING, OPENING_SIGN_UPS, POSTING, HostingOccasion
+from app.services.event_page_paths import event_page_path
 from app.services.lan_address import LanAddress
 from app.services.listing_values import listing_values
 from app.services.naming import joined_names, moderate_name, new_public_id
@@ -311,6 +312,7 @@ class HostedEventView(EventImagesView, event_identity.PlaceView):
     viewerActsFor: list[str]
     bracket: EventBracketView | None
     listedLan: bool
+    eventPagePath: str | None
     seoTitle: str
     seoDescription: str
 
@@ -794,6 +796,7 @@ async def _event_out(
         "viewerActsFor": acts_for,
         "bracket": bracket_out,
         "listedLan": access.is_listed_lan_bracket(event),
+        "eventPagePath": event_page_path(event.event),
         "seoTitle": seo["seo_title"],
         "seoDescription": seo["seo_description"],
     }
