@@ -193,7 +193,7 @@ async def list_league_parent(**fields: Any) -> dict[str, Any]:
 
 
 def with_divisions(parent: dict[str, Any], divisions: list[dict[str, Any]]) -> dict[str, Any]:
-    """How the league pages show a league parent: with its divisions, but without its id."""
+    """How a game's leagues show a league parent: with its divisions, but without its id."""
 
     return parent | {"event_id": None, "leagues": divisions}
 
@@ -409,7 +409,7 @@ async def test_a_league_parents_page_has_its_divisions(visitor: httpx.AsyncClien
 
     page["leagues"].sort(key=lambda league: league["name"])
     children.sort(key=lambda league: league["name"])
-    assert page == with_divisions(parent, [gold, silver]) | UNCLAIMED
+    assert page == parent | {"leagues": [gold, silver]} | UNCLAIMED
     assert children == [gold, silver]
 
 

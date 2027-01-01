@@ -117,7 +117,8 @@ async def delete_league_parent(
 ) -> None:
     """Deletes one without divisions, with its claims and stored files, and tells waiting claimants."""
 
-    # Filing and reviewing a claim lock this row, and before the parent's own.
+    await _parent_to_manage(staff["sub"], parent_id, db, lock=False)
+    # First, as filing and approving a claim on the parent do.
     await lock_listings([parent_id], db)
     parent = await _parent_to_manage(staff["sub"], parent_id, db, lock=True)
     if await _has_divisions(parent, db):

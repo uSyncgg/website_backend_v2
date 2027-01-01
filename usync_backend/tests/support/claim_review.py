@@ -1,7 +1,7 @@
 """uSync staff reviewing Event Claims, and a listing of each kind to claim."""
 
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -72,11 +72,26 @@ async def backdate_claim(claim_id: str, *, days: int) -> None:
 
 
 async def approve(
-    client: httpx.AsyncClient, claim_id: object, staff: Account, *, note: str | None = None
+    client: httpx.AsyncClient,
+    claim_id: object,
+    staff: Account,
+    *,
+    note: str | None = None,
+    included: Sequence[object] | None = None,
+    left_out: Sequence[object] = (),
 ) -> httpx.Response:
-    return await client.post(
-        f"{CLAIMS}/{claim_id}/approve", json={"staffNote": note}, headers=staff.headers
-    )
+    """
+    ::param included the divisions to give with their League Parent. None sends no divisions at all
+    ::param left_out those it was shown, but leaves out
+    """
+
+    body: dict[str, object] = {"staffNote": note}
+    if included is not None:
+        body["divisions"] = {
+            "included": [str(event_id) for event_id in included],
+            "leftOut": [str(event_id) for event_id in left_out],
+        }
+    return await client.post(f"{CLAIMS}/{claim_id}/approve", json=body, headers=staff.headers)
 
 
 async def approved(client: httpx.AsyncClient, claim_id: object, staff: Account) -> None:
