@@ -201,6 +201,7 @@ async def league_information_page(
         divisions = await get_current_divisions(game, parent.name, db)
         return LeagueParentInformationOut.model_validate(
             league_parent_page(parent, divisions or []).model_dump()
+            | {"event_id": parent.id}
             | await page_host(parent.id, db)
         )
     league = await _listed_league_at(path, game, db)
@@ -437,7 +438,7 @@ async def _verified_lans(lans: Select[tuple[LanEvents]], db: AsyncSession) -> Se
 async def _verified_parents(
     db: AsyncSession, game: str | None = None
 ) -> Sequence[LeagueParentsOut]:
-    """_verified_rows for league parents. Unlike on the league pages, they have their id."""
+    """_verified_rows for league parents. Unlike in a game's list of leagues, they have their id."""
 
     return [
         league_parent_page(parent, []).model_copy(update={"event_id": parent.id})

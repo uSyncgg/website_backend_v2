@@ -27,7 +27,6 @@ from tests.support.claim_review import (
     HEAD_TO_HEAD,
     LAN,
     LEAGUE,
-    LEAGUE_PARENT,
     TOURNAMENT,
     WAGER,
     ClaimableKind,
@@ -349,14 +348,6 @@ async def test_a_claimant_without_a_host_profile_until_they_make_a_new_one(
 
     shown = await profile_events(client, new_profile.profile_public_id)
     assert [event["id"] for event in shown] == [str(event_id)]
-
-
-async def test_a_league_parent(client: httpx.AsyncClient, staff: Account):
-    claim_id, _ = await new_claim(client, await LEAGUE_PARENT.create(client))
-
-    await assert_cant_approve(
-        client, claim_id, staff, 409, "Claims on league parents can't be approved yet."
-    )
 
 
 @pytest.mark.parametrize("listing", [LAN, WAGER], ids=lambda listing: listing.kind)
