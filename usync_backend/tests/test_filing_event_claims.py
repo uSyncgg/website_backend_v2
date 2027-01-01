@@ -41,6 +41,24 @@ async def test_a_host_can_claim_a_listing_of_every_kind_that_has_no_owner(
     assert [email["to"] for email in fake_resend.emails] == [["contact@usync.gg"]]
 
 
+async def test_usync_is_emailed_about_a_claim_without_its_picture_or_explanation(
+    client: httpx.AsyncClient, storage: FakeSupabase, fake_resend: FakeResend
+):
+    event_id, host = await LAN.create(client), await create_account("host")
+
+    await filed_claim(client, event_id, host)
+
+    [email] = fake_resend.emails
+    assert email["to"] == ["contact@usync.gg"]
+    assert email["subject"] == "New event claim: Frag Fest"
+    assert "Frag Fest" in email["html"] and host.email in email["html"]
+    assert 'href="https://www.usync.gg/admin/analytics?tab=claims"' in email["html"]
+    # What the host typed, and where the picture is.
+    for private in ("same crew every year", "fragfest", "event_proof_images", ".webp", "/storage/"):
+        assert private not in email["html"]
+    assert storage.signed_for_seconds == []
+
+
 async def test_only_an_account_with_a_host_profile_can_claim(client: httpx.AsyncClient):
     assert_refused(
         await file_claim(client, await LAN.create(client), await create_account("player")),
