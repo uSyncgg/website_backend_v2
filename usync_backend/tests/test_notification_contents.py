@@ -212,6 +212,8 @@ async def test_the_api_schema_lists_every_notification_type(client: httpx.AsyncC
         "event_cancelled",
         "staff_changed_event",
         "event_deleted",
+        "event_claim_approved",
+        "event_claim_rejected",
         "wallet_deposit",
         "wallet_frozen",
         "wallet_adjusted",

@@ -102,7 +102,7 @@ from app.services.event_page_paths import event_page_path
 from app.services.lan_address import LanAddress
 from app.services.naming import joined_names, moderate_name, new_public_id
 from app.services.notifications import about_event, notify
-from app.services.paging import StartAndId, read_page
+from app.services.paging import TimeAndId, read_page
 from app.services.seo_text import seo_text
 
 # Bracket hosting: events a host profile runs, their sign-ups and their brackets.
@@ -821,7 +821,7 @@ async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> Ho
 
 
 def _cursor(event: BracketEvents) -> str:
-    return StartAndId(event_identity.facts_of(event).starts_at, event.id).cursor()
+    return TimeAndId(event_identity.facts_of(event).starts_at, event.id).cursor()
 
 
 def _after(cursor: str | None) -> ColumnElement[bool] | None:
@@ -831,10 +831,10 @@ def _after(cursor: str | None) -> ColumnElement[bool] | None:
 
     if not cursor:
         return None
-    last = StartAndId.from_cursor(cursor)
+    last = TimeAndId.from_cursor(cursor)
     return or_(
-        Events.starts_at < last.starts_at,
-        and_(Events.starts_at == last.starts_at, BracketEvents.id < last.id),
+        Events.starts_at < last.at,
+        and_(Events.starts_at == last.at, BracketEvents.id < last.id),
     )
 
 
@@ -1081,11 +1081,11 @@ def _after_soonest(cursor: str | None) -> ColumnElement[bool] | None:
 
     if not cursor:
         return None
-    last = StartAndId.from_cursor(cursor)
+    last = TimeAndId.from_cursor(cursor)
     # Its own condition, not `>` or `==` inside the or_, so the index scan can start from it.
     return and_(
-        Events.starts_at >= last.starts_at,
-        or_(Events.starts_at > last.starts_at, BracketEvents.id > last.id),
+        Events.starts_at >= last.at,
+        or_(Events.starts_at > last.at, BracketEvents.id > last.id),
     )
 
 

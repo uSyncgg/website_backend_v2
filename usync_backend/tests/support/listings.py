@@ -18,6 +18,8 @@ from app.models.host_data import (
 from tests.support.accounts import Account
 
 AUTUMN_LEAGUE_PAGE = "/events/leagues/Halo/autumn-league/information"
+# What only a listing's own page adds to how lists show it, here with no host or owner.
+UNCLAIMED: dict[str, object] = {"host": None, "has_owner": False}
 
 # Published listings other than LANs (those are create_lan's). `fields` are what the listing's
 # page shows, named as the API names them, so tests don't depend on where each one is stored.
