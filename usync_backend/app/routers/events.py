@@ -34,6 +34,7 @@ from app.schemas.events import (
 )
 from app.schemas.listing_edits import OwnListingToEditOut, SentListingEdit
 from app.schemas.own_listings import ListedGroup, OwnListingsOut
+from app.schemas.profile_events import ProfileEventsOut
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
 from app.services.event_converting import (
     ConversionStartView,
@@ -70,6 +71,7 @@ from app.services.finding_listings import own_listing_to_edit
 from app.services.listed_brackets import published_bracket
 from app.services.listed_editing import edit_listing
 from app.services.own_listings import own_listings
+from app.services.profile_events import profile_events
 from app.services.published_address import EventAddressView, published_address
 
 router = APIRouter(prefix="/events", tags=["Events"])
@@ -180,6 +182,26 @@ async def own_listed_events(
     """
 
     return await own_listings(claims["sub"], db, only=only, cursor=cursor, limit=limit)
+
+
+# Not under /users/profiles/{public_id}/events: the live site already calls that, gets a 404, and
+# would add an answer to the hosted events it lists itself.
+@router.get("/by-host/{public_id}", response_model=ProfileEventsOut)
+async def host_profile_events(
+    public_id: str,
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=50),
+    db: AsyncSession = Depends(get_db),
+) -> ProfileEventsOut:
+    """
+    The events a profile is shown as the host of, hosted and listed, a page at a time: current ones,
+    then Past Events. Cancelled Events are left out.
+
+    ::param public_id the host profile's (404 if there is none)
+    ::param cursor the previous page's nextCursor
+    """
+
+    return await profile_events(public_id, db, cursor=cursor, limit=limit)
 
 
 @router.get("/lans/{path}/information", response_model=LanInformationOut)
