@@ -655,8 +655,9 @@ def editing_own_details(actor: Actor, target: EventAndBracket) -> lifecycle.Whol
 
 async def require_moving_start(acting: ActingOnWhole, db: AsyncSession) -> bool:
     """
-    For an edit of the whole event, already allowed and with the event locked, that moves a LAN to
-    another timezone, or changes when it starts: whether the account may still move its start.
+    For an edit of the whole event, already allowed, that moves a LAN to another timezone, or
+    changes when it starts: whether the account may still move its start. Lock the event before
+    moving it, or the answer can be out of date by then.
 
     ::return whether the event has begun already, which only uSync staff get past
     """
