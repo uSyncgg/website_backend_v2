@@ -7,13 +7,12 @@ from app.models.host_data import Events
 from app.schemas.own_listings import ListedGroup, OwnListingOut, OwnListingsOut
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
-from app.services.current_first import read_current_first
+from app.services.current_first import event_row, is_current_clause, read_current_first
 from app.services.event_cancelling import can_cancel
 from app.services.event_converting import can_convert
 from app.services.event_deleting import can_delete_whole
-from app.services.event_identity import EventAndBracket, path_of, with_brackets
+from app.services.event_identity import EventAndBracket, with_brackets
 from app.services.listed_editing import can_edit
-from app.services.listing_values import type_in_form
 from app.services.staff_passes import EventTotals, event_totals, get_pass_counts
 
 # The listed events an account owns, for its Event Dashboard. The ones it hosts or helps run are
@@ -33,7 +32,7 @@ async def own_listings(
 
     condition = and_(permissions.owned_event_clause(user_id), Events.hosting == "listed")
     if only is not None:
-        is_current = lifecycle.unfinished_clause()
+        is_current = is_current_clause()
         condition = and_(condition, is_current if only == "current" else ~is_current)
     page = await read_current_first(condition, db, cursor=cursor, limit=limit)
     return OwnListingsOut(
@@ -62,19 +61,10 @@ async def _with_answers(
     passes: EventTotals,
     db: AsyncSession,
 ) -> OwnListingOut:
-    event = target.event
-    dates = lifecycle.shown_dates(event)
     conversion = await can_convert(actor, target, db)
     return OwnListingOut(
-        id=event.id,
-        name=target.name,
-        event_type=type_in_form(event),
-        game=game,
-        starts_at=dates.starts_at if dates else None,
-        end_date=dates.end_date if dates else None,
-        timezone=dates.timezone if dates else None,
-        stage=lifecycle.listed_stage_of(event),
-        path=path_of(event),
+        **event_row(target, game),
+        stage=lifecycle.listed_stage_of(target.event),
         paid_passes=passes["total_paid"],
         can_edit=await can_edit(actor, target, db),
         can_convert=conversion.allowed,

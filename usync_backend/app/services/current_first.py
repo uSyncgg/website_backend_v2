@@ -1,13 +1,17 @@
+import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime
-from typing import NamedTuple, Self
+from datetime import UTC, date, datetime
+from typing import NamedTuple, Self, TypedDict
 
 from sqlalchemy import ColumnElement, func, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.games import Games
 from app.models.host_data import Events
+from app.schemas.event_drafts import DraftEventType
 from app.services import event_lifecycle as lifecycle
+from app.services.event_identity import EventAndBracket, path_of
+from app.services.listing_values import type_in_form
 from app.services.paging import StartAndId, bad_cursor, read_page
 
 # The order of a host's events, listed and hosted, wherever they're listed together: on the Event
@@ -42,6 +46,42 @@ class EventsPage(NamedTuple):
     next_cursor: str | None
 
 
+class EventRow(TypedDict):
+    """The fields of an EventRowOut."""
+
+    id: uuid.UUID
+    name: str
+    event_type: DraftEventType
+    game: str | None
+    starts_at: datetime | None
+    end_date: date | None
+    timezone: str | None
+    path: str
+
+
+def event_row(target: EventAndBracket, game: str | None) -> EventRow:
+    """What every list of a host's events says of one. ::param game its name"""
+
+    event = target.event
+    dates = lifecycle.shown_dates(event)
+    return {
+        "id": event.id,
+        "name": target.name,
+        "event_type": type_in_form(event),
+        "game": game,
+        "starts_at": dates.starts_at if dates else None,
+        "end_date": dates.end_date if dates else None,
+        "timezone": dates.timezone if dates else None,
+        "path": path_of(event),
+    }
+
+
+def is_current_clause() -> ColumnElement[bool]:
+    """The events read_current_first puts first."""
+
+    return lifecycle.unfinished_clause()
+
+
 async def read_current_first(
     condition: ColumnElement[bool], db: AsyncSession, *, cursor: str | None, limit: int
 ) -> EventsPage:
@@ -53,7 +93,7 @@ async def read_current_first(
     ::param cursor the previous page's, None for the first page
     """
 
-    is_current = lifecycle.unfinished_clause()
+    is_current = is_current_clause()
     starts_at: ColumnElement[datetime] = func.coalesce(lifecycle.shown_start_clause(), _NO_START)
     query = (
         select(Events, Games.name, is_current, starts_at)
