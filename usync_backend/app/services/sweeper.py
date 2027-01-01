@@ -16,6 +16,7 @@ from app.services import (
     match_chats,
     matches,
     payouts,
+    proof_pictures,
 )
 from app.services.notifications import delete_old_read
 
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 #   a result close themselves;
 # - read notifications older than 90 days, and answered team invites older than 90 days, are
 #   deleted;
+# - proof pictures of event claims reviewed more than 90 days ago are deleted;
 # - draft events nobody has edited for 30 days are deleted, then their images;
 # - events with money that reach their start time short of their minimum entrants are cancelled
 #   and everyone is refunded (each event row-locked with SKIP LOCKED, so a request working on it
@@ -73,6 +75,9 @@ async def sweep_once() -> None:
         await payouts.alert_held(held)
         if drafts.files:
             await event_images.delete_files(drafts.files, await connect_supabase())
+        proofs = await proof_pictures.delete_due(db)
+        if proofs:
+            logger.info("Bracket sweep: %s proof pictures deleted.", proofs)
         if chats_closed:
             logger.info("Bracket sweep: %s match chats closed.", chats_closed)
         if raised or stalled or removed or invites or drafts.total or cancelled or paid:

@@ -1,6 +1,6 @@
 import logging
 import uuid
-from typing import NamedTuple, TypedDict, Unpack
+from typing import NamedTuple
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile
 from sqlalchemy import literal, select, union_all
@@ -20,6 +20,7 @@ from app.models.host_data import (
 from app.models.users import Profiles
 from app.schemas.event_claims import ClaimTargetOut, EventClaimIn
 from app.services import event_lifecycle as lifecycle
+from app.services import proof_pictures
 from app.services.email import send_event_claim_notification
 from app.services.event_identity import EventAndBracket, lock_listings
 from app.services.event_pages import listed_tournament
@@ -29,12 +30,7 @@ from app.services.listed_leagues import league_page, listed_league
 
 logger = logging.getLogger(__name__)
 
-# Private bucket: proofs can show personal details, so they're only readable with the secret key
-# (the Supabase dashboard, or a signed URL made by the backend).
-PROOF_BUCKET = "event_proof_images"
 PROOF_MAX_SIDE = 2048
-# How long the proof link in the team's notification email works.
-PROOF_LINK_SECONDS = 7 * 24 * 60 * 60
 
 # The listings a host can claim besides LANs, leagues and tournaments, and the type name the API
 # reports for each.
@@ -43,23 +39,6 @@ _CLAIMABLE = (
     (WagerEvents, WagerEvents.event_id, "wager"),
     (XpEvents, XpEvents.event_id, "head-to-head"),
 )
-
-
-class ClaimNotification(TypedDict):
-    """
-    What the team's email about a new claim says.
-    """
-
-    claim_id: uuid.UUID
-    event_name: str
-    event_type: str
-    event_id: uuid.UUID
-    claimant_email: str | None
-    role: str
-    contact_method: str
-    contact: str
-    description: str
-    proof_path: str
 
 
 class ClaimTarget(NamedTuple):
@@ -173,23 +152,6 @@ async def get_claim_target(
     )
 
 
-async def sign_proof(path: str, seconds: int, supabase: AsyncClient) -> str:
-    """A link that opens a proof picture for anyone who has it, until it expires."""
-
-    signed = await supabase.storage.from_(PROOF_BUCKET).create_signed_url(path, seconds)
-    url = signed["signedURL"]
-    if url is None:
-        raise ValueError(f"Supabase signed no link for {path}")
-    return url
-
-
-async def _remove_proof(path: str, supabase: AsyncClient) -> None:
-    try:
-        await supabase.storage.from_(PROOF_BUCKET).remove([path])
-    except Exception:
-        logger.exception("Failed to clean up claim proof %s", path)
-
-
 async def submit_event_claim(
     claim: EventClaimIn,
     proof: UploadFile,
@@ -220,12 +182,9 @@ async def submit_event_claim(
     image = await read_image_upload(proof, max_side=PROOF_MAX_SIDE)
 
     claim_id = uuid.uuid4()
-    path = f"{account_id}/{claim_id}.webp"
 
     try:
-        await supabase.storage.from_(PROOF_BUCKET).upload(
-            path, image, {"content-type": "image/webp", "upsert": "false"}
-        )
+        picture = await proof_pictures.store(image, account_id, claim_id, supabase)
     except StorageException:
         logger.exception("Claim proof upload failed.")
         raise HTTPException(502, "Could not save your proof picture. Try again.")
@@ -238,7 +197,7 @@ async def submit_event_claim(
         description=claim.description,
         contact_method=claim.contact_method,
         contact=claim.contact,
-        proof_path=path,
+        proof_path=picture,
     )
 
     try:
@@ -251,51 +210,29 @@ async def submit_event_claim(
     except IntegrityError:
         # Two submits racing past the pending check: the partial unique index stops the second.
         await db.rollback()
-        await _remove_proof(path, supabase)
+        await proof_pictures.delete_pictures([picture], supabase)
         raise HTTPException(
             status_code=409, detail="You already have a claim for this event under review."
         )
     except Exception:
         await db.rollback()
-        await _remove_proof(path, supabase)
+        await proof_pictures.delete_pictures([picture], supabase)
         raise
 
     await db.refresh(row)
 
     # After the response is sent, so the host never waits on (or fails because of) email.
-    # Plain values, not the ORM row: the request's DB session is closed by the time this runs.
-    background_tasks.add_task(
-        _notify_team,
-        supabase,
-        claim_id=row.id,
-        event_name=target.name,
-        event_type=target.event_type,
-        event_id=row.event_id,
-        claimant_email=account_email,
-        role=row.role,
-        contact_method=row.contact_method,
-        contact=row.contact,
-        description=row.description,
-        proof_path=path,
-    )
+    background_tasks.add_task(_notify_team, claim_id, target.name, target.event_type, account_email)
 
     return row
 
 
-async def _notify_team(supabase: AsyncClient, **claim: Unpack[ClaimNotification]) -> None:
-    """
-    Emails contact@usync.gg about a new claim. Best effort: the claim is already saved, so a
-    failure here is only logged.
-    """
-
-    proof_url = None
+async def _notify_team(
+    claim_id: uuid.UUID, listing_name: str, listing_type: str, claimant_email: str | None
+) -> None:
+    """Best effort: the claim is already saved, so a failure here is only logged."""
 
     try:
-        proof_url = await sign_proof(claim["proof_path"], PROOF_LINK_SECONDS, supabase)
+        await send_event_claim_notification(listing_name, listing_type, claimant_email)
     except Exception:
-        logger.exception("Could not sign proof link for claim %s", claim["claim_id"])
-
-    try:
-        await send_event_claim_notification(**claim, proof_url=proof_url)
-    except Exception:
-        logger.exception("Could not send claim notification for claim %s", claim["claim_id"])
+        logger.exception("Could not send claim notification for claim %s", claim_id)
