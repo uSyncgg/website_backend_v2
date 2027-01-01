@@ -18,6 +18,7 @@ from app.core.limiter import MODERATE, limiter
 from app.schemas.claim_review import ClaimApprovalIn, ClaimsToReviewOut, ProofLinkOut
 from app.services import claim_review
 from app.services.claim_review import ClaimList
+from app.services.claimed_divisions import PickedDivisions
 
 # uSync staff only. Hosts file claims through event_claims.py.
 router = APIRouter(prefix="/admin/event-claims", tags=["Admin"])
@@ -29,6 +30,7 @@ async def claimsToReview(
     request: Request,
     response: Response,
     which: Annotated[ClaimList, Query(alias="list")] = "waiting",
+    listing: uuid.UUID | None = None,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     claims: LoginClaims = Depends(require_admin),
@@ -37,10 +39,12 @@ async def claimsToReview(
     """
     The Event Claims waiting for a review, a page of listings at a time, the one waiting longest first,
     each with every claim waiting on it. With `list=reviewed`, the reviewed ones, latest first, one claim
-    to a listing.
+    to a listing. `listing`, an event id, leaves only the claims on that one.
     """
 
-    return await claim_review.claims_to_review(claims["sub"], which, db, cursor=cursor, limit=limit)
+    return await claim_review.claims_to_review(
+        claims["sub"], which, db, on_listing=listing, cursor=cursor, limit=limit
+    )
 
 
 @router.get("/{claim_id}/proof", response_model=ProofLinkOut)
@@ -73,6 +77,11 @@ async def approveClaim(
     Makes the claimant the listing's owner, with their host profile as its host, and rejects the other
     claims waiting on it. Every host is told in the app and by email. 409 with the claim's
     `cantApproveReason` if it can't be approved, 403 if this staff member can't. Audit logged.
+
+    A League Parent's claim also gives the divisions in `divisions.included`. 409 unless `divisions` has
+    exactly those that have no owner now, as the claim's own `divisions` gave them.
     """
 
-    await claim_review.approve_claim(claims, claim_id, body.staff_note, db, after_commit)
+    sent = body.divisions
+    picked = PickedDivisions(sent.included, sent.left_out) if sent else PickedDivisions()
+    await claim_review.approve_claim(claims, claim_id, body.staff_note, picked, db, after_commit)

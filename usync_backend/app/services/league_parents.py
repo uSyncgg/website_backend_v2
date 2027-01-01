@@ -19,7 +19,7 @@ from app.schemas.league_parents import LeagueParentForm, LeagueParentOut, League
 from app.services import event_images, lookups
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action, old_and_new
-from app.services.event_identity import league_paths, require_league_path_free
+from app.services.event_identity import league_paths, lock_listings, require_league_path_free
 from app.services.event_images import ChangedImages, EventImage
 from app.services.event_paths import candidate_paths
 
@@ -113,6 +113,9 @@ async def delete_league_parent(
 ) -> None:
     """Deletes one without divisions, with its claims and image files."""
 
+    await _parent_to_manage(staff["sub"], parent_id, db, lock=False)
+    # First, as approving a claim on the parent does.
+    await lock_listings([parent_id], db)
     parent = await _parent_to_manage(staff["sub"], parent_id, db, lock=True)
     if await _has_divisions(parent, db):
         raise Conflict(
