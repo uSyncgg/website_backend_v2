@@ -59,7 +59,7 @@ Action = Literal[
     "delete_event",
     # Split from delete_event because staff can delete at any stage.
     "delete_any_event",
-    # Only the bracket staff built for a listed LAN: the listing stays.
+    # Only a listed LAN's bracket: the listing stays.
     "delete_listed_bracket",
     "invite_event_admin",
     # Split from step_down_as_event_admin because removing someone else needs the owner's say.
@@ -108,7 +108,7 @@ Action = Literal[
     "be_picked_to_play",
     "be_published_playing",
     # Restated per event although require_admin only lets staff through its own routes, so staff rules
-    # sit next to everyone else's.
+    # sit next to everyone else's. Those who run a listed LAN have routes of their own.
     "create_listed_bracket",
     "see_listed_bracket_entrants",
     "add_listed_bracket_entrant",

@@ -1106,7 +1106,8 @@ async def test_staff_delaying_a_listed_lan_is_logged_and_its_owner_told(client: 
     details = await logged_details("event_delay", staff)
     assert details["event_id"] == world.public_id
     assert details["old_starts_at"] != details["new_starts_at"]
-    [told] = await told_of_staff(client, world.owner)
+    # Building the bracket was announced before it.
+    told = (await told_of_staff(client, world.owner))[0]
     assert told["summary"] == f"uSync staff moved the start of {details['event_name']}."
 
 

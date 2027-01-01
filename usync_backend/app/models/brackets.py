@@ -156,7 +156,8 @@ NotificationType = Literal[
 ]
 
 # Every field any notification type uses. Each one sets only some of them. Those about a listed event
-# or platform also have its event_path, except event_deleted, as its page is gone.
+# or platform also have its event_path, except event_deleted, as its page is gone, and a
+# staff_changed_event about its bracket, which links to the bracket.
 NotificationData = TypedDict(
     "NotificationData",
     {
@@ -231,7 +232,7 @@ class BracketEvents(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     public_id: Mapped[str] = mapped_column()
-    # Deleting the event deletes its bracket. A bracket uSync staff built for a listed LAN's main
+    # Deleting the event deletes its bracket. The bracket of a listed LAN's main
     # event has the LAN's own event.
     event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"))
     # A title only exists for some games. The mode becomes required once modes are seeded.

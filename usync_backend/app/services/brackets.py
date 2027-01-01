@@ -1026,13 +1026,23 @@ async def _summaries(
 
 
 async def hosting_events(
-    user_id: str, db: AsyncSession, cursor: str | None = None, limit: int = PAGE_SIZE
+    user_id: str,
+    db: AsyncSession,
+    cursor: str | None = None,
+    limit: int = PAGE_SIZE,
+    *,
+    own_listed: bool = True,
 ) -> EventSummaryListView:
     """
     Events the signed in account owns or is an admin of, latest start first.
+
+    ::param own_listed include the brackets of listed LANs it owns, which own_listings has too
     """
 
-    return await _page(permissions.managed_by_clause(user_id), user_id, db, cursor, limit)
+    shown = permissions.managed_by_clause(user_id)
+    if not own_listed:
+        shown &= ~(permissions.owned_by_clause(user_id) & access.listed_lan_bracket_clause())
+    return await _page(shown, user_id, db, cursor, limit)
 
 
 async def entered_events(
@@ -1673,11 +1683,8 @@ async def delay_start(
             "reason": body.reason.strip(),
         },
     )
-    # Not record_on_bracket: the start of a listed LAN's bracket is the LAN's own.
-    await staff_changes.record(
-        acting.actor,
-        acting.action,
-        EventAndBracket(event.event, event),
+    await staff_changes.record_on_bracket(
+        acting,
         "event_delay",
         db,
         {
@@ -2473,12 +2480,12 @@ async def reset_published_bracket(
             if access.is_listed_lan_bracket(event)
             else "A match in this bracket already has a result, so it can't be reset.",
         )
-    if not access.is_listed_lan_bracket(event):
-        # The reset itself writes the audit log (bracket_resets).
-        await staff_changes.tell_owner(
-            EventAndBracket(event.event, event), "event_bracket_reset", account["sub"], db
-        )
     as_staff = permissions.only_as_staff(acting.actor, acting.action)
+    if not lifecycle.bracket_published(bracket):
+        await staff_changes.record_on_bracket(acting, "event_draft_reset", db)
+    elif as_staff:
+        # The reset itself writes the audit log (bracket_resets).
+        staff_changes.tell_owner_of_bracket(event, "event_bracket_reset", account["sub"], db)
     await _throw_away_bracket(event, bracket, db, by=ResetBy(account, as_staff))
     return await _event_out(event, account["sub"], db)
 

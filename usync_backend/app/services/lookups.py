@@ -134,7 +134,7 @@ async def bracket_meta(db: AsyncSession) -> BracketMeta:
 async def format_options(db: AsyncSession, include_listed_only: bool) -> list[FormatMeta]:
     """
     The enabled formats in display order. Listed-only formats are left out unless
-    include_listed_only is set: hosts never see them, uSync staff building a listed LAN bracket do.
+    include_listed_only is set: only a listed LAN's bracket can use them.
     """
 
     query = select(BracketFormats).where(BracketFormats.enabled.is_(True))

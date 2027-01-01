@@ -60,9 +60,6 @@ from tests.support.whole_events import (
 
 CANT_DELETE_STARTED = "This event has started, so only uSync can delete it. Contact uSync support."
 WENT_LIVE = "This event went live, so only uSync can delete it. Contact uSync support."
-STAFF_BUILT = (
-    "uSync staff built this event's bracket, so only uSync can delete it. Contact uSync support."
-)
 UNRELEASED = (
     "Someone may still be paying for a pass to this event, so it can't be deleted yet. "
     "Try again in a while."
@@ -190,7 +187,7 @@ async def test_an_owner_cant_delete_a_lan_staff_cancelled_after_it_started(
     assert (await delete(client, lan.event_id, staff)).status_code == 204
 
 
-async def test_an_owner_cant_delete_a_lan_with_a_staff_built_bracket(client: httpx.AsyncClient):
+async def test_an_owner_deletes_a_lan_with_a_staff_built_bracket(client: httpx.AsyncClient):
     owner, staff = await create_account("host"), await create_staff(can_manage_money=False)
     lan = await lan_starting(DAY, owner=owner, days=3)
     await add_tier(lan, requires_team=True, team_size=4)
@@ -199,10 +196,7 @@ async def test_an_owner_cant_delete_a_lan_with_a_staff_built_bracket(client: htt
     public_id = json_object(created, 201)["public_id"]
     json_object(await cancel(client, lan.event_id, owner))
 
-    assert refusal(await delete(client, lan.event_id, owner)) == (409, STAFF_BUILT)
-    assert await is_stored(lan.event_id, public_id) == (True, True)
-
-    assert (await delete(client, lan.event_id, staff)).status_code == 204
+    assert (await delete(client, lan.event_id, owner)).status_code == 204
     assert await is_stored(lan.event_id, public_id) == (False, False)
 
 
@@ -447,9 +441,9 @@ async def test_can_delete_waits_for_unpaid_pass_orders(client: httpx.AsyncClient
 
 
 @pytest.mark.parametrize(
-    ("who", "allowed"), [("owner", False), ("staff", False), ("money staff", True)]
+    ("who", "allowed"), [("owner", True), ("staff", False), ("money staff", True)]
 )
-async def test_only_money_staff_are_shown_and_can_delete_a_listed_lans_bracket(
+async def test_only_the_owner_and_money_staff_are_shown_and_can_delete_a_listed_lans_bracket(
     client: httpx.AsyncClient, who: str, allowed: bool
 ):
     owner, staff = await create_account("host"), await create_staff(can_manage_money=False)
