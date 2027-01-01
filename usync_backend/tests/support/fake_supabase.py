@@ -17,6 +17,7 @@ class FakeSupabase:
     ::param files { bucket and path: what's stored there }
     ::param signed_for_seconds how long each signed link works, in the order they were signed
     ::param is_down storage refuses every call
+    ::param logins_are_stuck it refuses to delete a login
     ::param before_uploaded runs once a file is stored, before the app hears that it is
     """
 
@@ -24,6 +25,7 @@ class FakeSupabase:
         self.files: dict[str, bytes] = {}
         self.signed_for_seconds: list[int] = []
         self.is_down = False
+        self.logins_are_stuck = False
         self.before_uploaded: Callable[[], Awaitable[None]] | None = None
 
     def opened(self, signed_url: str) -> bytes:
@@ -41,6 +43,8 @@ class FakeSupabase:
 
     def respond(self, request: OutsideRequest) -> OutsideResponse | None:
         if request.method == "DELETE" and request.path.startswith("/auth/v1/admin/users/"):
+            if self.logins_are_stuck:
+                return OutsideResponse(500, {"code": 500, "msg": "Auth is down"})
             return OutsideResponse(200, {})
         if not request.path.startswith(_BUCKETS):
             return None
