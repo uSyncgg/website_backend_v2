@@ -1673,11 +1673,8 @@ async def delay_start(
             "reason": body.reason.strip(),
         },
     )
-    # Not record_on_bracket: the start of a listed LAN's bracket is the LAN's own.
-    await staff_changes.record(
-        acting.actor,
-        acting.action,
-        EventAndBracket(event.event, event),
+    await staff_changes.record_on_bracket(
+        acting,
         "event_delay",
         db,
         {
@@ -2473,12 +2470,12 @@ async def reset_published_bracket(
             if access.is_listed_lan_bracket(event)
             else "A match in this bracket already has a result, so it can't be reset.",
         )
-    if not access.is_listed_lan_bracket(event):
-        # The reset itself writes the audit log (bracket_resets).
-        await staff_changes.tell_owner(
-            EventAndBracket(event.event, event), "event_bracket_reset", account["sub"], db
-        )
     as_staff = permissions.only_as_staff(acting.actor, acting.action)
+    if not lifecycle.bracket_published(bracket):
+        await staff_changes.record_on_bracket(acting, "event_draft_reset", db)
+    elif as_staff:
+        # The reset itself writes the audit log (bracket_resets).
+        staff_changes.tell_owner_of_bracket(event, "event_bracket_reset", account["sub"], db)
     await _throw_away_bracket(event, bracket, db, by=ResetBy(account, as_staff))
     return await _event_out(event, account["sub"], db)
 

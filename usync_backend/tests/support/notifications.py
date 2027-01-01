@@ -11,10 +11,17 @@ from tests.support.hosted_events import HostedEvent
 from tests.support.responses import json_list
 
 
-async def notifications(client: httpx.AsyncClient, account: Account) -> dict[str, Any]:
-    """What the account was told, by notification type."""
+async def notifications(
+    client: httpx.AsyncClient, account: Account, *, besides: str | None = None
+) -> dict[str, Any]:
+    """
+    What the account was told, by notification type.
 
-    listed = json_list(await client.get("/notifications", headers=account.headers))
+    ::param besides a type to leave out, which the test's setup can send more than once
+    """
+
+    sent = json_list(await client.get("/notifications", headers=account.headers))
+    listed = [notification for notification in sent if notification["type"] != besides]
     by_type = {notification["type"]: notification["data"] for notification in listed}
     assert len(by_type) == len(listed)
     return by_type
