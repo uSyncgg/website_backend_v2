@@ -89,6 +89,12 @@ def shown_parent_images(parent: LeagueParentEvents) -> ShownParentImages:
     }
 
 
+def loses_header_unverified(event: Events) -> bool:
+    """Whether the event shows a header of its own, which it only does while it's verified."""
+
+    return event.is_verified and "header" in own_images(event)
+
+
 def own_images(event: Events | LeagueParentEvents) -> dict[EventImage, str]:
     """
     The images the event has instead of uSync's defaults, uploaded or linked by uSync. A header is

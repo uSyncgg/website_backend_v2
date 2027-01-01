@@ -30,7 +30,8 @@ from app.services.lan_address import LanAddress, pin_is_approximate, set_free_te
 
 # An event with a bracket is two rows: `events` is its identity and holds the facts every event
 # has, and `bracket_events` holds what running the bracket needs (ADR 0002). Creating, locking,
-# converting, changing the shared facts of, and deleting the two together all go through here.
+# converting, changing the shared facts of, and deleting the two together all go through here. So does
+# giving any listing an owner, or taking it away.
 #
 # Until the next migration drops them, bracket_events and the listing tables also have their old
 # columns for the shared facts. The models leave those out, as nothing reads or writes them.
@@ -453,6 +454,26 @@ async def lock_whole_events(
     aren't events, so they're not returned.
     """
 
+    return [
+        target
+        for target in await _lock_rows(condition, db)
+        if target.event.hosting is not None
+    ]
+
+
+async def lock_listings(
+    event_ids: Collection[uuid.UUID], db: AsyncSession
+) -> dict[uuid.UUID, EventAndBracket]:
+    """
+    lock_whole_events for what can be claimed, which returns listed platforms and league parents
+    too. They have no bracket, and their name is in their own table. By their ids, without any that
+    are gone. An event that became hosted since is still returned.
+    """
+
+    return {target.event.id: target for target in await _lock_rows(Events.id.in_(event_ids), db)}
+
+
+async def _lock_rows(condition: ColumnElement[bool], db: AsyncSession) -> list[EventAndBracket]:
     rows = list(
         await db.scalars(
             select(Events)
@@ -469,7 +490,7 @@ async def lock_whole_events(
         .with_for_update(of=BracketEvents)
         .execution_options(populate_existing=True)
     )
-    return _matched((event for event in rows if event.hosting is not None), brackets)
+    return _matched(rows, brackets)
 
 
 async def lock_events(
@@ -557,10 +578,62 @@ async def delete_events(event_ids: Collection[uuid.UUID], db: AsyncSession) -> l
     ]
 
 
+@dataclass(frozen=True, kw_only=True)
+class ClaimedOwner:
+    """Who an approved Event Claim makes the owner of a listing."""
+
+    account_id: uuid.UUID
+    host_profile_id: uuid.UUID  # One of the account's own.
+    claim_id: uuid.UUID
+
+
+async def give_owner(
+    event_ids: Collection[uuid.UUID], owner: ClaimedOwner, db: AsyncSession
+) -> None:
+    """
+    Gives listings nobody owns to a host, and shows them as its host. The caller has locked the
+    account and then the listings, and checked that they have no owner.
+    """
+
+    await db.execute(
+        update(Events)
+        .where(Events.id.in_(event_ids))
+        .values(
+            user_id=owner.account_id,
+            host_profile_id=owner.host_profile_id,
+            approved_claim_id=owner.claim_id,
+        )
+    )
+
+
 async def remove_owner(event_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
     """Leaves events up with nobody owning them. The caller has locked them."""
 
-    await db.execute(update(Events).where(Events.id.in_(event_ids)).values(user_id=None))
+    await _without_owner(Events.id.in_(event_ids), db)
+
+
+async def remove_owner_of_platforms(
+    account_id: uuid.UUID, profile_id: uuid.UUID, db: AsyncSession
+) -> None:
+    """
+    remove_owner for the account's listed platforms and league parents that show this profile of it,
+    which is about to be deleted, as their host. The caller has locked them.
+    """
+
+    await _without_owner(
+        and_(
+            Events.hosting.is_(None),
+            Events.user_id == account_id,
+            Events.host_profile_id == profile_id,
+        ),
+        db,
+    )
+
+
+async def _without_owner(condition: ColumnElement[bool], db: AsyncSession) -> None:
+    await db.execute(
+        update(Events).where(condition).values(user_id=None, approved_claim_id=None)
+    )
 
 
 async def delete_brackets(bracket_ids: Collection[uuid.UUID], db: AsyncSession) -> None:
