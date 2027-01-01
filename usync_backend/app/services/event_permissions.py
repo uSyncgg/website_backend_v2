@@ -62,6 +62,8 @@ Role = Literal[
     "event_admin",
     "pending_event_admin",
     "invitee",
+    # Held on one Event Claim: it's the account's own.
+    "claimant",
     # Plays for an entry or entered one: such an account can't also help run the event.
     "signed_up",
     "usync_staff",
@@ -249,11 +251,30 @@ def _managing(listed_refusal: Refusal | None = None) -> Rule:
     return Rule(MANAGERS | STAFF, EVENT_NOT_FOUND, listed_refusal=listed_refusal)
 
 
+def _reviewing_claim() -> Rule:
+    """Any uSync staff, as it moves no money, but never on their own claim."""
+
+    return Rule(
+        STAFF,
+        STAFF_ONLY,
+        barred=frozenset({"claimant"}),
+        barred_refusal=Refusal(
+            NotAllowed, "This is your own claim. Ask another staff member to review it."
+        ),
+    )
+
+
+def _running_listed_bracket() -> Rule:
+    """Whoever runs a listed LAN runs its bracket; of a hosted event, it stays staff's."""
+
+    return Rule(STAFF, STAFF_ONLY, also_on_listed=MANAGERS)
+
+
 RULES: dict[Action, Rule] = {
     "manage_event": _managing(),
     "act_as_event_owner": Rule(OWNER, EVENT_NOT_FOUND),
     "see_address": _managing(),
-    "reconcile_listed_bracket_entrants": Rule(frozenset(), STAFF_ONLY, STAFF),
+    "reconcile_listed_bracket_entrants": Rule(frozenset(), STAFF_ONLY, MANAGERS | STAFF),
     "edit_best_of": _managing(),
     "edit_details": _managing(LISTED_BEST_OF_ONLY),
     "change_hosts_money": Rule(
@@ -354,17 +375,19 @@ RULES: dict[Action, Rule] = {
     "post_unowned_event": Rule(STAFF, STAFF_ONLY),
     "search_addresses_as_staff": Rule(STAFF, STAFF_ONLY),
     "find_listed_events": Rule(STAFF, STAFF_ONLY),
+    "see_event_claims": Rule(STAFF, STAFF_ONLY),
+    "approve_event_claim": _reviewing_claim(),
     **ENTRANT_RULES,
     "create_listed_bracket": Rule(STAFF, STAFF_ONLY),
-    "see_listed_bracket_entrants": Rule(STAFF, STAFF_ONLY),
-    "add_listed_bracket_entrant": Rule(STAFF, STAFF_ONLY),
-    "change_listed_bracket_entrant": Rule(STAFF, STAFF_ONLY),
-    "remove_listed_bracket_entrant": Rule(STAFF, STAFF_ONLY),
-    "reset_published_bracket": Rule(STAFF, STAFF_ONLY),
-    "preview_playoff": Rule(STAFF, STAFF_ONLY),
-    "check_playoff": Rule(STAFF, STAFF_ONLY),
-    "build_playoff": Rule(STAFF, STAFF_ONLY),
-    "reset_playoff": Rule(STAFF, STAFF_ONLY),
+    "see_listed_bracket_entrants": _running_listed_bracket(),
+    "add_listed_bracket_entrant": _running_listed_bracket(),
+    "change_listed_bracket_entrant": _running_listed_bracket(),
+    "remove_listed_bracket_entrant": _running_listed_bracket(),
+    "reset_published_bracket": _running_listed_bracket(),
+    "preview_playoff": _running_listed_bracket(),
+    "check_playoff": _running_listed_bracket(),
+    "build_playoff": _running_listed_bracket(),
+    "reset_playoff": _running_listed_bracket(),
     "cancel_any_event": Rule(STAFF, STAFF_ONLY),
     "cancel_event_that_held_money": Rule(
         MONEY_STAFF, Refusal(NotAllowed, "Only admins allowed to manage money can do this.")
@@ -744,6 +767,17 @@ async def actors_on_whole(
     return actors
 
 
+def reviewing_claim_of(actor: Actor, claimant_id: uuid.UUID) -> Actor:
+    """
+    The actor on a listing, as it reviews one of the Event Claims on it. Require a claim action on
+    this one, or staff could review their own claim.
+    """
+
+    if actor.account_id is None or uuid.UUID(actor.account_id) != claimant_id:
+        return actor
+    return replace(actor, roles=actor.roles | {"claimant"})
+
+
 async def require_on_whole(
     actor: Actor,
     target: EventAndBracket,
@@ -831,6 +865,7 @@ async def require_staff_action(
         "manage_league_parent",
         "search_addresses_as_staff",
         "find_listed_events",
+        "see_event_claims",
     ],
     db: AsyncSession,
 ) -> None:

@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
 ClaimRole = Literal["owner", "organizer", "staff", "other"]
 ContactMethod = Literal["email", "discord", "twitter"]
-ClaimStatus = Literal["pending", "approved", "rejected"]
+ClaimStatus = Literal["pending", "approved", "rejected", "revoked"]
 
 MIN_DESCRIPTION = 30
 MAX_DESCRIPTION = 2000

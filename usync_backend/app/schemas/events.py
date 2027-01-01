@@ -9,6 +9,16 @@ from app.schemas.users import ProfileSummary
 from app.services.stage_names import ListedStage, Stage
 
 
+class PageHost(BaseModel):
+    """What the page of an event, listed platform or League Parent says of who runs it."""
+
+    # The profile shown as the host, if there is one.
+    host: ProfileSummary | None
+    has_owner: bool = Field(
+        description="Whether an account can manage it. One with none can be claimed if it's listed"
+    )
+
+
 class LeaguesOut(BaseModel):
     """
     Validation class for the response payload information related to the /events/leagues endpoint.
@@ -54,6 +64,10 @@ class LeaguesOut(BaseModel):
     game: str
 
 
+class LeagueInformationOut(LeaguesOut, PageHost):
+    """A listed league's information page."""
+
+
 class LeagueParentsOut(BaseModel):
     """
     Validation class for the parent response payload information related to leagues.
@@ -77,6 +91,10 @@ class LeagueParentsOut(BaseModel):
     is_college: bool
     seo_title: str | None
     seo_description: str | None
+
+
+class LeagueParentInformationOut(LeagueParentsOut, PageHost):
+    """A League Parent's page, with its divisions."""
 
 
 class LanBracketOut(BaseModel):
@@ -156,7 +174,7 @@ class InformationPage(BaseModel):
     )
 
 
-class LanInformationOut(LanFields, InformationPage):
+class LanInformationOut(LanFields, InformationPage, PageHost):
     """A LAN's information page. A hosted one's `url` is its bracket's public page."""
 
     passes_on_sale: bool = Field(
@@ -165,17 +183,12 @@ class LanInformationOut(LanFields, InformationPage):
     )
 
 
-class TournamentOut(InformationPage):
+class TournamentOut(InformationPage, PageHost):
     """A tournament's information page. A hosted one's `url` is its bracket's public page."""
 
     event_id: uuid.UUID
     name: str
     description: str
-    # The profile shown as the host, if there is one.
-    host: ProfileSummary | None
-    has_owner: bool = Field(
-        description="Whether an account can manage it. One with none can be claimed if it's listed"
-    )
     game: str
     game_title: str | None
     game_mode: str | None
@@ -262,3 +275,7 @@ class XpsOut(BaseModel):
     seo_title: str | None
     seo_description: str | None
     game: str
+
+
+class PlatformInformationOut(WagersOut, PageHost):
+    """A listed platform's page. A wager's and a head-to-head's have the same fields."""

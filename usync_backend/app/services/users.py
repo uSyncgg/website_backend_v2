@@ -1109,7 +1109,7 @@ async def delete_profile(
     # sync_team.)
     leaving = await event_deleting.lock_events_left_by(user_id, profile.id, db)
     await event_money.check_players_can_go({profile.id}, db)
-    event_files = await event_deleting.delete_or_disown(user_id, leaving, db)
+    event_files = await event_deleting.delete_or_disown(user_id, profile.id, leaving, db)
 
     # Teams it owns pass to another player instead of being deleted with it.
     teams_losing_a_member = await before_profiles_deleted({profile.id}, db)
@@ -1146,7 +1146,7 @@ async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterComm
     leaving = await event_deleting.lock_events_left_by(user_id, None, db)
     await event_money.check_account_can_go(user_id, db)
 
-    event_files = await event_deleting.delete_or_disown(user_id, leaving, db)
+    event_files = await event_deleting.delete_or_disown(user_id, None, leaving, db)
 
     # Teams the account owns pass to another player instead of being deleted with it.
     profile_ids = set(

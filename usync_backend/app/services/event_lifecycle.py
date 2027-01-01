@@ -21,7 +21,6 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
-from app.core.dependencies import LoginClaims
 from app.core.errors import Conflict, NotFound
 from app.models.brackets import (
     BracketEvents,
@@ -32,6 +31,7 @@ from app.models.brackets import (
 from app.models.host_data import CancelReason, Events, EventType
 from app.services import bracket_resets
 from app.services.bracket_access import bracket_event_of, bracket_of, is_listed_lan_bracket
+from app.services.bracket_resets import ResetBy
 from app.services.entries import notify_sign_ups_closed
 from app.services.event_actions import Action
 from app.services.event_dates import (
@@ -475,6 +475,7 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "post_unowned_event": _every_stage(),
     "search_addresses_as_staff": _every_stage(),
     "find_listed_events": _every_stage(),
+    "see_event_claims": _every_stage(),
     "reconcile_listed_bracket_entrants": _every_stage(),
     "edit_best_of": _read_only(),
     # Live and Completed drop the frozen fields and refuse reopening: allowed_edits.
@@ -546,6 +547,10 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "cancel_any_event": StageRule({"paid_out": PAID_OUT}, frozenset({"cancelled"})),
     # Only a listed event converts (LISTED_STAGE_RULES).
     "convert_event": StageRule(dict.fromkeys(STAGES, "This event is already hosted on uSync.")),
+    # Only a listing can be claimed (LISTED_STAGE_RULES).
+    "approve_event_claim": StageRule(
+        dict.fromkeys(STAGES, "uSync hosts this event now, so it can't be claimed.")
+    ),
     # Checked inside cancelling any event, whose row decides when.
     "cancel_event_that_held_money": _every_stage(),
     # Checked before every side action; the side's own action has the stage rule.
@@ -605,6 +610,8 @@ WholeEventAction = Literal[
     "see_address",
     # Only on a listed LAN, while it has no bracket to act on.
     "create_listed_bracket",
+    # Also on a listed platform or league parent, which has no stages.
+    "approve_event_claim",
 ]
 
 _OVER = "This event is over, so it can't be changed."
@@ -614,6 +621,8 @@ _STARTED_CONTACT_USYNC = (
     "This event has started, so only uSync can cancel it. Contact uSync support."
 )
 _STARTED_CANT_DELETE = "This event has started, so only uSync can delete it. Contact uSync support."
+
+CANCELLED_CANT_CLAIM = "This event was cancelled, so it can't be claimed."
 
 # When a listed event allows an action, by its own stage. A listed LAN's bracket has no say.
 LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
@@ -666,6 +675,8 @@ LISTED_STAGE_RULES: dict[Action, StageRule[ListedStage]] = {
     "create_listed_bracket": StageRule(
         {"cancelled": "This LAN was cancelled, so it can't have a bracket."}
     ),
+    # Past Events too, so a host's history on uSync is complete.
+    "approve_event_claim": StageRule({"cancelled": CANCELLED_CANT_CLAIM}),
 }
 
 _WITHOUT_RULE = set(get_args(Action)) - set(STAGE_RULES)
@@ -705,12 +716,15 @@ async def require_on_whole(
     """
     _apply for a listed or hosted event. Its owner also can't delete one that was cancelled only
     after it had begun, whoever cancelled it. Those who run a hosted event can't move its
-    start with its timezone once it has passed.
+    start with its timezone once it has passed. A listed platform or league parent has no stages, so
+    it's never refused.
 
     ::param lock row-lock the bracket, as the caller has the event
     """
 
     event = target.event
+    if event.hosting is None:
+        return False
     if event.hosting == "listed":
         no_op = _apply(LISTED_STAGE_RULES[action], listed_stage_of(event))
         if action == "delete_event" and _cancelled_after_start(event):
@@ -751,7 +765,7 @@ def _cancelled_after_start(event: Events) -> bool:
 async def _went_live(event: BracketEvents, bracket: Brackets | None, db: AsyncSession) -> bool:
     """
     Whether the event was ever Live. A published bracket still says so once the event is cancelled,
-    but staff can throw one away first (throw_away_bracket).
+    but one can be thrown away first (throw_away_bracket).
     """
 
     return bracket_published(bracket) or await bracket_resets.had_published_reset(event, db)
@@ -996,20 +1010,19 @@ def publish(event: BracketEvents, bracket: Brackets) -> None:
 
 
 async def throw_away_bracket(
-    event: BracketEvents, bracket: Brackets, db: AsyncSession, *, staff: LoginClaims | None
+    event: BracketEvents, bracket: Brackets, db: AsyncSession, *, by: ResetBy | None
 ) -> None:
     """
     Back to before seeding: the bracket goes, with its matches. Sign-ups stay as they are. A
     published bracket's reset is audit logged, as that's then all that says the event was Live.
 
-    ::param staff the uSync staff doing it, or None for whoever runs the event, who can only throw a
-        draft away
+    ::param by who may throw a published one away, or None if only a draft may go
     """
 
     if bracket_published(bracket):
-        if staff is None:
-            raise ValueError(f"Only staff can reset event {event.public_id}'s published bracket")
-        bracket_resets.record_published_reset(staff, event, db)
+        if by is None:
+            raise ValueError(f"Event {event.public_id}'s published bracket can't go as a draft")
+        bracket_resets.record_published_reset(by, event, db)
     await db.delete(bracket)
     await db.flush()
 

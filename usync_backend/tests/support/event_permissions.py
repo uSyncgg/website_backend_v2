@@ -37,6 +37,7 @@ from tests.support.accounts import (
     turn_off_bracket_hosting,
 )
 from tests.support.address_search import change_address, reference_to, search_address_as_staff
+from tests.support.claim_review import CLAIMS, approve, store_claim
 from tests.support.converting import conversion_form, convert, listed_tournament, starting_values
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_images import remove_event_image
@@ -65,6 +66,8 @@ from tests.support.listed_brackets import (
     add_listed_entrant,
     build_playoff,
     create_bracket,
+    hosts_playoff_url,
+    lan_entrants_url,
     playoff_url,
     proposed_playoff,
 )
@@ -800,30 +803,13 @@ async def _create_listed_bracket(
     return outcome_of(await create_bracket(client, actor, lan))
 
 
-async def _playoff(
-    method: str, path: str, client: httpx.AsyncClient, world: World, actor: Account
-) -> Outcome:
-    body = await playoff_seeding(client, world) if method == "POST" else None
-    response = await client.request(
-        method, playoff_url(world) + path, json=body, headers=actor.headers
-    )
-    return outcome_of(response)
+def _playoff(method: str, url: Callable[[World], str], path: str = "") -> Perform:
+    async def perform(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+        body = await playoff_seeding(client, world) if method == "POST" else None
+        response = await client.request(method, url(world) + path, json=body, headers=actor.headers)
+        return outcome_of(response)
 
-
-async def _playoff_preview(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
-    return await _playoff("GET", "", client, world, actor)
-
-
-async def _playoff_check(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
-    return await _playoff("POST", "/check", client, world, actor)
-
-
-async def _playoff_build(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
-    return await _playoff("POST", "", client, world, actor)
-
-
-async def _playoff_reset(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
-    return await _playoff("DELETE", "", client, world, actor)
+    return perform
 
 
 def _rival(world: World) -> str:
@@ -968,6 +954,30 @@ async def _see_listed_details(client: httpx.AsyncClient, world: World, actor: Ac
 
 async def _find_listed_events(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
     return outcome_of(await find_listings(client, actor, "Friday"))
+
+
+async def _see_event_claims(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await client.get(CLAIMS, headers=actor.headers))
+
+
+async def _approve_claim(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """Another host's claim on the world's event, which nobody owns by then."""
+
+    return await _approve_claim_by(client, world, actor, await create_account("host"))
+
+
+async def _approve_own_claim(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return await _approve_claim_by(client, world, actor, actor)
+
+
+async def _approve_claim_by(
+    client: httpx.AsyncClient, world: World, actor: Account, host: Account
+) -> Outcome:
+    event_id = await _whole_event_id(world)
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(Events, event_id)).user_id = None
+    claim_id = await store_claim(event_id, host)
+    return outcome_of(await approve(client, claim_id, actor))
 
 
 async def _search_addresses_as_staff(
@@ -1146,6 +1156,9 @@ ACTIONS: dict[str, Action] = {
     "post_unowned_event": Action(_post_unowned),
     "search_addresses_as_staff": Action(_search_addresses_as_staff),
     "find_listed_events": Action(_find_listed_events),
+    "see_event_claims": Action(_see_event_claims),
+    "approve_event_claim": Action(_approve_claim),
+    "approve_own_event_claim": Action(_approve_own_claim),
     "delete_event": Action(_once_cancelled(_delete_by_bracket)),
     "delete_event_by_event_id": Action(_once_cancelled(_delete_by_event_id)),
     "delete_event_before_cancelling_it": Action(_delete_by_event_id),
@@ -1238,6 +1251,28 @@ ACTIONS: dict[str, Action] = {
     "event_page": Action(_event_page),
     "event_lists": Action(_event_lists),
     "reconcile_listed_bracket_entrants": Action(_load_listed_page),
+    # ---- running a listed LAN's bracket ----
+    "see_listed_bracket_entrants": Action(_request("GET", lan_entrants_url)),
+    "add_listed_bracket_entrant": Action(
+        _request("POST", lan_entrants_url, lambda world: {"name": "Added", "gamertags": []})
+    ),
+    "change_listed_bracket_entrant": Action(
+        _request(
+            "PATCH",
+            lambda world: f"{lan_entrants_url(world)}/{_rival(world)}",
+            lambda world: {"name": "New"},
+        )
+    ),
+    "remove_listed_bracket_entrant": Action(
+        _request("DELETE", lambda world: f"{lan_entrants_url(world)}/{_rival(world)}")
+    ),
+    "reset_published_bracket": Action(
+        _request("DELETE", lambda world: f"{world.url}/bracket/published"), stage="live"
+    ),
+    "preview_playoff": Action(_playoff("GET", hosts_playoff_url), stage="groups_finished"),
+    "check_playoff": Action(_playoff("POST", hosts_playoff_url, "/check"), stage="groups_finished"),
+    "build_playoff": Action(_playoff("POST", hosts_playoff_url), stage="groups_finished"),
+    "reset_playoff": Action(_playoff("DELETE", hosts_playoff_url), stage="playoff_built"),
     # ---- uSync staff's admin routes ----
     "staff_create_listed_bracket": Action(_create_listed_bracket),
     "staff_list_entrants": Action(_request("GET", _entrants_url)),
@@ -1262,10 +1297,10 @@ ACTIONS: dict[str, Action] = {
     "staff_cancel_event_that_held_money": Action(
         _cancel_as_staff_once_it_held_money, entry_fee_cents=500
     ),
-    "staff_preview_playoff": Action(_playoff_preview, stage="groups_finished"),
-    "staff_check_playoff": Action(_playoff_check, stage="groups_finished"),
-    "staff_build_playoff": Action(_playoff_build, stage="groups_finished"),
-    "staff_reset_playoff": Action(_playoff_reset, stage="playoff_built"),
+    "staff_preview_playoff": Action(_playoff("GET", playoff_url), stage="groups_finished"),
+    "staff_check_playoff": Action(_playoff("POST", playoff_url, "/check"), stage="groups_finished"),
+    "staff_build_playoff": Action(_playoff("POST", playoff_url), stage="groups_finished"),
+    "staff_reset_playoff": Action(_playoff("DELETE", playoff_url), stage="playoff_built"),
 }
 
 
