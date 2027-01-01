@@ -19,6 +19,7 @@ from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
+from app.services import staff_changes
 
 # Playoff seeding of a Groups + Double Elimination bracket (spec #159, ADR backend-0005): worked
 # out from the final group standings, outside the bracket engine, and confirmed by whoever runs it.
@@ -262,9 +263,10 @@ async def build_playoff(
     proposal anywhere but among tied entrants
     """
 
-    event, bracket, rows, groups = await _finished_groups(
+    acting, bracket, rows, groups = await _finished_groups(
         user_id, public_id, "build_playoff", db, lock=True
     )
+    event = acting.event
     winners, losers = _confirmed_seeds(groups, body)
     db.add_all(
         BracketPlayoffSeeds(
@@ -276,6 +278,7 @@ async def build_playoff(
     await db.flush()
     await bsync.sync(event, bracket, db, rows)
     bsync.link_matches(engine.match_links(bracket.format, len(winners), len(losers)), rows)
+    await staff_changes.record_on_bracket(acting, "event_playoff_build", db)
     await db.commit()
     return event
 
@@ -293,9 +296,10 @@ async def reset_playoff(user_id: str, public_id: str, db: AsyncSession) -> Brack
     playoff bracket isn't built or a playoff match has a result
     """
 
-    event, bracket, _ = await _group_stage_bracket(
+    acting, bracket, _ = await _group_stage_bracket(
         user_id, public_id, "reset_playoff", db, lock=True
     )
+    event = acting.event
     if await bsync.playoff_seeds_of(bracket, db) is None:
         raise HTTPException(status_code=409, detail="The playoff bracket isn't built.")
     rows = await bsync.match_rows(bracket, db, lock=True)
@@ -313,6 +317,7 @@ async def reset_playoff(user_id: str, public_id: str, db: AsyncSession) -> Brack
         delete(BracketPlayoffSeeds).where(BracketPlayoffSeeds.bracket_id == bracket.id)
     )
     await bsync.sync(event, bracket, db, rows)
+    await staff_changes.record_on_bracket(acting, "event_playoff_reset", db)
     await db.commit()
     return event
 
@@ -362,7 +367,7 @@ def _only_ties_moved(proposal: PlayoffProposal, winners: list[str], losers: list
 
 
 class FinishedGroupStage(NamedTuple):
-    event: BracketEvents
+    acting: permissions.ActingOn
     bracket: Brackets
     rows: list[BracketMatches]
     groups: list[engine.Group]
@@ -380,7 +385,7 @@ async def _finished_groups(
     every group match has a result and before its playoff bracket is built.
     """
 
-    event, bracket, group_count = await _group_stage_bracket(user_id, public_id, action, db, lock)
+    acting, bracket, group_count = await _group_stage_bracket(user_id, public_id, action, db, lock)
     if await bsync.playoff_seeds_of(bracket, db) is not None:
         raise HTTPException(status_code=409, detail="The playoff bracket is already built.")
     seeds = await bsync.seeds_of(bracket, db)
@@ -396,12 +401,12 @@ async def _finished_groups(
             status_code=409,
             detail="The playoff bracket is seeded once every group match has a result.",
         )
-    return FinishedGroupStage(event, bracket, rows, groups)
+    return FinishedGroupStage(acting, bracket, rows, groups)
 
 
 async def _group_stage_bracket(
     user_id: str, public_id: str, action: lifecycle.BracketAction, db: AsyncSession, lock: bool
-) -> tuple[BracketEvents, Brackets, int]:
+) -> tuple[permissions.ActingOn, Brackets, int]:
     """
     A listed LAN's published Groups + Double Elimination bracket (row-locked when lock = True)
     and its group count, or 404 / 409 as playoff_preview; the action's refusal unless the account
@@ -411,8 +416,8 @@ async def _group_stage_bracket(
     event = await access.event_by_public_id(public_id, db, lock=lock)
     if not access.is_listed_lan_bracket(event):
         raise HTTPException(status_code=404, detail="No listed LAN bracket has this id.")
-    await permissions.require_on(user_id, event, action, db)
+    actor = await permissions.require_on(user_id, event, action, db)
     if not engine.has_group_stage(event.format) or event.group_count is None:
         raise HTTPException(status_code=409, detail="This bracket has no group stage.")
-    allowed = await lifecycle.require(action, event, db, lock=False)
-    return event, lifecycle.bracket_for(action, allowed.bracket), event.group_count
+    acting = await permissions.require_on_bracket(actor, event, action, db, lock=False)
+    return acting, lifecycle.bracket_for(action, acting.bracket), event.group_count

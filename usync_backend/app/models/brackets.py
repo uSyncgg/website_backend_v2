@@ -148,7 +148,8 @@ NotificationType = Literal[
 ]
 
 # Every field any notification type uses. Each one sets only some of them. Those about a listed event
-# also have its event_path, except event_deleted, as its page is gone.
+# also have its event_path, except event_deleted, as its page is gone, and a staff_changed_event about
+# its bracket, which links to the bracket.
 NotificationData = TypedDict(
     "NotificationData",
     {
