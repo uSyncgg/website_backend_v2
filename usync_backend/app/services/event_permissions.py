@@ -372,6 +372,7 @@ RULES: dict[Action, Rule] = {
     "see_event_claims": Rule(STAFF, STAFF_ONLY),
     "approve_event_claim": _reviewing_claim(),
     "reject_event_claim": _reviewing_claim(),
+    "undo_event_claim": _reviewing_claim(),
     **ENTRANT_RULES,
     "create_listed_bracket": Rule(OWNER | STAFF, STAFF_ONLY),
     "see_listed_bracket_entrants": _running_listed_bracket(),
@@ -949,16 +950,21 @@ async def require_on_invite(
     one, so its id tells a stranger nothing.
     """
 
-    invite = await db.scalar(
+    pending = (
         select(BracketEventAdmins)
         .where(BracketEventAdmins.id == invite_id)
         .where(BracketEventAdmins.status == "pending")
     )
+    invite = await db.scalar(pending)
     if invite is None:
         _refuse_unrelated(None, action)
     query = select(BracketEvents).where(BracketEvents.id == invite.event_id)
     if lock:
-        [event] = await lock_events(query, db)
+        events = await lock_events(query, db)
+        # It can have been cancelled, or the whole event deleted, while this waited for the lock.
+        if not events or await db.scalar(pending) is None:
+            _refuse_unrelated(None, action)
+        [event] = events
     else:
         event = (await db.execute(query)).scalar_one()
     invitee = await _as_invitee(await actor_for(user_id, event, db), invite, db)

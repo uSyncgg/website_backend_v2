@@ -5,22 +5,25 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, Tuple, and_, func, literal, select, tuple_
+from sqlalchemy import ColumnElement, Tuple, and_, delete, func, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from supabase import AsyncClient
 
 from app.core import clock
 from app.core.dependencies import AfterCommit, LoginClaims
 from app.core.errors import Conflict, DomainError, NotFound
+from app.models.brackets import BracketEventAdmins, BracketEvents
 from app.models.event_claims import EventClaims
-from app.models.host_data import Events
+from app.models.host_data import Events, LanEvents
 from app.models.users import Profiles, UsersParent
 from app.schemas.claim_review import (
     ClaimedDivisionOut,
     ClaimedListingOut,
     ClaimsOnListingOut,
     ClaimsToReviewOut,
+    ClaimToUndoOut,
     EventClaimToReviewOut,
+    ListingToTakeBackOut,
 )
 from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
@@ -32,16 +35,20 @@ from app.services.claim_outcomes import (
     send_after_commit,
     tell_approved,
     tell_rejected,
+    tell_undone,
 )
 from app.services.claimed_divisions import (
     ClaimedDivision,
     PickedDivisions,
+    divisions_from,
     divisions_of,
     hold_owner,
+    picked_from,
     require_unchanged,
 )
 from app.services.claimed_listings import ClaimedListing, claimed_listings
-from app.services.event_identity import ClaimedOwner, give_owner, lock_listings
+from app.services.event_identity import ClaimedOwner, give_owner, lock_listings, remove_owner
+from app.services.event_images import images_out
 from app.services.naming import profile_summary
 from app.services.paging import TimeAndId, read_page
 from app.services.proof_pictures import sign_link
@@ -257,6 +264,9 @@ async def _claim_view(
             "cant_reject_reason": await _cant_reject_reason(claim, listing, actor, db)
             if is_waiting
             else None,
+            "cant_undo_reason": await _cant_undo_reason(claim, listing, actor, db)
+            if row.status == "approved"
+            else None,
             "loses_badge": loses_badge,
             "loses_header_image": loses_badge and listing.shows_own_header,
             "divisions": [_division_view(division, claim) for division in divisions],
@@ -279,6 +289,16 @@ async def _cant_reject_reason(
 ) -> str | None:
     try:
         await _require_reviewable(claim, listing, actor, "reject_event_claim", db, lock=False)
+    except DomainError as refused:
+        return refused.message
+    return None
+
+
+async def _cant_undo_reason(
+    claim: _Claim, listing: ClaimedListing, actor: permissions.Actor, db: AsyncSession
+) -> str | None:
+    try:
+        await _require_undoable(claim, listing, actor, db, lock=False)
     except DomainError as refused:
         return refused.message
     return None
@@ -539,6 +559,183 @@ async def _reject_waiting(
         _reject(claim, listings[claim.event_id], email_of[claim.account_id], reason_for_host, db)
         for claim in claims
     ]
+
+
+# ---- undoing an approval ------------------------------------------------------------------
+
+
+async def claim_to_undo(staff_id: str, claim_id: uuid.UUID, db: AsyncSession) -> ClaimToUndoOut:
+    """What undo_claim would take back, as it is now. Refused as undoing it would be."""
+
+    claims = await _claims(EventClaims.id == claim_id, db)
+    if not claims:
+        raise NotFound(_CLAIM_GONE)
+    [claim] = claims
+    listing = (await claimed_listings([claim.row.event_id], db))[claim.row.event_id]
+    actor = await permissions.actor_on_whole(staff_id, listing.target, db)
+    await _require_undoable(claim, listing, actor, db, lock=False)
+    divisions = await divisions_from(claim.row, db)
+    # Divisions are leagues, which have no address.
+    lan = await db.get(LanEvents, listing.event.id)
+    return ClaimToUndoOut(
+        listing=_listing_view(listing),
+        images=images_out(listing.own_images),
+        location=lan.location if lan else None,
+        address=lan.typed_address if lan else None,
+        divisions=[
+            ListingToTakeBackOut(
+                listing=_listing_view(division),
+                images=images_out(division.own_images),
+                location=None,
+                address=None,
+            )
+            for division in divisions
+        ],
+    )
+
+
+async def undo_claim(
+    staff: LoginClaims,
+    claim_id: uuid.UUID,
+    reason_for_host: str,
+    picked: PickedDivisions,
+    db: AsyncSession,
+    after_commit: AfterCommit,
+) -> None:
+    """
+    Takes the listing, and the divisions picked with it, back from the host whose claim was approved,
+    and removes everyone invited to help run its bracket. Nothing else about it is rolled back. Refused
+    with what GET gives as the claim's cantUndoReason, or if the divisions the host got from it changed
+    since staff saw them.
+
+    ::param reason_for_host the host reads it
+    """
+
+    claim, listing = await _lock_to_review(claim_id, db, with_listings=picked.shown)
+    actor = await permissions.actor_on_whole(staff["sub"], listing.target, db)
+    await _require_undoable(claim, listing, actor, db, lock=True)
+    taken_back = [listing, *await picked_from(claim.row, picked, db)]
+    event_ids = [each.event.id for each in taken_back]
+    await remove_owner(event_ids, db)
+    removed_admins = await _remove_event_admins(event_ids, db)
+    await _revoke_claims_on(event_ids, claim.account.id, reason_for_host, db)
+    log_staff_action(
+        db,
+        staff,
+        "event_claim_undo",
+        {
+            "claim_id": str(claim_id),
+            "event_id": listing.target.public_id,
+            "event_name": listing.name,
+            "account_id": str(claim.account.id),
+            "reason": reason_for_host,
+            "event_admins_removed": ", ".join(removed_admins),
+            **_picked_in_log(picked),
+        },
+    )
+    email = tell_undone(claim.row, listing, claim.account.email, reason_for_host, db)
+    await db.commit()
+    after_commit.listing_caches.clear()
+    send_after_commit([email], after_commit)
+
+
+async def _remove_event_admins(event_ids: Collection[uuid.UUID], db: AsyncSession) -> list[str]:
+    """
+    Removes the event admins and pending invites of the events' brackets, which the caller has locked.
+    A listed LAN's bracket has no match chats they could still be in.
+
+    ::return their usernames
+    """
+
+    removed = await db.scalars(
+        delete(BracketEventAdmins)
+        .where(
+            BracketEventAdmins.event_id.in_(
+                select(BracketEvents.id).where(BracketEvents.event_id.in_(event_ids))
+            )
+        )
+        .returning(BracketEventAdmins.profile_id)
+    )
+    names = await db.scalars(
+        select(Profiles.username).where(Profiles.id.in_(removed.all())).order_by(Profiles.username)
+    )
+    return list(names)
+
+
+async def _revoke_claims_on(
+    event_ids: Collection[uuid.UUID], account_id: uuid.UUID, reason_for_host: str, db: AsyncSession
+) -> None:
+    """
+    The claim that's undone, and the host's own approved ones on divisions that go with it
+    (_approve_own_claims_on).
+    """
+
+    claims = await db.scalars(
+        select(EventClaims)
+        .where(
+            EventClaims.status == "approved",
+            EventClaims.account_id == account_id,
+            EventClaims.event_id.in_(event_ids),
+        )
+        .order_by(EventClaims.id)
+        .with_for_update()
+    )
+    for claim in claims:
+        # When it was reviewed stays, as that decides when its proof picture is deleted.
+        claim.status = "revoked"
+        claim.reason_for_host = reason_for_host
+
+
+async def _require_undoable(
+    claim: _Claim,
+    listing: ClaimedListing,
+    actor: permissions.Actor,
+    db: AsyncSession,
+    *,
+    lock: bool,
+) -> None:
+    """
+    The one rule for undoing an approval: who may, when, and only if this claim is where the listing's
+    owner came from.
+
+    ::param lock as _require_reviewable
+    """
+
+    reviewer = permissions.reviewing_claim_of(actor, claim.account.id)
+    permissions.require(reviewer, "undo_event_claim")
+    if claim.row.status == "revoked":
+        raise Conflict("This claim's approval has already been undone.")
+    if claim.row.status != "approved":
+        raise Conflict("This claim wasn't approved, so there's nothing to undo.")
+    await permissions.require_on_whole(reviewer, listing.target, "undo_event_claim", db, lock=lock)
+    event = listing.event
+    if event.approved_claim_id == claim.row.id:
+        return
+    if event.user_id is None:
+        raise Conflict("Nobody owns this listing any more, so there's nothing to undo.")
+    parents_claim = await _claim_it_came_with(event, claim.account.id, db)
+    if parents_claim is not None:
+        parent = (await claimed_listings([parents_claim.event_id], db))[parents_claim.event_id]
+        raise Conflict(
+            f"This host got it with their claim on {parent.name}, so it can only be taken back by "
+            "undoing that one."
+        )
+    raise Conflict("This listing's owner didn't come from this claim, so it can't be undone.")
+
+
+async def _claim_it_came_with(
+    event: Events, account_id: uuid.UUID, db: AsyncSession
+) -> EventClaims | None:
+    """The account's claim on the event's League Parent, if that's what made them its owner."""
+
+    if event.approved_claim_id is None:
+        return None
+    approved = await db.get_one(EventClaims, event.approved_claim_id)
+    is_theirs = approved.account_id == account_id and approved.event_id != event.id
+    return approved if is_theirs else None
+
+
+# ---- what every review starts with ---------------------------------------------------------
 
 
 async def _lock_to_review(

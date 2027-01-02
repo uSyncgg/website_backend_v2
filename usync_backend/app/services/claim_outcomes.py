@@ -92,6 +92,33 @@ def tell_rejected(
     )
 
 
+def tell_undone(
+    claim: EventClaims, listing: ClaimedListing, email: str, reason_for_host: str, db: AsyncSession
+) -> OutcomeEmail:
+    """tell_approved, for an approval that was undone, once for a claim too."""
+
+    notify(
+        db,
+        [claim.account_id],
+        "event_claim_undone",
+        {**_about(listing), "reason": reason_for_host},
+    )
+    undone = (
+        f"uSync staff undid the approval of your claim for {listing.name}, so you don't own it on "
+        "uSync any more."
+    )
+    return OutcomeEmail(
+        to=email,
+        subject=f"You no longer own {listing.name} on uSync",
+        paragraphs=[
+            undone,
+            reason_for_host,
+            f"You can claim it again from its page. If you think this is a mistake, {CONTACT_USYNC}.",
+        ],
+        link=_link(listing),
+    )
+
+
 def send_after_commit(emails: Sequence[OutcomeEmail], after_commit: AfterCommit) -> None:
     """Call it once the change is committed. Sent after the response, and a failure is only logged."""
 

@@ -60,6 +60,18 @@ async def store_claim(event_id: uuid.UUID, host: Account) -> uuid.UUID:
     return claim.id
 
 
+async def store_approved_claim(event_id: uuid.UUID, host: Account) -> uuid.UUID:
+    """store_claim, approved, so the host owns the listing because of it."""
+
+    claim_id = await store_claim(event_id, host)
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(EventClaims, claim_id)).status = "approved"
+    await change_event(
+        event_id, user_id=host.id, host_profile_id=host.profile_id, approved_claim_id=claim_id
+    )
+    return claim_id
+
+
 async def backdate_claim(claim_id: str, *, days: int) -> None:
     """Moves when the claim was filed, and reviewed if it was, that much further back."""
 
@@ -87,10 +99,7 @@ async def approve(
 
     body: dict[str, object] = {"staffNote": note}
     if included is not None:
-        body["divisions"] = {
-            "included": [str(event_id) for event_id in included],
-            "leftOut": [str(event_id) for event_id in left_out],
-        }
+        body["divisions"] = _picked(included, left_out)
     return await client.post(f"{CLAIMS}/{claim_id}/approve", json=body, headers=staff.headers)
 
 
@@ -142,6 +151,44 @@ async def rejected(
 ) -> None:
     response = await reject(client, claim_id, staff, **fields)
     assert response.status_code == 204, response.text
+
+
+async def undo(
+    client: httpx.AsyncClient,
+    claim_id: object,
+    staff: Account,
+    *,
+    reason: str = "You don't run this event.",
+    included: Sequence[object] | None = None,
+    left_out: Sequence[object] = (),
+) -> httpx.Response:
+    """
+    Undoes an approved claim. ::param included the divisions to take back with their League Parent, as
+    for approve
+    """
+
+    body: dict[str, object] = {"reasonForHost": reason}
+    if included is not None:
+        body["divisions"] = _picked(included, left_out)
+    return await client.post(f"{CLAIMS}/{claim_id}/undo", json=body, headers=staff.headers)
+
+
+async def undone(client: httpx.AsyncClient, claim_id: object, staff: Account) -> None:
+    response = await undo(client, claim_id, staff)
+    assert response.status_code == 204, response.text
+
+
+async def to_undo(client: httpx.AsyncClient, claim_id: object, staff: Account) -> httpx.Response:
+    """What undoing the claim would take back."""
+
+    return await client.get(f"{CLAIMS}/{claim_id}/undo", headers=staff.headers)
+
+
+def _picked(included: Sequence[object], left_out: Sequence[object]) -> dict[str, list[str]]:
+    return {
+        "included": [str(event_id) for event_id in included],
+        "leftOut": [str(event_id) for event_id in left_out],
+    }
 
 
 def emails_to(fake_resend: FakeResend, account: Account) -> list[dict[str, Any]]:

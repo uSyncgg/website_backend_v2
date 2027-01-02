@@ -17,7 +17,7 @@ from app.services.event_identity import ClaimedOwner
 from app.services.listed_leagues import listed_leagues
 
 # The League Divisions that come with an Event Claim on their League Parent (GLOSSARY.md): those it has
-# when the claim is approved, and those that join it later.
+# when the claim is approved, those that join it later, and what of them uSync staff take back.
 
 
 @dataclass(frozen=True)
@@ -34,7 +34,7 @@ class ClaimedDivision:
 
 @dataclass(frozen=True)
 class PickedDivisions:
-    """Which of a parent's divisions without an owner staff give away, out of all they were shown."""
+    """Which divisions staff give away with their parent, or take back, out of all they were shown."""
 
     included: Sequence[uuid.UUID] = ()
     left_out: Sequence[uuid.UUID] = ()
@@ -117,12 +117,52 @@ async def require_unchanged(
         for division in divisions
         if not division.has_owner
     }
+    _require_all_shown(picked, ownerless)
+    return [ownerless[event_id] for event_id in picked.included]
+
+
+def _require_all_shown(picked: PickedDivisions, divisions: Collection[uuid.UUID]) -> None:
     # As lists, so one that's both included and left out is refused too.
-    if sorted(picked.shown) != sorted(ownerless):
+    if sorted(picked.shown) != sorted(divisions):
         raise Conflict(
             "This league's divisions have changed since you opened the claim. Check them again."
         )
-    return [ownerless[event_id] for event_id in picked.included]
+
+
+async def divisions_from(claim: EventClaims, db: AsyncSession) -> list[ClaimedListing]:
+    """
+    The listed divisions, by name, that the claimant owns because of this approved claim on their
+    parent: given with it or joined later, cancelled ones and those that left the parent included.
+    """
+
+    ids = (
+        await db.scalars(
+            select(Events.id)
+            .where(
+                Events.approved_claim_id == claim.id,
+                Events.id != claim.event_id,
+                Events.hosting == "listed",
+            )
+            .order_by(Events.name, Events.id)
+        )
+    ).all()
+    listings = await claimed_listings(ids, db)
+    return [listings[event_id] for event_id in ids]
+
+
+async def picked_from(
+    claim: EventClaims, picked: PickedDivisions, db: AsyncSession
+) -> list[ClaimedListing]:
+    """
+    Refused unless staff were shown exactly what divisions_from gives now. The caller has called
+    hold_owner for the parent, so none can join it, and then locked `picked.shown` with it.
+
+    ::return the included ones
+    """
+
+    divisions = {division.event.id: division for division in await divisions_from(claim, db)}
+    _require_all_shown(picked, divisions)
+    return [divisions[event_id] for event_id in picked.included]
 
 
 async def hold_owner(listing_id: uuid.UUID, db: AsyncSession) -> None:

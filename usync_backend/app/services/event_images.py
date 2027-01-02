@@ -11,7 +11,7 @@ from supabase import AsyncClient
 
 from app.core.dependencies import AfterCommit
 from app.core.settings import required_setting
-from app.models.host_data import Events, LeagueParentEvents
+from app.models.host_data import Events, LeagueParentEvents, ListedEvent
 from app.schemas.event_images import OwnImagesOut
 from app.services.images import moderate_image, read_image_upload, remove_images, store_image
 
@@ -95,7 +95,7 @@ def loses_header_unverified(event: Events) -> bool:
     return event.is_verified and "header" in own_images(event)
 
 
-def own_images(event: Events | LeagueParentEvents) -> dict[EventImage, str]:
+def own_images(event: Events | ListedEvent) -> dict[EventImage, str]:
     """
     The images the event has instead of uSync's defaults, uploaded or linked by uSync. A header is
     included even if the event isn't verified, so doesn't show it.
