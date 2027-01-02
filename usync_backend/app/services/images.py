@@ -145,3 +145,14 @@ async def remove_images(bucket: str, paths: list[str], supabase: AsyncClient) ->
         logger.exception("Failed to remove %s from %s", paths, bucket)
         return False
     return True
+
+
+async def remove_folder(bucket: str, folder: str, supabase: AsyncClient) -> None:
+    """Every file in a folder of the bucket. Best effort, as remove_images."""
+
+    try:
+        files = await supabase.storage.from_(bucket).list(folder)
+    except Exception:
+        logger.exception("Failed to list %s in %s", folder, bucket)
+        return
+    await remove_images(bucket, [f"{folder}/{file['name']}" for file in files], supabase)
