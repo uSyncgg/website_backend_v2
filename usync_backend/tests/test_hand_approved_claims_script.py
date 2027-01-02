@@ -1,18 +1,23 @@
 import os
+import pty
 import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Iterator
-from contextlib import closing
+from collections.abc import Iterator, Mapping
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx
 import pytest
+from sqlalchemy import make_url
 
+from scripts.record_hand_approved_claims import names_the_database
 from tests.support.accounts import create_staff
 from tests.support.claim_review import to_undo, undo
-from tests.support.local_database import BACKEND_DIR, connect
+from tests.support.local_database import APP_URL, BACKEND_DIR, connect
 from tests.support.migration_events import add_host, add_listed_lan, game_id
 from tests.support.migrations import MigrationDatabase, Row, database_at
 from tests.support.old_listings import OLD_PARENT, OLD_PLATFORM
@@ -22,6 +27,17 @@ from tests.support.responses import json_object
 # reviewing Event Claims.
 
 BEFORE = "d7f1a4c86e35"
+DIVISIONS_TO_SETTLE = "Left alone: divisions that may have come with their League Parent's claim"
+SETTINGS = {"ASYNC_SUPABASE_CONNECTION_URL": APP_URL}
+# Nothing answers there.
+OTHER_DATABASE = "postgresql+asyncpg://postgres:postgres@127.0.0.1:1/elsewhere"
+# None of the app's other settings, so the script can't need one its --env-file may not have. The last
+# one is only in case the script forgets it: no test may ever read .env.
+SHELL = {
+    "PATH": os.environ["PATH"],
+    "ASYNC_SUPABASE_CONNECTION_URL": OTHER_DATABASE,
+    "PYTHON_DOTENV_DISABLED": "1",
+}
 SCRIPT = BACKEND_DIR / "scripts" / "record_hand_approved_claims.py"
 
 
@@ -121,25 +137,56 @@ def claim_row(database: MigrationDatabase, claim_id: uuid.UUID) -> Row:
     return claim
 
 
-def start(*arguments: str) -> subprocess.Popen[str]:
-    # The tests' settings are in os.environ, so it can only reach this run's own database.
-    return subprocess.Popen(
-        [sys.executable, str(SCRIPT), *arguments],
-        cwd=BACKEND_DIR,
-        env=os.environ,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+@contextmanager
+def started(
+    *arguments: str, types: str | None = "postgres", settings: Mapping[str, str] = SETTINGS
+) -> Iterator[subprocess.Popen[str]]:
+    """
+    The script with these settings in its --env-file, and another database in the shell.
+
+    ::param types what's typed in its terminal, None for no terminal
+    """
+
+    terminal, script_side = pty.openpty()
+    try:
+        with TemporaryDirectory() as folder:
+            env_file = Path(folder) / "env"
+            env_file.write_text("".join(f"{name}={value}\n" for name, value in settings.items()))
+            if types is not None:
+                os.write(terminal, f"{types}\n".encode())
+            with subprocess.Popen(
+                [sys.executable, str(SCRIPT), "--env-file", str(env_file), *arguments],
+                cwd=BACKEND_DIR,
+                env=SHELL,
+                stdin=script_side if types is not None else subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            ) as process:
+                yield process
+    finally:
+        os.close(terminal)
+        os.close(script_side)
 
 
 def run_script(*arguments: str) -> str:
     """What it printed."""
 
-    process = start(*arguments)
-    printed, errors = process.communicate(timeout=60)
+    with started(*arguments) as process:
+        printed, errors = process.communicate(timeout=60)
     assert process.returncode == 0, errors
     return printed
+
+
+def refused_run(
+    *arguments: str, types: str | None = "postgres", settings: Mapping[str, str] = SETTINGS
+) -> tuple[str, str]:
+    """What it printed, and its error."""
+
+    with started(*arguments, types=types, settings=settings) as process:
+        printed, errors = process.communicate(timeout=60)
+    assert process.returncode == 1, printed
+    return printed, errors
 
 
 def wait_until_blocked(database: MigrationDatabase) -> None:
@@ -492,12 +539,205 @@ def test_nothing_is_written_if_a_listing_changes_meanwhile(database: MigrationDa
     with closing(connect()) as connection, connection.cursor() as cursor:
         connection.autocommit = False
         cursor.execute("UPDATE public.events SET user_id = NULL WHERE id = %s", [second])
-        script = start("--write")
-        wait_until_blocked(database)
-        connection.commit()
-        before = database.snapshot()
-        _, errors = script.communicate(timeout=60)
+        with started("--write") as script:
+            wait_until_blocked(database)
+            connection.commit()
+            before = database.snapshot()
+            _, errors = script.communicate(timeout=60)
 
     assert script.returncode == 1
     assert "Nothing was written. Run it again." in errors
     assert database.snapshot() == before
+
+
+def test_a_division_waits_while_its_parents_claim_isnt_settled(database: MigrationDatabase):
+    profile_id, account_id = add_host(database)
+    parent = add_other(database, "league_parent_events", owner=account_id, name="Scholars League")
+    division = add_league(database, "Given", group="Scholars League", user_id=account_id)
+    approved = add_claim(database, parent, account_id, "approved", reviewed_at=datetime.now(UTC))
+    spare = add_claim(database, parent, account_id)
+    database.upgrade("head")
+
+    [waiting] = section(run_script("--write"), DIVISIONS_TO_SETTLE)
+    assert str(division) in waiting
+    assert came_from(database, division) == (account_id, None, None)
+
+    database.execute(
+        "UPDATE public.event_claims SET status = 'rejected', reviewed_at = now() WHERE id = %s",
+        [spare],
+    )
+    assert section(run_script("--write"), DIVISIONS_TO_SETTLE) == []
+    assert came_from(database, parent) == (account_id, profile_id, approved)
+    assert came_from(database, division) == (account_id, profile_id, approved)
+
+
+def test_a_division_settled_after_its_parent_still_comes_with_the_parents_claim(
+    database: MigrationDatabase,
+):
+    profile_id, account_id = add_host(database)
+    parent = add_other(database, "league_parent_events", owner=account_id, name="Scholars League")
+    division = add_league(database, "Given", group="Scholars League", user_id=account_id)
+    parents_claim = add_claim(database, parent, account_id)
+    for status in ("pending", "approved"):
+        add_claim(database, division, account_id, status, reviewed_at=datetime.now(UTC))
+    database.upgrade("head")
+
+    run_script("--write")
+    assert came_from(database, parent) == (account_id, profile_id, parents_claim)
+    assert came_from(database, division) == (account_id, None, None)
+
+    database.execute(
+        "UPDATE public.event_claims SET status = 'rejected' WHERE event_id = %s", [division]
+    )
+    run_script("--write")
+    assert came_from(database, division) == (account_id, profile_id, parents_claim)
+
+
+async def test_undoing_a_parents_claim_offers_a_cancelled_division_too(
+    database: MigrationDatabase, client: httpx.AsyncClient
+):
+    _, account_id = add_host(database)
+    parent = add_other(database, "league_parent_events", owner=account_id, name="Scholars League")
+    division = add_league(
+        database,
+        "Given",
+        group="Scholars League",
+        user_id=account_id,
+        cancelled_at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    parents_claim = add_claim(database, parent, account_id)
+    database.upgrade("head")
+
+    run_script("--write")
+
+    to_take_back = json_object(await to_undo(client, parents_claim, await create_staff()))
+    assert [each["listing"]["eventId"] for each in to_take_back["divisions"]] == [str(division)]
+
+
+def test_a_division_its_owner_may_have_posted_is_listed_and_not_linked(
+    database: MigrationDatabase,
+):
+    profile_id, account_id = add_host(database)
+    parent = add_other(database, "league_parent_events", owner=account_id, name="Scholars League")
+    division = add_league(
+        database,
+        "Posted",
+        group="Scholars League",
+        user_id=account_id,
+        host_profile_id=profile_id,
+    )
+    add_claim(database, parent, account_id)
+    database.upgrade("head")
+
+    for _ in range(2):
+        [listed] = section(run_script("--write"), DIVISIONS_TO_SETTLE)
+        assert str(division) in listed
+        assert "its owner may have posted it" in listed
+        assert came_from(database, division) == (account_id, profile_id, None)
+
+
+def test_a_wrong_host_is_reported_even_if_the_owner_has_no_host_profile(
+    database: MigrationDatabase,
+):
+    other_profile_id, _ = add_host(database)
+    account_id = uuid.uuid4()
+    database.insert("users", id=account_id, email="organizer@example.com")
+    lan_id = add_lan(database, "Mismatch", user_id=account_id, host_profile_id=other_profile_id)
+    database.upgrade("head")
+
+    printed = run_script()
+
+    [unexpected] = section(printed, "Left alone: unexpected, look at each")
+    assert str(lan_id) in unexpected
+    assert "shows a host that isn't its owner" in unexpected
+
+
+def test_it_lists_what_gains_a_badge_and_header_image(database: MigrationDatabase):
+    _, verified_id = add_host(database)
+    verify(database, verified_id)
+    header = "https://images.example.com/header.png"
+    both = add_lan(database, "Both", user_id=verified_id, header_img=header)
+    badge = add_lan(database, "Badge", user_id=verified_id)
+    add_lan(database, "Had It", user_id=verified_id, verified=True, header_img=header)
+    # A platform's own Header Image shows already.
+    wager = add_other(database, "wager_events", owner=verified_id, verified=False)
+    database.upgrade("head")
+
+    printed = run_script()
+
+    gaining = section(printed, "Gains a Verified badge")
+    assert len(gaining) == 3
+    for event_id in (both, badge, wager):
+        assert any(str(event_id) in line for line in gaining)
+    [header_too] = section(printed, "Shows its own Header Image from now on")
+    assert str(both) in header_too
+    assert section(printed, "Loses its Verified badge") == []
+
+
+def test_it_prints_no_email_of_anyone_with_a_host_profile(database: MigrationDatabase):
+    _, owner_id = add_host(database)
+    _, other_id = add_host(database)
+    no_profile_id = uuid.uuid4()
+    database.insert("users", id=no_profile_id, email="claimant@example.com")
+    lan_id = add_lan(database, "Frag Fest", user_id=owner_id)
+    for account_id in (owner_id, other_id, no_profile_id):
+        add_claim(database, lan_id, account_id)
+    add_claim(database, lan_id, other_id, "approved")
+    twice = add_lan(database, "Twice", user_id=owner_id)
+    for status in ("pending", "approved"):
+        add_claim(database, twice, owner_id, status)
+    database.upgrade("head")
+
+    printed = run_script()
+
+    assert "@" not in printed
+    # Who it is can still be looked up.
+    assert str(no_profile_id) in printed
+
+
+@pytest.mark.parametrize(
+    "typed", ["elsewhere", "", None], ids=["another", "nothing", "no terminal"]
+)
+def test_nothing_is_written_until_the_database_is_confirmed(
+    database: MigrationDatabase, typed: str | None
+):
+    _, account_id = add_host(database)
+    lan_id = add_lan(database, "Frag Fest", user_id=account_id)
+    add_claim(database, lan_id, account_id)
+    database.upgrade("head")
+    before = database.snapshot()
+
+    printed, errors = refused_run("--write", types=typed)
+
+    assert str(lan_id) in section(printed, "Changes")[0]
+    assert "Nothing was written." in errors
+    assert database.snapshot() == before
+
+
+def test_it_only_takes_the_database_from_its_env_file():
+    """Every other test here has another database in the shell, which the file's wins over."""
+
+    printed, errors = refused_run(settings={"SUPABASE_URL": "https://supabase.invalid"})
+
+    assert printed == ""
+    assert "has no ASYNC_SUPABASE_CONNECTION_URL" in errors
+
+
+@pytest.mark.parametrize(
+    ("url", "typed", "confirmed"),
+    [
+        ("postgres.abcd@pooler.example.com:6543", "postgres.abcd", True),
+        ("postgres.abcd@pooler.example.com:6543", "abcd", True),
+        ("postgres.abcd@pooler.example.com:6543", "postgres", False),
+        ("postgres.abcd@pooler.example.com:6543", "", False),
+        ("postgres@db.abcd.supabase.co:5432", "abcd", True),
+        # Every project's is called that.
+        ("postgres@db.abcd.supabase.co:5432", "postgres", False),
+        ("postgres@127.0.0.1:54322", "postgres", True),
+        ("postgres@127.0.0.1:54322", "", False),
+    ],
+)
+def test_what_confirms_a_database(url: str, typed: str, confirmed: bool):
+    database = make_url(f"postgresql+asyncpg://{url}/postgres")
+
+    assert names_the_database(typed, database) is confirmed
