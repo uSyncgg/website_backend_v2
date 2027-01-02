@@ -2481,12 +2481,11 @@ async def reset_published_bracket(
             if access.is_listed_lan_bracket(event)
             else "A match in this bracket already has a result, so it can't be reset.",
         )
-    as_staff = permissions.only_as_staff(acting.actor, acting.action)
-    if not lifecycle.bracket_published(bracket):
+    if lifecycle.bracket_published(bracket):
+        staff_changes.tell_of_published_reset(acting, db)
+    else:
         await staff_changes.record_on_bracket(acting, "event_draft_reset", db)
-    elif as_staff:
-        # The reset itself writes the audit log (bracket_resets).
-        staff_changes.tell_owner_of_bracket(event, "event_bracket_reset", account["sub"], db)
+    as_staff = permissions.only_as_staff(acting.actor, acting.action)
     await _throw_away_bracket(event, bracket, db, by=ResetBy(account, as_staff))
     return await _event_out(event, account["sub"], db)
 

@@ -116,13 +116,8 @@ async def delete_by_bracket(
         account["sub"], public_id, "delete_listed_bracket", db, lock=True
     )
     await _require_no_bracket_money(acting.event, db)
-    event = acting.event
-    target = EventAndBracket(event.event, event)
-    if await staff_changes.log(acting.actor, acting.action, target, "event_delete", db):
-        await staff_changes.tell_owner(
-            EventAndBracket(event.event, None), "event_bracket_delete", account["sub"], db
-        )
-    await event_identity.delete_brackets([event.id], db)
+    await staff_changes.record_deleted_bracket(acting, db)
+    await event_identity.delete_brackets([acting.event.id], db)
     await db.commit()
 
 
@@ -259,7 +254,7 @@ async def delete_or_disown(
     deleted = await delete_listings(going, db)
     await event_identity.remove_owner({target.event.id for target in leaving} - going, db)
     if profile_id is not None:
-        await event_identity.remove_owner_of_platforms(uuid.UUID(user_id), profile_id, db)
+        await event_identity.remove_owner_of_own_table_listings(uuid.UUID(user_id), profile_id, db)
     return deleted
 
 

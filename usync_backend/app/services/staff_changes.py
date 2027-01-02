@@ -22,7 +22,7 @@ from app.services.notifications import about_bracket, about_event, notify
 #
 # Call these in the change's own transaction, once it's allowed. The caller commits.
 
-# Also what the audit log calls them, except for a deleted bracket (event_deleting).
+# Also what the audit log calls them, except for a deleted bracket (record_deleted_bracket).
 StaffChange = Literal[
     "event_edit",
     "event_delay",
@@ -82,7 +82,7 @@ async def record(
     """
 
     if await log(actor, action, target, change, db, details):
-        await tell_owner(target, change, actor.account_id, db)
+        await _tell_owner(target, change, actor.account_id, db)
 
 
 async def record_edit(
@@ -121,6 +121,27 @@ async def record_created_bracket(
     await _record_on(bracket, acting, "event_bracket_create", db, details)
 
 
+async def record_deleted_bracket(acting: ActingOn, db: AsyncSession) -> None:
+    """record_on_bracket, for a listed LAN's bracket that's about to go, so it links to the LAN."""
+
+    event = acting.event
+    target = EventAndBracket(event.event, event)
+    if await log(acting.actor, acting.action, target, "event_delete", db):
+        await _tell_owner(
+            EventAndBracket(event.event, None),
+            "event_bracket_delete",
+            acting.actor.account_id,
+            db,
+        )
+
+
+def tell_of_published_reset(acting: ActingOn, db: AsyncSession) -> None:
+    """record_on_bracket, for a published bracket's reset, which bracket_resets logs itself."""
+
+    if permissions.only_as_staff(acting.actor, acting.action):
+        _tell_owner_of_bracket(acting.event, "event_bracket_reset", acting.actor.account_id, db)
+
+
 async def _record_on(
     bracket: BracketEvents,
     acting: ActingOn | ActingOnWhole,
@@ -130,7 +151,7 @@ async def _record_on(
 ) -> None:
     target = EventAndBracket(bracket.event, bracket)
     if await log(acting.actor, acting.action, target, change, db, details):
-        tell_owner_of_bracket(bracket, change, acting.actor.account_id, db)
+        _tell_owner_of_bracket(bracket, change, acting.actor.account_id, db)
 
 
 async def log(
@@ -159,12 +180,11 @@ async def log(
     return True
 
 
-async def tell_owner(
+async def _tell_owner(
     target: EventAndBracket, change: StaffChange, staff_id: str | None, db: AsyncSession
 ) -> None:
     """
-    For a staff change that's audit logged elsewhere. Nobody is told if the event has no owner, or
-    its owner is the one who made the change.
+    Nobody is told if the event has no owner, or its owner is the one who made the change.
     """
 
     owner = _owner_to_tell(target.event, staff_id)
@@ -172,10 +192,10 @@ async def tell_owner(
         _tell(owner, change, target.name, await about_event(target, db), db)
 
 
-def tell_owner_of_bracket(
+def _tell_owner_of_bracket(
     bracket: BracketEvents, change: StaffChange, staff_id: str | None, db: AsyncSession
 ) -> None:
-    """tell_owner, linking to the bracket. Once it's deleted, use tell_owner."""
+    """_tell_owner, linking to the bracket, so not for one that's deleted."""
 
     owner = _owner_to_tell(bracket.event, staff_id)
     if owner is not None:

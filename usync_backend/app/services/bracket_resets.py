@@ -4,9 +4,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import LoginClaims
-from app.models.admin import AdminAuditLog
+from app.models.admin import ActionDetails, AdminAuditLog
 from app.models.brackets import BracketEvents
-from app.services.admin_audit import log_staff_action
+from app.services.admin_audit import log_host_action, log_staff_action
 from app.services.event_identity import facts_of
 
 # Throwing a published bracket away leaves nothing in its event's rows to say it was ever Live, so
@@ -33,14 +33,11 @@ class ResetBy:
 def record_published_reset(by: ResetBy, event: BracketEvents, db: AsyncSession) -> None:
     """The caller commits it with the reset."""
 
-    # The log keeps an email after its account is deleted, which is meant for staff, not hosts.
-    account: LoginClaims = by.account if by.as_staff else {"sub": by.account["sub"]}
-    log_staff_action(
-        db,
-        account,
-        _BY_STAFF if by.as_staff else _BY_HOST,
-        {"event_id": event.public_id, "event_name": facts_of(event).name},
-    )
+    details: ActionDetails = {"event_id": event.public_id, "event_name": facts_of(event).name}
+    if by.as_staff:
+        log_staff_action(db, by.account, _BY_STAFF, details)
+    else:
+        log_host_action(db, by.account["sub"], _BY_HOST, details)
 
 
 async def had_published_reset(event: BracketEvents, db: AsyncSession) -> bool:

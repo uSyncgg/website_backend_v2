@@ -627,7 +627,7 @@ async def remove_owner(event_ids: Collection[uuid.UUID], db: AsyncSession) -> No
     await _without_owner(Events.id.in_(event_ids), db)
 
 
-async def remove_owner_of_platforms(
+async def remove_owner_of_own_table_listings(
     account_id: uuid.UUID, profile_id: uuid.UUID, db: AsyncSession
 ) -> None:
     """

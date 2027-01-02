@@ -26,11 +26,23 @@ def log_staff_action(
 ) -> None:
     """Adds what uSync staff did to the admin audit log. The caller commits it with the change."""
 
+    _log(db, staff["sub"], staff.get("email") or "", action, details)
+
+
+def log_host_action(db: AsyncSession, account_id: str, action: str, details: ActionDetails) -> None:
+    """
+    log_staff_action, for the little a host does that has to be on record. Without their email, which
+    the log would keep after their account is deleted.
+    """
+
+    _log(db, account_id, "", action, details)
+
+
+def _log(
+    db: AsyncSession, account_id: str, email: str, action: str, details: ActionDetails
+) -> None:
     db.add(
         AdminAuditLog(
-            admin_id=uuid.UUID(staff["sub"]),
-            admin_email=staff.get("email") or "",
-            action=action,
-            details=details,
+            admin_id=uuid.UUID(account_id), admin_email=email, action=action, details=details
         )
     )
