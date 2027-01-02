@@ -224,7 +224,7 @@ def _listing_view(listing: ClaimedListing) -> ClaimedListingOut:
 
 
 def _division_view(division: ClaimedDivision, claim: _Claim) -> ClaimedDivisionOut:
-    loses_badge = not division.has_owner and _would_lose_badge(division.listing, claim)
+    loses_badge = not division.has_owner and division.listing.loses_badge_with(claim.account)
     return ClaimedDivisionOut(
         listing=_listing_view(division.listing),
         has_owner=division.has_owner,
@@ -232,10 +232,6 @@ def _division_view(division: ClaimedDivision, claim: _Claim) -> ClaimedDivisionO
         loses_badge=loses_badge,
         loses_header_image=loses_badge and division.listing.shows_own_header,
     )
-
-
-def _would_lose_badge(listing: ClaimedListing, claim: _Claim) -> bool:
-    return listing.is_verified and not claim.account.verified
 
 
 async def _claim_view(
@@ -247,7 +243,7 @@ async def _claim_view(
 ) -> EventClaimToReviewOut:
     row = claim.row
     is_waiting = row.status == "pending"
-    loses_badge = is_waiting and _would_lose_badge(listing, claim)
+    loses_badge = is_waiting and listing.loses_badge_with(claim.account)
     return EventClaimToReviewOut.model_validate(
         {
             "id": row.id,
