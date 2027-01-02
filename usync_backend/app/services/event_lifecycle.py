@@ -719,6 +719,12 @@ def _apply[InStage: str](rule: StageRule[InStage], stage: InStage) -> bool:
     return stage in rule.no_op
 
 
+def listed_stage_allows(action: Action, event: Events) -> bool:
+    """Whether a listed event is in a stage that allows the action."""
+
+    return listed_stage_of(event) not in LISTED_STAGE_RULES[action].refused
+
+
 async def require_on_whole(
     action: WholeEventAction, target: EventAndBracket, db: AsyncSession, *, lock: bool
 ) -> bool:

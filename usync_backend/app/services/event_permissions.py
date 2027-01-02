@@ -597,10 +597,11 @@ def delaying(actor: Actor, event: BracketEvents) -> Action:
     """
 
     runs_it = can(actor, "delay") and not only_as_staff(actor, "delay")
-    not_started = (
-        is_listed_lan_bracket(event) and lifecycle.listed_stage_of(event.event) == "upcoming"
-    )
-    if runs_it and not_started:
+    if (
+        runs_it
+        and is_listed_lan_bracket(event)
+        and lifecycle.listed_stage_allows("delay", event.event)
+    ):
         return "delay"
     return "delay_any_lan" if _acts_as_staff(actor, "delay_any_lan", "delay") else "delay"
 
