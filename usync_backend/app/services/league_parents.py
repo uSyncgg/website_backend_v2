@@ -4,7 +4,7 @@ from typing import Literal, TypedDict
 
 from fastapi import UploadFile
 from openai import AsyncOpenAI
-from sqlalchemy import ColumnElement, delete, exists, func, select, update
+from sqlalchemy import ColumnElement, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit, LoginClaims
@@ -16,12 +16,9 @@ from app.models.host_data import Events, LeagueEvents, LeagueParentEvents
 from app.schemas.event_images import OwnImagesOut
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.league_parents import LeagueParentForm, LeagueParentOut, LeagueType
-from app.services import event_images, lookups, proof_pictures
+from app.services import claimed_divisions, event_deleting, event_images, lookups
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action, old_and_new
-from app.services.claim_outcomes import send_after_commit
-from app.services.claim_settling import reject_claims_on_deleted
-from app.services.event_files import EventFiles, delete_event_files
 from app.services.event_identity import league_paths, lock_listings, require_league_path_free
 from app.services.event_images import ChangedImages, EventImage
 from app.services.event_paths import candidate_paths
@@ -115,7 +112,10 @@ async def edit_league_parent(
 async def delete_league_parent(
     staff: LoginClaims, parent_id: uuid.UUID, db: AsyncSession, after_commit: AfterCommit
 ) -> None:
-    """Deletes one without divisions, with its claims and stored files, and tells waiting claimants."""
+    """
+    Deletes one without divisions, with its claims and stored files, and tells waiting claimants.
+    Refused while its claim is still why a league that left it has its owner.
+    """
 
     await _parent_to_manage(staff["sub"], parent_id, db, lock=False)
     # First, as filing and approving a claim on the parent do.
@@ -126,19 +126,12 @@ async def delete_league_parent(
             "This league parent has divisions, so it can't be deleted. Past and cancelled ones "
             "count too."
         )
+    await claimed_divisions.require_claim_gives_nothing_else(parent_id, db)
     log_staff_action(db, staff, "league_parent_delete", _about(parent))
-    files = EventFiles(
-        images=event_images.own_files(parent.id, [parent.banner_img, parent.header_img]),
-        proofs=await proof_pictures.of_events([parent_id], db),
-    )
-    claim_emails = await reject_claims_on_deleted([parent_id], db)
-    await db.delete(parent)
-    await db.flush()
-    await db.execute(delete(Events).where(Events.id == parent_id))
+    deleted = await event_deleting.delete_listings([parent_id], db)
     await db.commit()
     after_commit.listing_caches.clear()
-    send_after_commit(claim_emails, after_commit)
-    await delete_event_files(files, after_commit.supabase)
+    await event_deleting.follow_up(deleted, after_commit)
 
 
 async def parent_to_join(

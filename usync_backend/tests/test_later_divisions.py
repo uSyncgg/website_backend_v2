@@ -19,9 +19,11 @@ from tests.support.claim_review import (
     claim_in,
     filed_claim,
     new_claim,
+    undo,
 )
 from tests.support.fake_resend import FakeResend
 from tests.support.fake_supabase import FakeSupabase
+from tests.support.league_parents import delete_league_parent
 from tests.support.listings import autumn_league
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.notifications import notifications
@@ -166,6 +168,31 @@ async def test_leaving_a_parent_doesnt_change_the_owner(
     assert (await league_page(client))["group"] is None
     await assert_hosted_by(client, parent.host)
     assert await claim_it_came_from(uuid.UUID(league["id"])) == parent.claim_id
+
+
+async def test_a_parent_stays_while_a_league_that_left_it_is_the_owners_through_its_claim(
+    client: httpx.AsyncClient, staff: Account, parent: OwnedParent
+):
+    league = await posted_league(client, staff, leagueParent=str(parent.id))
+    json_object(await edit_listing(client, staff, league["id"], leagueParent=None))
+
+    assert_refused(
+        await delete_league_parent(client, staff, parent.id),
+        409,
+        "This league parent's host also owns Autumn League through their claim on it. Undo that claim "
+        "on the Claims tab first, or there would be no way to take that back.",
+    )
+
+    undoing = await undo(client, parent.claim_id, staff, included=[league["id"]])
+    assert undoing.status_code == 204, undoing.text
+    await assert_hosted_by(client, None)
+    assert (await delete_league_parent(client, staff, parent.id)).status_code == 204
+
+
+async def test_a_parent_whose_claim_covers_nothing_else_can_be_deleted(
+    client: httpx.AsyncClient, staff: Account, parent: OwnedParent
+):
+    assert (await delete_league_parent(client, staff, parent.id)).status_code == 204
 
 
 async def test_editing_a_division_left_out_of_the_claim_doesnt_give_it_away(

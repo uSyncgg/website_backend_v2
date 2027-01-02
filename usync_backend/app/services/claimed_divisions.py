@@ -3,7 +3,7 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import NotNullable, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict
@@ -14,6 +14,7 @@ from app.services.account_lock import lock_account_if_any
 from app.services.claimed_listings import ClaimedListing, claimed_listings
 from app.services.event_identity import ClaimedOwner, hold_owner
 from app.services.listed_leagues import listed_leagues
+from app.services.naming import joined_names
 
 # The League Divisions that come with an Event Claim on their League Parent (GLOSSARY.md): those it has
 # when the claim is approved, those that join it later, and what of them uSync staff take back.
@@ -162,6 +163,32 @@ async def picked_from(
     divisions = {division.event.id: division for division in await divisions_from(claim, db)}
     _require_all_shown(picked, divisions)
     return [divisions[event_id] for event_id in picked.included]
+
+
+async def require_claim_gives_nothing_else(parent_id: uuid.UUID, db: AsyncSession) -> None:
+    """
+    Refuses deleting a League Parent, whose claims go with it, while a league that has left it still
+    has its owner from one. The caller has locked the parent.
+    """
+
+    names = (
+        await db.scalars(
+            select(NotNullable(Events.name))
+            .join(EventClaims, EventClaims.id == Events.approved_claim_id)
+            .where(
+                EventClaims.event_id == parent_id,
+                EventClaims.status == "approved",
+                Events.id != parent_id,
+            )
+            .order_by(Events.name)
+            .limit(5)
+        )
+    ).all()
+    if names:
+        raise Conflict(
+            f"This league parent's host also owns {joined_names(names)} through their claim on it. "
+            "Undo that claim on the Claims tab first, or there would be no way to take that back."
+        )
 
 
 async def owner_of_new_division(parent_id: uuid.UUID, db: AsyncSession) -> ClaimedOwner | None:
