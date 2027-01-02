@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.games import Games
 from app.models.host_data import Events, LeagueParentEvents, ListedEvent, WagerEvents, XpEvents
+from app.models.users import UsersParent
 from app.schemas.event_drafts import DraftEventType
 from app.services.event_identity import EventAndBracket, with_brackets
 from app.services.event_images import EventImage, loses_header_unverified, own_images
@@ -47,6 +48,11 @@ class ClaimedListing:
         """Platforms and League Parents are only changed by uSync, even once they have an owner."""
 
         return self.event.hosting is not None
+
+    def loses_badge_with(self, host: UsersParent) -> bool:
+        """Whether showing this account's profile as its host costs it the Verified badge it has."""
+
+        return self.is_verified and not host.verified
 
 
 async def claimed_listings(

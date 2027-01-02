@@ -595,8 +595,8 @@ class ClaimedOwner:
 
 async def give_owner(listings: Collection[Events], owner: ClaimedOwner, db: AsyncSession) -> None:
     """
-    Gives listings nobody owns to a host, and shows them as its host. The caller has locked the
-    account and then the listings, and checked that they have no owner.
+    Gives listings to a host, and shows them as its host. The caller has locked the account and then
+    the listings, and checked that nobody else owns them.
     """
 
     for listing in listings:
