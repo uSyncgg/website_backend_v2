@@ -35,14 +35,23 @@ from tests.support.claim_review import (
     claim_in,
     claims_page,
     emails_to,
+    lan_with_bracket,
     new_claim,
     single_listings,
+    store_claim,
 )
 from tests.support.converting import conversion_form, convert
 from tests.support.event_claims import claim_page, file_claim
 from tests.support.event_drafts import LISTED_LAN, draft_of, publish_draft
 from tests.support.fake_resend import FakeResend
 from tests.support.fake_supabase import FakeSupabase
+from tests.support.hosted_events import (
+    accept_invite,
+    add_event_admin_to,
+    admin_invites,
+    event_page,
+    invite_event_admin,
+)
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.notifications import notifications
 from tests.support.own_listings import own_listed
@@ -238,6 +247,30 @@ async def test_the_other_claims_on_the_listing_are_rejected_and_their_hosts_told
     assert (await claim_in(client, staff, elsewhere))["status"] == "pending"
 
 
+@pytest.mark.parametrize("accepts", [True, False], ids=["event admin", "invited"])
+async def test_a_host_who_helped_run_its_bracket_is_only_its_owner_from_then_on(
+    client: httpx.AsyncClient, staff: Account, accepts: bool
+):
+    # Only staff with money access can invite someone to a bracket nobody owns.
+    inviter = await create_staff(can_manage_money=True)
+    event_id, public_id = await lan_with_bracket(client, staff)
+    other_admin = await add_event_admin_to(client, public_id, inviter)
+    claim_id, host = await new_claim(client, event_id)
+    json_object(
+        await invite_event_admin(client, public_id, inviter, await add_player_profile(host))
+    )
+    [invite] = await admin_invites(client, host)
+    if accepts:
+        assert (await accept_invite(client, host, invite["id"])).is_success
+
+    await approved(client, claim_id, staff)
+
+    page = await event_page(client, public_id, host)
+    assert [admin["username"] for admin in page["admins"]] == [other_admin.username]
+    assert (page["isEventOwner"], page["canManage"]) == (True, True)
+    assert await admin_invites(client, host) == []
+
+
 async def test_an_approval_stands_if_its_emails_fail(
     client: httpx.AsyncClient, staff: Account, fake_resend: FakeResend
 ):
@@ -304,9 +337,10 @@ async def test_a_cancelled_event(client: httpx.AsyncClient, staff: Account):
 
 async def test_an_event_that_became_hosted(client: httpx.AsyncClient, staff: Account):
     event_id, owner = await TOURNAMENT.create(client), await create_account("host")
-    claim_id, _ = await new_claim(client, event_id)
     await change_event(event_id, user_id=owner.id)
     json_object(await convert(client, event_id, owner, conversion_form(owner)))
+    # Converting rejects what's waiting, so only one from before it did that still can be.
+    claim_id = str(await store_claim(uuid.UUID(str(event_id)), await create_account("host")))
 
     await assert_cant_approve(
         client, claim_id, staff, 409, "uSync hosts this event now, so it can't be claimed."

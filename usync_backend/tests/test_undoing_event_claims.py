@@ -31,6 +31,7 @@ from tests.support.claim_review import (
     claim_in,
     emails_to,
     filed_claim,
+    lan_with_bracket,
     new_claim,
     rejected,
     to_undo,
@@ -42,17 +43,16 @@ from tests.support.event_claims import claim_page
 from tests.support.fake_resend import FakeResend
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import (
+    accept_invite,
     add_event_admin_to,
     admin_invites,
     event_page,
     invite_event_admin,
 )
-from tests.support.listed_brackets import create_bracket
 from tests.support.listings import autumn_league
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.notifications import notifications
 from tests.support.own_listings import own_listed
-from tests.support.passes import Lan, add_tier
 from tests.support.responses import assert_refused, json_object
 from tests.support.staff_listings import STAFF_LEAGUE, edit_listing, post_listing
 
@@ -239,24 +239,6 @@ async def test_a_listing_with_no_images_or_address_says_so(
 # ---- those running its bracket --------------------------------------------------------------
 
 
-async def lan_with_bracket(client: httpx.AsyncClient, staff: Account) -> tuple[uuid.UUID, str]:
-    """A listed LAN nobody owns. Its id, and its bracket's public id."""
-
-    event_id = uuid.UUID(str(await LAN.create(client)))
-    lan = Lan(event_id, "frag-fest")
-    await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
-    public_id: str = json_object(await create_bracket(client, staff, lan), 201)["public_id"]
-    return event_id, public_id
-
-
-async def accept(client: httpx.AsyncClient, invited: Account, invite_id: str) -> httpx.Response:
-    """Accepts an invite to be an event admin."""
-
-    return await client.post(
-        f"/brackets/admin-invites/{invite_id}", json={"accept": True}, headers=invited.headers
-    )
-
-
 async def test_event_admins_and_invites_go_with_the_owner_and_the_bracket_stays(
     client: httpx.AsyncClient, staff: Account
 ):
@@ -278,7 +260,7 @@ async def test_event_admins_and_invites_go_with_the_owner_and_the_bracket_stays(
         entrants = await client.get(f"/brackets/{public_id}/lan-entrants", headers=account.headers)
         assert_refused(entrants, 403, "Admins only")
     assert await admin_invites(client, invited) == []
-    assert_refused(await accept(client, invited, invite["id"]), 404, "Invite not found.")
+    assert_refused(await accept_invite(client, invited, invite["id"]), 404, "Invite not found.")
     kept = await event_page(client, public_id, staff)
     assert (kept["admins"], kept["isEventOwner"]) == ([], False)
     logged = await logged_details("event_claim_undo", staff)
@@ -297,7 +279,7 @@ async def test_an_invite_accepted_during_the_undo_gives_nothing(
     async with rows_held(select(Events).where(Events.id == event_id)):
         undoing = asyncio.create_task(undo(client, claim_id, staff))
         await requests_waiting(1)
-        accepting = asyncio.create_task(accept(client, invited, invite["id"]))
+        accepting = asyncio.create_task(accept_invite(client, invited, invite["id"]))
         await requests_waiting(2)
 
     assert (await undoing).status_code == 204

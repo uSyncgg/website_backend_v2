@@ -339,6 +339,8 @@ async def approve_claim(
         ),
         db,
     )
+    # The owner can't also be one of its event admins (be_invited_as_event_admin).
+    await _remove_event_admins([listing.event.id], db, only_of=claim.account.id)
     claim.row.status = "approved"
     claim.row.reviewed_at = clock.now()
     claim.row.review_note = staff_note or None
@@ -488,23 +490,29 @@ async def undo_claim(
     send_after_commit([email], after_commit)
 
 
-async def _remove_event_admins(event_ids: Collection[uuid.UUID], db: AsyncSession) -> list[str]:
+async def _remove_event_admins(
+    event_ids: Collection[uuid.UUID], db: AsyncSession, *, only_of: uuid.UUID | None = None
+) -> list[str]:
     """
     Removes the event admins and pending invites of the events' brackets, which the caller has locked.
     A listed LAN's bracket has no match chats they could still be in.
 
+    ::param only_of an account, to leave everyone else's
     ::return their usernames
     """
 
-    removed = await db.scalars(
-        delete(BracketEventAdmins)
-        .where(
-            BracketEventAdmins.event_id.in_(
-                select(BracketEvents.id).where(BracketEvents.event_id.in_(event_ids))
+    removing = delete(BracketEventAdmins).where(
+        BracketEventAdmins.event_id.in_(
+            select(BracketEvents.id).where(BracketEvents.event_id.in_(event_ids))
+        )
+    )
+    if only_of is not None:
+        removing = removing.where(
+            BracketEventAdmins.profile_id.in_(
+                select(Profiles.id).where(Profiles.account_id == only_of)
             )
         )
-        .returning(BracketEventAdmins.profile_id)
-    )
+    removed = await db.scalars(removing.returning(BracketEventAdmins.profile_id))
     names = await db.scalars(
         select(Profiles.username).where(Profiles.id.in_(removed.all())).order_by(Profiles.username)
     )

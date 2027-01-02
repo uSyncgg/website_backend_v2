@@ -15,13 +15,14 @@ from app.models.host_data import Events
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.event_claims import file_claim
 from tests.support.fake_resend import FakeResend
+from tests.support.listed_brackets import create_bracket
 from tests.support.listings import (
     autumn_league,
     create_head_to_head,
     create_league_parent,
     create_wager,
 )
-from tests.support.passes import create_lan
+from tests.support.passes import Lan, add_tier, create_lan
 from tests.support.responses import json_object
 from tests.support.staff_listings import STAFF_TOURNAMENT, post_listing
 
@@ -289,3 +290,13 @@ LEAGUE_PARENT = ClaimableKind(
 _SINGLE = (LAN, CONVENTION, LEAGUE, TOURNAMENT, WAGER, HEAD_TO_HEAD)
 EVERY_LISTING = (*_SINGLE, LEAGUE_PARENT)
 single_listings = pytest.mark.parametrize("listing", _SINGLE, ids=lambda listing: listing.kind)
+
+
+async def lan_with_bracket(client: httpx.AsyncClient, staff: Account) -> tuple[uuid.UUID, str]:
+    """A listed LAN nobody owns. Its id, and its bracket's public id."""
+
+    event_id = uuid.UUID(str(await LAN.create(client)))
+    lan = Lan(event_id, "frag-fest")
+    await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+    public_id: str = json_object(await create_bracket(client, staff, lan), 201)["public_id"]
+    return event_id, public_id
