@@ -27,7 +27,6 @@ from tests.support.converting import conversion_form, convert, listed_tournament
 from tests.support.event_claims import claim_page, file_claim
 from tests.support.event_endings import End, every_ending
 from tests.support.fake_resend import FakeResend
-from tests.support.fake_supabase import FakeSupabase
 from tests.support.league_parents import delete_league_parent
 from tests.support.listed_brackets import create_bracket
 from tests.support.locks import requests_waiting, rows_held
@@ -38,13 +37,10 @@ from tests.support.whole_events import DAY, cancel, delete, lan_starting, staff_
 
 # The Event Claims waiting on something that's cancelled or deleted: their hosts aren't left waiting.
 
+pytestmark = pytest.mark.usefixtures("storage", "fake_resend")
+
 CANCELLED = "This event was cancelled, so it can't be claimed."
 DELETED = "This listing was deleted from uSync, so it can't be claimed."
-
-
-@pytest.fixture(autouse=True)
-def outside(storage: FakeSupabase, fake_resend: FakeResend) -> None:
-    """Every claim has a picture, and uSync is emailed about it."""
 
 
 async def assert_told(

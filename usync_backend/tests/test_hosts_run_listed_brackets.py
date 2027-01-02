@@ -4,7 +4,7 @@ from typing import Any, Literal
 import httpx
 import pytest
 
-from tests.support.accounts import Account, create_account, create_staff
+from tests.support.accounts import Account, create_account
 from tests.support.audit_log import staff_actions_logged
 from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import (
@@ -17,8 +17,8 @@ from tests.support.hosted_events import (
     save_draft_bracket,
     seed_and_publish,
 )
-from tests.support.listed_brackets import create_bracket, hosts_playoff_url, lan_entrants_url
-from tests.support.passes import Lan, Pass, add_tier, buy_pass, create_lan, make_lan_hosted
+from tests.support.listed_brackets import create_own_bracket, hosts_playoff_url, lan_entrants_url
+from tests.support.passes import Lan, Pass, add_team_pass, buy_pass, create_lan, make_lan_hosted
 from tests.support.responses import assert_refused, json_object
 
 # The owner of a listed LAN, and its event admins, run its bracket without uSync staff (#352). Who may
@@ -42,15 +42,13 @@ class RunBracket:
 async def bracket_run_by(client: httpx.AsyncClient, runner: Runner, **settings: Any) -> RunBracket:
     owner = await create_account("host")
     lan = await create_lan(owner=owner, host=owner)
-    team_pass = await add_tier(
+    team_pass = await add_team_pass(
         lan,
-        tier_name="Team Pass",
         price_cents=43210,
-        requires_team=True,
-        team_size=2,
         custom_fields=[{"key": "phone", "label": "Phone", "type": "text", "required": False}],
     )
-    created = json_object(await create_bracket(client, await create_staff(), lan, **settings), 201)
+    # Alone from the start. An event admin is only invited once there's a bracket.
+    created = json_object(await create_own_bracket(client, owner, lan, **settings), 201)
     public_id = created["public_id"]
     account = owner if runner == "owner" else await add_event_admin_to(client, public_id, owner)
     return RunBracket(public_id, lan, team_pass, account)

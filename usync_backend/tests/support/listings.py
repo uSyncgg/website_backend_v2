@@ -120,6 +120,10 @@ async def create_league_parent(
     return event_id
 
 
+# What a test that doesn't care gets.
+_HALO_PLATFORM: dict[str, Any] = {"game": "Halo", "url": "https://example.com"}
+
+
 async def create_wager(
     *,
     owner: Account | None = None,
@@ -133,7 +137,9 @@ async def create_wager(
         "WAGER",
         owner,
         host,
-        WagerEvents(event_id=event_id, updated_at=_last_updated(updated_at), **fields),
+        WagerEvents(
+            event_id=event_id, updated_at=_last_updated(updated_at), **_HALO_PLATFORM | fields
+        ),
     )
     return event_id
 
@@ -151,7 +157,9 @@ async def create_head_to_head(
         "XP",
         owner,
         host,
-        XpEvents(event_id=event_id, updated_at=_last_updated(updated_at), **fields),
+        XpEvents(
+            event_id=event_id, updated_at=_last_updated(updated_at), **_HALO_PLATFORM | fields
+        ),
     )
     return event_id
 

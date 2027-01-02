@@ -28,7 +28,7 @@ from tests.support.listed_brackets import (
     lan_entrants_url,
 )
 from tests.support.own_listings import own_listed
-from tests.support.passes import Lan, Pass, add_tier, buy_pass
+from tests.support.passes import Lan, Pass, add_team_pass, add_tier, buy_pass
 from tests.support.responses import assert_refused, every_page_of_events, json_object
 from tests.support.whole_events import DAY, cancel, delete, lan_stage, lan_starting, start_lan
 
@@ -44,7 +44,7 @@ async def team_lan(owner: Account, **fields: Any) -> tuple[Lan, Pass]:
     """An Upcoming listed LAN of 3 days that sells a pass for teams of 2, with no bracket yet."""
 
     lan = await lan_starting(DAY, days=3, owner=owner, **fields)
-    return lan, await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+    return lan, await add_team_pass(lan)
 
 
 async def start_of(lan: Lan) -> str:

@@ -44,7 +44,6 @@ from tests.support.converting import conversion_form, convert
 from tests.support.event_claims import claim_page, file_claim
 from tests.support.event_drafts import LISTED_LAN, draft_of, publish_draft
 from tests.support.fake_resend import FakeResend
-from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import (
     accept_invite,
     add_event_admin_to,
@@ -62,15 +61,12 @@ from tests.support.whole_events import DAY
 # uSync staff approving an Event Claim. What the Claims tab shows is in test_claims_tab, and who may
 # approve also in test_event_permissions.
 
+pytestmark = pytest.mark.usefixtures("storage", "fake_resend")
+
 LOST = (
     "Another host's claim was approved. If you think that's a mistake, contact us at "
     "contact@usync.gg."
 )
-
-
-@pytest.fixture(autouse=True)
-def outside(storage: FakeSupabase, fake_resend: FakeResend) -> None:
-    """Every claim has a picture, and uSync is emailed about it."""
 
 
 def over() -> dict[str, datetime | date]:

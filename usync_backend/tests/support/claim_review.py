@@ -13,7 +13,7 @@ from app.core.db import AsyncSessionLocal
 from app.models.event_claims import EventClaims
 from app.models.host_data import Events
 from tests.support.accounts import Account, create_account, create_staff
-from tests.support.event_claims import file_claim
+from tests.support.event_claims import CLAIM_FORM, file_claim
 from tests.support.fake_resend import FakeResend
 from tests.support.listed_brackets import create_bracket
 from tests.support.listings import (
@@ -22,7 +22,7 @@ from tests.support.listings import (
     create_league_parent,
     create_wager,
 )
-from tests.support.passes import Lan, add_tier, create_lan
+from tests.support.passes import Lan, add_team_pass, create_lan
 from tests.support.responses import json_object
 from tests.support.staff_listings import STAFF_TOURNAMENT, post_listing
 
@@ -50,10 +50,7 @@ async def store_claim(event_id: uuid.UUID, host: Account) -> uuid.UUID:
         id=uuid.uuid4(),
         event_id=event_id,
         account_id=host.id,
-        role="owner",
-        description="I run this event with the same crew every year.",
-        contact_method="discord",
-        contact="fragfest",
+        **CLAIM_FORM,
         proof_path=f"{host.id}/proof.webp",
     )
     async with AsyncSessionLocal.begin() as db:
@@ -240,15 +237,11 @@ async def _tournament(client: httpx.AsyncClient, **fields: Any) -> str:
 
 
 async def _wager(client: httpx.AsyncClient, **fields: Any) -> uuid.UUID:
-    return await create_wager(
-        name="Frag Fest", path="/frag-fest", game="Halo", url="https://example.com", **fields
-    )
+    return await create_wager(name="Frag Fest", path="/frag-fest", **fields)
 
 
 async def _head_to_head(client: httpx.AsyncClient, **fields: Any) -> uuid.UUID:
-    return await create_head_to_head(
-        name="Frag Fest", path="/frag-fest", game="Halo", url="https://example.com", **fields
-    )
+    return await create_head_to_head(name="Frag Fest", path="/frag-fest", **fields)
 
 
 async def _league_parent(client: httpx.AsyncClient, **fields: Any) -> uuid.UUID:
@@ -292,11 +285,29 @@ EVERY_LISTING = (*_SINGLE, LEAGUE_PARENT)
 single_listings = pytest.mark.parametrize("listing", _SINGLE, ids=lambda listing: listing.kind)
 
 
+# Refuses a review of a League Parent's claim that was shown other divisions.
+DIVISIONS_CHANGED = (
+    "This league's divisions have changed since you opened the claim. Check them again."
+)
+
+
+async def unowned_parent(client: httpx.AsyncClient) -> uuid.UUID:
+    """A League Parent called Frag Fest."""
+
+    return uuid.UUID(str(await LEAGUE_PARENT.create(client)))
+
+
+async def division(name: str, **fields: Any) -> uuid.UUID:
+    """A Halo league under unowned_parent's League Parent, with no owner unless given one."""
+
+    return await autumn_league(name=name, path=f"/{name.lower()}", group="Frag Fest", **fields)
+
+
 async def lan_with_bracket(client: httpx.AsyncClient, staff: Account) -> tuple[uuid.UUID, str]:
     """A listed LAN nobody owns. Its id, and its bracket's public id."""
 
     event_id = uuid.UUID(str(await LAN.create(client)))
     lan = Lan(event_id, "frag-fest")
-    await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+    await add_team_pass(lan)
     public_id: str = json_object(await create_bracket(client, staff, lan), 201)["public_id"]
     return event_id, public_id

@@ -80,7 +80,7 @@ from tests.support.listed_brackets import (
     proposed_playoff,
 )
 from tests.support.listings import autumn_league, create_league_parent
-from tests.support.passes import Lan, add_tier, buy_pass, create_lan
+from tests.support.passes import Lan, add_team_pass, buy_pass, create_lan
 from tests.support.responses import json_object
 from tests.support.staff_listings import (
     BY_HAND,
@@ -326,7 +326,7 @@ async def _hosted_world(
 async def _listed_world(client: httpx.AsyncClient, stage: Stage) -> World:
     owner, builder = await create_account("host"), await create_staff(can_manage_money=False)
     lan = await create_lan(owner=owner, host=owner)
-    team_pass = await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+    team_pass = await add_team_pass(lan)
     groups = stage in ("groups_finished", "playoff_built")
     created = await create_bracket(client, builder, lan, **(GROUPS if groups else {}))
     public_id = json_object(created, 201)["public_id"]
@@ -809,7 +809,7 @@ def _create_listed_bracket(
 
     async def perform(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
         lan = await create_lan(owner=world.owner, host=world.owner)
-        await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+        await add_team_pass(lan)
         return outcome_of(await create(client, actor, lan))
 
     return perform

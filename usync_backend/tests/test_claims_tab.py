@@ -22,19 +22,15 @@ from tests.support.claim_review import (
     reject,
     rejected,
 )
-from tests.support.fake_resend import FakeResend
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.responses import assert_refused, json_object
 
 # What the admin dashboard's Claims tab shows uSync staff. Why a claim can't be approved is in
 # test_approving_event_claims.
 
+pytestmark = pytest.mark.usefixtures("storage", "fake_resend")
+
 every_listing = pytest.mark.parametrize("listing", EVERY_LISTING, ids=lambda listing: listing.kind)
-
-
-@pytest.fixture(autouse=True)
-def outside(storage: FakeSupabase, fake_resend: FakeResend) -> None:
-    """Every claim has a picture, and uSync is emailed about it."""
 
 
 async def test_a_waiting_claim_shows_everything_staff_need_to_judge_it(

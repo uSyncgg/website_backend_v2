@@ -19,6 +19,7 @@ from tests.support.accounts import (
     make_staff,
 )
 from tests.support.claim_review import (
+    DIVISIONS_CHANGED,
     LEAGUE_PARENT,
     approve,
     approved,
@@ -26,9 +27,9 @@ from tests.support.claim_review import (
     filed_claim,
     new_claim,
     undo,
+    unowned_parent,
 )
 from tests.support.fake_resend import FakeResend
-from tests.support.fake_supabase import FakeSupabase
 from tests.support.league_parents import delete_league_parent
 from tests.support.listings import autumn_league
 from tests.support.locks import requests_waiting, rows_held
@@ -47,10 +48,7 @@ from tests.support.staff_listings import (
 # A League Division uSync staff post under a League Parent, or move into one, is the parent's owner's
 # from then on. What comes with the claim itself is in test_claiming_league_parents.
 
-
-@pytest.fixture(autouse=True)
-def outside(storage: FakeSupabase, fake_resend: FakeResend) -> None:
-    """Every claim has a picture, and hosts are emailed about theirs."""
+pytestmark = pytest.mark.usefixtures("storage", "fake_resend")
 
 
 @dataclass(frozen=True)
@@ -60,10 +58,6 @@ class OwnedParent:
     id: uuid.UUID
     host: Account
     claim_id: uuid.UUID
-
-
-async def unowned_parent(client: httpx.AsyncClient) -> uuid.UUID:
-    return uuid.UUID(str(await LEAGUE_PARENT.create(client)))
 
 
 @pytest.fixture
@@ -425,6 +419,6 @@ async def test_an_approval_after_a_division_joins_is_refused_and_gives_nothing(
     assert_refused(
         approval,
         409,
-        "This league's divisions have changed since you opened the claim. Check them again.",
+        DIVISIONS_CHANGED,
     )
     await assert_hosted_by(client, None)

@@ -12,18 +12,20 @@ from tests.support.accounts import Account, create_account, create_staff, set_ve
 from tests.support.audit_log import logged_details
 from tests.support.claim_review import (
     CLAIMS,
+    DIVISIONS_CHANGED,
     LAN,
     LEAGUE_PARENT,
     approve,
     approved,
     claim_in,
     claims_page,
+    division,
     filed_claim,
     new_claim,
+    unowned_parent,
 )
-from tests.support.event_claims import claim_page
+from tests.support.event_claims import claim_page, is_owned
 from tests.support.fake_resend import FakeResend
-from tests.support.fake_supabase import FakeSupabase
 from tests.support.league_parents import delete_league_parent
 from tests.support.listings import autumn_league
 from tests.support.locks import requests_waiting, rows_held
@@ -36,30 +38,14 @@ from tests.support.whole_events import DAY
 # An Event Claim on a League Parent, which also covers its divisions that nobody owns. What every
 # claim has in common is in test_claims_tab and test_approving_event_claims.
 
-CHANGED = "This league's divisions have changed since you opened the claim. Check them again."
-
-
-@pytest.fixture(autouse=True)
-def outside(storage: FakeSupabase, fake_resend: FakeResend) -> None:
-    """Every claim has a picture, and uSync is emailed about it."""
+pytestmark = pytest.mark.usefixtures("storage", "fake_resend")
 
 
 @pytest.fixture
 async def parent(client: httpx.AsyncClient) -> uuid.UUID:
     """A League Parent called Frag Fest with no owner."""
 
-    created = await LEAGUE_PARENT.create(client)
-    assert isinstance(created, uuid.UUID)
-    return created
-
-
-async def division(name: str, **fields: Any) -> uuid.UUID:
-    return await autumn_league(name=name, path=f"/{name.lower()}", group="Frag Fest", **fields)
-
-
-async def is_owned(client: httpx.AsyncClient, event_id: uuid.UUID) -> bool:
-    owned: bool = (await claim_page(client, event_id, await create_account("host")))["owned"]
-    return owned
+    return await unowned_parent(client)
 
 
 async def shown_divisions(
@@ -283,7 +269,7 @@ async def test_the_hosts_own_claim_on_an_included_division_is_settled_with_it(
 async def assert_changed(
     client: httpx.AsyncClient, response: httpx.Response, parent: uuid.UUID
 ) -> None:
-    assert_refused(response, 409, CHANGED)
+    assert_refused(response, 409, DIVISIONS_CHANGED)
     assert not await is_owned(client, parent)
 
 
@@ -330,7 +316,7 @@ async def test_something_that_isnt_its_division_cant_be_given_with_it(
 
     for claim, listing in ((claim_id, parent), (lan_claim, lan)):
         refused = await approve(client, claim, staff, included=[unrelated])
-        assert_refused(refused, 409, CHANGED)
+        assert_refused(refused, 409, DIVISIONS_CHANGED)
         assert not await is_owned(client, uuid.UUID(str(listing)))
     assert not await is_owned(client, unrelated)
 
