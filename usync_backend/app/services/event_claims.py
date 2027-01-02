@@ -14,6 +14,7 @@ from app.models.users import Profiles
 from app.schemas.event_claims import ClaimRefusalOut, ClaimTargetOut, EventClaimIn
 from app.services import event_lifecycle as lifecycle
 from app.services import proof_pictures
+from app.services.account_lock import lock_account_if_any
 from app.services.claimed_listings import (
     ClaimedKind,
     ClaimedListing,
@@ -158,8 +159,11 @@ async def submit_event_claim(
     )
 
     try:
-        # Again, as it can get an owner during the upload. An approval locks the listing before it
-        # rejects the claims waiting on it, so it can't miss this one.
+        # Again, as the account or its host profile can go during the upload, and the listing can get an
+        # owner. Deleting the account locks it before it looks for its pictures, and an approval locks
+        # the listing before it rejects the claims waiting on it, so neither can miss this one.
+        await lock_account_if_any(uuid.UUID(account_id), db)
+        await _require_host(account_id, db)
         await lock_listings([claim.event_id], db)
         _require_claimable(await _find_listing(claim.event_id, db))
         db.add(row)

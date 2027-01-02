@@ -1,6 +1,10 @@
+import asyncio
+
 import httpx
 import pytest
+from sqlalchemy import select
 
+from app.models.host_data import EventDrafts
 from app.services.sweeper import sweep_once
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.claim_review import (
@@ -13,10 +17,13 @@ from tests.support.claim_review import (
     filed_claim,
     new_claim,
 )
+from tests.support.event_claims import file_claim
+from tests.support.event_drafts import start_draft
 from tests.support.event_endings import End, every_ending, leave
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.information_pages import LAN_PAGE
 from tests.support.league_parents import delete_league_parent, new_league_parent
+from tests.support.locks import requests_waiting, rows_held
 from tests.support.passes import Lan, create_lan
 from tests.support.responses import assert_refused
 
@@ -180,4 +187,24 @@ async def test_they_go_even_if_the_accounts_login_cant_be_deleted_yet(
         "Could not finish deleting your account. Please try again.",
     )
 
+    assert storage.files == {}
+
+
+async def test_a_claim_filed_while_its_account_is_being_deleted_leaves_no_picture(
+    client: httpx.AsyncClient, storage: FakeSupabase
+):
+    host, event_id = await create_account("host"), await LAN.create(client)
+    await start_draft(client, host)
+
+    # Deleting the account has looked for its pictures by the time it gets to its drafts.
+    async with rows_held(select(EventDrafts).where(EventDrafts.user_id == host.id)):
+        leaving = asyncio.create_task(leave(client, host))
+        await requests_waiting(1)
+        filing = asyncio.create_task(file_claim(client, event_id, host))
+        await requests_waiting(2)
+
+    assert (await leaving).status_code == 204
+    assert_refused(
+        await filing, 403, "Only host accounts can claim events. Make a host profile first."
+    )
     assert storage.files == {}
