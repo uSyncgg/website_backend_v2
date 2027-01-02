@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import Collection
+from dataclasses import dataclass
 
 from sqlalchemy import NotNullable, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,8 @@ from app.services import event_lifecycle as lifecycle
 from app.services import event_money as money
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action
+from app.services.claim_outcomes import OutcomeEmail, send_after_commit
+from app.services.claim_review import reject_claims_on_deleted
 from app.services.event_files import EventFiles, delete_event_files
 from app.services.event_identity import EventAndBracket
 from app.services.naming import joined_names
@@ -34,6 +37,18 @@ UNRELEASED_ORDER = (
     "Someone may still be paying for a pass to this event, so it can't be deleted yet. "
     "Try again in a while."
 )
+
+
+@dataclass(frozen=True)
+class DeletedEvents:
+    """
+    What's left to do once deleting events has committed (follow_up).
+
+    ::param claim_emails to the hosts whose Event Claims were waiting on them
+    """
+
+    files: EventFiles
+    claim_emails: list[OutcomeEmail]
 
 
 async def delete_event(
@@ -65,10 +80,24 @@ async def delete_event(
             "event_deleted",
             {"event_id": target.public_id, "event_name": target.name},
         )
-    files = await event_identity.delete_events([target.event.id], db)
+    deleted = await _delete([target.event.id], db)
     await db.commit()
     after_commit.listing_caches.clear()
-    await delete_event_files(files, after_commit.supabase)
+    await follow_up(deleted, after_commit)
+
+
+async def _delete(event_ids: Collection[uuid.UUID], db: AsyncSession) -> DeletedEvents:
+    """Deletes events the caller has locked and found deletable, and tells the hosts claiming them."""
+
+    claim_emails = await reject_claims_on_deleted(event_ids, db)
+    return DeletedEvents(await event_identity.delete_events(event_ids, db), claim_emails)
+
+
+async def follow_up(deleted: DeletedEvents, after_commit: AfterCommit) -> None:
+    """Call it once the deletes have committed."""
+
+    send_after_commit(deleted.claim_emails, after_commit)
+    await delete_event_files(deleted.files, after_commit.supabase)
 
 
 async def delete_by_bracket(
@@ -205,7 +234,7 @@ async def delete_or_disown(
     profile_id: uuid.UUID | None,
     leaving: Collection[EventAndBracket],
     db: AsyncSession,
-) -> EventFiles:
+) -> DeletedEvents:
     """
     Deletes those of the events lock_events_left_by returned that their owner could delete now. The
     rest stay up without an owner, so another host can claim the listed ones; deleting the profile
@@ -214,7 +243,7 @@ async def delete_or_disown(
 
     ::param profile_id as lock_events_left_by. Deleting a whole account takes it off everything else
         it owns
-    ::return the deleted ones' stored files, for event_files.delete_event_files once that's committed
+    ::return for follow_up, once that's committed
     """
 
     going: set[uuid.UUID] = set()
@@ -224,11 +253,11 @@ async def delete_or_disown(
         await pass_holds.lock_orders(target.event.id, db)
         if await _goes_with_owner(user_id, target, db):
             going.add(target.event.id)
-    files = await event_identity.delete_events(going, db)
+    deleted = await _delete(going, db)
     await event_identity.remove_owner({target.event.id for target in leaving} - going, db)
     if profile_id is not None:
         await event_identity.remove_owner_of_platforms(uuid.UUID(user_id), profile_id, db)
-    return files
+    return deleted
 
 
 async def _goes_with_owner(user_id: str, target: EventAndBracket, db: AsyncSession) -> bool:

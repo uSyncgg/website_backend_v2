@@ -19,10 +19,13 @@ from app.schemas.league_parents import LeagueParentForm, LeagueParentOut, League
 from app.services import event_images, lookups, proof_pictures
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action, old_and_new
+from app.services.claim_outcomes import send_after_commit
+from app.services.claim_review import reject_claims_on_deleted
 from app.services.event_files import EventFiles, delete_event_files
 from app.services.event_identity import league_paths, lock_listings, require_league_path_free
 from app.services.event_images import ChangedImages, EventImage
 from app.services.event_paths import candidate_paths
+from app.services.league_types import league_type_of
 
 # uSync staff managing League Parents (GLOSSARY.md). A parent isn't an event: its row in `events`
 # only gives it an id and an owner, and league_parent_events has the rest.
@@ -112,10 +115,10 @@ async def edit_league_parent(
 async def delete_league_parent(
     staff: LoginClaims, parent_id: uuid.UUID, db: AsyncSession, after_commit: AfterCommit
 ) -> None:
-    """Deletes one without divisions, with its claims and stored files."""
+    """Deletes one without divisions, with its claims and stored files, and tells waiting claimants."""
 
     await _parent_to_manage(staff["sub"], parent_id, db, lock=False)
-    # First, as approving a claim on the parent does.
+    # First, as filing and approving a claim on the parent do.
     await lock_listings([parent_id], db)
     parent = await _parent_to_manage(staff["sub"], parent_id, db, lock=True)
     if await _has_divisions(parent, db):
@@ -128,11 +131,13 @@ async def delete_league_parent(
         images=event_images.own_files(parent.id, [parent.banner_img, parent.header_img]),
         proofs=await proof_pictures.of_events([parent_id], db),
     )
+    claim_emails = await reject_claims_on_deleted([parent_id], db)
     await db.delete(parent)
     await db.flush()
     await db.execute(delete(Events).where(Events.id == parent_id))
     await db.commit()
     after_commit.listing_caches.clear()
+    send_after_commit(claim_emails, after_commit)
     await delete_event_files(files, after_commit.supabase)
 
 
@@ -332,12 +337,6 @@ async def _rename(parent: LeagueParentEvents, name: str, db: AsyncSession) -> No
     await db.execute(
         update(LeagueEvents).where(LeagueEvents.event_id.in_(divisions)).values(group=name)
     )
-
-
-def league_type_of(league: LeagueParentEvents | LeagueEvents) -> LeagueType:
-    if league.is_college:
-        return "collegiate"
-    return "high_school" if league.is_hs else "standard"
 
 
 def _about(parent: LeagueParentEvents) -> dict[str, str]:

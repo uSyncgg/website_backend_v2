@@ -15,7 +15,12 @@ from app.core.dependencies import (
     require_admin,
 )
 from app.core.limiter import MODERATE, limiter
-from app.schemas.claim_review import ClaimApprovalIn, ClaimsToReviewOut, ProofLinkOut
+from app.schemas.claim_review import (
+    ClaimApprovalIn,
+    ClaimRejectionIn,
+    ClaimsToReviewOut,
+    ProofLinkOut,
+)
 from app.services import claim_review
 from app.services.claim_review import ClaimList
 from app.services.claimed_divisions import PickedDivisions
@@ -85,3 +90,22 @@ async def approveClaim(
     sent = body.divisions
     picked = PickedDivisions(sent.included, sent.left_out) if sent else PickedDivisions()
     await claim_review.approve_claim(claims, claim_id, body.staff_note, picked, db, after_commit)
+
+
+@router.post("/{claim_id}/reject", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit(MODERATE)
+async def rejectClaim(
+    request: Request,
+    response: Response,
+    claim_id: uuid.UUID,
+    body: ClaimRejectionIn,
+    claims: LoginClaims = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> None:
+    """
+    Rejects one waiting claim, and tells its host why in the app and by email. They can file a new one.
+    409 if it's been reviewed already, 403 if this staff member can't. Audit logged.
+    """
+
+    await claim_review.reject_claim(claims, claim_id, body.reason_for_host, db, after_commit)

@@ -258,6 +258,14 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     "approve_own_event_claim": {
         "listed": row(STAFF_ONLY, usync_staff=OWN_CLAIM, money_staff=OWN_CLAIM),
     },
+    # Even on an event uSync hosts by now.
+    "reject_event_claim": {
+        "hosted": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+        "listed": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
+    "reject_own_event_claim": {
+        "listed": row(STAFF_ONLY, usync_staff=OWN_CLAIM, money_staff=OWN_CLAIM),
+    },
     # Once its owner has cancelled it, before it began.
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
@@ -566,6 +574,7 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
         "call_admin",
     ),
     "approve_event_claim": ("approve_event_claim", "approve_own_event_claim"),
+    "reject_event_claim": ("reject_event_claim", "reject_own_event_claim"),
     "sign_up_to_play": ("register_own_team",),
     "be_published_playing": ("publish_with_them_playing",),
     "create_listed_bracket": ("create_listed_bracket", "staff_create_listed_bracket"),

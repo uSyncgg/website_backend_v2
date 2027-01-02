@@ -135,8 +135,9 @@ NotificationType = Literal[
     # so you own the listing; contact_to_change: only uSync can change its details, as it's a
     # platform or League Parent
     "event_claim_approved",
-    # { event_id, event_name, event_path, reason }: uSync Staff rejected your Event Claim; reason: the
-    # text to show, which never says who
+    # { event_id, event_name, event_path, reason }: uSync Staff rejected your Event Claim, or its
+    # event was cancelled or deleted; reason: the text to show, which never says who; no event_path
+    # once there's no page to link to
     "event_claim_rejected",
     # { amount_cents }: your Deposit is in your Wallet
     "wallet_deposit",

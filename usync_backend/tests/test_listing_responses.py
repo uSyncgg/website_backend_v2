@@ -326,6 +326,8 @@ async def test_a_listed_lan_can_be_claimed(client: httpx.AsyncClient):
         "event_type": "lan",
         "owned": False,
         "pending_claim": False,
+        "cancelled": False,
+        "last_refusal": None,
     }
 
 
@@ -483,6 +485,8 @@ async def test_a_listed_league_can_be_claimed(client: httpx.AsyncClient):
         "event_type": "league",
         "owned": False,
         "pending_claim": False,
+        "cancelled": False,
+        "last_refusal": None,
     }
 
 

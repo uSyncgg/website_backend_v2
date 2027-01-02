@@ -371,6 +371,7 @@ RULES: dict[Action, Rule] = {
     "find_listed_events": Rule(STAFF, STAFF_ONLY),
     "see_event_claims": Rule(STAFF, STAFF_ONLY),
     "approve_event_claim": _reviewing_claim(),
+    "reject_event_claim": _reviewing_claim(),
     **ENTRANT_RULES,
     "create_listed_bracket": Rule(OWNER | STAFF, STAFF_ONLY),
     "see_listed_bracket_entrants": _running_listed_bracket(),

@@ -1,7 +1,7 @@
 import logging
 import uuid
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from fastapi import HTTPException
@@ -22,6 +22,7 @@ from app.schemas.claim_review import (
     ClaimsToReviewOut,
     EventClaimToReviewOut,
 )
+from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account_if_any
 from app.services.admin_audit import log_staff_action
@@ -61,6 +62,8 @@ _CLAIM_GONE = "This claim is gone. Its account or its listing was deleted."
 _LOST_TO_ANOTHER = (
     f"Another host's claim was approved. If you think that's a mistake, {CONTACT_USYNC}."
 )
+
+_LISTING_DELETED = "This listing was deleted from uSync, so it can't be claimed."
 
 
 @dataclass(frozen=True)
@@ -250,6 +253,9 @@ async def _claim_view(
             "cant_approve_reason": await _cant_approve_reason(claim, listing, actor, db)
             if is_waiting
             else None,
+            "cant_reject_reason": await _cant_reject_reason(claim, listing, actor, db)
+            if is_waiting
+            else None,
             "loses_badge": loses_badge,
             "loses_header_image": loses_badge and listing.shows_own_header,
             "divisions": [_division_view(division, claim) for division in divisions],
@@ -262,6 +268,16 @@ async def _cant_approve_reason(
 ) -> str | None:
     try:
         await _require_approvable(claim, listing, actor, db, lock=False)
+    except DomainError as refused:
+        return refused.message
+    return None
+
+
+async def _cant_reject_reason(
+    claim: _Claim, listing: ClaimedListing, actor: permissions.Actor, db: AsyncSession
+) -> str | None:
+    try:
+        await _require_reviewable(claim, listing, actor, "reject_event_claim", db, lock=False)
     except DomainError as refused:
         return refused.message
     return None
@@ -381,6 +397,49 @@ async def _approve_own_claims_on(
         each.review_note = f"Approved with this host's claim on {parent.name}."
 
 
+async def reject_claim(
+    staff: LoginClaims,
+    claim_id: uuid.UUID,
+    reason_for_host: str,
+    db: AsyncSession,
+    after_commit: AfterCommit,
+) -> None:
+    """
+    Rejects one claim and tells its host why. Final for that claim, but they can file a new one. Refused
+    with what GET gives as the claim's cantRejectReason.
+
+    ::param reason_for_host the host reads it
+    """
+
+    claim, listing = await _lock_to_review(claim_id, db)
+    actor = await permissions.actor_on_whole(staff["sub"], listing.target, db)
+    await _require_reviewable(claim, listing, actor, "reject_event_claim", db, lock=True)
+    log_staff_action(
+        db,
+        staff,
+        "event_claim_reject",
+        {
+            "claim_id": str(claim_id),
+            "event_id": listing.target.public_id,
+            "event_name": listing.name,
+            "account_id": str(claim.account.id),
+            "reason": reason_for_host,
+        },
+    )
+    email = _reject(claim.row, listing, claim.account.email, reason_for_host, db)
+    await db.commit()
+    send_after_commit([email], after_commit)
+
+
+def _reject(
+    claim: EventClaims, listing: ClaimedListing, email: str, reason_for_host: str, db: AsyncSession
+) -> OutcomeEmail:
+    claim.status = "rejected"
+    claim.reviewed_at = clock.now()
+    claim.reason_for_host = reason_for_host
+    return tell_rejected(claim, listing, email, db)
+
+
 async def reject_waiting_claims(
     event_ids: Collection[uuid.UUID], reason_for_host: str, db: AsyncSession
 ) -> list[OutcomeEmail]:
@@ -392,6 +451,29 @@ async def reject_waiting_claims(
     ::return the emails, for claim_outcomes.send_after_commit
     """
 
+    return await _reject_waiting(event_ids, reason_for_host, db, page_stays=True)
+
+
+async def reject_claims_on_cancelled(event_id: uuid.UUID, db: AsyncSession) -> list[OutcomeEmail]:
+    """reject_waiting_claims, for an event that's being cancelled."""
+
+    return await reject_waiting_claims([event_id], lifecycle.CANCELLED_CANT_CLAIM, db)
+
+
+async def reject_claims_on_deleted(
+    event_ids: Collection[uuid.UUID], db: AsyncSession
+) -> list[OutcomeEmail]:
+    """
+    reject_waiting_claims, for listings that are about to be deleted, and their claims with them. Call
+    it before that. Nothing the claimants get links to the page that's going.
+    """
+
+    return await _reject_waiting(event_ids, _LISTING_DELETED, db, page_stays=False)
+
+
+async def _reject_waiting(
+    event_ids: Collection[uuid.UUID], reason_for_host: str, db: AsyncSession, *, page_stays: bool
+) -> list[OutcomeEmail]:
     waiting = and_(_is_waiting(), EventClaims.event_id.in_(event_ids))
     # Deleting an account locks it before its claims, so the other order could deadlock. One that's
     # deleted meanwhile takes its claims with it.
@@ -412,12 +494,10 @@ async def reject_waiting_claims(
         )
     ).all()
     listings = await claimed_listings({claim.event_id for claim in claims}, db)
-    for claim in claims:
-        claim.status = "rejected"
-        claim.reviewed_at = clock.now()
-        claim.reason_for_host = reason_for_host
+    if not page_stays:
+        listings = {id: replace(listing, path=None) for id, listing in listings.items()}
     return [
-        tell_rejected(claim, listings[claim.event_id], email_of[claim.account_id], db)
+        _reject(claim, listings[claim.event_id], email_of[claim.account_id], reason_for_host, db)
         for claim in claims
     ]
 
@@ -450,6 +530,29 @@ async def _lock_to_review(
     return claims[0], (await claimed_listings([event_id], db))[event_id]
 
 
+async def _require_reviewable(
+    claim: _Claim,
+    listing: ClaimedListing,
+    actor: permissions.Actor,
+    action: Literal["approve_event_claim", "reject_event_claim"],
+    db: AsyncSession,
+    *,
+    lock: bool,
+) -> None:
+    """
+    Refuses reviewing a claim that's been reviewed, or by staff who can't, or when the listing's stage
+    doesn't allow it.
+
+    ::param lock row-lock the listing's bracket, as the caller has the listing
+    """
+
+    reviewer = permissions.reviewing_claim_of(actor, claim.account.id)
+    permissions.require(reviewer, action)
+    if claim.row.status != "pending":
+        raise Conflict("This claim has already been reviewed.")
+    await permissions.require_on_whole(reviewer, listing.target, action, db, lock=lock)
+
+
 async def _require_approvable(
     claim: _Claim,
     listing: ClaimedListing,
@@ -461,17 +564,11 @@ async def _require_approvable(
     """
     The one rule for approving a claim: who may, and whether the listing and claimant still allow it.
 
-    ::param lock row-lock the listing's bracket, as the caller has the listing
+    ::param lock as _require_reviewable
     ::return the claimant's host profile
     """
 
-    reviewer = permissions.reviewing_claim_of(actor, claim.account.id)
-    permissions.require(reviewer, "approve_event_claim")
-    if claim.row.status != "pending":
-        raise Conflict("This claim has already been reviewed.")
-    await permissions.require_on_whole(
-        reviewer, listing.target, "approve_event_claim", db, lock=lock
-    )
+    await _require_reviewable(claim, listing, actor, "approve_event_claim", db, lock=lock)
     if listing.event.user_id is not None:
         raise Conflict("This listing already has an owner on uSync.")
     if claim.host_profile is None:

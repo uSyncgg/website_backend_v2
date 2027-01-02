@@ -51,7 +51,6 @@ from app.schemas.users import (
 )
 from app.services import event_deleting, event_drafts, event_images, event_money, proof_pictures
 from app.services.account_lock import lock_account_if_any
-from app.services.event_files import delete_event_files
 from app.services.naming import (
     canonical_username,
     get_own_profile,
@@ -1110,7 +1109,7 @@ async def delete_profile(
     # sync_team.)
     leaving = await event_deleting.lock_events_left_by(user_id, profile.id, db)
     await event_money.check_players_can_go({profile.id}, db)
-    event_files = await event_deleting.delete_or_disown(user_id, profile.id, leaving, db)
+    deleted_events = await event_deleting.delete_or_disown(user_id, profile.id, leaving, db)
 
     # Teams it owns pass to another player instead of being deleted with it.
     teams_losing_a_member = await before_profiles_deleted({profile.id}, db)
@@ -1123,7 +1122,7 @@ async def delete_profile(
 
     # After the commit, so a failed delete never leaves a profile without its picture.
     await remove_pfps([pfp_path] if pfp_path else [], after_commit.supabase)
-    await delete_event_files(event_files, after_commit.supabase)
+    await event_deleting.follow_up(deleted_events, after_commit)
 
     return await get_me(user_id, db)
 
@@ -1147,7 +1146,7 @@ async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterComm
     leaving = await event_deleting.lock_events_left_by(user_id, None, db)
     await event_money.check_account_can_go(user_id, db)
 
-    event_files = await event_deleting.delete_or_disown(user_id, None, leaving, db)
+    deleted_events = await event_deleting.delete_or_disown(user_id, None, leaving, db)
 
     # Teams the account owns pass to another player instead of being deleted with it.
     profile_ids = set(
@@ -1164,7 +1163,7 @@ async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterComm
     after_commit.listing_caches.clear()
     supabase = after_commit.supabase
     # Before the steps below, which can fail: a retry would no longer know of these files.
-    await delete_event_files(event_files, supabase)
+    await event_deleting.follow_up(deleted_events, after_commit)
     await event_images.delete_files(draft_files, supabase)
     await proof_pictures.delete_pictures(own_proofs, supabase)
 
