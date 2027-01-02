@@ -179,11 +179,10 @@ async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> Non
         )
     if event.event_type == "tournament":
         event_posting.refuse_converting_tournament(await _game_key(event, db))
-    # Before passes, as staff only build a bracket for a LAN that has some.
+    # Before passes, as only a LAN that has some can have a bracket.
     if target.bracket is not None and is_listed_lan_bracket(target.bracket):
         raise _ExplainedToOwner(
-            "uSync staff built this event's bracket, so it can't be converted to hosted. "
-            "Contact uSync support."
+            "This event has a bracket, so it can't be converted to hosted. Contact uSync support."
         )
     if await has_passes(event.id, db):
         raise _ExplainedToOwner("LANs with passes on uSync can't be converted to hosted yet.")

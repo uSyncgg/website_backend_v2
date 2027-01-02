@@ -19,7 +19,7 @@ Action = Literal[
     # Checked inside edit_details, as few staff may: its entry fee, prize and payout settings, and
     # opening sign-ups, which can take a guaranteed prize from the host's wallet.
     "change_hosts_money",
-    # Split from edit_details because that one, on a listed LAN, is about its staff-built bracket.
+    # Split from edit_details because that one, on a listed LAN, is about its bracket.
     "edit_listed_details",
     # Split from edit_listed_details because staff can also fix one that's over.
     "edit_any_listed_details",
@@ -96,7 +96,8 @@ Action = Literal[
     "reject_event_claim",
     # Taking a listing back from the host whose claim was approved.
     "undo_event_claim",
-    # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
+    # Checked before every side action: whoever runs a listed LAN enters its results, so its teams
+    # can't.
     "side_action",
     "register",
     "request_auto_pay",

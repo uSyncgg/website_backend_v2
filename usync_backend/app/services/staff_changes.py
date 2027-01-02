@@ -18,7 +18,7 @@ from app.services.notifications import about_bracket, about_event, notify
 # What uSync staff change on someone's event: each change is in the admin audit log under whoever
 # made it, and the event's owner is told that uSync staff did, never who, so they contact uSync and
 # not that person. Neither happens for what an account may do anyway, by owning or helping run the
-# event. A listed LAN's bracket is its owner's too, even one staff built.
+# event. A listed LAN's bracket is its owner's too, whoever created it.
 #
 # Call these in the change's own transaction, once it's allowed. The caller commits.
 

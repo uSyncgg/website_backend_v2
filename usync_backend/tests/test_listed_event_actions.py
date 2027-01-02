@@ -35,10 +35,7 @@ Action = Literal["canEdit", "canConvert", "canCancel", "canDelete"]
 ACTIONS: tuple[Action, ...] = ("canEdit", "canConvert", "canCancel", "canDelete")
 
 HAS_PASSES = "LANs with passes on uSync can't be converted to hosted yet."
-STAFF_BUILT = (
-    "uSync staff built this event's bracket, so it can't be converted to hosted. Contact uSync "
-    "support."
-)
+STAFF_BUILT = "This event has a bracket, so it can't be converted to hosted. Contact uSync support."
 
 
 class When(NamedTuple):

@@ -82,7 +82,7 @@ async def test_staff_cant_change_sign_ups_money_or_event_details(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "A listed LAN's bracket only lets uSync staff change its best of. Its sign-ups and money "
+        "Of a listed LAN's bracket, only its best of can change here. Its sign-ups and money "
         "are the listed LAN's passes."
     )
     after = await bracket_page(client, bracket)
@@ -106,7 +106,7 @@ async def test_staff_cant_remove_an_entrant_through_the_hosted_entrant_list(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "Change a listed LAN bracket's entrants from its staff pass page."
+        "Change a listed LAN bracket's entrants from its Entrants tab."
     )
     assert [entrant["name"] for entrant in (await bracket_page(client, bracket))["entrants"]] == [
         "Alpha"

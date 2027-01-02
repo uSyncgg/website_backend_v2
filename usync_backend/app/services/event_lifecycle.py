@@ -46,7 +46,7 @@ from app.services.stage_names import ListedStage, Stage
 # When an event allows each named action (ADR backend-0008); who may do it is event_permissions'
 # (ADR backend-0007). An event's Event Stage, listed or hosted, is worked out from its columns
 # here and never stored, and every write that moves it between stages is here too. A listed LAN's
-# own stage is a listed one, which decides what happens to the whole LAN; its staff-built bracket
+# own stage is a listed one, which decides what happens to the whole LAN; its bracket
 # has a hosted one, for the other actions on the bracket itself. The two share one cancellation.
 # The hosted stage table keeps the status codes and messages each action has always had, including
 # where today's rules differ from spec #28's table (marked "Today:"): only the spec's listed
@@ -253,7 +253,7 @@ def in_listings_clause() -> ColumnElement[bool]:
 
 
 def hosted_in_listings_clause() -> ColumnElement[bool]:
-    """in_listings_clause, for hosted events only, not a listed LAN with a staff-built bracket."""
+    """in_listings_clause, for hosted events only, not a listed LAN with a bracket."""
 
     return and_(
         Events.hosting == "hosted",
@@ -381,7 +381,7 @@ async def hosted_stage_of(event: BracketEvents, db: AsyncSession) -> Stage:
 async def stages_of(
     targets: Sequence[EventAndBracket], db: AsyncSession
 ) -> dict[uuid.UUID, Stage | ListedStage]:
-    """Each event's own stage, by its id: a listed LAN's, not its staff-built bracket's."""
+    """Each event's own stage, by its id: a listed LAN's, not its bracket's."""
 
     listed = {
         target.event.id: listed_stage_of(target.event)

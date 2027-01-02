@@ -521,7 +521,7 @@ def group_standings(entrants: list[str], matches: list[Match]) -> list[GroupStan
     A group's standings: most match wins first; two entrants level on wins are split by the
     match between them, and any other level entrants (or two that haven't met) by map
     differential. Entrants still level after that are flagged as tied and share a place, never
-    split by seed: staff settle it. A forfeit counts as the loss it was awarded as.
+    split by seed: whoever builds the playoff settles it. A forfeit counts as the loss it was awarded as.
     """
 
     table: dict[str, GroupStandingsRow] = {
@@ -579,8 +579,8 @@ def build_groups_double_elim(
     seeds: list[str], results: Results, group_count: int, playoff: PlayoffSeeds | None = None
 ) -> BuiltBracket:
     """
-    The group stage, then the double elimination bracket from its stored playoff seeding. Staff
-    build that by hand once every group match is played (ADR backend-0005), so until then there's
+    The group stage, then the double elimination bracket from its stored playoff seeding. Whoever
+    runs the event builds that once every group match is played (ADR backend-0005), so until then there's
     none.
     """
 
@@ -757,7 +757,7 @@ def build_bracket(
 ) -> BuiltBracket:
     """
     `fixed`: Swiss rounds already paired. `group_count`: required by a format with a group stage.
-    `playoff`: its confirmed playoff seeding, once staff have built the playoff bracket.
+    `playoff`: its confirmed playoff seeding, once the playoff bracket is built.
     """
 
     if has_group_stage(fmt):

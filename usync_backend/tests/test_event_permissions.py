@@ -32,12 +32,10 @@ from tests.support.fake_stripe import FakeStripe
 # tests/support/event_permissions.py builds each action's world and makes its request.
 
 NOT_FOUND = Refused(404, "Event not found.")
-LISTED_BEST_OF_ONLY = Refused(
-    409, "A listed LAN's bracket only lets uSync staff change its best of"
-)
-LISTED_ENTRANTS = Refused(409, "Change a listed LAN bracket's entrants from its staff pass page.")
+LISTED_BEST_OF_ONLY = Refused(409, "Of a listed LAN's bracket, only its best of can change here")
+LISTED_ENTRANTS = Refused(409, "Change a listed LAN bracket's entrants from its Entrants tab.")
 SIDE_ACTIONS = Refused(
-    403, "uSync staff enter this bracket's results, so teams can't report, dispute or chat here."
+    403, "Whoever runs this LAN enters its results, so teams can't report, dispute or chat here."
 )
 ADMIN_NOT_FOUND = Refused(404, "Admin not found.")
 INVITE_NOT_FOUND = Refused(404, "Invite not found.")
@@ -75,7 +73,7 @@ SIGNED_UP_CANT_RUN_IT = Refused(
 )
 ALREADY_HOSTED = Refused(409, "This event is already hosted on uSync.")
 STAFF_BUILT_CANT_CONVERT = Refused(
-    409, "uSync staff built this event's bracket, so it can't be converted to hosted."
+    409, "This event has a bracket, so it can't be converted to hosted."
 )
 OWN_LEAGUE_PARENT = Refused(
     403, "You own this league parent, so the league would become yours. Ask another staff member"

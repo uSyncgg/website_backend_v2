@@ -20,7 +20,7 @@ class OwnListingOut(EventRowOut):
     can_edit: bool
     can_convert: bool = Field(description="To a hosted event")
     cant_convert_reason: str | None = Field(
-        description="Set for a LAN that could convert but for its passes or staff-built bracket."
+        description="Set for a LAN that could convert but for its passes or bracket."
         " Null for any other event that can't"
     )
     can_cancel: bool

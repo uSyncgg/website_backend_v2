@@ -430,7 +430,7 @@ async def edit_listed_event(
 
     Only staff can set `verified` (of an event with no host), `seoTitle`, `seoDescription` and
     `leagueParent`, and only they can move the start once the event has begun, or to a time that has passed. The game and
-    team size can't change once uSync staff have built a LAN's bracket. A league without an owner that
+    team size can't change once a LAN has a bracket. A league without an owner that
     moves into a League Parent gets the parent's.
 
     A league has a `startDate` instead of `startsAt`. Between seasons, its owner can't change what

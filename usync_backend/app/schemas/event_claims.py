@@ -5,11 +5,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from app.models.event_claims import ClaimRole, ClaimStatus, ContactMethod
 from app.services.claimed_listings import ClaimedKind
-
-ClaimRole = Literal["owner", "organizer", "staff", "other"]
-ContactMethod = Literal["email", "discord", "twitter"]
-ClaimStatus = Literal["pending", "approved", "rejected", "revoked"]
 
 MIN_DESCRIPTION = 30
 MAX_DESCRIPTION = 2000

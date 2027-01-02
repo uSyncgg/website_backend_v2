@@ -191,7 +191,7 @@ def _cant_play(message: str) -> Rule:
 
 SIDE_ACTIONS = Refusal(
     NotAllowed,
-    "uSync staff enter this bracket's results, so teams can't report, dispute or chat here.",
+    "Whoever runs this LAN enters its results, so teams can't report, dispute or chat here.",
 )
 
 PICKED_PLAYER: frozenset[Who] = frozenset({"picked_player"})
@@ -239,8 +239,8 @@ ENTERED_STAFF = Refusal(
 
 LISTED_BEST_OF_ONLY = Refusal(
     Conflict,
-    "A listed LAN's bracket only lets uSync staff change its best of. Its sign-ups and money are "
-    "the listed LAN's passes.",
+    "Of a listed LAN's bracket, only its best of can change here. Its sign-ups and money are the "
+    "listed LAN's passes.",
 )
 
 
@@ -309,7 +309,7 @@ RULES: dict[Action, Rule] = {
     # Staff delay hosted events as their event admins do (delay).
     "delay_any_lan": Rule(frozenset(), EVENT_NOT_FOUND, STAFF),
     "remove_entrant": _managing(
-        Refusal(Conflict, "Change a listed LAN bracket's entrants from its staff pass page.")
+        Refusal(Conflict, "Change a listed LAN bracket's entrants from its Entrants tab.")
     ),
     "save_draft": _managing(),
     "publish": _managing(),
@@ -327,7 +327,7 @@ RULES: dict[Action, Rule] = {
         EVENT_NOT_FOUND,
     ),
     "delete_any_event": Rule(STAFF, EVENT_NOT_FOUND),
-    # Its owner even if staff built it, but not its event admins: its results go with it.
+    # Not its event admins: its results go with it.
     "delete_listed_bracket": Rule(frozenset(), EVENT_NOT_FOUND, OWNER | MONEY_STAFF),
     # Money staff on a listed LAN's bracket too, as it may have no owner.
     "invite_event_admin": Rule(OWNER, EVENT_NOT_FOUND, MONEY_STAFF),
@@ -727,7 +727,7 @@ async def whole_event_for_action(
 ) -> ActingOnWhole:
     """
     event_for_action for an action on a whole event. A listed event's own stage decides when, even
-    if it has a staff-built bracket.
+    if it has a bracket.
 
     ::param event_id the event's own id, or its bracket's public id
     ::param action the action, or how to pick it from the actor and event (editing_details)

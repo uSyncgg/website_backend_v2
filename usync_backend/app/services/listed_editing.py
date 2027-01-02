@@ -493,11 +493,11 @@ async def _check_lan(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
     has_bracket = edit.acting.target.bracket is not None
     if edit.changes("game"):
         with problems.gathering():
-            _refuse_once_bracket_built(has_bracket, "game", "game")
+            _refuse_once_it_has_bracket(has_bracket, "game", "game")
             event["game_id"] = (await lookups.game_by_key(wanted.game, db)).id
     if edit.changes("team_size"):
         with problems.gathering():
-            _refuse_once_bracket_built(has_bracket, "teamSize", "team size")
+            _refuse_once_it_has_bracket(has_bracket, "teamSize", "team size")
             event["team_size"] = event_posting.players_per_side(wanted.team_size)
     if (edit.match is not None or edit.changes(*_PLACE)) and _may_move_there(edit):
         with problems.gathering():
@@ -526,11 +526,9 @@ async def _check_lan(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
                 listed_rules.refuse_end_before_start(last_day, timezone, starts_at)
 
 
-def _refuse_once_bracket_built(has_bracket: bool, key: str, words: str) -> None:
+def _refuse_once_it_has_bracket(has_bracket: bool, key: str, words: str) -> None:
     if has_bracket:
-        raise InvalidFields.one(
-            key, f"uSync staff built a bracket for this LAN, so its {words} can't change."
-        )
+        raise InvalidFields.one(key, f"This LAN has a bracket, so its {words} can't change.")
 
 
 def _may_move_there(edit: _Edit) -> bool:

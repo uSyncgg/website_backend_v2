@@ -566,9 +566,8 @@ async def test_the_game_and_team_size_cant_change_once_a_lan_has_a_bracket(
         assert_refused_for(
             refused,
             {
-                "game": "uSync staff built a bracket for this LAN, so its game can't change.",
-                "teamSize": "uSync staff built a bracket for this LAN, so its team size can't"
-                " change.",
+                "game": "This LAN has a bracket, so its game can't change.",
+                "teamSize": "This LAN has a bracket, so its team size can't change.",
             },
         )
         late = await edit_listing(client, account, lan.event_id, startsAt="2030-01-04T18:00:00Z")
