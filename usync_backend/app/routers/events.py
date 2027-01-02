@@ -517,6 +517,7 @@ async def create_lan_bracket(
     body: StaffPassBracketCreate,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> CreatedLanBracketOut:
     """
     The owner of a listed LAN that sells team passes creates its bracket, with the settings uSync
@@ -526,7 +527,7 @@ async def create_lan_bracket(
     ::param event_id the LAN's own id
     """
 
-    created = await create_listed_bracket(claims["sub"], event_id, body, db)
+    created = await create_listed_bracket(claims["sub"], event_id, body, db, after_commit)
     return CreatedLanBracketOut(public_id=created.public_id)
 
 

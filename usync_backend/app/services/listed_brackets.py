@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import ColumnElement, delete, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dependencies import AfterCommit
 from app.core.errors import Conflict, DomainError
 from app.models.admin import ActionDetails
 from app.models.brackets import (
@@ -188,7 +189,11 @@ def _is_bracket_of(key: BracketKey) -> ColumnElement[bool]:
 
 
 async def create_listed_bracket(
-    user_id: str, lan_id: uuid.UUID, body: StaffPassBracketCreate, db: AsyncSession
+    user_id: str,
+    lan_id: uuid.UUID,
+    body: StaffPassBracketCreate,
+    db: AsyncSession,
+    after_commit: AfterCommit,
 ) -> StaffPassBracket:
     """
     Creates a listed LAN's bracket, on the LAN's own event: the LAN's name, game, venue and host
@@ -249,7 +254,8 @@ async def create_listed_bracket(
     )
     # Its entrants come from the listed LAN's passes, never from sign-ups.
     lifecycle.start_sign_ups(bracket, False)
-    if body.starts_at != event.starts_at:
+    moves_start = body.starts_at != event.starts_at
+    if moves_start:
         await permissions.require_moving_start(acting, db)
         if not permissions.can(actor, "set_past_listed_start"):
             event_posting.refuse_past_start(body.starts_at)
@@ -264,6 +270,8 @@ async def create_listed_bracket(
         {"format": bracket.format, "starts_at": body.starts_at.isoformat()},
     )
     await db.commit()
+    if moves_start:
+        after_commit.listing_caches.clear()
     return StaffPassBracket(public_id=bracket.public_id, status="draft")
 
 

@@ -276,6 +276,7 @@ async def staffCreateListedBracket(
     body: StaffPassBracketCreate,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> StaffPassBracket:
     """
     Creates the bracket for a listed LAN's main event: hosted by the LAN's host, if it has one,
@@ -283,7 +284,7 @@ async def staffCreateListedBracket(
     one, 422 if it would start after the LAN ends.
     """
 
-    return await create_listed_bracket(claims["sub"], event_id, body, db)
+    return await create_listed_bracket(claims["sub"], event_id, body, db, after_commit)
 
 
 @router.get("/passes/events/{event_id}/bracket/entrants", response_model=StaffPassEntrantsOut)

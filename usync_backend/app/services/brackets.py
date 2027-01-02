@@ -1650,7 +1650,7 @@ async def cancel_event(
 
 
 async def delay_start(
-    user_id: str, public_id: str, body: EventDelay, db: AsyncSession
+    user_id: str, public_id: str, body: EventDelay, db: AsyncSession, after_commit: AfterCommit
 ) -> HostedEventView:
     """
     Moves the start time and tells everyone entered.
@@ -1693,6 +1693,7 @@ async def delay_start(
         },
     )
     await db.commit()
+    after_commit.listing_caches.clear()
     return await _event_out(event, user_id, db)
 
 

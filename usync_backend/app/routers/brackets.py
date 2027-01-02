@@ -239,8 +239,9 @@ async def delayEvent(
     body: EventDelay,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> svc.HostedEventView:
-    return await svc.delay_start(claims["sub"], event_id, body, db)
+    return await svc.delay_start(claims["sub"], event_id, body, db, after_commit)
 
 
 @router.post("/{event_id}/admins", response_model=EventOut)
