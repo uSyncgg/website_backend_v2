@@ -73,6 +73,7 @@ from tests.support.listed_brackets import (
     add_listed_entrant,
     build_playoff,
     create_bracket,
+    create_own_bracket,
     hosts_playoff_url,
     lan_entrants_url,
     playoff_url,
@@ -800,14 +801,17 @@ def _post_with_bracket_hosting_off(post: Post) -> Perform:
     return perform
 
 
-async def _create_listed_bracket(
-    client: httpx.AsyncClient, world: World, actor: Account
-) -> Outcome:
+def _create_listed_bracket(
+    create: Callable[[httpx.AsyncClient, Account, Lan], Awaitable[httpx.Response]],
+) -> Perform:
     """Creates the bracket of another listed LAN of the same owner, which has none yet."""
 
-    lan = await create_lan(owner=world.owner, host=world.owner)
-    await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
-    return outcome_of(await create_bracket(client, actor, lan))
+    async def perform(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+        lan = await create_lan(owner=world.owner, host=world.owner)
+        await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+        return outcome_of(await create(client, actor, lan))
+
+    return perform
 
 
 def _playoff(method: str, url: Callable[[World], str], path: str = "") -> Perform:
@@ -1311,7 +1315,8 @@ ACTIONS: dict[str, Action] = {
     "build_playoff": Action(_playoff("POST", hosts_playoff_url), stage="groups_finished"),
     "reset_playoff": Action(_playoff("DELETE", hosts_playoff_url), stage="playoff_built"),
     # ---- uSync staff's admin routes ----
-    "staff_create_listed_bracket": Action(_create_listed_bracket),
+    "create_listed_bracket": Action(_create_listed_bracket(create_own_bracket)),
+    "staff_create_listed_bracket": Action(_create_listed_bracket(create_bracket)),
     "staff_list_entrants": Action(_request("GET", _entrants_url)),
     "staff_add_entrant": Action(
         _request("POST", _entrants_url, lambda world: {"name": "Added", "gamertags": []})

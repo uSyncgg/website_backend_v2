@@ -30,7 +30,7 @@ from tests.support.league_parents import delete_league_parent
 from tests.support.listed_brackets import create_bracket
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.notifications import notifications
-from tests.support.passes import add_tier
+from tests.support.passes import Lan, add_tier
 from tests.support.responses import assert_refused, json_object
 from tests.support.whole_events import DAY, cancel, delete, lan_starting, staff_cancel
 
@@ -66,6 +66,16 @@ async def assert_told(
     assert ("/lans/frag-fest" in email["html"]) is (path == "/lans/frag-fest")
 
 
+async def bracket_of(client: httpx.AsyncClient, staff: Account, lan: Lan) -> str:
+    """The public id of the bracket staff build for a LAN that starts in a DAY."""
+
+    await add_tier(lan, tier_name="Team", requires_team=True, team_size=4)
+    starts_at = (clock.now() + DAY).isoformat()
+    created = json_object(await create_bracket(client, staff, lan, starts_at=starts_at), 201)
+    public_id: str = created["public_id"]
+    return public_id
+
+
 # ---- cancelling --------------------------------------------------------------------------
 
 
@@ -91,10 +101,7 @@ async def test_cancelling_an_event_rejects_its_waiting_claims(
     lan = await lan_starting(DAY, owner=owner, name="Frag Fest", path="/frag-fest")
     named = lan.event_id
     if way.by_bracket:
-        await add_tier(lan, tier_name="Team", requires_team=True, team_size=4)
-        starts_at = (clock.now() + DAY).isoformat()
-        bracket = await create_bracket(client, staff, lan, starts_at=starts_at)
-        named = json_object(bracket, 201)["public_id"]
+        named = await bracket_of(client, staff, lan)
     # Left waiting by an approval from before the site had them.
     hosts = [await create_account("host"), await create_account("host")]
     claims = [str(await store_claim(lan.event_id, host)) for host in hosts]
@@ -187,6 +194,37 @@ async def test_every_way_an_event_is_deleted_tells_the_hosts_waiting_on_it(
 
     assert gone.is_success, gone.text
     await assert_told(client, fake_resend, host, lan.event_id, DELETED, path=None)
+
+
+@every_ending
+async def test_deleting_a_lan_with_a_bracket_tells_them_too(
+    client: httpx.AsyncClient, staff: Account, fake_resend: FakeResend, end: End
+):
+    owner, host = await create_account("host"), await create_account("host")
+    lan = await lan_starting(DAY, host=owner, name="Frag Fest", path="/frag-fest")
+    public_id = await bracket_of(client, staff, lan)
+    json_object(await cancel(client, lan.event_id, owner))
+    await store_claim(lan.event_id, host)
+
+    gone = await end(client, owner, lan)
+
+    assert gone.is_success, gone.text
+    await assert_told(client, fake_resend, host, public_id, DELETED, path=None)
+
+
+async def test_deleting_only_a_lans_bracket_keeps_its_claims_waiting(
+    client: httpx.AsyncClient, staff: Account
+):
+    owner, host = await create_account("host"), await create_account("host")
+    lan = await lan_starting(DAY, owner=owner)
+    public_id = await bracket_of(client, staff, lan)
+    claim_id = str(await store_claim(lan.event_id, host))
+
+    deleted = await client.delete(f"/brackets/{public_id}", headers=owner.headers)
+
+    assert deleted.status_code == 204, deleted.text
+    assert (await claim_in(client, staff, claim_id))["status"] == "pending"
+    assert await notifications(client, host) == {}
 
 
 @pytest.mark.parametrize("listing", [LAN, LEAGUE, TOURNAMENT], ids=lambda listing: listing.kind)
