@@ -436,6 +436,7 @@ CANCEL_BEFORE_DELETING = (
 WENT_LIVE_CONTACT_USYNC = (
     "This event went live, so only uSync can delete it. Contact uSync support."
 )
+HOSTED_CANT_CLAIM = "uSync hosts this event now, so it can't be claimed."
 PLAYOFF_NOT_READY = "Publish the bracket and play the group stage first."
 
 BEFORE_LIVE: tuple[Stage, ...] = ("registration", "seeding")
@@ -548,9 +549,7 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     # Only a listed event converts (LISTED_STAGE_RULES).
     "convert_event": StageRule(dict.fromkeys(STAGES, "This event is already hosted on uSync.")),
     # Only a listing can be claimed (LISTED_STAGE_RULES).
-    "approve_event_claim": StageRule(
-        dict.fromkeys(STAGES, "uSync hosts this event now, so it can't be claimed.")
-    ),
+    "approve_event_claim": StageRule(dict.fromkeys(STAGES, HOSTED_CANT_CLAIM)),
     "reject_event_claim": _every_stage(),
     # Its entries and money need someone behind them.
     "undo_event_claim": StageRule(

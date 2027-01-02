@@ -15,8 +15,8 @@ from app.services.claimed_listings import ClaimedListing, claimed_listings
 from app.services.event_identity import ClaimedOwner, give_owner
 
 # What becomes of the Event Claims waiting on a listing once something else settles whose it is:
-# another claim is approved, or the listing is cancelled, deleted or moved into an owned League
-# Parent. uSync staff reviewing one claim is in claim_review.
+# another claim is approved, or the listing is cancelled, converted to hosted, deleted or moved into
+# an owned League Parent. uSync staff reviewing one claim is in claim_review.
 #
 # The caller has locked the listings, and commits. Then it sends the emails these return with
 # claim_outcomes.send_after_commit.
@@ -115,6 +115,15 @@ async def reject_claims_on_cancelled(event_id: uuid.UUID, db: AsyncSession) -> l
     """reject_waiting_claims, for an event that's being cancelled."""
 
     return await reject_waiting_claims([event_id], lifecycle.CANCELLED_CANT_CLAIM, db)
+
+
+async def reject_claims_on_converted(event_id: uuid.UUID, db: AsyncSession) -> list[OutcomeEmail]:
+    """
+    reject_waiting_claims, for a listed event that's being converted to hosted. Call it before that, as
+    only a listing has a page to link to here.
+    """
+
+    return await reject_waiting_claims([event_id], lifecycle.HOSTED_CANT_CLAIM, db)
 
 
 async def reject_claims_on_deleted(
