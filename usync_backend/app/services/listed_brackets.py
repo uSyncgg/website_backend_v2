@@ -41,6 +41,7 @@ from app.services.event_identity import (
     add_listed_lan_bracket,
     facts_of,
     lock_events,
+    with_brackets,
 )
 from app.services.event_permissions import ActingOn
 from app.services.listed_lans import (
@@ -51,8 +52,9 @@ from app.services.listed_lans import (
 )
 from app.services.naming import new_public_id
 
-# The bracket of a listed LAN's main event (spec #148), which its owner or uSync staff create. It's on the LAN's own
-# event and reuses the hosted bracket stack, but isn't a hosted event: hosted listings leave it out.
+# The bracket of a listed LAN's main event (spec #148), which its owner or uSync staff create. It's on
+# the LAN's own event and reuses the hosted bracket stack, but isn't a hosted event: hosted listings
+# leave it out.
 
 PASS_ORDER: BracketEntrySource = "pass_order"
 HAND_ADDED: BracketEntrySource = "hand_added"
@@ -224,16 +226,9 @@ async def create_listed_bracket(
     if lan is None:
         raise HTTPException(status_code=404, detail="No listed LAN with pass tiers has this id.")
     event = lan.event
-    target = EventAndBracket(event, None)
+    [target] = await with_brackets([event], db)
     actor = await permissions.actor_on_whole(user_id, target, db)
-    acting = await permissions.require_on_whole(
-        actor, target, "create_listed_bracket", db, lock=True
-    )
-    # After who may, as a draft is hidden from everyone else.
-    if await linked_bracket(lan_id, db) is not None:
-        raise Conflict("This listed LAN already has a bracket.")
-
-    from_lan = await _taken_from_lan(event, db)
+    acting, from_lan = await _require_creatable(actor, target, db, lock=True)
     bracket_format = await lookups.bracket_format(body.format, db)
     final_best_of = body.final_best_of if bracket_format.has_final else None
     if body.best_of % 2 == 0 or (final_best_of is not None and final_best_of % 2 == 0):
@@ -280,11 +275,8 @@ async def can_create_listed_bracket(
 ) -> bool:
     """Whether create_listed_bracket would take settings from the account now."""
 
-    if target.bracket is not None:
-        return False
     try:
-        await permissions.require_on_whole(actor, target, "create_listed_bracket", db, lock=False)
-        await _taken_from_lan(target.event, db)
+        await _require_creatable(actor, target, db, lock=False)
     except DomainError:
         return False
     return True
@@ -297,6 +289,25 @@ class _TakenFromLan:
     team_size: int
     title_id: int | None
     ruleset_id: int | None
+
+
+async def _require_creatable(
+    actor: permissions.Actor, target: EventAndBracket, db: AsyncSession, *, lock: bool
+) -> tuple[permissions.ActingOnWhole, _TakenFromLan]:
+    """
+    The one rule for creating a listed LAN's bracket: who may, when, and only if the LAN has none yet
+    and can have one.
+
+    ::param lock as permissions.require_on_whole
+    """
+
+    acting = await permissions.require_on_whole(
+        actor, target, "create_listed_bracket", db, lock=lock
+    )
+    # After who may, as a draft is hidden from everyone else.
+    if target.bracket is not None:
+        raise Conflict("This listed LAN already has a bracket.")
+    return acting, await _taken_from_lan(target.event, db)
 
 
 async def _taken_from_lan(event: Events, db: AsyncSession) -> _TakenFromLan:
