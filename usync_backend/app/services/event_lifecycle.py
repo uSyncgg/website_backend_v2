@@ -474,6 +474,7 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "post_hosted_event": _every_stage(),
     "manage_league_parent": _every_stage(),
     "post_unowned_event": _every_stage(),
+    "give_division_to_parents_owner": _every_stage(),
     "search_addresses_as_staff": _every_stage(),
     "find_listed_events": _every_stage(),
     "see_event_claims": _every_stage(),

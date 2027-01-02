@@ -11,7 +11,13 @@ from sqlalchemy import Select, select
 from app.core.db import AsyncSessionLocal
 from app.models.host_data import Events, LeagueParentEvents
 from app.models.users import UsersParent
-from tests.support.accounts import Account, add_player_profile, create_account, create_staff
+from tests.support.accounts import (
+    Account,
+    add_player_profile,
+    create_account,
+    create_staff,
+    make_staff,
+)
 from tests.support.claim_review import (
     LEAGUE_PARENT,
     approve,
@@ -129,6 +135,58 @@ async def test_a_division_that_joins_a_parent_nobody_owns_has_no_owner(
 
     await assert_hosted_by(client, None)
     assert await claim_it_came_from(joined) is None
+
+
+OWN_PARENT = "You own this league parent, so the league would become yours. Ask another staff member to add it."
+
+
+@pytest.mark.parametrize("posted", [True, False], ids=["posted", "moved in"])
+async def test_staff_cant_make_a_league_theirs_by_adding_it_to_their_own_parent(
+    client: httpx.AsyncClient, staff: Account, parent: OwnedParent, posted: bool
+):
+    await make_staff(parent.host)
+    league = None if posted else await autumn_league()
+
+    refused = (
+        await post_listing(client, parent.host, STAFF_LEAGUE | {"leagueParent": str(parent.id)})
+        if league is None
+        else await edit_listing(client, parent.host, league, leagueParent=str(parent.id))
+    )
+
+    assert_refused(refused, 403, OWN_PARENT)
+    assert json_object(await client.get(LEAGUE_PARENT.page))["leagues"] == []
+    if league is not None:
+        await assert_hosted_by(client, None)
+        # Another staff member still can.
+        json_object(await edit_listing(client, staff, league, leagueParent=str(parent.id)))
+        await assert_hosted_by(client, parent.host)
+
+
+async def test_staff_can_move_a_league_that_has_an_owner_into_their_own_parent(
+    client: httpx.AsyncClient, parent: OwnedParent
+):
+    await make_staff(parent.host)
+    owner = await create_account("host")
+    league = await autumn_league(owner=owner, host_profile_id=owner.profile_id)
+
+    json_object(await edit_listing(client, parent.host, league, leagueParent=str(parent.id)))
+
+    await assert_hosted_by(client, owner)
+
+
+async def test_staff_can_edit_a_division_their_own_parent_already_has(
+    client: httpx.AsyncClient, staff: Account
+):
+    parent_id, league = await unowned_parent(client), await autumn_league(group="Frag Fest")
+    claim_id, host = await new_claim(client, parent_id)
+    await approve(client, claim_id, staff, included=[], left_out=[league])
+    await make_staff(host)
+
+    json_object(
+        await edit_listing(client, host, league, leagueParent=str(parent_id), region="Europe")
+    )
+
+    await assert_hosted_by(client, None)
 
 
 async def test_it_shows_where_the_owners_other_listed_events_do(

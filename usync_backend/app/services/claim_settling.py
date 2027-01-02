@@ -7,9 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import clock
 from app.models.event_claims import EventClaims
-from app.models.host_data import Events
+from app.models.host_data import Events, LeagueEvents
 from app.models.users import UsersParent
 from app.services import event_lifecycle as lifecycle
+from app.services import event_permissions as permissions
 from app.services.claim_outcomes import CONTACT_USYNC, OutcomeEmail, tell_approved, tell_rejected
 from app.services.claimed_listings import ClaimedListing, claimed_listings
 from app.services.event_identity import ClaimedOwner, give_owner
@@ -53,27 +54,33 @@ async def approve_own_claims_on(
     return own
 
 
-async def give_moved_division(
-    division: Events, owner: ClaimedOwner, parent_name: str, db: AsyncSession
+async def give_new_division(
+    staff_id: str, division: Events, parents_owner: ClaimedOwner, db: AsyncSession
 ) -> list[OutcomeEmail]:
     """
-    Gives a division nobody owns to the owner of the League Parent uSync staff moved it into, and
-    settles the claims waiting on it. The caller has the owner from
-    claimed_divisions.owner_of_new_division, then locked the division, and commits.
+    Gives a league that nobody owns, which uSync staff just posted under a League Parent or moved into
+    one, to the parent's owner, and settles the claims waiting on it. Refused if they'd give it to
+    themselves.
 
+    ::param division its new parent is saved already
+    ::param parents_owner from claimed_divisions.owner_of_new_division
     ::return the emails, for claim_outcomes.send_after_commit
     """
 
-    await give_owner([division], owner, db)
+    await permissions.require_giving_division(staff_id, parents_owner.account_id, db)
+    await give_owner([division], parents_owner, db)
+    parent_name = (await db.get_one(LeagueEvents, division.id)).group
     own_claims = await approve_own_claims_on(
         [division],
-        owner.account_id,
+        parents_owner.account_id,
         f"Approved by moving it into {parent_name}, which this host owns.",
         db,
     )
     listing = (await claimed_listings([division.id], db))[division.id]
     email = (
-        await db.execute(select(UsersParent.email).where(UsersParent.id == owner.account_id))
+        await db.execute(
+            select(UsersParent.email).where(UsersParent.id == parents_owner.account_id)
+        )
     ).scalar_one()
     return [
         *(tell_approved(claim, listing, email, db) for claim in own_claims),

@@ -81,6 +81,9 @@ Action = Literal[
     "manage_league_parent",
     # Split from post_listed_event because it's from no profile, so the event has no owner.
     "post_unowned_event",
+    # Checked inside posting a league, or moving one that nobody owns, under a League Parent with an
+    # owner, who becomes the league's.
+    "give_division_to_parents_owner",
     # The search that also finds Canadian addresses. Hosts' own needs only a login.
     "search_addresses_as_staff",
     # Past and Cancelled Events too, which listings leave out.

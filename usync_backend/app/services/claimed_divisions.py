@@ -191,14 +191,20 @@ async def require_claim_gives_nothing_else(parent_id: uuid.UUID, db: AsyncSessio
         )
 
 
-async def owner_of_new_division(parent_id: uuid.UUID, db: AsyncSession) -> ClaimedOwner | None:
+async def owner_of_new_division(
+    parent_id: uuid.UUID | None, db: AsyncSession
+) -> ClaimedOwner | None:
     """
     Who gets a division without an owner that joins the parent: the parent's owner, who stays so
-    until the transaction ends. Call it before locking any event.
+    until the transaction ends. Call it before locking any event, and then
+    claim_settling.give_new_division once the league is under it.
 
+    ::param parent_id None if it joins none
     ::return None if nobody owns the parent, or there's no such parent
     """
 
+    if parent_id is None:
+        return None
     await hold_owner(parent_id, db)
     owner = await _owner_of(parent_id, db)
     if owner is None:

@@ -85,6 +85,7 @@ from tests.support.responses import json_object
 from tests.support.staff_listings import (
     BY_HAND,
     STAFF_LAN,
+    STAFF_LEAGUE,
     edit_listing,
     find_listings,
     listing_to_edit,
@@ -959,6 +960,26 @@ async def _post_unowned(client: httpx.AsyncClient, world: World, actor: Account)
     return outcome_of(await post_listing(client, actor, STAFF_LAN | BY_HAND))
 
 
+async def _post_division(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """Under another host's League Parent, which makes it theirs."""
+
+    return await _post_division_of(await create_account("host"), client, actor)
+
+
+async def _post_division_of_own_parent(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    return await _post_division_of(actor, client, actor)
+
+
+async def _post_division_of(host: Account, client: httpx.AsyncClient, actor: Account) -> Outcome:
+    parent = await create_league_parent(
+        name="Halo Leagues", game="Halo", path="/halo-leagues", owner=host
+    )
+    form = STAFF_LEAGUE | {"leagueParent": str(parent)}
+    return outcome_of(await post_listing(client, actor, form))
+
+
 async def _see_listed_details(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
     return outcome_of(await listing_to_edit(client, actor, await _whole_event_id(world)))
 
@@ -1191,6 +1212,8 @@ ACTIONS: dict[str, Action] = {
     ),
     "manage_league_parent": Action(_manage_league_parent),
     "post_unowned_event": Action(_post_unowned),
+    "give_division_to_parents_owner": Action(_post_division),
+    "give_division_to_own_parent": Action(_post_division_of_own_parent),
     "search_addresses_as_staff": Action(_search_addresses_as_staff),
     "find_listed_events": Action(_find_listed_events),
     "see_event_claims": Action(_see_event_claims),

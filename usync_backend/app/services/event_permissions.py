@@ -64,6 +64,8 @@ Role = Literal[
     "invitee",
     # Held on one Event Claim: it's the account's own.
     "claimant",
+    # Held on a league that joins a League Parent: the account owns the parent.
+    "league_parent_owner",
     # Plays for an entry or entered one: such an account can't also help run the event.
     "signed_up",
     "usync_staff",
@@ -367,6 +369,17 @@ RULES: dict[Action, Rule] = {
     ),
     "manage_league_parent": Rule(STAFF, STAFF_ONLY),
     "post_unowned_event": Rule(STAFF, STAFF_ONLY),
+    # Like reviewing their own claim, it would let staff give themselves an event.
+    "give_division_to_parents_owner": Rule(
+        STAFF,
+        STAFF_ONLY,
+        barred=frozenset({"league_parent_owner"}),
+        barred_refusal=Refusal(
+            NotAllowed,
+            "You own this league parent, so the league would become yours. Ask another staff member "
+            "to add it.",
+        ),
+    ),
     "search_addresses_as_staff": Rule(STAFF, STAFF_ONLY),
     "find_listed_events": Rule(STAFF, STAFF_ONLY),
     "see_event_claims": Rule(STAFF, STAFF_ONLY),
@@ -881,6 +894,18 @@ async def require_staff_action(
 
     staff_roles, money_access = await _staff(user_id, db)
     require(Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=False), action)
+
+
+async def require_giving_division(
+    user_id: str, parents_owner_id: uuid.UUID, db: AsyncSession
+) -> None:
+    """Refuses making a league that nobody owns its League Parent's owner's, unless the account may."""
+
+    roles, money_access = await _staff(user_id, db)
+    if uuid.UUID(user_id) == parents_owner_id:
+        roles |= {"league_parent_owner"}
+    actor = Actor(user_id, roles, money_access, on_listed_lan_bracket=False)
+    require(actor, "give_division_to_parents_owner")
 
 
 def is_own_host_profile(user_id: str, profile: Profiles) -> bool:

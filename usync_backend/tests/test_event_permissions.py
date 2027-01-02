@@ -77,6 +77,9 @@ ALREADY_HOSTED = Refused(409, "This event is already hosted on uSync.")
 STAFF_BUILT_CANT_CONVERT = Refused(
     409, "uSync staff built this event's bracket, so it can't be converted to hosted."
 )
+OWN_LEAGUE_PARENT = Refused(
+    403, "You own this league parent, so the league would become yours. Ask another staff member"
+)
 HOSTED_CANT_BE_CLAIMED = Refused(409, "uSync hosts this event now, so it can't be claimed.")
 HOSTED_KEEPS_ITS_OWNER = Refused(409, "uSync hosts this event now, so its owner can't be removed.")
 OWN_CLAIM = Refused(403, "This is your own claim. Ask another staff member to review it.")
@@ -251,6 +254,13 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     },
     # One with no owner, from no profile.
     "post_unowned_event": staff_route(),
+    # A league under another host's League Parent. The world's event doesn't matter.
+    "give_division_to_parents_owner": {
+        "hosted": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
+    "give_division_to_own_parent": {
+        "hosted": row(STAFF_ONLY, usync_staff=OWN_LEAGUE_PARENT, money_staff=OWN_LEAGUE_PARENT),
+    },
     "search_addresses_as_staff": staff_route(),
     "find_listed_events": staff_route(),
     "see_event_claims": staff_route(),
@@ -582,6 +592,10 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "approve_event_claim": ("approve_event_claim", "approve_own_event_claim"),
     "reject_event_claim": ("reject_event_claim", "reject_own_event_claim"),
     "undo_event_claim": ("undo_event_claim", "undo_own_event_claim"),
+    "give_division_to_parents_owner": (
+        "give_division_to_parents_owner",
+        "give_division_to_own_parent",
+    ),
     "sign_up_to_play": ("register_own_team",),
     "be_published_playing": ("publish_with_them_playing",),
     "create_listed_bracket": ("create_listed_bracket", "staff_create_listed_bracket"),
@@ -663,6 +677,8 @@ def entered_staff_outcome(action: str, kind: EventKind, staff: EnteredStaff) -> 
         "create_listed_bracket",
         "staff_create_listed_bracket",
         "post_unowned_event",
+        "give_division_to_parents_owner",
+        "give_division_to_own_parent",
         "manage_league_parent",
         "search_addresses_as_staff",
         "find_listed_events",

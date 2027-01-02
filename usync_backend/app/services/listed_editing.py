@@ -102,14 +102,14 @@ class _Changes:
     """
     What to save, once nothing is wrong with it.
 
-    ::param joins the name of the League Parent a league moves into
+    ::param joins_parent whether a league moves into another League Parent
     """
 
     event: _EventColumns = field(default_factory=_EventColumns)
     tournament: _TournamentColumns = field(default_factory=_TournamentColumns)
     league: _LeagueColumns = field(default_factory=_LeagueColumns)
     address: LanAddress | None = None
-    joins: str | None = None
+    joins_parent: bool = False
 
 
 @dataclass(frozen=True)
@@ -209,11 +209,7 @@ async def edit_listing(
         if refusal is not None:
             problems.add("name", refusal)
 
-    parents_owner = (
-        await claimed_divisions.owner_of_new_division(form.league_parent, db)
-        if form.league_parent is not None
-        else None
-    )
+    parents_owner = await claimed_divisions.owner_of_new_division(form.league_parent, db)
     # Again, as the event can be cancelled, converted or change hands meanwhile.
     locked = await permissions.whole_event_for_action(
         user_id, str(event.id), permissions.editing_details, db
@@ -235,10 +231,8 @@ async def edit_listing(
     )
     claim_emails: list[OutcomeEmail] = []
     # Once the edit is recorded, or the new owner is told of a change to an event that wasn't theirs.
-    if changes.joins is not None and parents_owner is not None and event.user_id is None:
-        claim_emails = await claim_settling.give_moved_division(
-            event, parents_owner, changes.joins, db
-        )
+    if changes.joins_parent and parents_owner is not None and event.user_id is None:
+        claim_emails = await claim_settling.give_new_division(user_id, event, parents_owner, db)
     await db.commit()
     after_commit.listing_caches.clear()
     send_after_commit(claim_emails, after_commit)
@@ -489,8 +483,7 @@ async def _check_moving_league(edit: _Edit, changes: _Changes, db: AsyncSession)
                 mismatch_on="leagueParent" if changes_parent else "game",
             )
             changes.league["group"] = name
-            if changes_parent:
-                changes.joins = name
+            changes.joins_parent = changes_parent
 
 
 async def _check_lan(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
