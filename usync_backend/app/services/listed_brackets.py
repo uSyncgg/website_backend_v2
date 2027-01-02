@@ -19,16 +19,15 @@ from app.models.games import Games, GameTitles, Rulesets
 from app.models.host_data import Events, LanEvents
 from app.models.pass_orders import EventPassTiers, PassOrders, PassPlayer
 from app.schemas.events import LanBracketOut
-from app.schemas.lan_entrants import LanEntrantOut, LanEntrantsOut
-from app.schemas.staff_passes import (
-    StaffPassBracket,
-    StaffPassBracketCreate,
-    StaffPassEntrant,
-    StaffPassEntrantAdd,
-    StaffPassEntrantChange,
-    StaffPassEntrantsOut,
-    StaffPassPossibleDuplicate,
+from app.schemas.lan_brackets import LanBracketCreate
+from app.schemas.lan_entrants import (
+    LanEntrantAdd,
+    LanEntrantChange,
+    LanEntrantOut,
+    LanEntrantsOut,
+    PossibleDuplicate,
 )
+from app.schemas.staff_passes import StaffPassBracket, StaffPassEntrant, StaffPassEntrantsOut
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import event_lifecycle as lifecycle
@@ -193,7 +192,7 @@ def _is_bracket_of(key: BracketKey) -> ColumnElement[bool]:
 async def create_listed_bracket(
     user_id: str,
     lan_id: uuid.UUID,
-    body: StaffPassBracketCreate,
+    body: LanBracketCreate,
     db: AsyncSession,
     after_commit: AfterCommit,
 ) -> StaffPassBracket:
@@ -318,7 +317,7 @@ async def _taken_from_lan(event: Events, db: AsyncSession) -> _TakenFromLan:
     return _TakenFromLan(team_size, title_id, ruleset_id)
 
 
-def _check_group_stage(format_key: str, body: StaffPassBracketCreate) -> None:
+def _check_group_stage(format_key: str, body: LanBracketCreate) -> None:
     """422 unless the group count and group best of are both set for a group stage format, and
     neither is for any other."""
 
@@ -405,7 +404,7 @@ async def list_entrants(user_id: str, key: BracketKey, db: AsyncSession) -> Entr
 
 
 async def add_entrant(
-    user_id: str, key: BracketKey, body: StaffPassEntrantAdd, db: AsyncSession
+    user_id: str, key: BracketKey, body: LanEntrantAdd, db: AsyncSession
 ) -> EntrantList:
     """
     Adds a team by hand, for one that paid the LAN outside uSync. Its name must be free in the
@@ -443,7 +442,7 @@ async def change_entrant(
     user_id: str,
     key: BracketKey,
     entrant_id: uuid.UUID,
-    body: StaffPassEntrantChange,
+    body: LanEntrantChange,
     db: AsyncSession,
 ) -> EntrantList:
     """
@@ -631,7 +630,7 @@ async def _entrant_list(event: BracketEvents, db: AsyncSession) -> EntrantList:
 
 def _possible_duplicates(
     rows: list[tuple[BracketEntries, str | None]],
-) -> list[StaffPassPossibleDuplicate]:
+) -> list[PossibleDuplicate]:
     """
     Pass order entrants whose purchased name another entrant in the bracket has, ignoring case.
     Reconciling still enters such an order under a numbered name ("Alpha (2)"), so whoever runs it
@@ -639,7 +638,7 @@ def _possible_duplicates(
     """
 
     entered = [entry for entry, _ in rows if not entry.excluded]
-    flagged: list[StaffPassPossibleDuplicate] = []
+    flagged: list[PossibleDuplicate] = []
     for entry, purchased_name in rows:
         if entry.source != PASS_ORDER or entry.excluded:
             continue
@@ -653,7 +652,7 @@ def _possible_duplicates(
             None,
         )
         if other is not None:
-            flagged.append(StaffPassPossibleDuplicate(entrant_id=entry.id, duplicate_of=other.name))
+            flagged.append(PossibleDuplicate(entrant_id=entry.id, duplicate_of=other.name))
     return flagged
 
 

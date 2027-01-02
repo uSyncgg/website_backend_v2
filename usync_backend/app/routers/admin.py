@@ -20,20 +20,17 @@ from app.schemas.addresses import AddressMatchesOut, AddressMatchOut, AddressSea
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
 from app.schemas.bracket_responses import EventOut
 from app.schemas.event_drafts import PublishedEventOut
+from app.schemas.lan_brackets import LanBracketCreate
+from app.schemas.lan_entrants import LanEntrantAdd, LanEntrantChange
 from app.schemas.listing_edits import FoundListingsOut, ListingSearch, ListingToEditOut
+from app.schemas.playoffs import PlayoffBuild, PlayoffCheckOut, PlayoffPreviewOut
 from app.schemas.staff_listings import SentStaffListing
 from app.schemas.staff_passes import (
     StaffPassBracket,
-    StaffPassBracketCreate,
     StaffPassBracketFormatsOut,
-    StaffPassEntrantAdd,
-    StaffPassEntrantChange,
     StaffPassEntrantsOut,
     StaffPassEventOut,
     StaffPassEventsOut,
-    StaffPlayoffBuild,
-    StaffPlayoffCheckOut,
-    StaffPlayoffPreviewOut,
 )
 from app.schemas.wallet import (
     AdminWalletOut,
@@ -273,7 +270,7 @@ async def staffCreateListedBracket(
     request: Request,
     response: Response,
     event_id: uuid.UUID,
-    body: StaffPassBracketCreate,
+    body: LanBracketCreate,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
     after_commit: AfterCommit = Depends(get_after_commit),
@@ -315,7 +312,7 @@ async def staffAddListedBracketEntrant(
     request: Request,
     response: Response,
     event_id: uuid.UUID,
-    body: StaffPassEntrantAdd,
+    body: LanEntrantAdd,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> StaffPassEntrantsOut:
@@ -337,7 +334,7 @@ async def staffChangeListedBracketEntrant(
     response: Response,
     event_id: uuid.UUID,
     entrant_id: uuid.UUID,
-    body: StaffPassEntrantChange,
+    body: LanEntrantChange,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> StaffPassEntrantsOut:
@@ -387,7 +384,7 @@ async def adminResetBracket(
     await reset_published_bracket(claims, event_id, db)
 
 
-@router.get("/events/{event_id}/bracket/playoff", response_model=StaffPlayoffPreviewOut)
+@router.get("/events/{event_id}/bracket/playoff", response_model=PlayoffPreviewOut)
 @limiter.limit(MODERATE)
 async def staffListedBracketPlayoffPreview(
     request: Request,
@@ -395,7 +392,7 @@ async def staffListedBracketPlayoffPreview(
     event_id: str,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_readonly_db),
-) -> StaffPlayoffPreviewOut:
+) -> PlayoffPreviewOut:
     """
     The proposed playoff seeding of a listed LAN's Groups + Double Elimination bracket (by its
     public id), from its final group standings, with every tie the rules can't break. Read-only.
@@ -406,16 +403,16 @@ async def staffListedBracketPlayoffPreview(
     return await playoff_preview(claims["sub"], event_id, db)
 
 
-@router.post("/events/{event_id}/bracket/playoff/check", response_model=StaffPlayoffCheckOut)
+@router.post("/events/{event_id}/bracket/playoff/check", response_model=PlayoffCheckOut)
 @limiter.limit(MODERATE)
 async def staffCheckListedBracketPlayoff(
     request: Request,
     response: Response,
     event_id: str,
-    body: StaffPlayoffBuild,
+    body: PlayoffBuild,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_readonly_db),
-) -> StaffPlayoffCheckOut:
+) -> PlayoffCheckOut:
     """
     The winners round 1 group rematches a playoff seeding staff are settling leads to, without
     building it (the preview warns; building with rematches is allowed). Same refusals as building:
@@ -433,7 +430,7 @@ async def staffBuildListedBracketPlayoff(
     request: Request,
     response: Response,
     event_id: str,
-    body: StaffPlayoffBuild,
+    body: PlayoffBuild,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> HostedEventView:

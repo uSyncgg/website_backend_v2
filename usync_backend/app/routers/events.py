@@ -37,11 +37,10 @@ from app.schemas.events import (
     WagersOut,
     XpsOut,
 )
-from app.schemas.lan_brackets import CreatedLanBracketOut
+from app.schemas.lan_brackets import CreatedLanBracketOut, LanBracketCreate
 from app.schemas.listing_edits import OwnListingToEditOut, SentListingEdit
 from app.schemas.own_listings import ListedGroup, OwnListingsOut
 from app.schemas.profile_events import ProfileEventsOut
-from app.schemas.staff_passes import StaffPassBracketCreate
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
 from app.services.event_converting import (
     ConversionStartView,
@@ -514,7 +513,7 @@ async def create_lan_bracket(
     request: Request,
     response: Response,
     event_id: uuid.UUID,
-    body: StaffPassBracketCreate,
+    body: LanBracketCreate,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
     after_commit: AfterCommit = Depends(get_after_commit),

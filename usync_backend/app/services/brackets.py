@@ -61,7 +61,7 @@ from app.schemas.brackets import (
 )
 from app.schemas.event_drafts import HostedDraftFields
 from app.schemas.event_images import OwnImagesOut
-from app.schemas.staff_passes import StaffPlayoffBuild
+from app.schemas.playoffs import PlayoffBuild
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
@@ -2710,7 +2710,7 @@ async def rule(
 
 
 async def build_playoff(
-    user_id: str, public_id: str, body: StaffPlayoffBuild, db: AsyncSession
+    user_id: str, public_id: str, body: PlayoffBuild, db: AsyncSession
 ) -> HostedEventView:
     """Builds a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
 
