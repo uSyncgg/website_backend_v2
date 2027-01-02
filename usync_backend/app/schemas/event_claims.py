@@ -5,6 +5,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from app.services.claimed_listings import ClaimedKind
+
 ClaimRole = Literal["owner", "organizer", "staff", "other"]
 ContactMethod = Literal["email", "discord", "twitter"]
 ClaimStatus = Literal["pending", "approved", "rejected", "revoked"]
@@ -64,7 +66,11 @@ class ClaimTargetOut(BaseModel):
 
     event_id: uuid.UUID
     name: str
-    event_type: str
+    event_type: str = Field(
+        description='`kind`, but "lan" for a convention and "league" for a League Parent, as it was'
+        " before there was a `kind`"
+    )
+    kind: ClaimedKind
     owned: bool
     pending_claim: bool
     cancelled: bool

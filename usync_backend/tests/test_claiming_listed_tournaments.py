@@ -37,6 +37,7 @@ async def test_a_past_tournament_left_by_a_deleted_account_can_be_claimed(
         "event_id": event_id,
         "name": "Friday Cup",
         "event_type": "tournament",
+        "kind": "tournament",
         "owned": False,
         "pending_claim": False,
         "cancelled": False,

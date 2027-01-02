@@ -43,7 +43,7 @@ from app.services.claimed_divisions import (
     picked_from,
     require_unchanged,
 )
-from app.services.claimed_listings import ClaimedListing, claimed_listings
+from app.services.claimed_listings import ClaimedListing, claimed_listings, require_no_owner
 from app.services.event_identity import (
     ClaimedOwner,
     give_owner,
@@ -134,6 +134,8 @@ async def claims_to_review(
                 ],
             )
             for event_id, claims in groups
+            # Deleted since the page was read, or broken.
+            if event_id in listings
         ],
         next_cursor=next_cursor,
     )
@@ -184,7 +186,8 @@ async def _reviewed(
     page = await read_page(query, limit, db)
     claim_ids = [claim_id for claim_id, _ in page.rows]
     claims = {claim.row.id: claim for claim in await _claims(EventClaims.id.in_(claim_ids), db)}
-    groups = [(claims[id].row.event_id, [claims[id]]) for id in claim_ids]
+    # One can be deleted in between.
+    groups = [(claims[id].row.event_id, [claims[id]]) for id in claim_ids if id in claims]
     next_cursor = TimeAndId(page.last[1], page.last[0]).cursor() if page.last else None
     return groups, next_cursor
 
@@ -417,7 +420,7 @@ async def claim_to_undo(staff_id: str, claim_id: uuid.UUID, db: AsyncSession) ->
     if not claims:
         raise NotFound(_CLAIM_GONE)
     [claim] = claims
-    listing = (await claimed_listings([claim.row.event_id], db))[claim.row.event_id]
+    listing = await _listing_of(claim, db)
     actor = await permissions.actor_on_whole(staff_id, listing.target, db)
     await _require_undoable(claim, listing, actor, db, lock=False)
     divisions = await divisions_from(claim.row, db)
@@ -610,7 +613,15 @@ async def _lock_to_review(
     claims = await _claims(EventClaims.id == claim_id, db)
     if not claims:
         raise NotFound(_CLAIM_GONE)
-    return claims[0], (await claimed_listings([event_id], db))[event_id]
+    [claim] = claims
+    return claim, await _listing_of(claim, db)
+
+
+async def _listing_of(claim: _Claim, db: AsyncSession) -> ClaimedListing:
+    listing = (await claimed_listings([claim.row.event_id], db)).get(claim.row.event_id)
+    if listing is None:
+        raise NotFound(_CLAIM_GONE)
+    return listing
 
 
 async def _require_reviewable(
@@ -652,8 +663,7 @@ async def _require_approvable(
     """
 
     await _require_reviewable(claim, listing, actor, "approve_event_claim", db, lock=lock)
-    if listing.event.user_id is not None:
-        raise Conflict("This listing already has an owner on uSync.")
+    require_no_owner(listing)
     if claim.host_profile is None:
         raise Conflict(
             "The claimant has deleted their host profile. You can approve this once they make a new "

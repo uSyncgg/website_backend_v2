@@ -1,9 +1,8 @@
 import logging
 import uuid
-from typing import NamedTuple
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile
-from sqlalchemy import literal, select, union_all
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from storage3.utils import StorageException
@@ -11,102 +10,41 @@ from supabase import AsyncClient
 
 from app.core.errors import Conflict
 from app.models.event_claims import EventClaims
-from app.models.host_data import (
-    Events,
-    LeagueParentEvents,
-    WagerEvents,
-    XpEvents,
-)
 from app.models.users import Profiles
 from app.schemas.event_claims import ClaimRefusalOut, ClaimTargetOut, EventClaimIn
 from app.services import event_lifecycle as lifecycle
 from app.services import proof_pictures
+from app.services.claimed_listings import (
+    ClaimedKind,
+    ClaimedListing,
+    claimed_listings,
+    require_no_owner,
+)
 from app.services.email import send_event_claim_notification
-from app.services.event_identity import EventAndBracket, lock_listings
-from app.services.event_pages import listed_tournament
+from app.services.event_identity import lock_listings
 from app.services.images import read_image_upload
-from app.services.listed_lans import lan_page, listed_lan
-from app.services.listed_leagues import league_page, listed_league
 
 logger = logging.getLogger(__name__)
 
 PROOF_MAX_SIDE = 2048
 
-# The listings a host can claim besides LANs, leagues and tournaments, and the type name the API
-# reports for each.
-_CLAIMABLE = (
-    (LeagueParentEvents, LeagueParentEvents.id, "league"),
-    (WagerEvents, WagerEvents.event_id, "wager"),
-    (XpEvents, XpEvents.event_id, "head-to-head"),
-)
+# What the live claim page calls them, where that isn't their kind.
+_EVENT_TYPES: dict[ClaimedKind, str] = {"convention": "lan", "league_parent": "league"}
 
 
-class ClaimTarget(NamedTuple):
-    name: str
-    event_type: str
-    owner_id: uuid.UUID | None
-    cancelled: bool
+async def _find_listing(event_id: uuid.UUID, db: AsyncSession) -> ClaimedListing:
+    """Any listing, even one that can't be claimed any more. 404 for a hosted event or an unknown id."""
 
-
-async def _find_event(event_id: uuid.UUID, db: AsyncSession) -> ClaimTarget:
-    """
-    Looks the event up across every listing table. 404 if no listing has this id.
-    """
-
-    lan = await listed_lan(event_id, db)
-    if lan is not None:
-        return ClaimTarget(
-            lan_page(lan).name, "lan", lan.event.user_id, lifecycle.is_cancelled(lan.event)
-        )
-
-    league = await listed_league(event_id, db)
-    if league is not None:
-        return ClaimTarget(
-            league_page(league).name,
-            "league",
-            league.event.user_id,
-            lifecycle.is_cancelled(league.event),
-        )
-
-    tournament = await listed_tournament(event_id, db)
-    if tournament is not None:
-        return ClaimTarget(
-            EventAndBracket(tournament, bracket=None).name,
-            "tournament",
-            tournament.user_id,
-            lifecycle.is_cancelled(tournament),
-        )
-
-    listings = union_all(
-        *(
-            select(table.name.label("name"), literal(label).label("event_type")).where(
-                id_column == event_id
-            )
-            for table, id_column, label in _CLAIMABLE
-        )
-    ).subquery()
-
-    stmt = (
-        select(listings.c.name, listings.c.event_type, Events.user_id)
-        .select_from(listings)
-        .join(Events, Events.id == event_id)
-        .limit(1)
-    )
-
-    row = (await db.execute(stmt)).first()
-
-    if row is None:
+    listing = (await claimed_listings([event_id], db)).get(event_id)
+    if listing is None or listing.event.hosting == "hosted":
         raise HTTPException(status_code=404, detail="This event could not be found.")
-
-    # Listed platforms and league parents aren't events, so they can't be cancelled.
-    return ClaimTarget(row.name, row.event_type, row.user_id, cancelled=False)
+    return listing
 
 
-def _require_claimable(target: ClaimTarget) -> None:
-    if target.cancelled:
+def _require_claimable(listing: ClaimedListing) -> None:
+    if lifecycle.is_cancelled(listing.event):
         raise Conflict(lifecycle.CANCELLED_CANT_CLAIM)
-    if target.owner_id is not None:
-        raise Conflict("This event already has an owner on uSync.")
+    require_no_owner(listing)
 
 
 async def _last_refusal(
@@ -157,15 +95,16 @@ async def get_claim_target(
     it can still be claimed by this account.
     """
 
-    target = await _find_event(event_id, db)
+    listing = await _find_listing(event_id, db)
 
     return ClaimTargetOut(
         event_id=event_id,
-        name=target.name,
-        event_type=target.event_type,
-        owned=target.owner_id is not None,
+        name=listing.name,
+        event_type=_EVENT_TYPES.get(listing.kind, listing.kind),
+        kind=listing.kind,
+        owned=listing.event.user_id is not None,
         pending_claim=await _has_pending_claim(event_id, account_id, db),
-        cancelled=target.cancelled,
+        cancelled=lifecycle.is_cancelled(listing.event),
         last_refusal=await _last_refusal(event_id, account_id, db),
     )
 
@@ -188,9 +127,9 @@ async def submit_event_claim(
 
     await _require_host(account_id, db)
 
-    target = await _find_event(claim.event_id, db)
+    listing = await _find_listing(claim.event_id, db)
 
-    _require_claimable(target)
+    _require_claimable(listing)
 
     if await _has_pending_claim(claim.event_id, account_id, db):
         raise HTTPException(
@@ -222,7 +161,7 @@ async def submit_event_claim(
         # Again, as it can get an owner during the upload. An approval locks the listing before it
         # rejects the claims waiting on it, so it can't miss this one.
         await lock_listings([claim.event_id], db)
-        _require_claimable(await _find_event(claim.event_id, db))
+        _require_claimable(await _find_listing(claim.event_id, db))
         db.add(row)
         await db.commit()
     except IntegrityError:
@@ -240,17 +179,19 @@ async def submit_event_claim(
     await db.refresh(row)
 
     # After the response is sent, so the host never waits on (or fails because of) email.
-    background_tasks.add_task(_notify_team, claim_id, target.name, target.event_type, account_email)
+    background_tasks.add_task(_notify_team, claim_id, listing.name, listing.kind, account_email)
 
     return row
 
 
 async def _notify_team(
-    claim_id: uuid.UUID, listing_name: str, listing_type: str, claimant_email: str | None
+    claim_id: uuid.UUID, listing_name: str, listing_kind: ClaimedKind, claimant_email: str | None
 ) -> None:
     """Best effort: the claim is already saved, so a failure here is only logged."""
 
     try:
-        await send_event_claim_notification(listing_name, listing_type, claimant_email)
+        await send_event_claim_notification(
+            listing_name, listing_kind.replace("_", " "), claimant_email
+        )
     except Exception:
         logger.exception("Could not send claim notification for claim %s", claim_id)

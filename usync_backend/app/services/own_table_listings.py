@@ -1,14 +1,13 @@
+import logging
 import uuid
 from collections.abc import Collection
-from typing import NamedTuple
 
 from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstrumentedAttribute, aliased
+from sqlalchemy.orm import aliased
 
 from app.models.host_data import (
     Events,
-    EventType,
     LeagueEvents,
     LeagueParentEvents,
     ListedEvent,
@@ -18,47 +17,42 @@ from app.models.host_data import (
 from app.schemas.profile_events import OwnTableType
 from app.services import event_lifecycle as lifecycle
 
+logger = logging.getLogger(__name__)
+
 # League parents and listed platforms, for lists that have them next to events. They aren't events:
 # `events` only says who owns and hosts them, and everything else is in their own tables.
 
 
-class OwnTableListing(NamedTuple):
-    """::param path with its leading slash"""
-
-    name: str
-    type: OwnTableType
-    game: str
-    path: str
-
-
-_TABLES: dict[
-    EventType, tuple[type[ListedEvent], InstrumentedAttribute[uuid.UUID], OwnTableType]
-] = {
-    "league_parent": (LeagueParentEvents, LeagueParentEvents.id, "league_parent"),
-    "WAGER": (WagerEvents, WagerEvents.event_id, "wager"),
-    "XP": (XpEvents, XpEvents.event_id, "head-to-head"),
-}
-
-
 async def own_table_listings(
     events: Collection[Events], db: AsyncSession
-) -> dict[uuid.UUID, OwnTableListing]:
-    """The league parents and listed platforms among these, by id."""
+) -> dict[uuid.UUID, ListedEvent]:
+    """
+    The league parents and listed platforms among these, by id. One whose own row is gone isn't there,
+    so callers leave it out: a broken listing shouldn't take down a whole list.
+    """
 
-    listings: dict[uuid.UUID, OwnTableListing] = {}
-    for event_type, (table, id_column, shown_type) in _TABLES.items():
-        ids = [event.id for event in events if event.event_type == event_type]
-        if not ids:
-            continue
-        rows = await db.execute(
-            select(id_column, table.name, table.game, table.path).where(id_column.in_(ids))
-        )
-        for listing_id, name, game, path in rows.tuples():
-            # Older league parents' paths are stored without it.
-            listings[listing_id] = OwnTableListing(
-                name, shown_type, game, f"/{path.removeprefix('/')}"
-            )
+    # Only an event is listed or hosted.
+    ids = {event.id for event in events if event.hosting is None}
+    listings: dict[uuid.UUID, ListedEvent] = {}
+    if not ids:
+        return listings
+    for parent in await db.scalars(
+        select(LeagueParentEvents).where(LeagueParentEvents.id.in_(ids))
+    ):
+        listings[parent.id] = parent
+    for wager in await db.scalars(select(WagerEvents).where(WagerEvents.event_id.in_(ids))):
+        listings[wager.event_id] = wager
+    for xp in await db.scalars(select(XpEvents).where(XpEvents.event_id.in_(ids))):
+        listings[xp.event_id] = xp
+    for listing_id in ids - listings.keys():
+        logger.error("Listing %s has no row of its own, only the one in events", listing_id)
     return listings
+
+
+def own_table_type(listing: ListedEvent) -> OwnTableType:
+    if isinstance(listing, LeagueParentEvents):
+        return "league_parent"
+    return "wager" if isinstance(listing, WagerEvents) else "head-to-head"
 
 
 def on_parents_page_clause(host_profile_id: uuid.UUID) -> ColumnElement[bool]:

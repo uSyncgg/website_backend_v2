@@ -3,8 +3,13 @@ import pytest
 
 from tests.support.accounts import Account, create_account, create_staff
 from tests.support.claim_review import (
+    CONVENTION,
     EVERY_LISTING,
+    HEAD_TO_HEAD,
     LAN,
+    LEAGUE,
+    LEAGUE_PARENT,
+    TOURNAMENT,
     WAGER,
     ClaimableKind,
     approved,
@@ -19,6 +24,27 @@ from tests.support.responses import assert_refused, json_object
 
 # A host asking to own something listed. Cancelled, hosted and unknown events are in
 # test_claiming_listed_tournaments and test_cancelling_any_event.
+
+
+@pytest.mark.parametrize(
+    ("listing", "event_type"),
+    [
+        (LAN, "lan"),
+        (CONVENTION, "lan"),
+        (LEAGUE, "league"),
+        (LEAGUE_PARENT, "league"),
+        (TOURNAMENT, "tournament"),
+        (WAGER, "wager"),
+        (HEAD_TO_HEAD, "head-to-head"),
+    ],
+    ids=lambda value: value.kind if isinstance(value, ClaimableKind) else "",
+)
+async def test_the_claim_page_says_what_it_is_and_what_the_live_site_calls_it(
+    client: httpx.AsyncClient, listing: ClaimableKind, event_type: str
+):
+    shown = await claim_page(client, await listing.create(client), await create_account("host"))
+
+    assert (shown["kind"], shown["event_type"]) == (listing.kind, event_type)
 
 
 @pytest.mark.parametrize("listing", EVERY_LISTING, ids=lambda listing: listing.kind)
@@ -57,6 +83,15 @@ async def test_usync_is_emailed_about_a_claim_without_its_picture_or_explanation
     for private in ("same crew every year", "fragfest", "event_proof_images", ".webp", "/storage/"):
         assert private not in email["html"]
     assert storage.signed_for_seconds == []
+
+
+async def test_the_email_says_what_kind_of_listing_it_is(
+    client: httpx.AsyncClient, storage: FakeSupabase, fake_resend: FakeResend
+):
+    await new_claim(client, await LEAGUE_PARENT.create(client))
+
+    [email] = fake_resend.emails
+    assert "Frag Fest (league parent)" in email["html"]
 
 
 async def test_only_an_account_with_a_host_profile_can_claim(client: httpx.AsyncClient):

@@ -274,7 +274,7 @@ WAGER = ClaimableKind(
     "wager", _wager, "/games/halo/wagers/frag-fest", "/events/wagers/Halo/frag-fest"
 )
 HEAD_TO_HEAD = ClaimableKind(
-    "head_to_head",
+    "head-to-head",
     _head_to_head,
     "/games/halo/head-to-head/frag-fest",
     "/events/head-to-head/Halo/frag-fest",

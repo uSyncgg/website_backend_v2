@@ -10389,7 +10389,21 @@
           },
           "event_type": {
             "type": "string",
-            "title": "Event Type"
+            "title": "Event Type",
+            "description": "`kind`, but \"lan\" for a convention and \"league\" for a League Parent, as it was before there was a `kind`"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "league",
+              "lan",
+              "tournament",
+              "convention",
+              "league_parent",
+              "wager",
+              "head-to-head"
+            ],
+            "title": "Kind"
           },
           "owned": {
             "type": "boolean",
@@ -10420,6 +10434,7 @@
           "event_id",
           "name",
           "event_type",
+          "kind",
           "owned",
           "pending_claim",
           "cancelled",
@@ -10563,7 +10578,7 @@
               "convention",
               "league_parent",
               "wager",
-              "head_to_head"
+              "head-to-head"
             ],
             "title": "Kind"
           },

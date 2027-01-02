@@ -288,7 +288,7 @@ async def test_a_listing_that_has_an_owner_by_now(client: httpx.AsyncClient, sta
     await change_event(event_id, user_id=(await create_account("host")).id)
 
     await assert_cant_approve(
-        client, claim_id, staff, 409, "This listing already has an owner on uSync."
+        client, claim_id, staff, 409, "This event already has an owner on uSync."
     )
 
 

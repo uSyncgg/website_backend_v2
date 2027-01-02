@@ -6,19 +6,22 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import Conflict
 from app.models.games import Games
-from app.models.host_data import Events, LeagueParentEvents, ListedEvent, WagerEvents, XpEvents
+from app.models.host_data import Events, ListedEvent
 from app.models.users import UsersParent
 from app.schemas.event_drafts import DraftEventType
+from app.schemas.profile_events import OwnTableType
 from app.services.event_identity import EventAndBracket, with_brackets
 from app.services.event_images import EventImage, loses_header_unverified, own_images
 from app.services.event_page_paths import own_event_page_path, platform_page_path
 from app.services.listing_values import type_in_form
+from app.services.own_table_listings import own_table_listings, own_table_type
 
 # What an Event Claim can be for, read the same way whichever tables it's in: a listed event, a listed
 # platform or a League Parent.
 
-ClaimedKind = Literal[DraftEventType, "league_parent", "wager", "head_to_head"]
+ClaimedKind = Literal[DraftEventType, OwnTableType]
 
 
 @dataclass(frozen=True)
@@ -58,7 +61,10 @@ class ClaimedListing:
 async def claimed_listings(
     event_ids: Collection[uuid.UUID], db: AsyncSession
 ) -> dict[uuid.UUID, ClaimedListing]:
-    """The listings by their ids, without any that don't exist."""
+    """
+    The listings by their ids, without any that don't exist. Nor any League Parent or platform whose
+    own row is gone, which is logged.
+    """
 
     rows = (
         await db.execute(
@@ -68,13 +74,19 @@ async def claimed_listings(
         )
     ).tuples()
     games = {event: game for event, game in rows}
-    platforms = await _platforms([event.id for event in games if event.hosting is None], db)
+    platforms = await own_table_listings(games, db)
     return {
         target.event.id: _platform(target, platforms[target.event.id])
         if target.event.hosting is None
         else _event(target, games[target.event])
         for target in await with_brackets(list(games), db)
+        if target.event.hosting is not None or target.event.id in platforms
     }
+
+
+def require_no_owner(listing: ClaimedListing) -> None:
+    if listing.event.user_id is not None:
+        raise Conflict("This event already has an owner on uSync.")
 
 
 def _event(target: EventAndBracket, game: str | None) -> ClaimedListing:
@@ -93,7 +105,7 @@ def _event(target: EventAndBracket, game: str | None) -> ClaimedListing:
 def _platform(target: EventAndBracket, listing: ListedEvent) -> ClaimedListing:
     return ClaimedListing(
         target=target,
-        kind=_kind(listing),
+        kind=own_table_type(listing),
         name=listing.name,
         path=platform_page_path(listing),
         is_verified=listing.is_verified,
@@ -101,26 +113,3 @@ def _platform(target: EventAndBracket, listing: ListedEvent) -> ClaimedListing:
         # Theirs shows whether or not they're verified.
         shows_own_header=False,
     )
-
-
-def _kind(listing: ListedEvent) -> ClaimedKind:
-    if isinstance(listing, LeagueParentEvents):
-        return "league_parent"
-    return "wager" if isinstance(listing, WagerEvents) else "head_to_head"
-
-
-async def _platforms(
-    event_ids: Collection[uuid.UUID], db: AsyncSession
-) -> dict[uuid.UUID, ListedEvent]:
-    found: dict[uuid.UUID, ListedEvent] = {}
-    if not event_ids:
-        return found
-    for parent in await db.scalars(
-        select(LeagueParentEvents).where(LeagueParentEvents.id.in_(event_ids))
-    ):
-        found[parent.id] = parent
-    for wager in await db.scalars(select(WagerEvents).where(WagerEvents.event_id.in_(event_ids))):
-        found[wager.event_id] = wager
-    for xp in await db.scalars(select(XpEvents).where(XpEvents.event_id.in_(event_ids))):
-        found[xp.event_id] = xp
-    return found

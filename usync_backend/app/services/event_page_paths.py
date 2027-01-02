@@ -56,8 +56,14 @@ def platform_page_path(listing: ListedEvent) -> str:
         section = "leagues"
     else:
         section = "wagers" if isinstance(listing, WagerEvents) else "head-to-head"
+    return f"{_game_path(listing.game)}/{section}{platform_path(listing)}"
+
+
+def platform_path(listing: ListedEvent) -> str:
+    """A listed platform or league parent's own path, like an event's."""
+
     # Some league parents are stored without their leading slash.
-    return f"{_game_path(listing.game)}/{section}/{listing.path.removeprefix('/')}"
+    return f"/{listing.path.removeprefix('/')}"
 
 
 def _game_path(game: str | None) -> str:
