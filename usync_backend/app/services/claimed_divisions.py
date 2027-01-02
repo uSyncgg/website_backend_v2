@@ -7,13 +7,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict
-from app.core.turns import take_turn_on
 from app.models.event_claims import EventClaims
 from app.models.host_data import Events, LeagueEvents, LeagueParentEvents
 from app.services import event_lifecycle as lifecycle
 from app.services.account_lock import lock_account_if_any
 from app.services.claimed_listings import ClaimedListing, claimed_listings
-from app.services.event_identity import ClaimedOwner
+from app.services.event_identity import ClaimedOwner, hold_owner
 from app.services.listed_leagues import listed_leagues
 
 # The League Divisions that come with an Event Claim on their League Parent (GLOSSARY.md): those it has
@@ -163,17 +162,6 @@ async def picked_from(
     divisions = {division.event.id: division for division in await divisions_from(claim, db)}
     _require_all_shown(picked, divisions)
     return [divisions[event_id] for event_id in picked.included]
-
-
-async def hold_owner(listing_id: uuid.UUID, db: AsyncSession) -> None:
-    """
-    Keeps others from giving the listing an owner or undoing that, and divisions from joining it if
-    it's a League Parent, until the transaction ends. Call it before locking anything else: a
-    division's new owner has to be known before their account can be locked, which comes before any
-    event.
-    """
-
-    await take_turn_on("changing who owns a listing", listing_id, db)
 
 
 async def owner_of_new_division(parent_id: uuid.UUID, db: AsyncSession) -> ClaimedOwner | None:

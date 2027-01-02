@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core.errors import InvalidFields
+from app.core.turns import take_turn_on
 from app.models.brackets import BracketEvents
 from app.models.games import Games
 from app.models.host_data import (
@@ -591,6 +592,17 @@ class ClaimedOwner:
     account_id: uuid.UUID
     host_profile_id: uuid.UUID | None
     claim_id: uuid.UUID | None
+
+
+async def hold_owner(listing_id: uuid.UUID, db: AsyncSession) -> None:
+    """
+    Keeps others from giving the listing an owner or undoing that, and divisions from joining it if
+    it's a League Parent, until the transaction ends. Call it before locking anything else: a
+    division's new owner has to be known before their account can be locked, which comes before any
+    event.
+    """
+
+    await take_turn_on("changing who owns a listing", listing_id, db)
 
 
 async def give_owner(listings: Collection[Events], owner: ClaimedOwner, db: AsyncSession) -> None:

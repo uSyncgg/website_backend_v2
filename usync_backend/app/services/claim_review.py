@@ -42,12 +42,17 @@ from app.services.claimed_divisions import (
     PickedDivisions,
     divisions_from,
     divisions_of,
-    hold_owner,
     picked_from,
     require_unchanged,
 )
 from app.services.claimed_listings import ClaimedListing, claimed_listings
-from app.services.event_identity import ClaimedOwner, give_owner, lock_listings, remove_owner
+from app.services.event_identity import (
+    ClaimedOwner,
+    give_owner,
+    hold_owner,
+    lock_listings,
+    remove_owner,
+)
 from app.services.event_images import images_out
 from app.services.naming import profile_summary
 from app.services.paging import TimeAndId, read_page
@@ -55,7 +60,7 @@ from app.services.proof_pictures import sign_link
 
 # uSync staff reviewing Event Claims (GLOSSARY.md). event_permissions has who may review one.
 #
-# Lock order: the listing's owner (claimed_divisions.hold_owner), the claimant's account, the listings
+# Lock order: the listing's owner (event_identity.hold_owner), the claimant's account, the listings
 # (a League Parent's with its divisions, all at once), the parent's own row, the other claimants'
 # accounts (only against being deleted), and a claim only once its account is locked. Converting an event and deleting an account
 # also take the account before the event, and deleting an account reaches its claims last.
