@@ -134,7 +134,7 @@ async def adminPostListing(
 ) -> PublishedEventView:
     """
     Posts a listed LAN, convention, tournament or league, live at once, with no owner and no host
-    profile. It can already be underway, but not over. Upload its images afterwards, with
+    profile, except that a league under a League Parent with an owner gets both from it. It can already be underway, but not over. Upload its images afterwards, with
     PUT /events/{event_id}/images/{image}. A 422 lists every problem in `errors`, each with the field
     it's on, and posts nothing; one on `allowDuplicate` names an event with the same name, game and
     type. 503 if the address search is down. Audit logged.
