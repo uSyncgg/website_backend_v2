@@ -85,7 +85,7 @@ async def _claimants_waiting_on(
 ) -> Mapping[uuid.UUID, set[uuid.UUID]]:
     claims = await db.execute(
         select(EventClaims.event_id, EventClaims.account_id).where(
-            EventClaims.event_id.in_(event_ids), EventClaims.status == "pending"
+            EventClaims.event_id.in_(event_ids), EventClaims.is_waiting
         )
     )
     claimants: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)

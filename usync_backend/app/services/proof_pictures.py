@@ -98,7 +98,7 @@ async def delete_due(db: AsyncSession) -> int:
         await db.scalars(
             select(NotNullable(EventClaims.proof_path))
             .where(
-                EventClaims.status != "pending",
+                ~EventClaims.is_waiting,
                 EventClaims.proof_path.is_not(None),
                 EventClaims.reviewed_at < clock.now() - _RETENTION,
             )

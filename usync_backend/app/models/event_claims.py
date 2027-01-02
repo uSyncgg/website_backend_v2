@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Text, text
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -49,6 +50,12 @@ class EventClaims(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
+
+    @hybrid_property
+    def is_waiting(self) -> bool:
+        """Whether uSync staff still have to review it, for queries too."""
+
+        return self.status == "pending"
 
     __table_args__ = (
         CheckConstraint(_in("status", CLAIM_STATUSES), name="ck_event_claims_status"),

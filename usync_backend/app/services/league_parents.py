@@ -20,7 +20,7 @@ from app.services import event_images, lookups, proof_pictures
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action, old_and_new
 from app.services.claim_outcomes import send_after_commit
-from app.services.claim_review import reject_claims_on_deleted
+from app.services.claim_settling import reject_claims_on_deleted
 from app.services.event_files import EventFiles, delete_event_files
 from app.services.event_identity import league_paths, lock_listings, require_league_path_free
 from app.services.event_images import ChangedImages, EventImage

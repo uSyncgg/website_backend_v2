@@ -129,7 +129,7 @@ async def _has_pending_claim(event_id: uuid.UUID, account_id: str, db: AsyncSess
     stmt = select(EventClaims.id).where(
         EventClaims.event_id == event_id,
         EventClaims.account_id == account_id,
-        EventClaims.status == "pending",
+        EventClaims.is_waiting,
     )
 
     return (await db.execute(stmt)).first() is not None

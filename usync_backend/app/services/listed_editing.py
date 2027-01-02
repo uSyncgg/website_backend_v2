@@ -16,7 +16,7 @@ from app.schemas.brackets import DEFAULT_PLATFORM
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.listing_edits import ListingEditForm, ListingValues, PickedPlaceFields
 from app.services import (
-    claim_review,
+    claim_settling,
     claimed_divisions,
     event_posting,
     lan_address,
@@ -236,7 +236,7 @@ async def edit_listing(
     claim_emails: list[OutcomeEmail] = []
     # Once the edit is recorded, or the new owner is told of a change to an event that wasn't theirs.
     if changes.joins is not None and parents_owner is not None and event.user_id is None:
-        claim_emails = await claim_review.give_moved_division(
+        claim_emails = await claim_settling.give_moved_division(
             event, parents_owner, changes.joins, db
         )
     await db.commit()
