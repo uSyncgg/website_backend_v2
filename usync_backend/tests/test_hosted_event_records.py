@@ -439,7 +439,7 @@ async def test_deleting_a_host_profile_deletes_its_free_events_and_keeps_the_res
     assert await is_stored(free_id, free_lan) == (False, False)
     # Its passes never sold.
     assert await is_stored(with_passes_id, with_passes) == (False, False)
-    assert await is_stored(listed_lan.event_id, staff_built) == (True, True)
+    assert await is_stored(listed_lan.event_id, staff_built) == (False, False)
     kept = await stored_event(paid)
     assert (kept.host_profile_id, kept.user_id) == (None, None)
 

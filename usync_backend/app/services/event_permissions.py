@@ -62,6 +62,10 @@ Role = Literal[
     "event_admin",
     "pending_event_admin",
     "invitee",
+    # Held on one Event Claim: it's the account's own.
+    "claimant",
+    # Held on a league that joins a League Parent: the account owns the parent.
+    "league_parent_owner",
     # Plays for an entry or entered one: such an account can't also help run the event.
     "signed_up",
     "usync_staff",
@@ -187,7 +191,7 @@ def _cant_play(message: str) -> Rule:
 
 SIDE_ACTIONS = Refusal(
     NotAllowed,
-    "uSync staff enter this bracket's results, so teams can't report, dispute or chat here.",
+    "Whoever runs this LAN enters its results, so teams can't report, dispute or chat here.",
 )
 
 PICKED_PLAYER: frozenset[Who] = frozenset({"picked_player"})
@@ -235,8 +239,8 @@ ENTERED_STAFF = Refusal(
 
 LISTED_BEST_OF_ONLY = Refusal(
     Conflict,
-    "A listed LAN's bracket only lets uSync staff change its best of. Its sign-ups and money are "
-    "the listed LAN's passes.",
+    "Of a listed LAN's bracket, only its best of can change here. Its sign-ups and money are the "
+    "listed LAN's passes.",
 )
 
 
@@ -249,11 +253,30 @@ def _managing(listed_refusal: Refusal | None = None) -> Rule:
     return Rule(MANAGERS | STAFF, EVENT_NOT_FOUND, listed_refusal=listed_refusal)
 
 
+def _reviewing_claim() -> Rule:
+    """Any uSync staff, as it moves no money, but never on their own claim."""
+
+    return Rule(
+        STAFF,
+        STAFF_ONLY,
+        barred=frozenset({"claimant"}),
+        barred_refusal=Refusal(
+            NotAllowed, "This is your own claim. Ask another staff member to review it."
+        ),
+    )
+
+
+def _running_listed_bracket() -> Rule:
+    """Whoever runs a listed LAN runs its bracket; of a hosted event, it stays staff's."""
+
+    return Rule(STAFF, STAFF_ONLY, also_on_listed=MANAGERS)
+
+
 RULES: dict[Action, Rule] = {
     "manage_event": _managing(),
     "act_as_event_owner": Rule(OWNER, EVENT_NOT_FOUND),
     "see_address": _managing(),
-    "reconcile_listed_bracket_entrants": Rule(frozenset(), STAFF_ONLY, STAFF),
+    "reconcile_listed_bracket_entrants": Rule(frozenset(), STAFF_ONLY, MANAGERS | STAFF),
     "edit_best_of": _managing(),
     "edit_details": _managing(LISTED_BEST_OF_ONLY),
     "change_hosts_money": Rule(
@@ -286,7 +309,7 @@ RULES: dict[Action, Rule] = {
     # Staff delay hosted events as their event admins do (delay).
     "delay_any_lan": Rule(frozenset(), EVENT_NOT_FOUND, STAFF),
     "remove_entrant": _managing(
-        Refusal(Conflict, "Change a listed LAN bracket's entrants from its staff pass page.")
+        Refusal(Conflict, "Change a listed LAN bracket's entrants from its Entrants tab.")
     ),
     "save_draft": _managing(),
     "publish": _managing(),
@@ -302,17 +325,11 @@ RULES: dict[Action, Rule] = {
     "delete_event": Rule(
         OWNER,
         EVENT_NOT_FOUND,
-        # Staff entered its results, so its owner can't erase them by deleting the whole LAN.
-        listed_refusal=Refusal(
-            Conflict,
-            "uSync staff built this event's bracket, so only uSync can delete it. Contact uSync "
-            "support.",
-        ),
     ),
     "delete_any_event": Rule(STAFF, EVENT_NOT_FOUND),
-    # Not the LAN's owner: staff built the bracket and entered its results.
-    "delete_listed_bracket": Rule(frozenset(), EVENT_NOT_FOUND, MONEY_STAFF),
-    # Money staff on a listed LAN's bracket too: staff built it, and it may have no owner.
+    # Not its event admins: its results go with it.
+    "delete_listed_bracket": Rule(frozenset(), EVENT_NOT_FOUND, OWNER | MONEY_STAFF),
+    # Money staff on a listed LAN's bracket too, as it may have no owner.
     "invite_event_admin": Rule(OWNER, EVENT_NOT_FOUND, MONEY_STAFF),
     "remove_event_admin": Rule(OWNER, ADMIN_NOT_FOUND, MONEY_STAFF),
     "step_down_as_event_admin": Rule(INVITEE, ADMIN_NOT_FOUND),
@@ -352,19 +369,34 @@ RULES: dict[Action, Rule] = {
     ),
     "manage_league_parent": Rule(STAFF, STAFF_ONLY),
     "post_unowned_event": Rule(STAFF, STAFF_ONLY),
+    # Like reviewing their own claim, it would let staff give themselves an event.
+    "give_division_to_parents_owner": Rule(
+        STAFF,
+        STAFF_ONLY,
+        barred=frozenset({"league_parent_owner"}),
+        barred_refusal=Refusal(
+            NotAllowed,
+            "You own this league parent, so the league would become yours. Ask another staff member "
+            "to add it.",
+        ),
+    ),
     "search_addresses_as_staff": Rule(STAFF, STAFF_ONLY),
     "find_listed_events": Rule(STAFF, STAFF_ONLY),
+    "see_event_claims": Rule(STAFF, STAFF_ONLY),
+    "approve_event_claim": _reviewing_claim(),
+    "reject_event_claim": _reviewing_claim(),
+    "undo_event_claim": _reviewing_claim(),
     **ENTRANT_RULES,
-    "create_listed_bracket": Rule(STAFF, STAFF_ONLY),
-    "see_listed_bracket_entrants": Rule(STAFF, STAFF_ONLY),
-    "add_listed_bracket_entrant": Rule(STAFF, STAFF_ONLY),
-    "change_listed_bracket_entrant": Rule(STAFF, STAFF_ONLY),
-    "remove_listed_bracket_entrant": Rule(STAFF, STAFF_ONLY),
-    "reset_published_bracket": Rule(STAFF, STAFF_ONLY),
-    "preview_playoff": Rule(STAFF, STAFF_ONLY),
-    "check_playoff": Rule(STAFF, STAFF_ONLY),
-    "build_playoff": Rule(STAFF, STAFF_ONLY),
-    "reset_playoff": Rule(STAFF, STAFF_ONLY),
+    "create_listed_bracket": Rule(OWNER | STAFF, STAFF_ONLY),
+    "see_listed_bracket_entrants": _running_listed_bracket(),
+    "add_listed_bracket_entrant": _running_listed_bracket(),
+    "change_listed_bracket_entrant": _running_listed_bracket(),
+    "remove_listed_bracket_entrant": _running_listed_bracket(),
+    "reset_published_bracket": _running_listed_bracket(),
+    "preview_playoff": _running_listed_bracket(),
+    "check_playoff": _running_listed_bracket(),
+    "build_playoff": _running_listed_bracket(),
+    "reset_playoff": _running_listed_bracket(),
     "cancel_any_event": Rule(STAFF, STAFF_ONLY),
     "cancel_event_that_held_money": Rule(
         MONEY_STAFF, Refusal(NotAllowed, "Only admins allowed to manage money can do this.")
@@ -558,16 +590,26 @@ def _acts_as_staff(actor: Actor, as_staff: Action, as_itself: Action) -> bool:
     return refusal is None or (refusal is ENTERED_STAFF and not can(actor, as_itself))
 
 
-def delaying(actor: Actor) -> Action:
-    """Which action an account delays an event by."""
+def delaying(actor: Actor, event: BracketEvents) -> Action:
+    """
+    Which action an account delays an event by. Staff who run the LAN do it as themselves until it
+    has started, when only staff can.
+    """
 
+    runs_it = can(actor, "delay") and not only_as_staff(actor, "delay")
+    if (
+        runs_it
+        and is_listed_lan_bracket(event)
+        and lifecycle.listed_stage_allows("delay", event.event)
+    ):
+        return "delay"
     return "delay_any_lan" if _acts_as_staff(actor, "delay_any_lan", "delay") else "delay"
 
 
 async def event_for_action(
     user_id: str | None,
     public_id: str,
-    action: Action | Callable[[Actor], Action],
+    action: Action | Callable[[Actor, BracketEvents], Action],
     db: AsyncSession,
     *,
     lock: bool = False,
@@ -577,14 +619,14 @@ async def event_for_action(
     The event, its bracket (both row-locked when lock = True) and the signed in account acting on
     it, once it may do the action: who, then when. An unknown event is refused first.
 
-    ::param action the action, or how to pick it from the actor (delaying)
+    ::param action the action, or how to pick it from the actor and event (delaying)
     ::param when the action whose stage rule applies, if not `action`: a side action names the
         side's own action
     """
 
     event = await event_by_public_id(public_id, db, lock=lock)
     actor = await actor_for(user_id, event, db)
-    chosen = action(actor) if callable(action) else action
+    chosen = action(actor, event) if callable(action) else action
     return await require_on_bracket(actor, event, chosen, db, lock=lock, when=when)
 
 
@@ -655,9 +697,9 @@ def editing_own_details(actor: Actor, target: EventAndBracket) -> lifecycle.Whol
 
 async def require_moving_start(acting: ActingOnWhole, db: AsyncSession) -> bool:
     """
-    For an edit of the whole event, already allowed, that moves a LAN to another timezone, or
-    changes when it starts: whether the account may still move its start. Lock the event before
-    moving it, or the answer can be out of date by then.
+    For an edit of the whole event or creating its bracket, already allowed, that moves a LAN to
+    another timezone, or changes when it starts: whether the account may still move its start. Lock
+    the event before moving it, or the answer can be out of date by then.
 
     ::return whether the event has begun already, which only uSync staff get past
     """
@@ -667,6 +709,9 @@ async def require_moving_start(acting: ActingOnWhole, db: AsyncSession) -> bool:
         "edit_details": "move_any_hosted_start" if acting.only_as_staff else "move_hosted_start",
         "edit_listed_details": "move_listed_start",
         "edit_any_listed_details": "move_any_listed_start",
+        "create_listed_bracket": "move_any_listed_start"
+        if _acts_as_staff(acting.actor, "move_any_listed_start", "move_listed_start")
+        else "move_listed_start",
     }
     await require_on_whole(acting.actor, acting.target, moving[acting.action], db, lock=True)
     return await lifecycle.has_begun(acting.target, db)
@@ -683,7 +728,7 @@ async def whole_event_for_action(
 ) -> ActingOnWhole:
     """
     event_for_action for an action on a whole event. A listed event's own stage decides when, even
-    if it has a staff-built bracket.
+    if it has a bracket.
 
     ::param event_id the event's own id, or its bracket's public id
     ::param action the action, or how to pick it from the actor and event (editing_details)
@@ -742,6 +787,17 @@ async def actors_on_whole(
                     user_id, roles, money_access, on_listed_lan_bracket=False
                 )
     return actors
+
+
+def reviewing_claim_of(actor: Actor, claimant_id: uuid.UUID) -> Actor:
+    """
+    The actor on a listing, as it reviews one of the Event Claims on it. Require a claim action on
+    this one, or staff could review their own claim.
+    """
+
+    if actor.account_id is None or uuid.UUID(actor.account_id) != claimant_id:
+        return actor
+    return replace(actor, roles=actor.roles | {"claimant"})
 
 
 async def require_on_whole(
@@ -831,6 +887,7 @@ async def require_staff_action(
         "manage_league_parent",
         "search_addresses_as_staff",
         "find_listed_events",
+        "see_event_claims",
     ],
     db: AsyncSession,
 ) -> None:
@@ -838,6 +895,18 @@ async def require_staff_action(
 
     staff_roles, money_access = await _staff(user_id, db)
     require(Actor(user_id, staff_roles, money_access, on_listed_lan_bracket=False), action)
+
+
+async def require_giving_division(
+    user_id: str, parents_owner_id: uuid.UUID, db: AsyncSession
+) -> None:
+    """Refuses making a league that nobody owns its League Parent's owner's, unless the account may."""
+
+    roles, money_access = await _staff(user_id, db)
+    if uuid.UUID(user_id) == parents_owner_id:
+        roles |= {"league_parent_owner"}
+    actor = Actor(user_id, roles, money_access, on_listed_lan_bracket=False)
+    require(actor, "give_division_to_parents_owner")
 
 
 def is_own_host_profile(user_id: str, profile: Profiles) -> bool:
@@ -907,16 +976,21 @@ async def require_on_invite(
     one, so its id tells a stranger nothing.
     """
 
-    invite = await db.scalar(
+    pending = (
         select(BracketEventAdmins)
         .where(BracketEventAdmins.id == invite_id)
         .where(BracketEventAdmins.status == "pending")
     )
+    invite = await db.scalar(pending)
     if invite is None:
         _refuse_unrelated(None, action)
     query = select(BracketEvents).where(BracketEvents.id == invite.event_id)
     if lock:
-        [event] = await lock_events(query, db)
+        events = await lock_events(query, db)
+        # It can have been cancelled, or the whole event deleted, while this waited for the lock.
+        if not events or await db.scalar(pending) is None:
+            _refuse_unrelated(None, action)
+        [event] = events
     else:
         event = (await db.execute(query)).scalar_one()
     invitee = await _as_invitee(await actor_for(user_id, event, db), invite, db)

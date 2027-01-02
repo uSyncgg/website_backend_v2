@@ -54,6 +54,13 @@ async def test_a_hosted_lan_has_an_information_page(client: httpx.AsyncClient):
         "event_id": (await stored_bracket(public_id))["event_id"],
         "hosting": "hosted",
         "bracket_public_id": public_id,
+        "host": {
+            "type": "host",
+            "username": host.username,
+            "public_id": host.profile_public_id,
+            "profile_picture": None,
+        },
+        "has_owner": True,
         "name": "Friday Cup",
         "date": "January 1, 2030",
         "location": "Toledo, OH",

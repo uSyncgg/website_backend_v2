@@ -37,6 +37,14 @@ from tests.support.accounts import (
     turn_off_bracket_hosting,
 )
 from tests.support.address_search import change_address, reference_to, search_address_as_staff
+from tests.support.claim_review import (
+    CLAIMS,
+    approve,
+    reject,
+    store_approved_claim,
+    store_claim,
+    undo,
+)
 from tests.support.converting import conversion_form, convert, listed_tournament, starting_values
 from tests.support.event_drafts import LISTED_TOURNAMENT, publish_draft, start_draft
 from tests.support.event_images import remove_event_image
@@ -65,15 +73,19 @@ from tests.support.listed_brackets import (
     add_listed_entrant,
     build_playoff,
     create_bracket,
+    create_own_bracket,
+    hosts_playoff_url,
+    lan_entrants_url,
     playoff_url,
     proposed_playoff,
 )
 from tests.support.listings import autumn_league, create_league_parent
-from tests.support.passes import Lan, add_tier, buy_pass, create_lan
+from tests.support.passes import Lan, add_team_pass, buy_pass, create_lan
 from tests.support.responses import json_object
 from tests.support.staff_listings import (
     BY_HAND,
     STAFF_LAN,
+    STAFF_LEAGUE,
     edit_listing,
     find_listings,
     listing_to_edit,
@@ -314,7 +326,7 @@ async def _hosted_world(
 async def _listed_world(client: httpx.AsyncClient, stage: Stage) -> World:
     owner, builder = await create_account("host"), await create_staff(can_manage_money=False)
     lan = await create_lan(owner=owner, host=owner)
-    team_pass = await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+    team_pass = await add_team_pass(lan)
     groups = stage in ("groups_finished", "playoff_built")
     created = await create_bracket(client, builder, lan, **(GROUPS if groups else {}))
     public_id = json_object(created, 201)["public_id"]
@@ -790,40 +802,26 @@ def _post_with_bracket_hosting_off(post: Post) -> Perform:
     return perform
 
 
-async def _create_listed_bracket(
-    client: httpx.AsyncClient, world: World, actor: Account
-) -> Outcome:
+def _create_listed_bracket(
+    create: Callable[[httpx.AsyncClient, Account, Lan], Awaitable[httpx.Response]],
+) -> Perform:
     """Creates the bracket of another listed LAN of the same owner, which has none yet."""
 
-    lan = await create_lan(owner=world.owner, host=world.owner)
-    await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
-    return outcome_of(await create_bracket(client, actor, lan))
+    async def perform(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+        lan = await create_lan(owner=world.owner, host=world.owner)
+        await add_team_pass(lan)
+        return outcome_of(await create(client, actor, lan))
+
+    return perform
 
 
-async def _playoff(
-    method: str, path: str, client: httpx.AsyncClient, world: World, actor: Account
-) -> Outcome:
-    body = await playoff_seeding(client, world) if method == "POST" else None
-    response = await client.request(
-        method, playoff_url(world) + path, json=body, headers=actor.headers
-    )
-    return outcome_of(response)
+def _playoff(method: str, url: Callable[[World], str], path: str = "") -> Perform:
+    async def perform(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+        body = await playoff_seeding(client, world) if method == "POST" else None
+        response = await client.request(method, url(world) + path, json=body, headers=actor.headers)
+        return outcome_of(response)
 
-
-async def _playoff_preview(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
-    return await _playoff("GET", "", client, world, actor)
-
-
-async def _playoff_check(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
-    return await _playoff("POST", "/check", client, world, actor)
-
-
-async def _playoff_build(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
-    return await _playoff("POST", "", client, world, actor)
-
-
-async def _playoff_reset(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
-    return await _playoff("DELETE", "", client, world, actor)
+    return perform
 
 
 def _rival(world: World) -> str:
@@ -962,12 +960,82 @@ async def _post_unowned(client: httpx.AsyncClient, world: World, actor: Account)
     return outcome_of(await post_listing(client, actor, STAFF_LAN | BY_HAND))
 
 
+async def _post_division(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """Under another host's League Parent, which makes it theirs."""
+
+    return await _post_division_of(await create_account("host"), client, actor)
+
+
+async def _post_division_of_own_parent(
+    client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    return await _post_division_of(actor, client, actor)
+
+
+async def _post_division_of(host: Account, client: httpx.AsyncClient, actor: Account) -> Outcome:
+    parent = await create_league_parent(
+        name="Halo Leagues", game="Halo", path="/halo-leagues", owner=host
+    )
+    form = STAFF_LEAGUE | {"leagueParent": str(parent)}
+    return outcome_of(await post_listing(client, actor, form))
+
+
 async def _see_listed_details(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
     return outcome_of(await listing_to_edit(client, actor, await _whole_event_id(world)))
 
 
 async def _find_listed_events(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
     return outcome_of(await find_listings(client, actor, "Friday"))
+
+
+async def _see_event_claims(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await client.get(CLAIMS, headers=actor.headers))
+
+
+async def _approve_claim(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """Another host's claim on the world's event, which nobody owns by then."""
+
+    claim_id = await _claim_by(await create_account("host"), world)
+    return outcome_of(await approve(client, claim_id, actor))
+
+
+async def _approve_own_claim(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await approve(client, await _claim_by(actor, world), actor))
+
+
+async def _reject_claim(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """As _approve_claim."""
+
+    claim_id = await _claim_by(await create_account("host"), world)
+    return outcome_of(await reject(client, claim_id, actor))
+
+
+async def _reject_own_claim(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return outcome_of(await reject(client, await _claim_by(actor, world), actor))
+
+
+async def _undo_claim(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    """The approval of another host's claim, which made them the owner of the world's event."""
+
+    return await _undo_approval_of(await create_account("host"), client, world, actor)
+
+
+async def _undo_own_claim(client: httpx.AsyncClient, world: World, actor: Account) -> Outcome:
+    return await _undo_approval_of(actor, client, world, actor)
+
+
+async def _undo_approval_of(
+    host: Account, client: httpx.AsyncClient, world: World, actor: Account
+) -> Outcome:
+    claim_id = await store_approved_claim(await _whole_event_id(world), host)
+    return outcome_of(await undo(client, claim_id, actor))
+
+
+async def _claim_by(host: Account, world: World) -> uuid.UUID:
+    event_id = await _whole_event_id(world)
+    async with AsyncSessionLocal.begin() as db:
+        (await db.get_one(Events, event_id)).user_id = None
+    return await store_claim(event_id, host)
 
 
 async def _search_addresses_as_staff(
@@ -1144,8 +1212,17 @@ ACTIONS: dict[str, Action] = {
     ),
     "manage_league_parent": Action(_manage_league_parent),
     "post_unowned_event": Action(_post_unowned),
+    "give_division_to_parents_owner": Action(_post_division),
+    "give_division_to_own_parent": Action(_post_division_of_own_parent),
     "search_addresses_as_staff": Action(_search_addresses_as_staff),
     "find_listed_events": Action(_find_listed_events),
+    "see_event_claims": Action(_see_event_claims),
+    "approve_event_claim": Action(_approve_claim),
+    "approve_own_event_claim": Action(_approve_own_claim),
+    "reject_event_claim": Action(_reject_claim),
+    "reject_own_event_claim": Action(_reject_own_claim),
+    "undo_event_claim": Action(_undo_claim),
+    "undo_own_event_claim": Action(_undo_own_claim),
     "delete_event": Action(_once_cancelled(_delete_by_bracket)),
     "delete_event_by_event_id": Action(_once_cancelled(_delete_by_event_id)),
     "delete_event_before_cancelling_it": Action(_delete_by_event_id),
@@ -1238,8 +1315,31 @@ ACTIONS: dict[str, Action] = {
     "event_page": Action(_event_page),
     "event_lists": Action(_event_lists),
     "reconcile_listed_bracket_entrants": Action(_load_listed_page),
+    # ---- running a listed LAN's bracket ----
+    "see_listed_bracket_entrants": Action(_request("GET", lan_entrants_url)),
+    "add_listed_bracket_entrant": Action(
+        _request("POST", lan_entrants_url, lambda world: {"name": "Added", "gamertags": []})
+    ),
+    "change_listed_bracket_entrant": Action(
+        _request(
+            "PATCH",
+            lambda world: f"{lan_entrants_url(world)}/{_rival(world)}",
+            lambda world: {"name": "New"},
+        )
+    ),
+    "remove_listed_bracket_entrant": Action(
+        _request("DELETE", lambda world: f"{lan_entrants_url(world)}/{_rival(world)}")
+    ),
+    "reset_published_bracket": Action(
+        _request("DELETE", lambda world: f"{world.url}/bracket/published"), stage="live"
+    ),
+    "preview_playoff": Action(_playoff("GET", hosts_playoff_url), stage="groups_finished"),
+    "check_playoff": Action(_playoff("POST", hosts_playoff_url, "/check"), stage="groups_finished"),
+    "build_playoff": Action(_playoff("POST", hosts_playoff_url), stage="groups_finished"),
+    "reset_playoff": Action(_playoff("DELETE", hosts_playoff_url), stage="playoff_built"),
     # ---- uSync staff's admin routes ----
-    "staff_create_listed_bracket": Action(_create_listed_bracket),
+    "create_listed_bracket": Action(_create_listed_bracket(create_own_bracket)),
+    "staff_create_listed_bracket": Action(_create_listed_bracket(create_bracket)),
     "staff_list_entrants": Action(_request("GET", _entrants_url)),
     "staff_add_entrant": Action(
         _request("POST", _entrants_url, lambda world: {"name": "Added", "gamertags": []})
@@ -1262,10 +1362,10 @@ ACTIONS: dict[str, Action] = {
     "staff_cancel_event_that_held_money": Action(
         _cancel_as_staff_once_it_held_money, entry_fee_cents=500
     ),
-    "staff_preview_playoff": Action(_playoff_preview, stage="groups_finished"),
-    "staff_check_playoff": Action(_playoff_check, stage="groups_finished"),
-    "staff_build_playoff": Action(_playoff_build, stage="groups_finished"),
-    "staff_reset_playoff": Action(_playoff_reset, stage="playoff_built"),
+    "staff_preview_playoff": Action(_playoff("GET", playoff_url), stage="groups_finished"),
+    "staff_check_playoff": Action(_playoff("POST", playoff_url, "/check"), stage="groups_finished"),
+    "staff_build_playoff": Action(_playoff("POST", playoff_url), stage="groups_finished"),
+    "staff_reset_playoff": Action(_playoff("DELETE", playoff_url), stage="playoff_built"),
 }
 
 

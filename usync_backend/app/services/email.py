@@ -1,10 +1,12 @@
 import html
 import os
 import uuid
+from collections.abc import Sequence
 
 import resend
 
 from app.models.pass_orders import EventPassTiers, PassOrders
+from app.services import BASE_URL
 
 resend_api_key = os.getenv("RESEND_API_KEY")
 FROM_EMAIL = "contact@usync.gg"
@@ -147,46 +149,22 @@ CLAIMS_INBOX = "contact@usync.gg"
 
 
 async def send_event_claim_notification(
-    claim_id: uuid.UUID,
-    event_name: str,
-    event_type: str,
-    event_id: uuid.UUID,
-    claimant_email: str | None,
-    role: str,
-    contact_method: str,
-    contact: str,
-    description: str,
-    proof_path: str,
-    proof_url: str | None,
+    listing_name: str, listing_type: str, claimant_email: str | None
 ) -> None:
     """
-    Asynchronous function to tell the uSync team a host has claimed an event and needs review.
+    Asynchronous function to tell the uSync team a host has claimed a listing and needs review.
 
-    Everything the host typed is HTML-escaped: it goes into our own inbox, so it must not be able
-    to inject links or markup into the email.
-
-    ::param proof_url a short-lived signed link to the private proof image, or None if one
-    couldn't be made (the proof_path still finds it in Supabase Storage)
+    It leaves out what the host typed and their proof picture, as an email can be forwarded: staff
+    see those on the Claims tab.
     """
-
-    proof = (
-        f'<p><a href="{escape_html(proof_url)}">View proof picture</a> (link expires in 7 days)</p>'
-        if proof_url
-        else ""
-    )
 
     body = f"""
     <html>
     <body style="font-family: sans-serif; color: #111111;">
-        <h2>New event claim: {escape_html(event_name)}</h2>
-        <p><strong>Event:</strong> {escape_html(event_name)} ({escape_html(event_type)}) &middot; {escape_html(event_id)}</p>
-        <p><strong>Account email:</strong> {escape_html(claimant_email or "unknown")}</p>
-        <p><strong>Role:</strong> {escape_html(role)}</p>
-        <p><strong>Contact ({escape_html(contact_method)}):</strong> {escape_html(contact)}</p>
-        <h3>How the proof shows they run it</h3>
-        <p style="white-space: pre-wrap;">{escape_html(description)}</p>
-        {proof}
-        <p style="color:#555555;">Claim {escape_html(claim_id)} &middot; proof at event_proof_images/{escape_html(proof_path)}</p>
+        <h2>New event claim: {escape_html(listing_name)}</h2>
+        <p><strong>Listing:</strong> {escape_html(listing_name)} ({escape_html(listing_type)})</p>
+        <p><strong>Claimant:</strong> {escape_html(claimant_email or "unknown")}</p>
+        <p><a href="{BASE_URL}/admin/analytics?tab=claims">Review it on the Claims tab</a></p>
     </body>
     </html>
     """
@@ -195,7 +173,33 @@ async def send_event_claim_notification(
         {
             "from": FROM_EMAIL,
             "to": [CLAIMS_INBOX],
-            "subject": f"New event claim: {event_name}",
+            "subject": f"New event claim: {listing_name}",
             "html": body,
         }
+    )
+
+
+async def send_event_claim_outcome(
+    to: str, subject: str, paragraphs: Sequence[str], link: tuple[str, str] | None
+) -> None:
+    """
+    Tells a host what became of their Event Claim. Everything is HTML-escaped, as staff type some of
+    it.
+
+    ::param link its text and where it goes, or None for no link
+    """
+
+    text = "".join(f"<p>{escape_html(paragraph)}</p>" for paragraph in paragraphs)
+    button = f'<p><a href="{escape_html(link[1])}">{escape_html(link[0])}</a></p>' if link else ""
+    body = f"""
+    <html>
+    <body style="font-family: sans-serif; color: #111111;">
+        {text}
+        {button}
+    </body>
+    </html>
+    """
+
+    await resend.Emails.send_async(
+        {"from": FROM_EMAIL, "to": [to], "subject": subject, "html": body}
     )

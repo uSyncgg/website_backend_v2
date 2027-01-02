@@ -6,7 +6,13 @@ from openai import AsyncOpenAI
 from storage3.utils import StorageException
 from supabase import AsyncClient
 
-from app.services.images import moderate_image, read_image_upload, remove_images, store_image
+from app.services.images import (
+    moderate_image,
+    read_image_upload,
+    remove_folder,
+    remove_images,
+    store_image,
+)
 
 # Profile and team pictures: moderated, re-encoded and stored in the profile_pictures bucket
 # under <user_id>/<uuid>.webp. Shared by app.services.users and app.services.teams (it used to
@@ -73,6 +79,12 @@ async def remove_pfps(paths: list[str], supabase: AsyncClient) -> None:
     """
 
     await remove_images(PFP_BUCKET, paths, supabase)
+
+
+async def remove_all_pfps(user_id: str, supabase: AsyncClient) -> None:
+    """Those of a deleted account, used or not. A failure is logged, not raised."""
+
+    await remove_folder(PFP_BUCKET, user_id, supabase)
 
 
 def storage_path(pfp_url: str) -> str | None:

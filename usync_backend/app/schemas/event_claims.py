@@ -3,11 +3,10 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-ClaimRole = Literal["owner", "organizer", "staff", "other"]
-ContactMethod = Literal["email", "discord", "twitter"]
-ClaimStatus = Literal["pending", "approved", "rejected"]
+from app.models.event_claims import ClaimRole, ClaimStatus, ContactMethod
+from app.services.claimed_listings import ClaimedKind
 
 MIN_DESCRIPTION = 30
 MAX_DESCRIPTION = 2000
@@ -45,18 +44,37 @@ class EventClaimIn(BaseModel):
         return self
 
 
+class ClaimRefusalOut(BaseModel):
+    status: Literal["rejected", "revoked"] = Field(
+        description="Revoked: it was approved, and uSync staff undid that"
+    )
+    reason: str | None = Field(
+        description="What uSync staff told the host. Null for one reviewed before they had to say"
+    )
+
+
 class ClaimTargetOut(BaseModel):
     """
     GET /host/event-claims/events/{event_id}: what the claim page needs to show before the form.
     `owned` means another account already owns it; `pending_claim` means this account already has a
-    claim under review. Either one means the form shouldn't be shown.
+    claim under review. `cancelled` means the event was called off. Any of them means the form
+    shouldn't be shown.
     """
 
     event_id: uuid.UUID
     name: str
-    event_type: str
+    event_type: str = Field(
+        description='`kind`, but "lan" for a convention and "league" for a League Parent, as it was'
+        " before there was a `kind`"
+    )
+    kind: ClaimedKind
     owned: bool
     pending_claim: bool
+    cancelled: bool
+    last_refusal: ClaimRefusalOut | None = Field(
+        description="Why this account's last claim on it was turned down. Null if that one is waiting"
+        " or approved, or there is none"
+    )
 
 
 class EventClaimOut(BaseModel):

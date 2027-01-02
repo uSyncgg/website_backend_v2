@@ -552,6 +552,16 @@ async def admin_invites(client: httpx.AsyncClient, player: Account) -> list[dict
     return json_list(await client.get("/brackets/admin-invites", headers=player.headers))
 
 
+async def accept_invite(
+    client: httpx.AsyncClient, invited: Account, invite_id: str
+) -> httpx.Response:
+    """Accepts an invite to be an event admin."""
+
+    return await client.post(
+        f"/brackets/admin-invites/{invite_id}", json={"accept": True}, headers=invited.headers
+    )
+
+
 async def add_event_admin(client: httpx.AsyncClient, event: HostedEvent) -> Account:
     """A new account the host invites to be an event admin, who accepts."""
 
@@ -569,11 +579,7 @@ async def add_event_admin_to(
 
     admin = await create_account()
     invited = json_object(await invite_event_admin(client, event, inviter, admin))
-    accepted = await client.post(
-        f"/brackets/admin-invites/{invited['admins'][0]['id']}",
-        json={"accept": True},
-        headers=admin.headers,
-    )
+    accepted = await accept_invite(client, admin, invited["admins"][0]["id"])
     assert accepted.status_code == 200, accepted.text
     return admin
 

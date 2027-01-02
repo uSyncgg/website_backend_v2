@@ -4,7 +4,7 @@ from typing import Literal, TypedDict
 
 from fastapi import UploadFile
 from openai import AsyncOpenAI
-from sqlalchemy import ColumnElement, delete, exists, func, select, update
+from sqlalchemy import ColumnElement, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import AfterCommit, LoginClaims
@@ -16,12 +16,13 @@ from app.models.host_data import Events, LeagueEvents, LeagueParentEvents
 from app.schemas.event_images import OwnImagesOut
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.league_parents import LeagueParentForm, LeagueParentOut, LeagueType
-from app.services import event_images, lookups
+from app.services import claimed_divisions, event_deleting, event_images, lookups
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action, old_and_new
-from app.services.event_identity import league_paths, require_league_path_free
+from app.services.event_identity import league_paths, lock_listings, require_league_path_free
 from app.services.event_images import ChangedImages, EventImage
 from app.services.event_paths import candidate_paths
+from app.services.league_types import league_type_of
 
 # uSync staff managing League Parents (GLOSSARY.md). A parent isn't an event: its row in `events`
 # only gives it an id and an owner, and league_parent_events has the rest.
@@ -111,22 +112,26 @@ async def edit_league_parent(
 async def delete_league_parent(
     staff: LoginClaims, parent_id: uuid.UUID, db: AsyncSession, after_commit: AfterCommit
 ) -> None:
-    """Deletes one without divisions, with its claims and image files."""
+    """
+    Deletes one without divisions, with its claims and stored files, and tells waiting claimants.
+    Refused while its claim is still why a league that left it has its owner.
+    """
 
+    await _parent_to_manage(staff["sub"], parent_id, db, lock=False)
+    # First, as filing and approving a claim on the parent do.
+    await lock_listings([parent_id], db)
     parent = await _parent_to_manage(staff["sub"], parent_id, db, lock=True)
     if await _has_divisions(parent, db):
         raise Conflict(
             "This league parent has divisions, so it can't be deleted. Past and cancelled ones "
             "count too."
         )
+    await claimed_divisions.require_claim_gives_nothing_else(parent_id, db)
     log_staff_action(db, staff, "league_parent_delete", _about(parent))
-    files = event_images.own_files(parent.id, [parent.banner_img, parent.header_img])
-    await db.delete(parent)
-    await db.flush()
-    await db.execute(delete(Events).where(Events.id == parent_id))
+    deleted = await event_deleting.delete_listings([parent_id], db)
     await db.commit()
     after_commit.listing_caches.clear()
-    await event_images.delete_files(files, after_commit.supabase)
+    await event_deleting.follow_up(deleted, after_commit)
 
 
 async def parent_to_join(
@@ -325,12 +330,6 @@ async def _rename(parent: LeagueParentEvents, name: str, db: AsyncSession) -> No
     await db.execute(
         update(LeagueEvents).where(LeagueEvents.event_id.in_(divisions)).values(group=name)
     )
-
-
-def league_type_of(league: LeagueParentEvents | LeagueEvents) -> LeagueType:
-    if league.is_college:
-        return "collegiate"
-    return "high_school" if league.is_hs else "standard"
 
 
 def _about(parent: LeagueParentEvents) -> dict[str, str]:

@@ -16,14 +16,24 @@ from app.models.host_data import (
     WagerEvents,
     XpEvents,
 )
-from app.schemas.events import LansOut, LeagueParentsOut, LeaguesOut, WagersOut, XpsOut
+from app.schemas.events import (
+    LansOut,
+    LeagueInformationOut,
+    LeagueParentInformationOut,
+    LeagueParentsOut,
+    LeaguesOut,
+    PlatformInformationOut,
+    WagersOut,
+    XpsOut,
+)
 from app.services import GAMES
 from app.services import event_lifecycle as lifecycle
 from app.services.event_images import shown_parent_images
 from app.services.listed_lans import lan_or_404, lan_page, listed_lans, listed_lans_of
 from app.services.listed_leagues import league_page, listed_leagues, listed_leagues_of
+from app.services.page_host import page_host
 
-type EventUnion = LansOut | LeaguesOut | WagerEvents | XpEvents
+type EventUnion = LansOut | LeaguesOut | PlatformInformationOut
 type EventOut = LansOut | LeaguesOut | WagersOut | XpsOut
 type ListedEventView = ListedEvent | EventOut | LeagueParentsOut
 
@@ -114,7 +124,7 @@ def league_parent_page(
     return LeagueParentsOut(
         name=parent.name,
         **shown_parent_images(parent),
-        verified=parent.verified,
+        verified=parent.is_verified,
         path=parent.path,
         game=parent.game,
         leagues=list(divisions),
@@ -176,9 +186,33 @@ async def get_league_parent(path: str, game: str, db: AsyncSession) -> LeaguePar
     return (await db.scalars(stmt)).first()
 
 
-async def get_league_information(path: str, game: str, db: AsyncSession) -> LeaguesOut:
+async def league_information_page(
+    path: str, game: str, db: AsyncSession
+) -> LeagueInformationOut | LeagueParentInformationOut:
     """
-    Asynchronous function to get league information based on provided params.
+    The page of a league or a League Parent, whichever has this path (404 if neither does).
+
+    ::param path the path, without its leading slash
+    ::param game the name of one of uSync's games
+    """
+
+    parent = await get_league_parent(path, game, db)
+    if parent:
+        divisions = await get_current_divisions(game, parent.name, db)
+        return LeagueParentInformationOut.model_validate(
+            league_parent_page(parent, divisions or []).model_dump()
+            | {"event_id": parent.id}
+            | await page_host(parent.id, db)
+        )
+    league = await _listed_league_at(path, game, db)
+    return LeagueInformationOut.model_validate(
+        league_page(league).model_dump() | await page_host(league.event_id, db)
+    )
+
+
+async def _listed_league_at(path: str, game: str, db: AsyncSession) -> LeagueEvents:
+    """
+    Asynchronous function to get a listed league by its path.
 
     ::param path the string param containing the path for the league
     ::param game the string containing the game of the league
@@ -192,7 +226,7 @@ async def get_league_information(path: str, game: str, db: AsyncSession) -> Leag
     if league is None:
         raise HTTPException(status_code=404, detail=f"Event not found: /{path}")
 
-    return league_page(league)
+    return league
 
 
 async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSession) -> EventUnion:
@@ -211,7 +245,7 @@ async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSess
         return lan_page(await lan_or_404(listed_lans_of(game), path, db))
 
     if event_type == "leagues":
-        return await get_league_information(path, game, db)
+        return league_page(await _listed_league_at(path, game, db))
 
     event_class = EVENT_TYPE_LOOKUP.get(event_type)
     path = f"/{path}"
@@ -228,7 +262,9 @@ async def get_event_by_path(event_type: str, game: str, path: str, db: AsyncSess
     if event is None:
         raise HTTPException(status_code=404, detail=f"Event not found: {path}")
 
-    return event
+    return PlatformInformationOut.model_validate(
+        WagersOut.model_validate(event).model_dump() | await page_host(event.event_id, db)
+    )
 
 
 async def get_league_parents(game: str, db: AsyncSession) -> Sequence[LeagueParentEvents]:
@@ -244,7 +280,7 @@ async def get_league_parents(game: str, db: AsyncSession) -> Sequence[LeaguePare
     stmt = (
         select(LeagueParentEvents)
         .where(LeagueParentEvents.game == game)
-        .order_by(LeagueParentEvents.verified.desc())
+        .order_by(LeagueParentEvents.is_verified.desc())
     )
 
     result = await db.execute(stmt)
@@ -356,7 +392,9 @@ async def get_wagers(game: str, db: AsyncSession) -> Sequence[WagerEvents]:
     ::return all wager events validated by the WagerEvents schema
     """
 
-    stmt = select(WagerEvents).where(WagerEvents.game == game).order_by(WagerEvents.verified.desc())
+    stmt = (
+        select(WagerEvents).where(WagerEvents.game == game).order_by(WagerEvents.is_verified.desc())
+    )
 
     result = await db.execute(stmt)
     return result.scalars().all()
@@ -374,7 +412,7 @@ async def get_xps(game: str, db: AsyncSession) -> Sequence[XpEvents]:
     NOTE: XP events = Head-to-Head events
     """
 
-    stmt = select(XpEvents).where(XpEvents.game == game).order_by(XpEvents.verified.desc())
+    stmt = select(XpEvents).where(XpEvents.game == game).order_by(XpEvents.is_verified.desc())
 
     result = await db.execute(stmt)
     return result.scalars().all()
@@ -400,7 +438,7 @@ async def _verified_lans(lans: Select[tuple[LanEvents]], db: AsyncSession) -> Se
 async def _verified_parents(
     db: AsyncSession, game: str | None = None
 ) -> Sequence[LeagueParentsOut]:
-    """_verified_rows for league parents. Unlike on the league pages, they have their id."""
+    """_verified_rows for league parents. Unlike in a game's list of leagues, they have their id."""
 
     return [
         league_parent_page(parent, []).model_copy(update={"event_id": parent.id})
@@ -413,7 +451,7 @@ async def _verified_rows[Listing: ListedEvent](
 ) -> Sequence[Listing]:
     """The verified listings of a table that keeps its own facts, from every game unless given one."""
 
-    stmt = select(table).where(table.verified.is_(True))
+    stmt = select(table).where(table.is_verified)
     if game is not None:
         stmt = stmt.where(table.game == game)
     return (await db.scalars(stmt)).all()

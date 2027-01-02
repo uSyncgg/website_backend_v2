@@ -1,3 +1,4 @@
+import uuid
 from collections.abc import Sequence
 
 from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
@@ -26,13 +27,17 @@ from app.schemas.events import (
     LanBracketOut,
     LanInformationOut,
     LansOut,
+    LeagueInformationOut,
+    LeagueParentInformationOut,
     LeagueParentsOut,
     LeaguesOut,
     ListedTournamentOut,
+    PlatformInformationOut,
     TournamentOut,
     WagersOut,
     XpsOut,
 )
+from app.schemas.lan_brackets import CreatedLanBracketOut, LanBracketCreate
 from app.schemas.listing_edits import OwnListingToEditOut, SentListingEdit
 from app.schemas.own_listings import ListedGroup, OwnListingsOut
 from app.schemas.profile_events import ProfileEventsOut
@@ -55,12 +60,9 @@ from app.services.event_pages import (
 from app.services.events import (
     EventUnion,
     get_all_lans,
-    get_current_divisions,
     get_event_by_path,
     get_lans,
     get_league_children,
-    get_league_information,
-    get_league_parent,
     get_league_parents,
     get_leagues,
     get_verified_events,
@@ -69,11 +71,11 @@ from app.services.events import (
     get_xps,
     invalidate_verified_events_cache,
     invalidate_verified_events_type_cache,
+    league_information_page,
     league_nesting,
-    league_parent_page,
 )
 from app.services.finding_listings import own_listing_to_edit
-from app.services.listed_brackets import published_bracket
+from app.services.listed_brackets import create_listed_bracket, published_bracket
 from app.services.listed_editing import edit_listing
 from app.services.own_listings import own_listings
 from app.services.profile_events import profile_events
@@ -81,7 +83,7 @@ from app.services.published_address import EventAddressView, published_address
 
 router = APIRouter(prefix="/events", tags=["Events"])
 
-EventModel = LeaguesOut | LansOut | WagersOut | XpsOut
+EventModel = LeaguesOut | LansOut | PlatformInformationOut
 
 
 @router.get("/leagues/{game}/{parent}/children", response_model=list[LeaguesOut])
@@ -101,10 +103,13 @@ async def league_children(
     return await get_league_children(game, parent, db)
 
 
-@router.get("/leagues/{game}/{path:path}/information", response_model=LeagueParentsOut | LeaguesOut)
+@router.get(
+    "/leagues/{game}/{path:path}/information",
+    response_model=LeagueParentInformationOut | LeagueInformationOut,
+)
 async def league_information(
     path: str, game: str, db: AsyncSession = Depends(get_db)
-) -> LeaguesOut | LeagueParentsOut:
+) -> LeagueInformationOut | LeagueParentInformationOut:
     """
     GET route to fetch leagues or their parents.
 
@@ -112,16 +117,10 @@ async def league_information(
     ::param game the string containing the game
     ::param db the Asynchronous Session depending on the local session to acquire the db object
 
-    ::return either a league parent or a league validated by either the LeagueParentsOut or LeaguesOut schema
+    ::return either a league parent or a league validated by either the LeagueParentInformationOut or LeagueInformationOut schema
     """
 
-    parent = await get_league_parent(path, game, db)
-
-    if parent:
-        divisions = await get_current_divisions(game, parent.name, db)
-        return league_parent_page(parent, divisions or [])
-
-    return await get_league_information(path, game, db)
+    return await league_information_page(path, game, db)
 
 
 @router.get("/leagues/{game}", response_model=list[LeaguesOut | LeagueParentsOut])
@@ -213,8 +212,9 @@ async def host_profile_events(
     db: AsyncSession = Depends(get_db),
 ) -> ProfileEventsOut:
     """
-    The events a profile is shown as the host of, hosted and listed, a page at a time: current ones,
-    then Past Events. Cancelled Events are left out.
+    What a profile is shown as the host of, a page at a time: hosted and listed events, League Parents
+    and listed platforms. Current ones first, then Past Events. Cancelled Events are left out, and so
+    are the divisions a League Parent in the list has on its own page.
 
     ::param public_id the host profile's (404 if there is none)
     ::param cursor the previous page's nextCursor
@@ -429,7 +429,8 @@ async def edit_listed_event(
 
     Only staff can set `verified` (of an event with no host), `seoTitle`, `seoDescription` and
     `leagueParent`, and only they can move the start once the event has begun, or to a time that has passed. The game and
-    team size can't change once uSync staff have built a LAN's bracket.
+    team size can't change once a LAN has a bracket. A league without an owner that
+    moves into a League Parent gets the parent's.
 
     A league has a `startDate` instead of `startsAt`. Between seasons, its owner can't change what
     would bring last season's start back, such as a later `endDate`, without the next `startDate`.
@@ -504,6 +505,29 @@ async def convert_event(
     """
 
     return await convert_to_hosted(claims["sub"], event_id, body, db, after_commit)
+
+
+@router.post("/{event_id}/bracket", response_model=CreatedLanBracketOut, status_code=201)
+@limiter.limit(MODERATE)
+async def create_lan_bracket(
+    request: Request,
+    response: Response,
+    event_id: uuid.UUID,
+    body: LanBracketCreate,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
+) -> CreatedLanBracketOut:
+    """
+    The owner of a listed LAN that sells team passes creates its bracket, with the settings uSync
+    staff have. The LAN starts when its bracket does, so a different start is refused where its
+    owner couldn't move it: 409 once it has started, 422 if the new one has passed.
+
+    ::param event_id the LAN's own id
+    """
+
+    created = await create_listed_bracket(claims["sub"], event_id, body, db, after_commit)
+    return CreatedLanBracketOut(public_id=created.public_id)
 
 
 @router.put("/{event_id}/images/{image}", response_model=OwnImagesOut)

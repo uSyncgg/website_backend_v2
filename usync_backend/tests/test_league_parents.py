@@ -34,7 +34,7 @@ from tests.support.league_parents import (
     new_league_parent,
     post_league_parent,
 )
-from tests.support.listings import create_league, create_league_parent
+from tests.support.listings import UNCLAIMED, create_league, create_league_parent
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.responses import assert_refused, assert_refused_for, json_list, json_object
 
@@ -101,8 +101,8 @@ async def test_staff_create_a_league_parent_and_its_page_is_live(
         "bannerImg": DEFAULT_BANNER,
         "headerImg": OTHER_HEADER,
     }
-    assert json_object(await client.get(SCHOLARS_PAGE)) == {
-        "event_id": None,
+    assert json_object(await client.get(SCHOLARS_PAGE)) == UNCLAIMED | {
+        "event_id": parent["id"],
         "name": "Scholars League",
         "banner_img": DEFAULT_BANNER,
         "header_img": OTHER_HEADER,

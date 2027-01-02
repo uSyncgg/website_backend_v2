@@ -182,6 +182,18 @@ async def add_tier(
     return lan_pass
 
 
+async def add_team_pass(lan: Lan, **fields: Any) -> Pass:
+    """
+    The pass tier of 2 players a team that a listed LAN needs for its bracket.
+
+    ::param fields as add_tier, for any that differ
+    """
+
+    return await add_tier(
+        lan, **{"tier_name": "Team Pass", "requires_team": True, "team_size": 2} | fields
+    )
+
+
 async def deactivate_tier(lan_pass: Pass) -> None:
     """Stops selling the pass tier, as a host does once its passes are sold."""
 

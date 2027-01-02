@@ -12,6 +12,7 @@ from app.core.dependencies import (
     get_after_commit,
     get_db,
     get_openai,
+    get_readonly_db,
     get_sitemap_cache,
     optional_supabase_jwt,
     verify_supabase_jwt,
@@ -42,11 +43,14 @@ from app.schemas.brackets import (
     SeedsUpdate,
 )
 from app.schemas.chats import ChatOut
+from app.schemas.lan_brackets import LanBracketFormatsOut
+from app.schemas.lan_entrants import LanEntrantAdd, LanEntrantChange, LanEntrantsOut
+from app.schemas.playoffs import PlayoffBuild, PlayoffCheckOut, PlayoffPreviewOut
 from app.services import brackets as svc
-from app.services import event_issues, match_chats
+from app.services import event_issues, listed_brackets, match_chats, playoff_seeding
 from app.services.chats import ChatView
 from app.services.event_deleting import delete_by_bracket
-from app.services.lookups import BracketMeta, bracket_meta
+from app.services.lookups import BracketMeta, bracket_meta, format_options
 from app.services.notifications import NotificationView, list_notifications, mark_read
 from app.services.sitemap import invalidate_sitemap_cache
 
@@ -74,10 +78,15 @@ async def getMeta(db: AsyncSession = Depends(get_db)) -> BracketMeta:
 async def getHostingEvents(
     cursor: str | None = None,
     limit: int = Query(50, ge=1, le=50),
+    own_listed: bool = Query(
+        True,
+        description="False leaves out the brackets of listed LANs the account owns, which GET "
+        "/events/listed links to. Those it only helps run as an event admin stay.",
+    ),
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
 ) -> svc.EventSummaryListView:
-    return await svc.hosting_events(claims["sub"], db, cursor, limit)
+    return await svc.hosting_events(claims["sub"], db, cursor, limit, own_listed=own_listed)
 
 
 @router.get("/entered", response_model=EventPage)
@@ -131,6 +140,17 @@ async def getDiscoverEvents(
     return await svc.discover_events(game, type, db, cursor, limit)
 
 
+@router.get("/lan-formats", response_model=LanBracketFormatsOut)
+async def getLanBracketFormats(
+    _: LoginClaims = Depends(verify_supabase_jwt), db: AsyncSession = Depends(get_readonly_db)
+) -> LanBracketFormatsOut:
+    """The formats a listed LAN's owner can create its bracket with, in display order."""
+
+    return LanBracketFormatsOut.model_validate(
+        {"formats": await format_options(db, include_listed_only=True)}
+    )
+
+
 @router.get("/{event_id}", response_model=EventOut)
 async def getEvent(
     event_id: str,
@@ -180,7 +200,7 @@ async def deleteEvent(
 ) -> None:
     """
     DELETE /events/{id} by a hosted event's public id. For a listed LAN's bracket, it deletes only
-    the bracket, and only for staff allowed to manage money.
+    the bracket, for the LAN's owner and staff allowed to manage money.
     """
 
     await delete_by_bracket(claims, event_id, db, after_commit)
@@ -213,8 +233,9 @@ async def delayEvent(
     body: EventDelay,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> svc.HostedEventView:
-    return await svc.delay_start(claims["sub"], event_id, body, db)
+    return await svc.delay_start(claims["sub"], event_id, body, db, after_commit)
 
 
 @router.post("/{event_id}/admins", response_model=EventOut)
@@ -331,6 +352,167 @@ async def resetBracket(
     db: AsyncSession = Depends(get_db),
 ) -> svc.HostedEventView:
     return await svc.reset_bracket(claims["sub"], event_id, db)
+
+
+@router.delete("/{event_id}/bracket/published", response_model=EventOut)
+@limiter.limit(MODERATE)
+async def resetPublishedBracket(
+    request: Request,
+    response: Response,
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> svc.HostedEventView:
+    """
+    Throws a published bracket away so it can be reseeded, until any match has a result or a report
+    (409). For whoever runs a listed LAN, and uSync staff; a hosted event's is staff's only. Apart from
+    DELETE /brackets/{event_id}/bracket, so a page that still shows a draft can't reset a live one.
+    """
+
+    return await svc.reset_published_bracket(claims, event_id, db)
+
+
+# ---- a listed LAN's bracket: its owner, event admins and uSync staff ---------------------------
+# 404 for a hosted event, whoever asks.
+
+
+@router.get("/{event_id}/lan-entrants", response_model=LanEntrantsOut)
+async def getLanEntrants(
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> LanEntrantsOut:
+    """
+    The entrants of a listed LAN's bracket, with nothing about who bought their passes. While it's a
+    draft, they're first reconciled with the LAN's paid team passes.
+    """
+
+    return (await listed_brackets.list_entrants(claims["sub"], event_id, db)).for_hosts()
+
+
+@router.post("/{event_id}/lan-entrants", response_model=LanEntrantsOut, status_code=201)
+@limiter.limit(MODERATE)
+async def addLanEntrant(
+    request: Request,
+    response: Response,
+    event_id: str,
+    body: LanEntrantAdd,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> LanEntrantsOut:
+    """
+    Adds a team by hand. Returns the entrant list. 409 if the name is taken (ignoring case) or the
+    bracket is published.
+    """
+
+    return (await listed_brackets.add_entrant(claims["sub"], event_id, body, db)).for_hosts()
+
+
+@router.patch("/{event_id}/lan-entrants/{entrant_id}", response_model=LanEntrantsOut)
+@limiter.limit(MODERATE)
+async def changeLanEntrant(
+    request: Request,
+    response: Response,
+    event_id: str,
+    entrant_id: uuid.UUID,
+    body: LanEntrantChange,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> LanEntrantsOut:
+    """
+    Edits an entrant's name or gamertags, or leaves one with a pass out of the bracket or puts it
+    back, while the bracket is a draft. Returns the entrant list.
+    """
+
+    changed = await listed_brackets.change_entrant(claims["sub"], event_id, entrant_id, body, db)
+    return changed.for_hosts()
+
+
+@router.delete("/{event_id}/lan-entrants/{entrant_id}", response_model=LanEntrantsOut)
+@limiter.limit(MODERATE)
+async def removeLanEntrant(
+    request: Request,
+    response: Response,
+    event_id: str,
+    entrant_id: uuid.UUID,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> LanEntrantsOut:
+    """
+    Removes a team added by hand while the bracket is a draft; one with a pass is left out instead.
+    Returns the entrant list.
+    """
+
+    removed = await listed_brackets.remove_entrant(claims["sub"], event_id, entrant_id, db)
+    return removed.for_hosts()
+
+
+@router.get("/{event_id}/bracket/playoff", response_model=PlayoffPreviewOut)
+async def getPlayoffPreview(
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> PlayoffPreviewOut:
+    """
+    The proposed playoff seeding of a Groups + Double Elimination bracket, from its final group
+    standings, with every tie the rules can't break. 409 if it has no group stage, isn't published
+    or a group match has no result.
+    """
+
+    return await playoff_seeding.playoff_preview(claims["sub"], event_id, db)
+
+
+@router.post("/{event_id}/bracket/playoff/check", response_model=PlayoffCheckOut)
+@limiter.limit(MODERATE)
+async def checkPlayoff(
+    request: Request,
+    response: Response,
+    event_id: str,
+    body: PlayoffBuild,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> PlayoffCheckOut:
+    """
+    The winners round 1 group rematches a playoff seeding leads to, without building it. Same
+    refusals as building.
+    """
+
+    return await playoff_seeding.check_playoff(claims["sub"], event_id, body, db)
+
+
+@router.post("/{event_id}/bracket/playoff", response_model=EventOut)
+@limiter.limit(MODERATE)
+async def buildPlayoff(
+    request: Request,
+    response: Response,
+    event_id: str,
+    body: PlayoffBuild,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> svc.HostedEventView:
+    """
+    Builds the playoff bracket from the preview's seeding, with tied entrants in the order they were
+    settled. 409 if it's already built, 422 if anything but tied entrants moved.
+    """
+
+    return await svc.build_playoff(claims["sub"], event_id, body, db)
+
+
+@router.delete("/{event_id}/bracket/playoff", response_model=EventOut)
+@limiter.limit(MODERATE)
+async def resetPlayoff(
+    request: Request,
+    response: Response,
+    event_id: str,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> svc.HostedEventView:
+    """
+    Deletes the playoff seeding and matches, so group results can change and it can be built again.
+    409 if it isn't built or a playoff match has a result.
+    """
+
+    return await svc.reset_playoff(claims["sub"], event_id, db)
 
 
 @router.post("/{event_id}/matches/{match_id}/reports", response_model=EventOut)

@@ -1,4 +1,4 @@
-from app.models.host_data import Events
+from app.models.host_data import Events, LeagueParentEvents, ListedEvent, WagerEvents
 from app.services.event_identity import path_of
 
 # Where Event Pages are on the site. The frontend's routes decide (its routePaths.ts, and games.ts
@@ -44,8 +44,29 @@ def own_event_page_path(event: Events, *, game: str | None = None) -> str:
         case "league":
             if event.hosting == "hosted":
                 raise ValueError(f"League {event.id} is hosted, so it has no Event Page")
-            if game not in _GAME_SLUGS:
-                raise ValueError(f"League {event.id}'s game, {game}, has no page on the site")
-            return f"/games/{_GAME_SLUGS[game]}/leagues{path_of(event)}"
+            return f"{_game_path(game)}/leagues{path_of(event)}"
         case _:
             raise ValueError(f"Event {event.id} is a {event.event_type}, which has no Event Page")
+
+
+def platform_page_path(listing: ListedEvent) -> str:
+    """own_event_page_path, for a listed platform or league parent."""
+
+    if isinstance(listing, LeagueParentEvents):
+        section = "leagues"
+    else:
+        section = "wagers" if isinstance(listing, WagerEvents) else "head-to-head"
+    return f"{_game_path(listing.game)}/{section}{platform_path(listing)}"
+
+
+def platform_path(listing: ListedEvent) -> str:
+    """A listed platform or league parent's own path, like an event's."""
+
+    # Some league parents are stored without their leading slash.
+    return f"/{listing.path.removeprefix('/')}"
+
+
+def _game_path(game: str | None) -> str:
+    if game not in _GAME_SLUGS:
+        raise ValueError(f"The game {game} has no page on the site")
+    return f"/games/{_GAME_SLUGS[game]}"

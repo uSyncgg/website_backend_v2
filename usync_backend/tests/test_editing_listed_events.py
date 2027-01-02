@@ -566,9 +566,8 @@ async def test_the_game_and_team_size_cant_change_once_a_lan_has_a_bracket(
         assert_refused_for(
             refused,
             {
-                "game": "uSync staff built a bracket for this LAN, so its game can't change.",
-                "teamSize": "uSync staff built a bracket for this LAN, so its team size can't"
-                " change.",
+                "game": "This LAN has a bracket, so its game can't change.",
+                "teamSize": "This LAN has a bracket, so its team size can't change.",
             },
         )
         late = await edit_listing(client, account, lan.event_id, startsAt="2030-01-04T18:00:00Z")
@@ -1106,7 +1105,8 @@ async def test_staff_delaying_a_listed_lan_is_logged_and_its_owner_told(client: 
     details = await logged_details("event_delay", staff)
     assert details["event_id"] == world.public_id
     assert details["old_starts_at"] != details["new_starts_at"]
-    [told] = await told_of_staff(client, world.owner)
+    # Building the bracket was announced before it.
+    told = (await told_of_staff(client, world.owner))[0]
     assert told["summary"] == f"uSync staff moved the start of {details['event_name']}."
 
 

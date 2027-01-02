@@ -10,6 +10,7 @@ from tests.support.accounts import create_account, create_staff
 from tests.support.event_images import LAN_HEADER, OTHER_HEADER
 from tests.support.listed_brackets import create_bracket
 from tests.support.listings import (
+    UNCLAIMED,
     create_head_to_head,
     create_league,
     create_league_parent,
@@ -20,7 +21,8 @@ from tests.support.passes import add_tier, create_lan, make_lan_hosted
 
 # What the live frontend gets for listings. Each response is checked whole, so a field that's
 # lost, renamed or changed fails here. Only LAN date wording is left out (ANY): it's checked once,
-# in test_a_lans_dates_are_worded_the_same_everywhere.
+# in test_a_lans_dates_are_worded_the_same_everywhere. Pages with a host or owner are in
+# test_listing_hosts.py.
 
 LAN: dict[str, Any] = {
     "name": "Frag Fest",
@@ -191,7 +193,7 @@ async def list_league_parent(**fields: Any) -> dict[str, Any]:
 
 
 def with_divisions(parent: dict[str, Any], divisions: list[dict[str, Any]]) -> dict[str, Any]:
-    """How the league pages show a league parent: with its divisions, but without its id."""
+    """How a game's leagues show a league parent: with its divisions, but without its id."""
 
     return parent | {"event_id": None, "leagues": divisions}
 
@@ -240,7 +242,7 @@ async def test_a_lan_has_its_own_page(visitor: httpx.AsyncClient, fields: dict[s
     lan = await list_lan(**fields)
 
     information = await get(visitor, f"/events/lans{lan['path']}/information")
-    assert information == lan | {
+    assert information == lan | UNCLAIMED | {
         "hosting": "listed",
         "bracket_public_id": None,
         "passes_on_sale": False,
@@ -322,8 +324,11 @@ async def test_a_listed_lan_can_be_claimed(client: httpx.AsyncClient):
         "event_id": str(lan.event_id),
         "name": "Frag Fest",
         "event_type": "lan",
+        "kind": "lan",
         "owned": False,
         "pending_claim": False,
+        "cancelled": False,
+        "last_refusal": None,
     }
 
 
@@ -364,7 +369,9 @@ async def test_a_games_leagues_are_listed_verified_first(visitor: httpx.AsyncCli
 async def test_a_league_has_its_own_page(visitor: httpx.AsyncClient):
     league = await list_league()
 
-    assert await get(visitor, "/events/leagues/Halo/ladder-league/information") == league
+    assert (
+        await get(visitor, "/events/leagues/Halo/ladder-league/information") == league | UNCLAIMED
+    )
     assert await get(visitor, "/events/leagues/Halo/ladder-league") == league
 
 
@@ -372,7 +379,9 @@ async def test_a_league_with_a_size_range_keeps_the_range_as_text(visitor: httpx
     league = await list_league(team_size="2v2 / 3v3")
 
     assert await get(visitor, "/events/leagues/Halo") == [league]
-    assert await get(visitor, "/events/leagues/Halo/ladder-league/information") == league
+    assert (
+        await get(visitor, "/events/leagues/Halo/ladder-league/information") == league | UNCLAIMED
+    )
     assert await get(visitor, "/events/leagues/Halo/ladder-league") == league
 
 
@@ -401,7 +410,7 @@ async def test_a_league_parents_page_has_its_divisions(visitor: httpx.AsyncClien
 
     page["leagues"].sort(key=lambda league: league["name"])
     children.sort(key=lambda league: league["name"])
-    assert page == with_divisions(parent, [gold, silver])
+    assert page == parent | {"leagues": [gold, silver]} | UNCLAIMED
     assert children == [gold, silver]
 
 
@@ -411,7 +420,7 @@ async def test_a_division_has_its_own_page(visitor: httpx.AsyncClient):
 
     page = await get(visitor, "/events/leagues/Halo/scholars-league/gold/information")
 
-    assert page == division
+    assert page == division | UNCLAIMED
 
 
 @pytest.mark.parametrize(
@@ -475,8 +484,11 @@ async def test_a_listed_league_can_be_claimed(client: httpx.AsyncClient):
         "event_id": str(league_id),
         "name": "Ladder League",
         "event_type": "league",
+        "kind": "league",
         "owned": False,
         "pending_claim": False,
+        "cancelled": False,
+        "last_refusal": None,
     }
 
 
@@ -508,7 +520,7 @@ async def test_a_games_wagers_are_listed_verified_first(visitor: httpx.AsyncClie
     await list_wager(**OTHER_GAME)
 
     assert await get(visitor, "/events/wagers/Halo") == [verified, wager]
-    assert await get(visitor, "/events/wagers/Halo/cash-matches") == wager
+    assert await get(visitor, "/events/wagers/Halo/cash-matches") == wager | UNCLAIMED
 
 
 async def test_a_games_head_to_head_is_listed_verified_first(visitor: httpx.AsyncClient):
@@ -517,7 +529,7 @@ async def test_a_games_head_to_head_is_listed_verified_first(visitor: httpx.Asyn
     await list_head_to_head(**OTHER_GAME)
 
     assert await get(visitor, "/events/head-to-head/Halo") == [verified, platform]
-    assert await get(visitor, "/events/head-to-head/Halo/cash-matches") == platform
+    assert await get(visitor, "/events/head-to-head/Halo/cash-matches") == platform | UNCLAIMED
 
 
 # ---- unknown pages ---------------------------------------------------------------

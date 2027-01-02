@@ -61,7 +61,7 @@ from app.schemas.brackets import (
 )
 from app.schemas.event_drafts import HostedDraftFields
 from app.schemas.event_images import OwnImagesOut
-from app.schemas.staff_passes import StaffPlayoffBuild
+from app.schemas.playoffs import PlayoffBuild
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
@@ -86,6 +86,7 @@ from app.services import event_permissions as permissions
 from app.services import matches as play
 from app.services.account_lock import lock_account_if_any
 from app.services.admin_audit import old_and_new
+from app.services.bracket_resets import ResetBy
 from app.services.entries import (
     accounts_entered,
     entries_of,
@@ -101,7 +102,7 @@ from app.services.event_page_paths import event_page_path
 from app.services.lan_address import LanAddress
 from app.services.naming import joined_names, moderate_name, new_public_id
 from app.services.notifications import about_event, notify
-from app.services.paging import StartAndId, read_page
+from app.services.paging import TimeAndId, read_page
 from app.services.seo_text import seo_text
 
 # Bracket hosting: events a host profile runs, their sign-ups and their brackets.
@@ -803,8 +804,9 @@ async def _event_out(
 
 async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> HostedEventView:
     event = await access.event_by_public_id(public_id, db)
-    # Staff load a listed LAN bracket's seeding page through here, so its entrants are reconciled
-    # with paid pass orders first. Only for staff: everyone else polls this read without writing.
+    # Whoever runs a listed LAN's bracket loads its seeding page through here, so its entrants are
+    # reconciled with paid pass orders first. Only for them: everyone else polls this read without
+    # writing.
     actor = await permissions.actor_for(user_id, event, db)
     if permissions.can(actor, "reconcile_listed_bracket_entrants"):
         for locked in await event_identity.lock_events(
@@ -819,7 +821,7 @@ async def get_event(public_id: str, user_id: str | None, db: AsyncSession) -> Ho
 
 
 def _cursor(event: BracketEvents) -> str:
-    return StartAndId(event_identity.facts_of(event).starts_at, event.id).cursor()
+    return TimeAndId(event_identity.facts_of(event).starts_at, event.id).cursor()
 
 
 def _after(cursor: str | None) -> ColumnElement[bool] | None:
@@ -829,10 +831,10 @@ def _after(cursor: str | None) -> ColumnElement[bool] | None:
 
     if not cursor:
         return None
-    last = StartAndId.from_cursor(cursor)
+    last = TimeAndId.from_cursor(cursor)
     return or_(
-        Events.starts_at < last.starts_at,
-        and_(Events.starts_at == last.starts_at, BracketEvents.id < last.id),
+        Events.starts_at < last.at,
+        and_(Events.starts_at == last.at, BracketEvents.id < last.id),
     )
 
 
@@ -1024,13 +1026,23 @@ async def _summaries(
 
 
 async def hosting_events(
-    user_id: str, db: AsyncSession, cursor: str | None = None, limit: int = PAGE_SIZE
+    user_id: str,
+    db: AsyncSession,
+    cursor: str | None = None,
+    limit: int = PAGE_SIZE,
+    *,
+    own_listed: bool = True,
 ) -> EventSummaryListView:
     """
     Events the signed in account owns or is an admin of, latest start first.
+
+    ::param own_listed include the brackets of listed LANs it owns, which own_listings has too
     """
 
-    return await _page(permissions.managed_by_clause(user_id), user_id, db, cursor, limit)
+    shown = permissions.managed_by_clause(user_id)
+    if not own_listed:
+        shown &= ~(permissions.owned_by_clause(user_id) & access.listed_lan_bracket_clause())
+    return await _page(shown, user_id, db, cursor, limit)
 
 
 async def entered_events(
@@ -1079,11 +1091,11 @@ def _after_soonest(cursor: str | None) -> ColumnElement[bool] | None:
 
     if not cursor:
         return None
-    last = StartAndId.from_cursor(cursor)
+    last = TimeAndId.from_cursor(cursor)
     # Its own condition, not `>` or `==` inside the or_, so the index scan can start from it.
     return and_(
-        Events.starts_at >= last.starts_at,
-        or_(Events.starts_at > last.starts_at, BracketEvents.id > last.id),
+        Events.starts_at >= last.at,
+        or_(Events.starts_at > last.at, BracketEvents.id > last.id),
     )
 
 
@@ -1638,7 +1650,7 @@ async def cancel_event(
 
 
 async def delay_start(
-    user_id: str, public_id: str, body: EventDelay, db: AsyncSession
+    user_id: str, public_id: str, body: EventDelay, db: AsyncSession, after_commit: AfterCommit
 ) -> HostedEventView:
     """
     Moves the start time and tells everyone entered.
@@ -1671,11 +1683,8 @@ async def delay_start(
             "reason": body.reason.strip(),
         },
     )
-    # Not record_on_bracket: the start of a listed LAN's bracket is the LAN's own.
-    await staff_changes.record(
-        acting.actor,
-        acting.action,
-        EventAndBracket(event.event, event),
+    await staff_changes.record_on_bracket(
+        acting,
         "event_delay",
         db,
         {
@@ -1684,6 +1693,7 @@ async def delay_start(
         },
     )
     await db.commit()
+    after_commit.listing_caches.clear()
     return await _event_out(event, user_id, db)
 
 
@@ -2414,11 +2424,11 @@ async def _drop_short_entries(
 
 
 async def _throw_away_bracket(
-    event: BracketEvents, bracket: Brackets | None, db: AsyncSession, *, staff: LoginClaims | None
+    event: BracketEvents, bracket: Brackets | None, db: AsyncSession, *, by: ResetBy | None
 ) -> None:
     if bracket:
         await db.execute(delete(EventIssues).where(EventIssues.event_id == event.id))
-        await lifecycle.throw_away_bracket(event, bracket, db, staff=staff)
+        await lifecycle.throw_away_bracket(event, bracket, db, by=by)
     await _refresh_and_notify(event, await entries_of(event.id, db), db)
     await db.commit()
 
@@ -2426,25 +2436,26 @@ async def _throw_away_bracket(
 async def reset_bracket(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
     """
     Throws the draft seeding away so the event can be reseeded. Once the bracket is published,
-    only admin_reset_bracket can.
+    only reset_published_bracket can.
     """
 
     acting = await permissions.event_for_action(user_id, public_id, "reset_draft", db, lock=True)
     if acting.bracket:
         await staff_changes.record_on_bracket(acting, "event_draft_reset", db)
-    await _throw_away_bracket(acting.event, acting.bracket, db, staff=None)
+    await _throw_away_bracket(acting.event, acting.bracket, db, by=None)
     return await _event_out(acting.event, user_id, db)
 
 
-async def admin_reset_bracket(staff: LoginClaims, public_id: str, db: AsyncSession) -> None:
+async def reset_published_bracket(
+    account: LoginClaims, public_id: str, db: AsyncSession
+) -> HostedEventView:
     """
-    uSync staff only (the route requires an admins row): throws a published bracket away, with its
-    matches, reports and queue items, as long as no match has a result yet. Entries and rosters
-    stay; sign-ups stay closed until the host reopens them.
+    Throws a published bracket away, with its matches, reports and queue items, as long as no match
+    has a result yet. Entries and rosters stay; sign-ups stay closed until the host reopens them.
     """
 
     acting = await permissions.event_for_action(
-        staff["sub"], public_id, "reset_published_bracket", db, lock=True
+        account["sub"], public_id, "reset_published_bracket", db, lock=True
     )
     event = acting.event
     bracket = lifecycle.bracket_for("reset_published_bracket", acting.bracket)
@@ -2464,14 +2475,19 @@ async def admin_reset_bracket(staff: LoginClaims, public_id: str, db: AsyncSessi
     if played:
         raise HTTPException(
             status_code=409,
-            detail="A match in this bracket already has a result, so it can't be reset.",
+            # Of a listed LAN, the bracket can go without the event.
+            detail="A match in this bracket already has a result or a report, so it can't be reset. "
+            "To start over, the LAN's owner or uSync can delete the bracket instead."
+            if access.is_listed_lan_bracket(event)
+            else "A match in this bracket already has a result, so it can't be reset.",
         )
-    if not access.is_listed_lan_bracket(event):
-        # The reset itself writes the audit log (bracket_resets).
-        await staff_changes.tell_owner(
-            EventAndBracket(event.event, event), "event_bracket_reset", staff["sub"], db
-        )
-    await _throw_away_bracket(event, bracket, db, staff=staff)
+    if lifecycle.bracket_published(bracket):
+        staff_changes.tell_of_published_reset(acting, db)
+    else:
+        await staff_changes.record_on_bracket(acting, "event_draft_reset", db)
+    as_staff = permissions.only_as_staff(acting.actor, acting.action)
+    await _throw_away_bracket(event, bracket, db, by=ResetBy(account, as_staff))
+    return await _event_out(event, account["sub"], db)
 
 
 # ---- admins ----------------------------------------------------------------------------
@@ -2694,9 +2710,9 @@ async def rule(
 
 
 async def build_playoff(
-    user_id: str, public_id: str, body: StaffPlayoffBuild, db: AsyncSession
+    user_id: str, public_id: str, body: PlayoffBuild, db: AsyncSession
 ) -> HostedEventView:
-    """Staff build a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
+    """Builds a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
 
     return await _event_out(
         await playoff_seeding.build_playoff(user_id, public_id, body, db), user_id, db
@@ -2704,7 +2720,7 @@ async def build_playoff(
 
 
 async def reset_playoff(user_id: str, public_id: str, db: AsyncSession) -> HostedEventView:
-    """Staff reset a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
+    """Resets a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
 
     return await _event_out(
         await playoff_seeding.reset_playoff(user_id, public_id, db), user_id, db

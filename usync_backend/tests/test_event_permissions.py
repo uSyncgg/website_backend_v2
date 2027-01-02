@@ -32,12 +32,10 @@ from tests.support.fake_stripe import FakeStripe
 # tests/support/event_permissions.py builds each action's world and makes its request.
 
 NOT_FOUND = Refused(404, "Event not found.")
-LISTED_BEST_OF_ONLY = Refused(
-    409, "A listed LAN's bracket only lets uSync staff change its best of"
-)
-LISTED_ENTRANTS = Refused(409, "Change a listed LAN bracket's entrants from its staff pass page.")
+LISTED_BEST_OF_ONLY = Refused(409, "Of a listed LAN's bracket, only its best of can change here")
+LISTED_ENTRANTS = Refused(409, "Change a listed LAN bracket's entrants from its Entrants tab.")
 SIDE_ACTIONS = Refused(
-    403, "uSync staff enter this bracket's results, so teams can't report, dispute or chat here."
+    403, "Whoever runs this LAN enters its results, so teams can't report, dispute or chat here."
 )
 ADMIN_NOT_FOUND = Refused(404, "Admin not found.")
 INVITE_NOT_FOUND = Refused(404, "Invite not found.")
@@ -60,7 +58,6 @@ HOSTED_START_PASSED = Refused(
 )
 HOSTED_NOT_LISTED = Refused(409, "uSync hosts this event, so it isn't edited as a listed one.")
 CANCEL_FIRST = Refused(409, "Cancel this event first, then delete it.")
-STAFF_BUILT = Refused(409, "uSync staff built this event's bracket, so only uSync can delete it.")
 STAFF_ONLY = Refused(403, "Admins only")
 ENTERED_STAFF = Refused(
     403, "You're entered in this event, so you can't act on it as uSync staff. Ask another"
@@ -76,8 +73,14 @@ SIGNED_UP_CANT_RUN_IT = Refused(
 )
 ALREADY_HOSTED = Refused(409, "This event is already hosted on uSync.")
 STAFF_BUILT_CANT_CONVERT = Refused(
-    409, "uSync staff built this event's bracket, so it can't be converted to hosted."
+    409, "This event has a bracket, so it can't be converted to hosted."
 )
+OWN_LEAGUE_PARENT = Refused(
+    403, "You own this league parent, so the league would become yours. Ask another staff member"
+)
+HOSTED_CANT_BE_CLAIMED = Refused(409, "uSync hosts this event now, so it can't be claimed.")
+HOSTED_KEEPS_ITS_OWNER = Refused(409, "uSync hosts this event now, so its owner can't be removed.")
+OWN_CLAIM = Refused(403, "This is your own claim. Ask another staff member to review it.")
 ALREADY_RUNS_IT = Refused(409, "You already run this event.")
 ALREADY_AN_ADMIN = Refused(409, "is already an admin.")
 ALREADY_INVITED = Refused(409, "is already invited.")
@@ -141,6 +144,12 @@ def staff_route(hosted: Refused | None = None) -> dict[EventKind, dict[Role, Out
     if hosted is None:
         return {"listed": listed}
     return {"hosted": row(STAFF_ONLY, usync_staff=hosted, money_staff=hosted), "listed": listed}
+
+
+def running_listed_bracket() -> dict[EventKind, dict[Role, Outcome]]:
+    """Managers may, on a listed LAN's bracket; a hosted event has none, whoever asks."""
+
+    return {"hosted": row(NOT_A_LISTED_BRACKET), "listed": managers(STAFF_ONLY, ALLOWED)}
 
 
 OWNER_OR_STAFF = row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED)
@@ -243,24 +252,52 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     },
     # One with no owner, from no profile.
     "post_unowned_event": staff_route(),
+    # A league under another host's League Parent. The world's event doesn't matter.
+    "give_division_to_parents_owner": {
+        "hosted": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
+    "give_division_to_own_parent": {
+        "hosted": row(STAFF_ONLY, usync_staff=OWN_LEAGUE_PARENT, money_staff=OWN_LEAGUE_PARENT),
+    },
     "search_addresses_as_staff": staff_route(),
     "find_listed_events": staff_route(),
+    "see_event_claims": staff_route(),
+    # Another host's, on the world's event once nobody owns it.
+    "approve_event_claim": staff_route(hosted=HOSTED_CANT_BE_CLAIMED),
+    "approve_own_event_claim": {
+        "listed": row(STAFF_ONLY, usync_staff=OWN_CLAIM, money_staff=OWN_CLAIM),
+    },
+    # Even on an event uSync hosts by now.
+    "reject_event_claim": {
+        "hosted": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+        "listed": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
+    "reject_own_event_claim": {
+        "listed": row(STAFF_ONLY, usync_staff=OWN_CLAIM, money_staff=OWN_CLAIM),
+    },
+    # Of a claim that made another host its owner.
+    "undo_event_claim": staff_route(hosted=HOSTED_KEEPS_ITS_OWNER),
+    "undo_own_event_claim": {
+        "listed": row(STAFF_ONLY, usync_staff=OWN_CLAIM, money_staff=OWN_CLAIM),
+    },
     # Once its owner has cancelled it, before it began.
     "delete_event": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
     },
     "delete_event_by_event_id": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
-        "listed": row(NOT_FOUND, event_owner=STAFF_BUILT, usync_staff=ALLOWED, money_staff=ALLOWED),
+        "listed": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
     },
     "delete_event_before_cancelling_it": {
         "hosted": row(
             NOT_FOUND, event_owner=CANCEL_FIRST, usync_staff=ALLOWED, money_staff=ALLOWED
         ),
-        "listed": row(NOT_FOUND, event_owner=STAFF_BUILT, usync_staff=ALLOWED, money_staff=ALLOWED),
+        "listed": row(
+            NOT_FOUND, event_owner=CANCEL_FIRST, usync_staff=ALLOWED, money_staff=ALLOWED
+        ),
     },
     # Of a listed LAN, DELETE /brackets/{id} only deletes the bracket.
-    "delete_listed_bracket": {"listed": row(NOT_FOUND, money_staff=ALLOWED)},
+    "delete_listed_bracket": {"listed": row(NOT_FOUND, event_owner=ALLOWED, money_staff=ALLOWED)},
     "invite_event_admin": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED),
         "listed": row(NOT_FOUND, event_owner=ALLOWED, money_staff=ALLOWED),
@@ -434,12 +471,26 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
             accepted_event_admin=Shows(True, False),
         ),
     },
-    # Staff build a listed LAN's bracket from its paid pass orders, which only they see.
     "reconcile_listed_bracket_entrants": {
-        "listed": row(
-            Reconciles(False), usync_staff=Reconciles(True), money_staff=Reconciles(True)
-        ),
+        "listed": managers(Reconciles(False), Reconciles(True)),
     },
+    # ---- running a listed LAN's bracket, outside the admin routes (#352) ----
+    "create_listed_bracket": {
+        "listed": row(STAFF_ONLY, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
+    "see_listed_bracket_entrants": running_listed_bracket(),
+    "add_listed_bracket_entrant": running_listed_bracket(),
+    "change_listed_bracket_entrant": running_listed_bracket(),
+    "remove_listed_bracket_entrant": running_listed_bracket(),
+    # A hosted event's host still can't.
+    "reset_published_bracket": {
+        "hosted": row(STAFF_ONLY, usync_staff=ALLOWED, money_staff=ALLOWED),
+        "listed": managers(STAFF_ONLY, ALLOWED),
+    },
+    "preview_playoff": running_listed_bracket(),
+    "check_playoff": running_listed_bracket(),
+    "build_playoff": running_listed_bracket(),
+    "reset_playoff": running_listed_bracket(),
     # ---- uSync staff's admin routes ----
     "staff_create_listed_bracket": staff_route(),
     "staff_list_entrants": staff_route(),
@@ -536,18 +587,25 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
         "dispute_after_advancing",
         "call_admin",
     ),
+    "approve_event_claim": ("approve_event_claim", "approve_own_event_claim"),
+    "reject_event_claim": ("reject_event_claim", "reject_own_event_claim"),
+    "undo_event_claim": ("undo_event_claim", "undo_own_event_claim"),
+    "give_division_to_parents_owner": (
+        "give_division_to_parents_owner",
+        "give_division_to_own_parent",
+    ),
     "sign_up_to_play": ("register_own_team",),
     "be_published_playing": ("publish_with_them_playing",),
-    "create_listed_bracket": ("staff_create_listed_bracket",),
-    "see_listed_bracket_entrants": ("staff_list_entrants",),
-    "add_listed_bracket_entrant": ("staff_add_entrant",),
-    "change_listed_bracket_entrant": ("staff_change_entrant",),
-    "remove_listed_bracket_entrant": ("staff_remove_entrant",),
-    "reset_published_bracket": ("staff_reset_bracket",),
-    "preview_playoff": ("staff_preview_playoff",),
-    "check_playoff": ("staff_check_playoff",),
-    "build_playoff": ("staff_build_playoff",),
-    "reset_playoff": ("staff_reset_playoff",),
+    "create_listed_bracket": ("create_listed_bracket", "staff_create_listed_bracket"),
+    "see_listed_bracket_entrants": ("see_listed_bracket_entrants", "staff_list_entrants"),
+    "add_listed_bracket_entrant": ("add_listed_bracket_entrant", "staff_add_entrant"),
+    "change_listed_bracket_entrant": ("change_listed_bracket_entrant", "staff_change_entrant"),
+    "remove_listed_bracket_entrant": ("remove_listed_bracket_entrant", "staff_remove_entrant"),
+    "reset_published_bracket": ("reset_published_bracket", "staff_reset_bracket"),
+    "preview_playoff": ("preview_playoff", "staff_preview_playoff"),
+    "check_playoff": ("check_playoff", "staff_check_playoff"),
+    "build_playoff": ("build_playoff", "staff_build_playoff"),
+    "reset_playoff": ("reset_playoff", "staff_reset_playoff"),
     "delete_event": ("delete_event", "delete_event_by_event_id"),
     "delete_any_event": ("delete_event_before_cancelling_it",),
     "cancel_event": ("cancel_event", "cancel_event_by_event_id"),
@@ -614,11 +672,15 @@ def staff_can_more_than_strangers(action: str, kind: EventKind, role: StaffRole)
 def entered_staff_outcome(action: str, kind: EventKind, staff: EnteredStaff) -> Outcome:
     outcomes = PERMISSIONS[action][kind]
     if action in (
+        "create_listed_bracket",
         "staff_create_listed_bracket",
         "post_unowned_event",
+        "give_division_to_parents_owner",
+        "give_division_to_own_parent",
         "manage_league_parent",
         "search_addresses_as_staff",
         "find_listed_events",
+        "see_event_claims",
         "move_league_between_parents",
     ):
         # Of another LAN, a new event, a league, or no event at all, so not one they're entered in.

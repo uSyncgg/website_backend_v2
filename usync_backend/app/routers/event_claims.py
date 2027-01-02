@@ -55,7 +55,7 @@ async def createEventClaim(
 ) -> EventClaims:
     """
     Files a claim that the signed in host runs an existing event, with a picture as proof.
-    uSync reviews it by hand, and contact@usync.gg is emailed about it. The claimant comes from
+    uSync staff review it on the Claims tab, and contact@usync.gg is emailed about it. The claimant comes from
     the token, never the form.
     """
 

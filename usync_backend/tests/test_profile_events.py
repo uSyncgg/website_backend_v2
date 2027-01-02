@@ -1,14 +1,23 @@
+import uuid
 from datetime import UTC, datetime
 
 import httpx
+from sqlalchemy import update
 
 from app.core import clock
+from app.core.db import AsyncSessionLocal
+from app.models.host_data import Events
 from tests.support.accounts import Account, add_profile, create_account, create_staff
 from tests.support.completed_events import complete_event
 from tests.support.event_drafts import LISTED_TOURNAMENT, published
 from tests.support.hosted_events import add_entries, create_event, posted
 from tests.support.listed_brackets import create_bracket
-from tests.support.listings import autumn_league
+from tests.support.listings import (
+    autumn_league,
+    create_head_to_head,
+    create_league_parent,
+    create_wager,
+)
 from tests.support.passes import add_tier, create_lan
 from tests.support.profile_events import profile_events, profile_events_url
 from tests.support.responses import assert_refused
@@ -148,6 +157,137 @@ async def test_a_listed_lans_bracket_isnt_an_event_of_its_own(client: httpx.Asyn
     assert (event["id"], event["name"]) == (str(lan.event_id), "Basai")
     # Its page is the LAN's, not its bracket's.
     assert (event["bracketPublicId"], event["stage"]) == (None, "upcoming")
+
+
+async def halo_leagues(host: Account | None, **fields: str) -> uuid.UUID:
+    """A League Parent of Halo leagues."""
+
+    return await create_league_parent(
+        host=host, **{"name": "Halo Leagues", "game": "Halo", "path": "/halo-leagues"} | fields
+    )
+
+
+async def checkmate(host: Account) -> uuid.UUID:
+    """A wager platform."""
+
+    return await create_wager(
+        host=host, name="Checkmate", game="Warzone", path="/checkmate", url="https://example.com"
+    )
+
+
+async def test_league_parents_and_platforms_show_without_dates_or_a_stage(
+    client: httpx.AsyncClient,
+):
+    host = await create_account("host")
+    parent_id = await halo_leagues(host)
+    wager_id = await checkmate(host)
+    head_to_head_id = await create_head_to_head(
+        host=host, name="Scrims", game="Valorant", path="/scrims", url="https://example.com"
+    )
+
+    events = await profile_events(client, host.profile_public_id)
+
+    undated = {
+        "bracketPublicId": None,
+        "startsAt": None,
+        "endDate": None,
+        "timezone": None,
+        "stage": None,
+    }
+    assert {event["id"]: event for event in events} == {
+        str(parent_id): undated
+        | {
+            "id": str(parent_id),
+            "name": "Halo Leagues",
+            "eventType": "league_parent",
+            "game": "Halo",
+            "path": "/halo-leagues",
+        },
+        str(wager_id): undated
+        | {
+            "id": str(wager_id),
+            "name": "Checkmate",
+            "eventType": "wager",
+            "game": "Warzone",
+            "path": "/checkmate",
+        },
+        str(head_to_head_id): undated
+        | {
+            "id": str(head_to_head_id),
+            "name": "Scrims",
+            "eventType": "head-to-head",
+            "game": "Valorant",
+            "path": "/scrims",
+        },
+    }
+
+
+async def test_an_older_league_parents_path_gets_its_leading_slash(client: httpx.AsyncClient):
+    host = await create_account("host")
+    await halo_leagues(host, path="halo-leagues")
+
+    [parent] = await profile_events(client, host.profile_public_id)
+
+    assert parent["path"] == "/halo-leagues"
+
+
+async def test_league_parents_and_platforms_come_before_events_with_dates(
+    client: httpx.AsyncClient,
+):
+    host = await create_account("host")
+    today = clock.now().date()
+    await create_lan(name="Past", host=host, first_day=today - 9 * DAY)
+    await create_lan(name="Soon", host=host, first_day=today + 9 * DAY)
+    await halo_leagues(host)
+    await checkmate(host)
+
+    for page_size in (1, 2, 50):
+        *undated, second_last, last = await names(client, host, page_size=page_size)
+        assert sorted(undated) == ["Checkmate", "Halo Leagues"]
+        assert (second_last, last) == ("Soon", "Past")
+
+
+async def test_a_league_parent_stands_for_the_divisions_its_page_lists(client: httpx.AsyncClient):
+    host = await create_account("host")
+    await halo_leagues(host)
+    division = {"owner": host, "host_profile_id": host.profile_id, "group": "Halo Leagues"}
+    await autumn_league(name="Open", path="/open", **division)
+    await autumn_league(
+        name="Last year's",
+        path="/last-years",
+        seasonality=None,
+        starts_at=clock.now() - 90 * DAY,
+        end_date=(clock.now() - 60 * DAY).date(),
+        timezone="America/New_York",
+        **division,
+    )
+    await autumn_league(name="On its own", owner=host, host_profile_id=host.profile_id)
+
+    shown = await names(client, host)
+
+    assert sorted(shown) == ["Halo Leagues", "Last year's", "On its own"]
+
+
+async def test_a_division_shows_when_its_league_parent_has_another_host(client: httpx.AsyncClient):
+    host, other = await create_account("host"), await create_account("host")
+    await halo_leagues(other)
+    await autumn_league(host_profile_id=host.profile_id, group="Halo Leagues")
+
+    assert await names(client, host) == ["Autumn League"]
+    assert await names(client, other) == ["Halo Leagues"]
+
+
+async def test_taking_the_host_off_takes_it_off_the_profile(client: httpx.AsyncClient):
+    host = await create_account("host")
+    listing_ids = [await halo_leagues(host), await checkmate(host)]
+    assert len(await names(client, host)) == 2
+
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(
+            update(Events).where(Events.id.in_(listing_ids)).values(host_profile_id=None)
+        )
+
+    assert await names(client, host) == []
 
 
 async def test_a_profile_without_events_has_an_empty_list(client: httpx.AsyncClient):

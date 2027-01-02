@@ -127,6 +127,15 @@ STAGE_TABLE: dict[str, dict[Stage, Outcome]] = {
     "cancel_event": read_only(complete=FINISHED, cancelled=ALLOWED),
     # Only a listed event converts.
     "convert_event": stages(Refused(409, "This event is already hosted on uSync.")),
+    # Only a listing can be claimed.
+    "approve_event_claim": stages(
+        Refused(409, "uSync hosts this event now, so it can't be claimed.")
+    ),
+    "reject_event_claim": stages(ALLOWED),
+    # Its entries and money need someone behind them.
+    "undo_event_claim": stages(
+        Refused(409, "uSync hosts this event now, so its owner can't be removed.")
+    ),
     # ---- entering and playing ----
     # Flipped (#263): Seeding is refused with SIGNUPS_CLOSED.
     "register": read_only(SIGNUPS_CLOSED, registration=ALLOWED),
@@ -166,7 +175,6 @@ CONTACT_USYNC = Refused(
 CANT_DELETE_STARTED = Refused(
     409, "This event has started, so only uSync can delete it. Contact uSync support."
 )
-STAFF_BUILT = Refused(409, "uSync staff built this event's bracket, so only uSync can delete it.")
 CANT_DELAY_STARTED = Refused(
     409, "This event has started, so only uSync can delay it. Contact uSync support."
 )
@@ -196,6 +204,12 @@ UNTIL_OVER = listed_stages(
     cancelled=CANCELLED,
 )
 
+DELETING = listed_stages(
+    CANCEL_FIRST,
+    underway=CANT_DELETE_STARTED,
+    complete=CANT_DELETE_STARTED,
+    cancelled=ALLOWED,
+)
 LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     # Cancelling a cancelled event is a 2xx that changes nothing.
     "cancel_event": listed_stages(ALLOWED, underway=CONTACT_USYNC, complete=CONTACT_USYNC),
@@ -216,17 +230,18 @@ LISTED_STAGE_TABLE: dict[str, dict[ListedStage, Outcome]] = {
     "move_any_to_another_timezone": listed_stages(ALLOWED, cancelled=CANCELLED),
     # Staff look at any of them, to cancel or delete it too.
     "see_listed_details": listed_stages(ALLOWED),
+    # Past Events too.
+    "approve_event_claim": listed_stages(
+        ALLOWED, cancelled=Refused(409, "This event was cancelled, so it can't be claimed.")
+    ),
+    "reject_event_claim": listed_stages(ALLOWED),
+    "undo_event_claim": listed_stages(ALLOWED),
     "convert_event": CONVERTING,
     "see_conversion_form": CONVERTING,
     "cancel_any_event": listed_stages(ALLOWED),
-    # A LAN without a bracket. The cancelled world was cancelled long before its start.
-    "delete_event": listed_stages(
-        CANCEL_FIRST,
-        underway=CANT_DELETE_STARTED,
-        complete=CANT_DELETE_STARTED,
-        cancelled=ALLOWED,
-    ),
-    "delete_event_with_a_bracket": listed_stages(STAFF_BUILT),
+    # The cancelled world was cancelled long before its start.
+    "delete_event": DELETING,
+    "delete_event_with_a_bracket": DELETING,
     "delete_any_event": listed_stages(ALLOWED),
     # Its owner can't make a LAN that has started Upcoming again.
     "delay": listed_stages(
@@ -299,8 +314,11 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
         # Not an event.
         "manage_league_parent",
         "post_unowned_event",
+        # A league is given to its League Parent's owner at any stage.
+        "give_division_to_parents_owner",
         "search_addresses_as_staff",
         "find_listed_events",
+        "see_event_claims",
         # Only on a listed LAN's bracket, in any stage of either.
         "reconcile_listed_bracket_entrants",
         "preview_playoff",

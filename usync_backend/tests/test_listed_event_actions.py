@@ -35,10 +35,7 @@ Action = Literal["canEdit", "canConvert", "canCancel", "canDelete"]
 ACTIONS: tuple[Action, ...] = ("canEdit", "canConvert", "canCancel", "canDelete")
 
 HAS_PASSES = "LANs with passes on uSync can't be converted to hosted yet."
-STAFF_BUILT = (
-    "uSync staff built this event's bracket, so it can't be converted to hosted. Contact uSync "
-    "support."
-)
+STAFF_BUILT = "This event has a bracket, so it can't be converted to hosted. Contact uSync support."
 
 
 class When(NamedTuple):
@@ -257,7 +254,7 @@ async def test_a_cancelled_lan_can_be_deleted_once_its_unpaid_orders_are_release
 
 
 @pytest.mark.parametrize("action", ACTIONS)
-async def test_a_staff_built_bracket_keeps_its_lan_from_being_deleted(
+async def test_a_staff_built_bracket_doesnt_keep_its_lan_from_being_deleted(
     client: httpx.AsyncClient, action: Action
 ):
     owner = await create_account("host")
@@ -267,7 +264,7 @@ async def test_a_staff_built_bracket_keeps_its_lan_from_being_deleted(
 
     [event] = await own_listed(client, owner)
 
-    assert {name for name in ACTIONS if event[name]} == set()
+    assert {name for name in ACTIONS if event[name]} == {"canDelete"}
     await assert_answer_is_true(client, owner, lan.event_id, action)
 
 

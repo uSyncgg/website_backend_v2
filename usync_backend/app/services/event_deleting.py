@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import Collection
+from dataclasses import dataclass
 
 from sqlalchemy import NotNullable, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,19 +11,21 @@ from app.models.brackets import BracketEvents
 from app.models.host_data import Events
 from app.models.users import Profiles
 from app.services import bracket_access as access
-from app.services import event_identity, event_images, pass_holds
+from app.services import event_identity, pass_holds, staff_changes
 from app.services import event_lifecycle as lifecycle
 from app.services import event_money as money
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action
-from app.services.event_identity import EventAndBracket, facts_of
-from app.services.event_images import EventFile
+from app.services.claim_outcomes import OutcomeEmail, send_after_commit
+from app.services.claim_settling import reject_claims_on_deleted
+from app.services.event_files import EventFiles, delete_event_files
+from app.services.event_identity import EventAndBracket
 from app.services.naming import joined_names
 from app.services.notifications import notify
 
 # Deleting an event, listed or hosted, with everything in it. Only one that never held money can go,
-# so the money history stays whole. The bracket uSync staff built for a listed LAN can also be
-# deleted on its own.
+# so the money history stays whole. A listed LAN's bracket can also be deleted on its own,
+# by its owner too.
 #
 # can_delete and can_delete_whole ask the same checks as the deletes, so a canDelete can't disagree.
 # So does deleting an account or host profile, which takes along only what its owner could delete.
@@ -34,6 +37,18 @@ UNRELEASED_ORDER = (
     "Someone may still be paying for a pass to this event, so it can't be deleted yet. "
     "Try again in a while."
 )
+
+
+@dataclass(frozen=True)
+class DeletedEvents:
+    """
+    What's left to do once deleting events has committed (follow_up).
+
+    ::param claim_emails to the hosts whose Event Claims were waiting on them
+    """
+
+    files: EventFiles
+    claim_emails: list[OutcomeEmail]
 
 
 async def delete_event(
@@ -65,10 +80,27 @@ async def delete_event(
             "event_deleted",
             {"event_id": target.public_id, "event_name": target.name},
         )
-    files = await event_identity.delete_events([target.event.id], db)
+    deleted = await delete_listings([target.event.id], db)
     await db.commit()
     after_commit.listing_caches.clear()
-    await event_images.delete_files(files, after_commit.supabase)
+    await follow_up(deleted, after_commit)
+
+
+async def delete_listings(event_ids: Collection[uuid.UUID], db: AsyncSession) -> DeletedEvents:
+    """
+    Deletes events, or League Parents, that the caller has locked and found deletable, and tells the
+    hosts claiming them. The caller commits.
+    """
+
+    claim_emails = await reject_claims_on_deleted(event_ids, db)
+    return DeletedEvents(await event_identity.delete_events(event_ids, db), claim_emails)
+
+
+async def follow_up(deleted: DeletedEvents, after_commit: AfterCommit) -> None:
+    """Call it once the deletes have committed."""
+
+    send_after_commit(deleted.claim_emails, after_commit)
+    await delete_event_files(deleted.files, after_commit.supabase)
 
 
 async def delete_by_bracket(
@@ -84,12 +116,7 @@ async def delete_by_bracket(
         account["sub"], public_id, "delete_listed_bracket", db, lock=True
     )
     await _require_no_bracket_money(acting.event, db)
-    log_staff_action(
-        db,
-        account,
-        "event_delete",
-        {"event_id": public_id, "event_name": facts_of(acting.event).name},
-    )
+    await staff_changes.record_deleted_bracket(acting, db)
     await event_identity.delete_brackets([acting.event.id], db)
     await db.commit()
 
@@ -201,14 +228,20 @@ async def _require_finished(event_ids: Collection[uuid.UUID], db: AsyncSession) 
 
 
 async def delete_or_disown(
-    user_id: str, leaving: Collection[EventAndBracket], db: AsyncSession
-) -> list[EventFile]:
+    user_id: str,
+    profile_id: uuid.UUID | None,
+    leaving: Collection[EventAndBracket],
+    db: AsyncSession,
+) -> DeletedEvents:
     """
     Deletes those of the events lock_events_left_by returned that their owner could delete now. The
     rest stay up without an owner, so another host can claim the listed ones; deleting the profile
-    takes it off them as their host. The caller commits.
+    takes it off them as their host. So do the listed platforms and league parents that show it.
+    The caller commits.
 
-    ::return the deleted ones' images' files, for event_images.delete_files once that's committed
+    ::param profile_id as lock_events_left_by. Deleting a whole account takes it off everything else
+        it owns
+    ::return for follow_up, once that's committed
     """
 
     going: set[uuid.UUID] = set()
@@ -218,9 +251,11 @@ async def delete_or_disown(
         await pass_holds.lock_orders(target.event.id, db)
         if await _goes_with_owner(user_id, target, db):
             going.add(target.event.id)
-    files = await event_identity.delete_events(going, db)
+    deleted = await delete_listings(going, db)
     await event_identity.remove_owner({target.event.id for target in leaving} - going, db)
-    return files
+    if profile_id is not None:
+        await event_identity.remove_owner_of_own_table_listings(uuid.UUID(user_id), profile_id, db)
+    return deleted
 
 
 async def _goes_with_owner(user_id: str, target: EventAndBracket, db: AsyncSession) -> bool:

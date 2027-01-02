@@ -15,9 +15,9 @@ from app.schemas.addresses import STATES, PickedMatch
 from app.schemas.brackets import DEFAULT_PLATFORM
 from app.schemas.form_reading import UNUSABLE_VALUE, ReadForm
 from app.schemas.listing_edits import ListingEditForm, ListingValues, PickedPlaceFields
-from app.services import event_lifecycle as lifecycle
-from app.services import event_permissions as permissions
 from app.services import (
+    claim_settling,
+    claimed_divisions,
     event_posting,
     lan_address,
     league_details,
@@ -27,6 +27,9 @@ from app.services import (
     search_text,
     staff_changes,
 )
+from app.services import event_lifecycle as lifecycle
+from app.services import event_permissions as permissions
+from app.services.claim_outcomes import OutcomeEmail, send_after_commit
 from app.services.event_actions import Action
 from app.services.event_editing import countries_for
 from app.services.event_identity import (
@@ -96,12 +99,17 @@ class _LeagueColumns(TypedDict, total=False):
 
 @dataclass
 class _Changes:
-    """What to save, once nothing is wrong with it."""
+    """
+    What to save, once nothing is wrong with it.
+
+    ::param joins_parent whether a league moves into another League Parent
+    """
 
     event: _EventColumns = field(default_factory=_EventColumns)
     tournament: _TournamentColumns = field(default_factory=_TournamentColumns)
     league: _LeagueColumns = field(default_factory=_LeagueColumns)
     address: LanAddress | None = None
+    joins_parent: bool = False
 
 
 @dataclass(frozen=True)
@@ -176,7 +184,8 @@ async def edit_listing(
 ) -> PublishedEventView:
     """
     Changes what the form sends of a listed event, or refuses it with every problem at once and
-    changes nothing. A change by uSync staff is audit logged, and the event's owner told.
+    changes nothing. A change by uSync staff is audit logged, and the event's owner told. A league
+    without an owner that staff move into a League Parent becomes the parent's owner's.
 
     ::param event_id the event's own id, or its bracket's public id
     """
@@ -200,6 +209,7 @@ async def edit_listing(
         if refusal is not None:
             problems.add("name", refusal)
 
+    parents_owner = await claimed_divisions.owner_of_new_division(form.league_parent, db)
     # Again, as the event can be cancelled, converted or change hands meanwhile.
     locked = await permissions.whole_event_for_action(
         user_id, str(event.id), permissions.editing_details, db
@@ -219,8 +229,13 @@ async def edit_listing(
     await staff_changes.record_edit(
         locked, as_record(changing.before), as_record(changing.after), db
     )
+    claim_emails: list[OutcomeEmail] = []
+    # Once the edit is recorded, or the new owner is told of a change to an event that wasn't theirs.
+    if changes.joins_parent and parents_owner is not None and event.user_id is None:
+        claim_emails = await claim_settling.give_new_division(user_id, event, parents_owner, db)
     await db.commit()
     after_commit.listing_caches.clear()
+    send_after_commit(claim_emails, after_commit)
     return published_view(event)
 
 
@@ -461,12 +476,14 @@ async def _check_moving_league(edit: _Edit, changes: _Changes, db: AsyncSession)
         changes.league["group"] = None
     elif parent_id is not None and (changes_parent or changes_game):
         with problems.gathering():
-            changes.league["group"] = await league_parents.parent_to_join(
+            name = await league_parents.parent_to_join(
                 parent_id,
                 wanted.game,
                 db,
                 mismatch_on="leagueParent" if changes_parent else "game",
             )
+            changes.league["group"] = name
+            changes.joins_parent = changes_parent
 
 
 async def _check_lan(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
@@ -476,11 +493,11 @@ async def _check_lan(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
     has_bracket = edit.acting.target.bracket is not None
     if edit.changes("game"):
         with problems.gathering():
-            _refuse_once_bracket_built(has_bracket, "game", "game")
+            _refuse_once_it_has_bracket(has_bracket, "game", "game")
             event["game_id"] = (await lookups.game_by_key(wanted.game, db)).id
     if edit.changes("team_size"):
         with problems.gathering():
-            _refuse_once_bracket_built(has_bracket, "teamSize", "team size")
+            _refuse_once_it_has_bracket(has_bracket, "teamSize", "team size")
             event["team_size"] = event_posting.players_per_side(wanted.team_size)
     if (edit.match is not None or edit.changes(*_PLACE)) and _may_move_there(edit):
         with problems.gathering():
@@ -509,11 +526,9 @@ async def _check_lan(edit: _Edit, changes: _Changes, db: AsyncSession) -> None:
                 listed_rules.refuse_end_before_start(last_day, timezone, starts_at)
 
 
-def _refuse_once_bracket_built(has_bracket: bool, key: str, words: str) -> None:
+def _refuse_once_it_has_bracket(has_bracket: bool, key: str, words: str) -> None:
     if has_bracket:
-        raise InvalidFields.one(
-            key, f"uSync staff built a bracket for this LAN, so its {words} can't change."
-        )
+        raise InvalidFields.one(key, f"This LAN has a bracket, so its {words} can't change.")
 
 
 def _may_move_there(edit: _Edit) -> bool:

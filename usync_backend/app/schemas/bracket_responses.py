@@ -170,7 +170,7 @@ class EventOut(ShownImagesOut, PinOut):
     viewerCanAct: bool
     viewerActsFor: list[str] = Field(default_factory=list)
     bracket: BracketOut | None
-    # The bracket uSync staff run for a listed LAN's main event: no sign-ups, reports or chats.
+    # The bracket of a listed LAN's main event, run by the LAN's owner or uSync staff: no sign-ups, reports or chats.
     listedLan: bool = False
     # Its Event Page's path on the site, such as "/lans/friday-cup". Null for a hosted league, which
     # has none.

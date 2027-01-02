@@ -49,9 +49,8 @@ from app.schemas.users import (
     VenueSettings,
     VenueUpdate,
 )
-from app.services import event_deleting, event_drafts, event_images, event_money
+from app.services import event_deleting, event_drafts, event_images, event_money, proof_pictures
 from app.services.account_lock import lock_account_if_any
-from app.services.event_claims import PROOF_BUCKET
 from app.services.naming import (
     canonical_username,
     get_own_profile,
@@ -63,7 +62,7 @@ from app.services.naming import (
     profile_summary,
     split_words,
 )
-from app.services.pictures import PFP_BUCKET, copy_pfp, process_pfp, remove_pfps, storage_path
+from app.services.pictures import copy_pfp, process_pfp, remove_all_pfps, remove_pfps, storage_path
 from app.services.teams import (
     after_profiles_deleted,
     before_profiles_deleted,
@@ -1109,7 +1108,7 @@ async def delete_profile(
     # sync_team.)
     leaving = await event_deleting.lock_events_left_by(user_id, profile.id, db)
     await event_money.check_players_can_go({profile.id}, db)
-    event_files = await event_deleting.delete_or_disown(user_id, leaving, db)
+    deleted_events = await event_deleting.delete_or_disown(user_id, profile.id, leaving, db)
 
     # Teams it owns pass to another player instead of being deleted with it.
     teams_losing_a_member = await before_profiles_deleted({profile.id}, db)
@@ -1122,15 +1121,15 @@ async def delete_profile(
 
     # After the commit, so a failed delete never leaves a profile without its picture.
     await remove_pfps([pfp_path] if pfp_path else [], after_commit.supabase)
-    await event_images.delete_files(event_files, after_commit.supabase)
+    await event_deleting.follow_up(deleted_events, after_commit)
 
     return await get_me(user_id, db)
 
 
 async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterCommit) -> None:
     """
-    Deletes the user's app data and the images of the events and Draft Events that go with it, then
-    their Supabase auth user, then their other stored files.
+    Deletes the user's app data and the files of the events, Draft Events and Event Claims that go
+    with it, then their Supabase auth user, then their other stored files.
     The FK rules on users.id cascade to the user's own rows and null out shared event data.
     App data goes first so a failure never leaves a public profile nobody can log into.
     Every step is safe to retry: a missing users row just deletes nothing.
@@ -1146,7 +1145,7 @@ async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterComm
     leaving = await event_deleting.lock_events_left_by(user_id, None, db)
     await event_money.check_account_can_go(user_id, db)
 
-    event_files = await event_deleting.delete_or_disown(user_id, leaving, db)
+    deleted_events = await event_deleting.delete_or_disown(user_id, None, leaving, db)
 
     # Teams the account owns pass to another player instead of being deleted with it.
     profile_ids = set(
@@ -1155,6 +1154,7 @@ async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterComm
         .all()
     )
     teams_losing_a_member = await before_profiles_deleted(profile_ids, db)
+    own_proofs = await proof_pictures.of_account(uuid.UUID(user_id), db)
     draft_files = await event_drafts.delete_all(uuid.UUID(user_id), db)
     await db.execute(delete(UsersParent).where(UsersParent.id == user_id))
     await after_profiles_deleted(teams_losing_a_member, db)
@@ -1162,7 +1162,9 @@ async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterComm
     after_commit.listing_caches.clear()
     supabase = after_commit.supabase
     # Before the steps below, which can fail: a retry would no longer know of these files.
-    await event_images.delete_files([*event_files, *draft_files], supabase)
+    await event_deleting.follow_up(deleted_events, after_commit)
+    await event_images.delete_files(draft_files, supabase)
+    await proof_pictures.delete_pictures(own_proofs, supabase)
 
     try:
         await supabase.auth.admin.delete_user(user_id)
@@ -1180,14 +1182,5 @@ async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterComm
         )
 
     # Each bucket keeps a user's files under a <user_id>/ folder.
-    for bucket in (PFP_BUCKET, PROOF_BUCKET):
-        try:
-            files = await supabase.storage.from_(bucket).list(user_id)
-            paths = [f"{user_id}/{f['name']}" for f in files]
-
-            if paths:
-                await supabase.storage.from_(bucket).remove(paths)
-        except Exception:
-            logger.exception(
-                "Failed to remove stored %s files for deleted user %s", bucket, user_id
-            )
+    await remove_all_pfps(user_id, supabase)
+    await proof_pictures.delete_all_of(user_id, supabase)

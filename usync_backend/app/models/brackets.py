@@ -131,6 +131,17 @@ NotificationType = Literal[
     "staff_changed_event",
     # { event_id, event_name }: uSync Staff deleted it, so there's no page to open
     "event_deleted",
+    # { event_id, event_name, event_path, contact_to_change }: uSync Staff approved your Event Claim,
+    # so you own the listing; contact_to_change: only uSync can change its details, as it's a
+    # platform or League Parent
+    "event_claim_approved",
+    # { event_id, event_name, event_path, reason }: uSync Staff rejected your Event Claim, or its
+    # event was cancelled or deleted; reason: the text to show, which never says who; no event_path
+    # once there's no page to link to
+    "event_claim_rejected",
+    # { event_id, event_name, event_path, reason }: uSync Staff undid the approval of your Event
+    # Claim, so you don't own the listing any more; reason: as above
+    "event_claim_undone",
     # { amount_cents }: your Deposit is in your Wallet
     "wallet_deposit",
     # { amount_cents }: a charged back Deposit left your Wallet below zero
@@ -148,7 +159,8 @@ NotificationType = Literal[
 ]
 
 # Every field any notification type uses. Each one sets only some of them. Those about a listed event
-# also have its event_path, except event_deleted, as its page is gone.
+# or platform also have its event_path, except event_deleted, as its page is gone, and a
+# staff_changed_event about its bracket, which links to the bracket.
 NotificationData = TypedDict(
     "NotificationData",
     {
@@ -173,6 +185,7 @@ NotificationData = TypedDict(
         "summary": str,
         "amount_cents": int | None,
         "placement": int | None,
+        "contact_to_change": bool,
     },
     total=False,
 )
@@ -222,7 +235,7 @@ class BracketEvents(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     public_id: Mapped[str] = mapped_column()
-    # Deleting the event deletes its bracket. A bracket uSync staff built for a listed LAN's main
+    # Deleting the event deletes its bracket. The bracket of a listed LAN's main
     # event has the LAN's own event.
     event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"))
     # A title only exists for some games. The mode becomes required once modes are seeded.
@@ -365,8 +378,8 @@ class BracketEntries(Base):
 
     Entrants of a listed LAN's bracket have a source instead:
     'pass_order' (pass_order_id is the paid pass order it came from, nulled if that order is
-    deleted) or 'hand_added' by uSync staff. They have no team, profile or picked players; name
-    and gamertags are their own copy, so staff edits never touch the pass order. Their names are
+    deleted) or 'hand_added' by whoever runs the bracket. They have no team, profile or picked players; name
+    and gamertags are their own copy, so edits never touch the pass order. Their names are
     unique per event ignoring case (uq_bracket_entries_listed_name). Only pass-order entrants can
     be excluded, which keeps them out of the bracket without deleting them.
     """
@@ -571,8 +584,8 @@ class BracketPlayoffSeeds(Base):
     """
     SQL Alchemy model describing the bracket_playoff_seeds table: a Groups + Double Elimination
     bracket's confirmed playoff seeding (ADR backend-0005). Each entrant's seed (1 = top) in the
-    winners or losers bracket of its double elimination bracket. Written once when staff build
-    the playoff bracket; the engine builds that bracket from these rows from then on.
+    winners or losers bracket of its double elimination bracket. Written once when the
+    playoff bracket is built; the engine builds that bracket from these rows from then on.
     """
 
     __tablename__ = "bracket_playoff_seeds"

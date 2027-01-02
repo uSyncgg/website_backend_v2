@@ -5,7 +5,7 @@ import httpx
 
 from tests.support.accounts import Account, create_staff
 from tests.support.hosted_events import EventWithBracket, event_page
-from tests.support.passes import Lan, add_tier, create_lan
+from tests.support.passes import Lan, add_team_pass, create_lan
 from tests.support.responses import json_object
 
 
@@ -17,19 +17,38 @@ class ListedBracket:
     seeds: list[str]
 
 
-async def create_bracket(
-    client: httpx.AsyncClient, staff: Account, lan: Lan, **settings: Any
-) -> httpx.Response:
-    """Staff create the listed LAN's bracket: single elimination, best of 3, unless overridden."""
+def bracket_settings(**settings: Any) -> dict[str, Any]:
+    """Single elimination, best of 3, unless overridden."""
 
-    body = {
+    return {
         "format": "single_elim",
         "best_of": 3,
         "final_best_of": None,
         "starts_at": "2030-01-01T18:00:00Z",
     } | settings
+
+
+async def create_bracket(
+    client: httpx.AsyncClient, staff: Account, lan: Lan, **settings: Any
+) -> httpx.Response:
+    """Staff create the listed LAN's bracket, with bracket_settings."""
+
     return await client.post(
-        f"/admin/passes/events/{lan.event_id}/bracket", json=body, headers=staff.headers
+        f"/admin/passes/events/{lan.event_id}/bracket",
+        json=bracket_settings(**settings),
+        headers=staff.headers,
+    )
+
+
+async def create_own_bracket(
+    client: httpx.AsyncClient, account: Account, lan: Lan, **settings: Any
+) -> httpx.Response:
+    """create_bracket, as the listed LAN's owner does it."""
+
+    return await client.post(
+        f"/events/{lan.event_id}/bracket",
+        json=bracket_settings(**settings),
+        headers=account.headers,
     )
 
 
@@ -61,7 +80,7 @@ async def listed_bracket(
 
     staff = await create_staff(can_manage_money=False)
     lan = await create_lan()
-    await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+    await add_team_pass(lan)
     groups = {"group_count": 2, "group_best_of": 3} if format_ == "groups_double_elim" else {}
     public_id = json_object(
         await create_bracket(client, staff, lan, format=format_, **groups), 201
@@ -72,6 +91,16 @@ async def listed_bracket(
     page = await event_page(client, public_id, staff)
     ids = {entrant["name"]: entrant["id"] for entrant in page["entrants"]}
     return ListedBracket(public_id, staff, [ids[name] for name in names])
+
+
+def lan_entrants_url(event: EventWithBracket) -> str:
+    """Where whoever runs a listed LAN's bracket manages its entrants."""
+
+    return f"/brackets/{event.public_id}/lan-entrants"
+
+
+def hosts_playoff_url(event: EventWithBracket) -> str:
+    return f"/brackets/{event.public_id}/bracket/playoff"
 
 
 def playoff_url(event: EventWithBracket) -> str:

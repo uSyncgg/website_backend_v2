@@ -5,31 +5,38 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.admin import ActionDetails
+from app.models.brackets import BracketEvents, NotificationData
+from app.models.host_data import Events
 from app.models.users import UsersParent
-from app.services import bracket_access as access
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action, old_and_new
 from app.services.event_actions import Action
-from app.services.event_identity import EventAndBracket
+from app.services.event_identity import EventAndBracket, facts_of
 from app.services.event_permissions import ActingOn, ActingOnWhole, Actor
-from app.services.notifications import about_event, notify
+from app.services.notifications import about_bracket, about_event, notify
 
 # What uSync staff change on someone's event: each change is in the admin audit log under whoever
 # made it, and the event's owner is told that uSync staff did, never who, so they contact uSync and
 # not that person. Neither happens for what an account may do anyway, by owning or helping run the
-# event.
+# event. A listed LAN's bracket is its owner's too, whoever created it.
 #
 # Call these in the change's own transaction, once it's allowed. The caller commits.
 
-# Also what the audit log calls them.
+# Also what the audit log calls them, except for a deleted bracket (record_deleted_bracket).
 StaffChange = Literal[
     "event_edit",
     "event_delay",
+    "event_bracket_create",
+    "event_bracket_delete",
+    "event_entrant_add",
+    "event_entrant_edit",
     "event_entrant_remove",
     "event_draft_save",
     "event_draft_reset",
     "event_publish",
     "event_bracket_reset",
+    "event_playoff_build",
+    "event_playoff_reset",
     "event_match_ruling",
     "event_ruling_revert",
     "event_issue_claim",
@@ -40,11 +47,17 @@ StaffChange = Literal[
 _TOLD: dict[StaffChange, str] = {
     "event_edit": "uSync staff edited {event}.",
     "event_delay": "uSync staff moved the start of {event}.",
+    "event_bracket_create": "uSync staff created the bracket for {event}.",
+    "event_bracket_delete": "uSync staff deleted the bracket for {event}.",
+    "event_entrant_add": "uSync staff added an entrant to {event}.",
+    "event_entrant_edit": "uSync staff edited an entrant in {event}.",
     "event_entrant_remove": "uSync staff removed an entrant from {event}.",
     "event_draft_save": "uSync staff seeded the bracket for {event}.",
     "event_draft_reset": "uSync staff reset the draft bracket for {event}.",
     "event_publish": "uSync staff published the bracket for {event}.",
     "event_bracket_reset": "uSync staff reset the published bracket for {event}.",
+    "event_playoff_build": "uSync staff built the playoff for {event}.",
+    "event_playoff_reset": "uSync staff reset the playoff for {event}.",
     "event_match_ruling": "uSync staff ruled on a match in {event}.",
     "event_ruling_revert": "uSync staff reverted a ruling in {event}.",
     "event_issue_claim": "uSync staff are looking into an issue in {event}.",
@@ -69,7 +82,7 @@ async def record(
     """
 
     if await log(actor, action, target, change, db, details):
-        await tell_owner(target, change, actor.account_id, db)
+        await _tell_owner(target, change, actor.account_id, db)
 
 
 async def record_edit(
@@ -93,13 +106,52 @@ async def record_on_bracket(
     details: ActionDetails | None = None,
 ) -> None:
     """
-    record, for a hosted event's bracket and entrants. A listed LAN's bracket is uSync staff's own
-    work, so running it isn't recorded. Its start is its LAN's, so moving that is (record).
+    record, for an event's bracket and entrants: the owner's notification links to the bracket, even
+    on a listed LAN.
     """
 
-    if not access.is_listed_lan_bracket(acting.event):
-        target = EventAndBracket(acting.event.event, acting.event)
-        await record(acting.actor, acting.action, target, change, db, details)
+    await _record_on(acting.event, acting, change, db, details)
+
+
+async def record_created_bracket(
+    acting: ActingOnWhole, bracket: BracketEvents, db: AsyncSession, details: ActionDetails
+) -> None:
+    """record_on_bracket, for a bracket that wasn't there yet when creating it was allowed."""
+
+    await _record_on(bracket, acting, "event_bracket_create", db, details)
+
+
+async def record_deleted_bracket(acting: ActingOn, db: AsyncSession) -> None:
+    """record_on_bracket, for a listed LAN's bracket that's about to go, so it links to the LAN."""
+
+    event = acting.event
+    target = EventAndBracket(event.event, event)
+    if await log(acting.actor, acting.action, target, "event_delete", db):
+        await _tell_owner(
+            EventAndBracket(event.event, None),
+            "event_bracket_delete",
+            acting.actor.account_id,
+            db,
+        )
+
+
+def tell_of_published_reset(acting: ActingOn, db: AsyncSession) -> None:
+    """record_on_bracket, for a published bracket's reset, which bracket_resets logs itself."""
+
+    if permissions.only_as_staff(acting.actor, acting.action):
+        _tell_owner_of_bracket(acting.event, "event_bracket_reset", acting.actor.account_id, db)
+
+
+async def _record_on(
+    bracket: BracketEvents,
+    acting: ActingOn | ActingOnWhole,
+    change: StaffChange,
+    db: AsyncSession,
+    details: ActionDetails | None,
+) -> None:
+    target = EventAndBracket(bracket.event, bracket)
+    if await log(acting.actor, acting.action, target, change, db, details):
+        _tell_owner_of_bracket(bracket, change, acting.actor.account_id, db)
 
 
 async def log(
@@ -128,23 +180,42 @@ async def log(
     return True
 
 
-async def tell_owner(
+async def _tell_owner(
     target: EventAndBracket, change: StaffChange, staff_id: str | None, db: AsyncSession
 ) -> None:
     """
-    For a staff change that's audit logged elsewhere. Nobody is told if the event has no owner, or
-    its owner is the one who made the change.
+    Nobody is told if the event has no owner, or its owner is the one who made the change.
     """
 
-    owner = target.event.user_id
-    if owner is None or str(owner) == staff_id:
-        return
+    owner = _owner_to_tell(target.event, staff_id)
+    if owner is not None:
+        _tell(owner, change, target.name, await about_event(target, db), db)
+
+
+def _tell_owner_of_bracket(
+    bracket: BracketEvents, change: StaffChange, staff_id: str | None, db: AsyncSession
+) -> None:
+    """_tell_owner, linking to the bracket, so not for one that's deleted."""
+
+    owner = _owner_to_tell(bracket.event, staff_id)
+    if owner is not None:
+        _tell(owner, change, facts_of(bracket).name, about_bracket(bracket), db)
+
+
+def _owner_to_tell(event: Events, staff_id: str | None) -> uuid.UUID | None:
+    return None if str(event.user_id) == staff_id else event.user_id
+
+
+def _tell(
+    owner: uuid.UUID,
+    change: StaffChange,
+    event_name: str,
+    about: NotificationData,
+    db: AsyncSession,
+) -> None:
     notify(
         db,
         [owner],
         "staff_changed_event",
-        {
-            **await about_event(target, db),
-            "summary": _TOLD[change].format(event=target.name),
-        },
+        {**about, "summary": _TOLD[change].format(event=event_name)},
     )

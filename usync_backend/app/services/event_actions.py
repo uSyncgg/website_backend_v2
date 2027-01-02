@@ -11,7 +11,7 @@ Action = Literal[
     "act_as_event_owner",
     # What a host typed can be more than the public pin says, such as a unit number.
     "see_address",
-    # A listed LAN's bracket takes its entrants from paid pass orders, which only staff see.
+    # A listed LAN's bracket takes its entrants from paid pass orders. A read does it, so not anyone's.
     "reconcile_listed_bracket_entrants",
     "edit_best_of",
     # Split from edit_best_of because a listed LAN's bracket only lets its best of change.
@@ -19,7 +19,7 @@ Action = Literal[
     # Checked inside edit_details, as few staff may: its entry fee, prize and payout settings, and
     # opening sign-ups, which can take a guaranteed prize from the host's wallet.
     "change_hosts_money",
-    # Split from edit_details because that one, on a listed LAN, is about its staff-built bracket.
+    # Split from edit_details because that one, on a listed LAN, is about its bracket.
     "edit_listed_details",
     # Split from edit_listed_details because staff can also fix one that's over.
     "edit_any_listed_details",
@@ -59,7 +59,7 @@ Action = Literal[
     "delete_event",
     # Split from delete_event because staff can delete at any stage.
     "delete_any_event",
-    # Only the bracket staff built for a listed LAN: the listing stays.
+    # Only a listed LAN's bracket: the listing stays.
     "delete_listed_bracket",
     "invite_event_admin",
     # Split from step_down_as_event_admin because removing someone else needs the owner's say.
@@ -81,11 +81,23 @@ Action = Literal[
     "manage_league_parent",
     # Split from post_listed_event because it's from no profile, so the event has no owner.
     "post_unowned_event",
+    # Checked inside posting a league, or moving one that nobody owns, under a League Parent with an
+    # owner, who becomes the league's.
+    "give_division_to_parents_owner",
     # The search that also finds Canadian addresses. Hosts' own needs only a login.
     "search_addresses_as_staff",
     # Past and Cancelled Events too, which listings leave out.
     "find_listed_events",
-    # Checked before every side action: staff enter a listed LAN's results, so its teams can't.
+    # Who claimed what, with their contact and proof picture.
+    "see_event_claims",
+    # On the listing the claim is for: a listed event, platform or league parent.
+    "approve_event_claim",
+    # Split from approve_event_claim because one that can't be approved any more can still be rejected.
+    "reject_event_claim",
+    # Taking a listing back from the host whose claim was approved.
+    "undo_event_claim",
+    # Checked before every side action: whoever runs a listed LAN enters its results, so its teams
+    # can't.
     "side_action",
     "register",
     "request_auto_pay",
@@ -101,8 +113,8 @@ Action = Literal[
     "sign_up_to_play",
     "be_picked_to_play",
     "be_published_playing",
-    # Restated per event although require_admin only lets staff through, so staff rules sit
-    # next to everyone else's.
+    # Restated per event although require_admin only lets staff through its own routes, so staff rules
+    # sit next to everyone else's. Those who run a listed LAN have routes of their own.
     "create_listed_bracket",
     "see_listed_bracket_entrants",
     "add_listed_bracket_entrant",

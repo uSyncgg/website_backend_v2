@@ -107,8 +107,8 @@ async def seeds_of(bracket: Brackets, db: AsyncSession) -> list[str]:
 
 async def playoff_seeds_of(bracket: Brackets, db: AsyncSession) -> engine.PlayoffSeeds | None:
     """
-    A group stage's confirmed playoff seeding (ADR backend-0005), or None until staff build the
-    playoff bracket.
+    A group stage's confirmed playoff seeding (ADR backend-0005), or None until the playoff
+    bracket is built.
     """
 
     rows = (

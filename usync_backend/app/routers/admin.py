@@ -20,20 +20,17 @@ from app.schemas.addresses import AddressMatchesOut, AddressMatchOut, AddressSea
 from app.schemas.admin import AdminAccountsOut, AdminAnalyticsOut, AdminEventsOut
 from app.schemas.bracket_responses import EventOut
 from app.schemas.event_drafts import PublishedEventOut
+from app.schemas.lan_brackets import LanBracketCreate
+from app.schemas.lan_entrants import LanEntrantAdd, LanEntrantChange
 from app.schemas.listing_edits import FoundListingsOut, ListingSearch, ListingToEditOut
+from app.schemas.playoffs import PlayoffBuild, PlayoffCheckOut, PlayoffPreviewOut
 from app.schemas.staff_listings import SentStaffListing
 from app.schemas.staff_passes import (
     StaffPassBracket,
-    StaffPassBracketCreate,
     StaffPassBracketFormatsOut,
-    StaffPassEntrantAdd,
-    StaffPassEntrantChange,
     StaffPassEntrantsOut,
     StaffPassEventOut,
     StaffPassEventsOut,
-    StaffPlayoffBuild,
-    StaffPlayoffCheckOut,
-    StaffPlayoffPreviewOut,
 )
 from app.schemas.wallet import (
     AdminWalletOut,
@@ -58,9 +55,9 @@ from app.services.admin import (
 )
 from app.services.brackets import (
     HostedEventView,
-    admin_reset_bracket,
     build_playoff,
     reset_playoff,
+    reset_published_bracket,
 )
 from app.services.event_cancelling import CancelledEvent, cancel_as_staff
 from app.services.event_identity import PublishedEventView
@@ -134,7 +131,7 @@ async def adminPostListing(
 ) -> PublishedEventView:
     """
     Posts a listed LAN, convention, tournament or league, live at once, with no owner and no host
-    profile. It can already be underway, but not over. Upload its images afterwards, with
+    profile, except that a league under a League Parent with an owner gets both from it. It can already be underway, but not over. Upload its images afterwards, with
     PUT /events/{event_id}/images/{image}. A 422 lists every problem in `errors`, each with the field
     it's on, and posts nothing; one on `allowDuplicate` names an event with the same name, game and
     type. 503 if the address search is down. Audit logged.
@@ -273,9 +270,10 @@ async def staffCreateListedBracket(
     request: Request,
     response: Response,
     event_id: uuid.UUID,
-    body: StaffPassBracketCreate,
+    body: LanBracketCreate,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> StaffPassBracket:
     """
     Creates the bracket for a listed LAN's main event: hosted by the LAN's host, if it has one,
@@ -283,7 +281,7 @@ async def staffCreateListedBracket(
     one, 422 if it would start after the LAN ends.
     """
 
-    return await create_listed_bracket(claims["sub"], event_id, body, db)
+    return await create_listed_bracket(claims["sub"], event_id, body, db, after_commit)
 
 
 @router.get("/passes/events/{event_id}/bracket/entrants", response_model=StaffPassEntrantsOut)
@@ -301,7 +299,7 @@ async def staffListedBracketEntrants(
     no bracket.
     """
 
-    return await list_entrants(claims["sub"], event_id, db)
+    return (await list_entrants(claims["sub"], event_id, db)).for_staff()
 
 
 @router.post(
@@ -314,7 +312,7 @@ async def staffAddListedBracketEntrant(
     request: Request,
     response: Response,
     event_id: uuid.UUID,
-    body: StaffPassEntrantAdd,
+    body: LanEntrantAdd,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> StaffPassEntrantsOut:
@@ -323,7 +321,7 @@ async def staffAddListedBracketEntrant(
     name is taken (ignoring case) or the bracket is published.
     """
 
-    return await add_entrant(claims["sub"], event_id, body, db)
+    return (await add_entrant(claims["sub"], event_id, body, db)).for_staff()
 
 
 @router.patch(
@@ -336,7 +334,7 @@ async def staffChangeListedBracketEntrant(
     response: Response,
     event_id: uuid.UUID,
     entrant_id: uuid.UUID,
-    body: StaffPassEntrantChange,
+    body: LanEntrantChange,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> StaffPassEntrantsOut:
@@ -345,7 +343,7 @@ async def staffChangeListedBracketEntrant(
     order entrant, while the bracket is a draft. Returns the entrant list.
     """
 
-    return await change_entrant(claims["sub"], event_id, entrant_id, body, db)
+    return (await change_entrant(claims["sub"], event_id, entrant_id, body, db)).for_staff()
 
 
 @router.delete(
@@ -366,7 +364,7 @@ async def staffRemoveListedBracketEntrant(
     instead). Returns the entrant list.
     """
 
-    return await remove_entrant(claims["sub"], event_id, entrant_id, db)
+    return (await remove_entrant(claims["sub"], event_id, entrant_id, db)).for_staff()
 
 
 @router.delete("/events/{event_id}/bracket", status_code=status.HTTP_204_NO_CONTENT)
@@ -380,13 +378,13 @@ async def adminResetBracket(
 ) -> None:
     """
     Support: throws a published bracket away so the host can reseed it, until any match has a
-    result. Hosts can only reset a draft. Audit logged.
+    result. Of a hosted event, hosts can only reset a draft. Audit logged.
     """
 
-    await admin_reset_bracket(claims, event_id, db)
+    await reset_published_bracket(claims, event_id, db)
 
 
-@router.get("/events/{event_id}/bracket/playoff", response_model=StaffPlayoffPreviewOut)
+@router.get("/events/{event_id}/bracket/playoff", response_model=PlayoffPreviewOut)
 @limiter.limit(MODERATE)
 async def staffListedBracketPlayoffPreview(
     request: Request,
@@ -394,7 +392,7 @@ async def staffListedBracketPlayoffPreview(
     event_id: str,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_readonly_db),
-) -> StaffPlayoffPreviewOut:
+) -> PlayoffPreviewOut:
     """
     The proposed playoff seeding of a listed LAN's Groups + Double Elimination bracket (by its
     public id), from its final group standings, with every tie the rules can't break. Read-only.
@@ -405,16 +403,16 @@ async def staffListedBracketPlayoffPreview(
     return await playoff_preview(claims["sub"], event_id, db)
 
 
-@router.post("/events/{event_id}/bracket/playoff/check", response_model=StaffPlayoffCheckOut)
+@router.post("/events/{event_id}/bracket/playoff/check", response_model=PlayoffCheckOut)
 @limiter.limit(MODERATE)
 async def staffCheckListedBracketPlayoff(
     request: Request,
     response: Response,
     event_id: str,
-    body: StaffPlayoffBuild,
+    body: PlayoffBuild,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_readonly_db),
-) -> StaffPlayoffCheckOut:
+) -> PlayoffCheckOut:
     """
     The winners round 1 group rematches a playoff seeding staff are settling leads to, without
     building it (the preview warns; building with rematches is allowed). Same refusals as building:
@@ -432,7 +430,7 @@ async def staffBuildListedBracketPlayoff(
     request: Request,
     response: Response,
     event_id: str,
-    body: StaffPlayoffBuild,
+    body: PlayoffBuild,
     claims: LoginClaims = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> HostedEventView:
