@@ -16,7 +16,7 @@ from tests.support.listed_brackets import (
     listed_bracket,
 )
 from tests.support.notifications import told_of_staff
-from tests.support.passes import Lan, add_tier, create_lan
+from tests.support.passes import Lan, add_team_pass, create_lan
 from tests.support.responses import json_object
 
 # uSync staff stepping in on a listed LAN's bracket, whoever built it (#360): each change is in the
@@ -88,7 +88,7 @@ async def world_for(client: httpx.AsyncClient, change: StaffChange) -> World:
 
 async def lan_with_team_pass(owner: Account | None) -> Lan:
     lan = await create_lan(owner=owner, host=owner)
-    await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+    await add_team_pass(lan)
     return lan
 
 

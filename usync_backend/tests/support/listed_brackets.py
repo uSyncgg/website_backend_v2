@@ -5,7 +5,7 @@ import httpx
 
 from tests.support.accounts import Account, create_staff
 from tests.support.hosted_events import EventWithBracket, event_page
-from tests.support.passes import Lan, add_tier, create_lan
+from tests.support.passes import Lan, add_team_pass, create_lan
 from tests.support.responses import json_object
 
 
@@ -80,7 +80,7 @@ async def listed_bracket(
 
     staff = await create_staff(can_manage_money=False)
     lan = await create_lan()
-    await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+    await add_team_pass(lan)
     groups = {"group_count": 2, "group_best_of": 3} if format_ == "groups_double_elim" else {}
     public_id = json_object(
         await create_bracket(client, staff, lan, format=format_, **groups), 201

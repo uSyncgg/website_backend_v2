@@ -12,12 +12,12 @@ from app.services import event_money as money
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action
 from app.services.claim_outcomes import OutcomeEmail, send_after_commit
-from app.services.claim_review import reject_claims_on_cancelled
+from app.services.claim_settling import reject_claims_on_cancelled
 from app.services.event_identity import EventAndBracket
 from app.services.money_alerts import format_money, send_money_alert
 
 # Cancelling an event, listed or hosted: one cancel covers everything in it, a listed LAN's
-# staff-built bracket included, and nothing undoes it. Cancelling it again changes nothing. The Event
+# bracket included, and nothing undoes it. Cancelling it again changes nothing. The Event
 # Claims waiting on it are rejected with it.
 #
 # Entry fees and guarantees are refunded with the cancel (event_money.cancel). Passes wait until it

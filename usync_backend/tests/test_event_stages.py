@@ -314,6 +314,8 @@ NOT_STAGE_GATED: frozenset[str] = frozenset(
         # Not an event.
         "manage_league_parent",
         "post_unowned_event",
+        # A league is given to its League Parent's owner at any stage.
+        "give_division_to_parents_owner",
         "search_addresses_as_staff",
         "find_listed_events",
         "see_event_claims",

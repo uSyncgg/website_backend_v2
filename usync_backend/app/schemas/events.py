@@ -150,7 +150,7 @@ class InformationPage(BaseModel):
     hosting: Hosting
     bracket_public_id: str | None = Field(
         description="A hosted event's bracket, whose public page is /brackets/{bracket_public_id}."
-        " Null for a listed event, even one with a staff-built bracket."
+        " Null for a listed event, even one with a bracket."
     )
     # The first is a listed event's, the second a hosted one's.
     stage: ListedStage | Stage

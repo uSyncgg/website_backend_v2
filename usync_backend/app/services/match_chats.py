@@ -71,7 +71,7 @@ async def open_for_ready(
 ) -> None:
     """
     Opens a chat for every match that just became ready, replacing one whose sides changed.
-    The caller commits. A listed LAN's bracket never has match chats: staff run it in person.
+    The caller commits. A listed LAN's bracket never has match chats: it's played in person.
     """
 
     if access.is_listed_lan_bracket(event):

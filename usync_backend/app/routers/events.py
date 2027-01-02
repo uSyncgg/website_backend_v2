@@ -37,11 +37,10 @@ from app.schemas.events import (
     WagersOut,
     XpsOut,
 )
-from app.schemas.lan_brackets import CreatedLanBracketOut
+from app.schemas.lan_brackets import CreatedLanBracketOut, LanBracketCreate
 from app.schemas.listing_edits import OwnListingToEditOut, SentListingEdit
 from app.schemas.own_listings import ListedGroup, OwnListingsOut
 from app.schemas.profile_events import ProfileEventsOut
-from app.schemas.staff_passes import StaffPassBracketCreate
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
 from app.services.event_converting import (
     ConversionStartView,
@@ -430,7 +429,7 @@ async def edit_listed_event(
 
     Only staff can set `verified` (of an event with no host), `seoTitle`, `seoDescription` and
     `leagueParent`, and only they can move the start once the event has begun, or to a time that has passed. The game and
-    team size can't change once uSync staff have built a LAN's bracket. A league without an owner that
+    team size can't change once a LAN has a bracket. A league without an owner that
     moves into a League Parent gets the parent's.
 
     A league has a `startDate` instead of `startsAt`. Between seasons, its owner can't change what
@@ -514,9 +513,10 @@ async def create_lan_bracket(
     request: Request,
     response: Response,
     event_id: uuid.UUID,
-    body: StaffPassBracketCreate,
+    body: LanBracketCreate,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> CreatedLanBracketOut:
     """
     The owner of a listed LAN that sells team passes creates its bracket, with the settings uSync
@@ -526,7 +526,7 @@ async def create_lan_bracket(
     ::param event_id the LAN's own id
     """
 
-    created = await create_listed_bracket(claims["sub"], event_id, body, db)
+    created = await create_listed_bracket(claims["sub"], event_id, body, db, after_commit)
     return CreatedLanBracketOut(public_id=created.public_id)
 
 

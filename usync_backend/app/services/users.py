@@ -62,8 +62,7 @@ from app.services.naming import (
     profile_summary,
     split_words,
 )
-from app.services.pictures import PFP_BUCKET, copy_pfp, process_pfp, remove_pfps, storage_path
-from app.services.proof_pictures import PROOF_BUCKET
+from app.services.pictures import copy_pfp, process_pfp, remove_all_pfps, remove_pfps, storage_path
 from app.services.teams import (
     after_profiles_deleted,
     before_profiles_deleted,
@@ -1183,14 +1182,5 @@ async def delete_account(user_id: str, db: AsyncSession, after_commit: AfterComm
         )
 
     # Each bucket keeps a user's files under a <user_id>/ folder.
-    for bucket in (PFP_BUCKET, PROOF_BUCKET):
-        try:
-            files = await supabase.storage.from_(bucket).list(user_id)
-            paths = [f"{user_id}/{f['name']}" for f in files]
-
-            if paths:
-                await supabase.storage.from_(bucket).remove(paths)
-        except Exception:
-            logger.exception(
-                "Failed to remove stored %s files for deleted user %s", bucket, user_id
-            )
+    await remove_all_pfps(user_id, supabase)
+    await proof_pictures.delete_all_of(user_id, supabase)

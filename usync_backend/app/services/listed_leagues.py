@@ -1,10 +1,8 @@
-import uuid
 from collections.abc import Collection
 from datetime import date
 from typing import TypedDict, get_args
 
 from sqlalchemy import Select, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.models.games import Games
@@ -45,10 +43,6 @@ def listed_leagues_of(game: str) -> Select[tuple[LeagueEvents]]:
     """The listed leagues of one of uSync's games, by its name."""
 
     return listed_leagues().where(Games.name == game)
-
-
-async def listed_league(event_id: uuid.UUID, db: AsyncSession) -> LeagueEvents | None:
-    return (await db.scalars(listed_leagues().where(LeagueEvents.event_id == event_id))).first()
 
 
 def league_page(league: LeagueEvents) -> LeaguesOut:

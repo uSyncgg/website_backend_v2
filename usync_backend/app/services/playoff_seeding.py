@@ -7,12 +7,12 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.brackets import BracketEvents, BracketMatches, BracketPlayoffSeeds, Brackets
-from app.schemas.staff_passes import (
-    StaffPlayoffBuild,
-    StaffPlayoffCheckOut,
-    StaffPlayoffGroup,
-    StaffPlayoffPreviewOut,
-    StaffPlayoffRematch,
+from app.schemas.playoffs import (
+    PlayoffBuild,
+    PlayoffCheckOut,
+    PlayoffGroup,
+    PlayoffPreviewOut,
+    PlayoffRematchOut,
 )
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
@@ -189,7 +189,7 @@ def _kept_apart(tiers: list[list[str]], group_of: dict[str, str]) -> list[str] |
     return seeded if place(1) else None
 
 
-async def playoff_preview(user_id: str, public_id: str, db: AsyncSession) -> StaffPlayoffPreviewOut:
+async def playoff_preview(user_id: str, public_id: str, db: AsyncSession) -> PlayoffPreviewOut:
     """
     The proposed playoff seeding of a listed LAN's Groups + Double Elimination bracket.
 
@@ -204,10 +204,10 @@ async def playoff_preview(user_id: str, public_id: str, db: AsyncSession) -> Sta
 
     groups = (await _finished_groups(user_id, public_id, "preview_playoff", db)).groups
     proposal = propose(groups)
-    return StaffPlayoffPreviewOut.model_validate(
+    return PlayoffPreviewOut.model_validate(
         {
             "groups": [
-                StaffPlayoffGroup.model_validate(
+                PlayoffGroup.model_validate(
                     {"name": group["name"], "standings": group["standings"]}
                 )
                 for group in groups
@@ -216,7 +216,7 @@ async def playoff_preview(user_id: str, public_id: str, db: AsyncSession) -> Sta
             "losers": proposal["losers"],
             "ties": proposal["ties"],
             "rematches": [
-                StaffPlayoffRematch.model_validate(rematch)
+                PlayoffRematchOut.model_validate(rematch)
                 for rematch in rematches(proposal["winners"], groups)
             ],
         }
@@ -224,8 +224,8 @@ async def playoff_preview(user_id: str, public_id: str, db: AsyncSession) -> Sta
 
 
 async def check_playoff(
-    user_id: str, public_id: str, body: StaffPlayoffBuild, db: AsyncSession
-) -> StaffPlayoffCheckOut:
+    user_id: str, public_id: str, body: PlayoffBuild, db: AsyncSession
+) -> PlayoffCheckOut:
     """
     The winners round 1 group rematches the seeding being settled leads to, so the preview
     can warn before they confirm it. Builds nothing.
@@ -240,15 +240,15 @@ async def check_playoff(
 
     groups = (await _finished_groups(user_id, public_id, "check_playoff", db)).groups
     winners, _ = _confirmed_seeds(groups, body)
-    return StaffPlayoffCheckOut(
+    return PlayoffCheckOut(
         rematches=[
-            StaffPlayoffRematch.model_validate(rematch) for rematch in rematches(winners, groups)
+            PlayoffRematchOut.model_validate(rematch) for rematch in rematches(winners, groups)
         ]
     )
 
 
 async def build_playoff(
-    user_id: str, public_id: str, body: StaffPlayoffBuild, db: AsyncSession
+    user_id: str, public_id: str, body: PlayoffBuild, db: AsyncSession
 ) -> BracketEvents:
     """
     Builds a listed LAN's Groups + Double Elimination playoff bracket from the seeding that was
@@ -322,9 +322,7 @@ async def reset_playoff(user_id: str, public_id: str, db: AsyncSession) -> Brack
     return event
 
 
-def _confirmed_seeds(
-    groups: list[engine.Group], body: StaffPlayoffBuild
-) -> tuple[list[str], list[str]]:
+def _confirmed_seeds(groups: list[engine.Group], body: PlayoffBuild) -> tuple[list[str], list[str]]:
     """The submitted winners and losers seeds, or 422 unless only tied entrants moved."""
 
     winners = [str(entry_id) for entry_id in body.winners]

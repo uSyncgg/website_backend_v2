@@ -26,7 +26,6 @@ from tests.support.claim_review import (
 )
 from tests.support.event_claims import claim_page, file_claim
 from tests.support.fake_resend import FakeResend
-from tests.support.fake_supabase import FakeSupabase
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.notifications import notifications
 from tests.support.responses import assert_refused
@@ -34,14 +33,11 @@ from tests.support.responses import assert_refused
 # uSync staff rejecting an Event Claim, and its host filing again. Who may reject is also in
 # test_event_permissions, and claims on events that go away in test_claims_on_events_that_go.
 
+pytestmark = pytest.mark.usefixtures("storage", "fake_resend")
+
 REASON = "The picture doesn't show your name."
 OWN_CLAIM = "This is your own claim. Ask another staff member to review it."
 REVIEWED = "This claim has already been reviewed."
-
-
-@pytest.fixture(autouse=True)
-def outside(storage: FakeSupabase, fake_resend: FakeResend) -> None:
-    """Every claim has a picture, and uSync is emailed about it."""
 
 
 # ---- rejecting ---------------------------------------------------------------------------

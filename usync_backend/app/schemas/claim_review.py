@@ -4,8 +4,8 @@ from typing import Annotated
 
 from pydantic import Field, StringConstraints
 
+from app.models.event_claims import ClaimRole, ClaimStatus, ContactMethod
 from app.schemas.brackets import CamelModel
-from app.schemas.event_claims import ClaimRole, ClaimStatus, ContactMethod
 from app.schemas.event_images import OwnImagesOut
 from app.schemas.users import ProfileSummary
 from app.services.claimed_listings import ClaimedKind

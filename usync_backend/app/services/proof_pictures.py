@@ -10,7 +10,7 @@ from supabase import AsyncClient
 from app.core import clock
 from app.core.supabase import connect_supabase
 from app.models.event_claims import EventClaims
-from app.services.images import remove_images
+from app.services.images import remove_folder, remove_images
 
 # The picture a host proves an Event Claim with. It can show personal details, so the bucket is
 # private: only a link the backend signs opens one, and only for a while. It's deleted once it's no
@@ -85,6 +85,12 @@ async def delete_pictures(pictures: Collection[ProofPicture], supabase: AsyncCli
     return await remove_images(PROOF_BUCKET, list(pictures), supabase)
 
 
+async def delete_all_of(account_id: str, supabase: AsyncClient) -> None:
+    """Whatever a deleted account still has stored. A failure is logged, not raised."""
+
+    await remove_folder(PROOF_BUCKET, account_id, supabase)
+
+
 async def delete_due(db: AsyncSession) -> int:
     """
     Deletes the pictures of claims reviewed 90 days ago (the background sweeper). It commits, as no
@@ -98,7 +104,7 @@ async def delete_due(db: AsyncSession) -> int:
         await db.scalars(
             select(NotNullable(EventClaims.proof_path))
             .where(
-                EventClaims.status != "pending",
+                ~EventClaims.is_waiting,
                 EventClaims.proof_path.is_not(None),
                 EventClaims.reviewed_at < clock.now() - _RETENTION,
             )

@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import ColumnElement, delete, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dependencies import AfterCommit
 from app.core.errors import Conflict, DomainError
 from app.models.admin import ActionDetails
 from app.models.brackets import (
@@ -18,16 +19,15 @@ from app.models.games import Games, GameTitles, Rulesets
 from app.models.host_data import Events, LanEvents
 from app.models.pass_orders import EventPassTiers, PassOrders, PassPlayer
 from app.schemas.events import LanBracketOut
-from app.schemas.lan_entrants import LanEntrantOut, LanEntrantsOut
-from app.schemas.staff_passes import (
-    StaffPassBracket,
-    StaffPassBracketCreate,
-    StaffPassEntrant,
-    StaffPassEntrantAdd,
-    StaffPassEntrantChange,
-    StaffPassEntrantsOut,
-    StaffPassPossibleDuplicate,
+from app.schemas.lan_brackets import LanBracketCreate
+from app.schemas.lan_entrants import (
+    LanEntrantAdd,
+    LanEntrantChange,
+    LanEntrantOut,
+    LanEntrantsOut,
+    PossibleDuplicate,
 )
+from app.schemas.staff_passes import StaffPassBracket, StaffPassEntrant, StaffPassEntrantsOut
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import event_lifecycle as lifecycle
@@ -40,6 +40,7 @@ from app.services.event_identity import (
     add_listed_lan_bracket,
     facts_of,
     lock_events,
+    with_brackets,
 )
 from app.services.event_permissions import ActingOn
 from app.services.listed_lans import (
@@ -50,8 +51,9 @@ from app.services.listed_lans import (
 )
 from app.services.naming import new_public_id
 
-# The bracket of a listed LAN's main event (spec #148), which its owner or uSync staff create. It's on the LAN's own
-# event and reuses the hosted bracket stack, but isn't a hosted event: hosted listings leave it out.
+# The bracket of a listed LAN's main event (spec #148), which its owner or uSync staff create. It's on
+# the LAN's own event and reuses the hosted bracket stack, but isn't a hosted event: hosted listings
+# leave it out.
 
 PASS_ORDER: BracketEntrySource = "pass_order"
 HAND_ADDED: BracketEntrySource = "hand_added"
@@ -188,7 +190,11 @@ def _is_bracket_of(key: BracketKey) -> ColumnElement[bool]:
 
 
 async def create_listed_bracket(
-    user_id: str, lan_id: uuid.UUID, body: StaffPassBracketCreate, db: AsyncSession
+    user_id: str,
+    lan_id: uuid.UUID,
+    body: LanBracketCreate,
+    db: AsyncSession,
+    after_commit: AfterCommit,
 ) -> StaffPassBracket:
     """
     Creates a listed LAN's bracket, on the LAN's own event: the LAN's name, game, venue and host
@@ -219,16 +225,9 @@ async def create_listed_bracket(
     if lan is None:
         raise HTTPException(status_code=404, detail="No listed LAN with pass tiers has this id.")
     event = lan.event
-    target = EventAndBracket(event, None)
+    [target] = await with_brackets([event], db)
     actor = await permissions.actor_on_whole(user_id, target, db)
-    acting = await permissions.require_on_whole(
-        actor, target, "create_listed_bracket", db, lock=True
-    )
-    # After who may, as a draft is hidden from everyone else.
-    if await linked_bracket(lan_id, db) is not None:
-        raise Conflict("This listed LAN already has a bracket.")
-
-    from_lan = await _taken_from_lan(event, db)
+    acting, from_lan = await _require_creatable(actor, target, db, lock=True)
     bracket_format = await lookups.bracket_format(body.format, db)
     final_best_of = body.final_best_of if bracket_format.has_final else None
     if body.best_of % 2 == 0 or (final_best_of is not None and final_best_of % 2 == 0):
@@ -249,7 +248,8 @@ async def create_listed_bracket(
     )
     # Its entrants come from the listed LAN's passes, never from sign-ups.
     lifecycle.start_sign_ups(bracket, False)
-    if body.starts_at != event.starts_at:
+    moves_start = body.starts_at != event.starts_at
+    if moves_start:
         await permissions.require_moving_start(acting, db)
         if not permissions.can(actor, "set_past_listed_start"):
             event_posting.refuse_past_start(body.starts_at)
@@ -264,6 +264,8 @@ async def create_listed_bracket(
         {"format": bracket.format, "starts_at": body.starts_at.isoformat()},
     )
     await db.commit()
+    if moves_start:
+        after_commit.listing_caches.clear()
     return StaffPassBracket(public_id=bracket.public_id, status="draft")
 
 
@@ -272,11 +274,8 @@ async def can_create_listed_bracket(
 ) -> bool:
     """Whether create_listed_bracket would take settings from the account now."""
 
-    if target.bracket is not None:
-        return False
     try:
-        await permissions.require_on_whole(actor, target, "create_listed_bracket", db, lock=False)
-        await _taken_from_lan(target.event, db)
+        await _require_creatable(actor, target, db, lock=False)
     except DomainError:
         return False
     return True
@@ -291,6 +290,25 @@ class _TakenFromLan:
     ruleset_id: int | None
 
 
+async def _require_creatable(
+    actor: permissions.Actor, target: EventAndBracket, db: AsyncSession, *, lock: bool
+) -> tuple[permissions.ActingOnWhole, _TakenFromLan]:
+    """
+    The one rule for creating a listed LAN's bracket: who may, when, and only if the LAN has none yet
+    and can have one.
+
+    ::param lock as permissions.require_on_whole
+    """
+
+    acting = await permissions.require_on_whole(
+        actor, target, "create_listed_bracket", db, lock=lock
+    )
+    # After who may, as a draft is hidden from everyone else.
+    if target.bracket is not None:
+        raise Conflict("This listed LAN already has a bracket.")
+    return acting, await _taken_from_lan(target.event, db)
+
+
 async def _taken_from_lan(event: Events, db: AsyncSession) -> _TakenFromLan:
     """Refused (Conflict) if the LAN can't have a bracket."""
 
@@ -299,7 +317,7 @@ async def _taken_from_lan(event: Events, db: AsyncSession) -> _TakenFromLan:
     return _TakenFromLan(team_size, title_id, ruleset_id)
 
 
-def _check_group_stage(format_key: str, body: StaffPassBracketCreate) -> None:
+def _check_group_stage(format_key: str, body: LanBracketCreate) -> None:
     """422 unless the group count and group best of are both set for a group stage format, and
     neither is for any other."""
 
@@ -386,7 +404,7 @@ async def list_entrants(user_id: str, key: BracketKey, db: AsyncSession) -> Entr
 
 
 async def add_entrant(
-    user_id: str, key: BracketKey, body: StaffPassEntrantAdd, db: AsyncSession
+    user_id: str, key: BracketKey, body: LanEntrantAdd, db: AsyncSession
 ) -> EntrantList:
     """
     Adds a team by hand, for one that paid the LAN outside uSync. Its name must be free in the
@@ -424,7 +442,7 @@ async def change_entrant(
     user_id: str,
     key: BracketKey,
     entrant_id: uuid.UUID,
-    body: StaffPassEntrantChange,
+    body: LanEntrantChange,
     db: AsyncSession,
 ) -> EntrantList:
     """
@@ -612,7 +630,7 @@ async def _entrant_list(event: BracketEvents, db: AsyncSession) -> EntrantList:
 
 def _possible_duplicates(
     rows: list[tuple[BracketEntries, str | None]],
-) -> list[StaffPassPossibleDuplicate]:
+) -> list[PossibleDuplicate]:
     """
     Pass order entrants whose purchased name another entrant in the bracket has, ignoring case.
     Reconciling still enters such an order under a numbered name ("Alpha (2)"), so whoever runs it
@@ -620,7 +638,7 @@ def _possible_duplicates(
     """
 
     entered = [entry for entry, _ in rows if not entry.excluded]
-    flagged: list[StaffPassPossibleDuplicate] = []
+    flagged: list[PossibleDuplicate] = []
     for entry, purchased_name in rows:
         if entry.source != PASS_ORDER or entry.excluded:
             continue
@@ -634,7 +652,7 @@ def _possible_duplicates(
             None,
         )
         if other is not None:
-            flagged.append(StaffPassPossibleDuplicate(entrant_id=entry.id, duplicate_of=other.name))
+            flagged.append(PossibleDuplicate(entrant_id=entry.id, duplicate_of=other.name))
     return flagged
 
 

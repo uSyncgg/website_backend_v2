@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
 from app.core.errors import InvalidFields
+from app.core.turns import take_turn_on
 from app.models.brackets import BracketEvents
 from app.models.games import Games
 from app.models.host_data import (
@@ -26,7 +27,7 @@ from app.models.pass_orders import EventPassTiers, PassOrders, PassPools
 from app.services import proof_pictures
 from app.services.event_dates import check_starts_by_end_date
 from app.services.event_files import EventFiles
-from app.services.event_images import own_files
+from app.services.event_images import EventFile, own_files
 from app.services.event_paths import candidate_paths
 from app.services.lan_address import LanAddress, pin_is_approximate, set_free_text
 
@@ -556,7 +557,7 @@ async def change_facts(
 async def delete_events(event_ids: Collection[uuid.UUID], db: AsyncSession) -> EventFiles:
     """
     Deletes events, listed or hosted, with everything in them: their brackets, pass tiers, shared
-    pass capacity and pass orders. Postgres refuses to delete one with ledger entries, but not one
+    pass capacity and pass orders. Or League Parents without divisions. Postgres refuses to delete one with ledger entries, but not one
     whose passes were paid for, so check that first. The caller has locked them, and commits.
 
     ::return their stored files, for event_files.delete_event_files once that's committed
@@ -566,16 +567,16 @@ async def delete_events(event_ids: Collection[uuid.UUID], db: AsyncSession) -> E
     # Orders, tiers, then pools: the order releasing a pass order locks them in.
     for table in (PassOrders, EventPassTiers, PassPools, LanEvents, LeagueEvents):
         await db.execute(delete(table).where(table.event_id.in_(event_ids)))
-    deleted = await db.execute(
-        delete(Events)
-        .where(Events.id.in_(event_ids))
-        .returning(Events.id, Events.banner_img, Events.header_img)
-    )
-    images = [
-        file
-        for event_id, banner, header in deleted.tuples()
-        for file in own_files(event_id, [banner, header])
-    ]
+    images: list[EventFile] = []
+    # A League Parent has its images on its own row.
+    for with_images in (LeagueParentEvents, Events):
+        deleted = await db.execute(
+            delete(with_images)
+            .where(with_images.id.in_(event_ids))
+            .returning(with_images.id, with_images.banner_img, with_images.header_img)
+        )
+        for event_id, banner, header in deleted.tuples():
+            images += own_files(event_id, [banner, header])
     return EventFiles(images, proofs)
 
 
@@ -591,6 +592,17 @@ class ClaimedOwner:
     account_id: uuid.UUID
     host_profile_id: uuid.UUID | None
     claim_id: uuid.UUID | None
+
+
+async def hold_owner(listing_id: uuid.UUID, db: AsyncSession) -> None:
+    """
+    Keeps others from giving the listing an owner or undoing that, and divisions from joining it if
+    it's a League Parent, until the transaction ends. Call it before locking anything else: a
+    division's new owner has to be known before their account can be locked, which comes before any
+    event.
+    """
+
+    await take_turn_on("changing who owns a listing", listing_id, db)
 
 
 async def give_owner(listings: Collection[Events], owner: ClaimedOwner, db: AsyncSession) -> None:
@@ -615,7 +627,7 @@ async def remove_owner(event_ids: Collection[uuid.UUID], db: AsyncSession) -> No
     await _without_owner(Events.id.in_(event_ids), db)
 
 
-async def remove_owner_of_platforms(
+async def remove_owner_of_own_table_listings(
     account_id: uuid.UUID, profile_id: uuid.UUID, db: AsyncSession
 ) -> None:
     """

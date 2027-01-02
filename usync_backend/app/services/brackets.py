@@ -61,7 +61,7 @@ from app.schemas.brackets import (
 )
 from app.schemas.event_drafts import HostedDraftFields
 from app.schemas.event_images import OwnImagesOut
-from app.schemas.staff_passes import StaffPlayoffBuild
+from app.schemas.playoffs import PlayoffBuild
 from app.services import bracket_access as access
 from app.services import bracket_engine as engine
 from app.services import bracket_sync as bsync
@@ -1650,7 +1650,7 @@ async def cancel_event(
 
 
 async def delay_start(
-    user_id: str, public_id: str, body: EventDelay, db: AsyncSession
+    user_id: str, public_id: str, body: EventDelay, db: AsyncSession, after_commit: AfterCommit
 ) -> HostedEventView:
     """
     Moves the start time and tells everyone entered.
@@ -1693,6 +1693,7 @@ async def delay_start(
         },
     )
     await db.commit()
+    after_commit.listing_caches.clear()
     return await _event_out(event, user_id, db)
 
 
@@ -2480,12 +2481,11 @@ async def reset_published_bracket(
             if access.is_listed_lan_bracket(event)
             else "A match in this bracket already has a result, so it can't be reset.",
         )
-    as_staff = permissions.only_as_staff(acting.actor, acting.action)
-    if not lifecycle.bracket_published(bracket):
+    if lifecycle.bracket_published(bracket):
+        staff_changes.tell_of_published_reset(acting, db)
+    else:
         await staff_changes.record_on_bracket(acting, "event_draft_reset", db)
-    elif as_staff:
-        # The reset itself writes the audit log (bracket_resets).
-        staff_changes.tell_owner_of_bracket(event, "event_bracket_reset", account["sub"], db)
+    as_staff = permissions.only_as_staff(acting.actor, acting.action)
     await _throw_away_bracket(event, bracket, db, by=ResetBy(account, as_staff))
     return await _event_out(event, account["sub"], db)
 
@@ -2710,7 +2710,7 @@ async def rule(
 
 
 async def build_playoff(
-    user_id: str, public_id: str, body: StaffPlayoffBuild, db: AsyncSession
+    user_id: str, public_id: str, body: PlayoffBuild, db: AsyncSession
 ) -> HostedEventView:
     """Builds a listed LAN's Groups + Double Elimination playoff bracket (playoff_seeding)."""
 

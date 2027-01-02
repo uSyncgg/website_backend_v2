@@ -44,14 +44,8 @@ from app.schemas.brackets import (
 )
 from app.schemas.chats import ChatOut
 from app.schemas.lan_brackets import LanBracketFormatsOut
-from app.schemas.lan_entrants import LanEntrantsOut
-from app.schemas.staff_passes import (
-    StaffPassEntrantAdd,
-    StaffPassEntrantChange,
-    StaffPlayoffBuild,
-    StaffPlayoffCheckOut,
-    StaffPlayoffPreviewOut,
-)
+from app.schemas.lan_entrants import LanEntrantAdd, LanEntrantChange, LanEntrantsOut
+from app.schemas.playoffs import PlayoffBuild, PlayoffCheckOut, PlayoffPreviewOut
 from app.services import brackets as svc
 from app.services import event_issues, listed_brackets, match_chats, playoff_seeding
 from app.services.chats import ChatView
@@ -239,8 +233,9 @@ async def delayEvent(
     body: EventDelay,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
+    after_commit: AfterCommit = Depends(get_after_commit),
 ) -> svc.HostedEventView:
-    return await svc.delay_start(claims["sub"], event_id, body, db)
+    return await svc.delay_start(claims["sub"], event_id, body, db, after_commit)
 
 
 @router.post("/{event_id}/admins", response_model=EventOut)
@@ -401,7 +396,7 @@ async def addLanEntrant(
     request: Request,
     response: Response,
     event_id: str,
-    body: StaffPassEntrantAdd,
+    body: LanEntrantAdd,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
 ) -> LanEntrantsOut:
@@ -420,7 +415,7 @@ async def changeLanEntrant(
     response: Response,
     event_id: str,
     entrant_id: uuid.UUID,
-    body: StaffPassEntrantChange,
+    body: LanEntrantChange,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
 ) -> LanEntrantsOut:
@@ -452,12 +447,12 @@ async def removeLanEntrant(
     return removed.for_hosts()
 
 
-@router.get("/{event_id}/bracket/playoff", response_model=StaffPlayoffPreviewOut)
+@router.get("/{event_id}/bracket/playoff", response_model=PlayoffPreviewOut)
 async def getPlayoffPreview(
     event_id: str,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> StaffPlayoffPreviewOut:
+) -> PlayoffPreviewOut:
     """
     The proposed playoff seeding of a Groups + Double Elimination bracket, from its final group
     standings, with every tie the rules can't break. 409 if it has no group stage, isn't published
@@ -467,16 +462,16 @@ async def getPlayoffPreview(
     return await playoff_seeding.playoff_preview(claims["sub"], event_id, db)
 
 
-@router.post("/{event_id}/bracket/playoff/check", response_model=StaffPlayoffCheckOut)
+@router.post("/{event_id}/bracket/playoff/check", response_model=PlayoffCheckOut)
 @limiter.limit(MODERATE)
 async def checkPlayoff(
     request: Request,
     response: Response,
     event_id: str,
-    body: StaffPlayoffBuild,
+    body: PlayoffBuild,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
-) -> StaffPlayoffCheckOut:
+) -> PlayoffCheckOut:
     """
     The winners round 1 group rematches a playoff seeding leads to, without building it. Same
     refusals as building.
@@ -491,7 +486,7 @@ async def buildPlayoff(
     request: Request,
     response: Response,
     event_id: str,
-    body: StaffPlayoffBuild,
+    body: PlayoffBuild,
     claims: LoginClaims = Depends(verify_supabase_jwt),
     db: AsyncSession = Depends(get_db),
 ) -> svc.HostedEventView:

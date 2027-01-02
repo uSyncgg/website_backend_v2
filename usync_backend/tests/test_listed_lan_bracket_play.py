@@ -351,7 +351,7 @@ async def test_side_endpoints_are_refused_for_a_listed_lan_bracket(
 
     assert response.status_code == 403, response.text
     assert response.json()["detail"] == (
-        "uSync staff enter this bracket's results, so teams can't report, dispute or chat here."
+        "Whoever runs this LAN enters its results, so teams can't report, dispute or chat here."
     )
 
 

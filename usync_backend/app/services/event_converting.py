@@ -17,6 +17,8 @@ from app.services import brackets, event_posting
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account
 from app.services.bracket_access import is_listed_lan_bracket
+from app.services.claim_outcomes import send_after_commit
+from app.services.claim_settling import reject_claims_on_converted
 from app.services.event_identity import EventAndBracket, path_of, team_size_of
 from app.services.lan_address import is_in_canada
 from app.services.listed_lans import is_convention
@@ -132,6 +134,8 @@ async def convert_to_hosted(
     # can't be deleted meanwhile.
     await lock_account(uuid.UUID(user_id), db)
     event = (await _event_to_convert(user_id, event_id, db, lock=True)).event
+    # One can still wait on a listing with an owner if that owner was set by hand.
+    claim_emails = await reject_claims_on_converted(event.id, db)
     problems = FieldProblems()
     form = sent.fields_reporting(problems, UNUSABLE_VALUE)
     bracket = await brackets.host_listed_event(
@@ -145,6 +149,7 @@ async def convert_to_hosted(
     }
     await db.commit()
     after_commit.listing_caches.clear()
+    send_after_commit(claim_emails, after_commit)
     return converted
 
 
@@ -174,11 +179,10 @@ async def _require_convertible(target: EventAndBracket, db: AsyncSession) -> Non
         )
     if event.event_type == "tournament":
         event_posting.refuse_converting_tournament(await _game_key(event, db))
-    # Before passes, as staff only build a bracket for a LAN that has some.
+    # Before passes, as only a LAN that has some can have a bracket.
     if target.bracket is not None and is_listed_lan_bracket(target.bracket):
         raise _ExplainedToOwner(
-            "uSync staff built this event's bracket, so it can't be converted to hosted. "
-            "Contact uSync support."
+            "This event has a bracket, so it can't be converted to hosted. Contact uSync support."
         )
     if await has_passes(event.id, db):
         raise _ExplainedToOwner("LANs with passes on uSync can't be converted to hosted yet.")

@@ -3,18 +3,18 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import NotNullable, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict
-from app.core.turns import take_turn_on
 from app.models.event_claims import EventClaims
 from app.models.host_data import Events, LeagueEvents, LeagueParentEvents
 from app.services import event_lifecycle as lifecycle
 from app.services.account_lock import lock_account_if_any
 from app.services.claimed_listings import ClaimedListing, claimed_listings
-from app.services.event_identity import ClaimedOwner
+from app.services.event_identity import ClaimedOwner, hold_owner
 from app.services.listed_leagues import listed_leagues
+from app.services.naming import joined_names
 
 # The League Divisions that come with an Event Claim on their League Parent (GLOSSARY.md): those it has
 # when the claim is approved, those that join it later, and what of them uSync staff take back.
@@ -86,7 +86,7 @@ async def _claimants_waiting_on(
 ) -> Mapping[uuid.UUID, set[uuid.UUID]]:
     claims = await db.execute(
         select(EventClaims.event_id, EventClaims.account_id).where(
-            EventClaims.event_id.in_(event_ids), EventClaims.status == "pending"
+            EventClaims.event_id.in_(event_ids), EventClaims.is_waiting
         )
     )
     claimants: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
@@ -165,25 +165,46 @@ async def picked_from(
     return [divisions[event_id] for event_id in picked.included]
 
 
-async def hold_owner(listing_id: uuid.UUID, db: AsyncSession) -> None:
+async def require_claim_gives_nothing_else(parent_id: uuid.UUID, db: AsyncSession) -> None:
     """
-    Keeps others from giving the listing an owner or undoing that, and divisions from joining it if
-    it's a League Parent, until the transaction ends. Call it before locking anything else: a
-    division's new owner has to be known before their account can be locked, which comes before any
-    event.
+    Refuses deleting a League Parent, whose claims go with it, while a league that has left it still
+    has its owner from one. The caller has locked the parent.
     """
 
-    await take_turn_on("changing who owns a listing", listing_id, db)
+    names = (
+        await db.scalars(
+            select(NotNullable(Events.name))
+            .join(EventClaims, EventClaims.id == Events.approved_claim_id)
+            .where(
+                EventClaims.event_id == parent_id,
+                EventClaims.status == "approved",
+                Events.id != parent_id,
+            )
+            .order_by(Events.name)
+            .limit(5)
+        )
+    ).all()
+    if names:
+        raise Conflict(
+            f"This league parent's host also owns {joined_names(names)} through their claim on it. "
+            "Undo that claim on the Claims tab first, or there would be no way to take that back."
+        )
 
 
-async def owner_of_new_division(parent_id: uuid.UUID, db: AsyncSession) -> ClaimedOwner | None:
+async def owner_of_new_division(
+    parent_id: uuid.UUID | None, db: AsyncSession
+) -> ClaimedOwner | None:
     """
     Who gets a division without an owner that joins the parent: the parent's owner, who stays so
-    until the transaction ends. Call it before locking any event.
+    until the transaction ends. Call it before locking any event, and then
+    claim_settling.give_new_division once the league is under it.
 
+    ::param parent_id None if it joins none
     ::return None if nobody owns the parent, or there's no such parent
     """
 
+    if parent_id is None:
+        return None
     await hold_owner(parent_id, db)
     owner = await _owner_of(parent_id, db)
     if owner is None:

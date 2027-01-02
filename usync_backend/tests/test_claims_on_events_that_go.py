@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,10 +23,10 @@ from tests.support.claim_review import (
     rejected,
     store_claim,
 )
+from tests.support.converting import conversion_form, convert, listed_tournament
 from tests.support.event_claims import claim_page, file_claim
 from tests.support.event_endings import End, every_ending
 from tests.support.fake_resend import FakeResend
-from tests.support.fake_supabase import FakeSupabase
 from tests.support.league_parents import delete_league_parent
 from tests.support.listed_brackets import create_bracket
 from tests.support.locks import requests_waiting, rows_held
@@ -36,13 +37,10 @@ from tests.support.whole_events import DAY, cancel, delete, lan_starting, staff_
 
 # The Event Claims waiting on something that's cancelled or deleted: their hosts aren't left waiting.
 
+pytestmark = pytest.mark.usefixtures("storage", "fake_resend")
+
 CANCELLED = "This event was cancelled, so it can't be claimed."
 DELETED = "This listing was deleted from uSync, so it can't be claimed."
-
-
-@pytest.fixture(autouse=True)
-def outside(storage: FakeSupabase, fake_resend: FakeResend) -> None:
-    """Every claim has a picture, and uSync is emailed about it."""
 
 
 async def assert_told(
@@ -175,6 +173,44 @@ async def test_a_claim_filed_while_the_event_is_being_cancelled_isnt_left_waitin
 
     assert_refused(await filing, 409, CANCELLED)
     assert (await claims_page(client, staff))["listings"] == []
+
+
+# ---- converting to hosted ------------------------------------------------------------------
+
+
+HOSTED = "uSync hosts this event now, so it can't be claimed."
+
+
+async def test_converting_an_event_rejects_its_waiting_claims(
+    client: httpx.AsyncClient, staff: Account, fake_resend: FakeResend
+):
+    owner, host = await create_account("host"), await create_account("host")
+    event_id = await listed_tournament(client, owner, name="Frag Fest")
+    # Left waiting by an owner set by hand.
+    claim_id = str(await store_claim(uuid.UUID(event_id), host))
+
+    converted = json_object(await convert(client, event_id, owner, conversion_form(owner)))
+
+    shown = await claim_in(client, staff, claim_id, "reviewed")
+    assert (shown["status"], shown["reasonForHost"]) == ("rejected", HOSTED)
+    told = (await notifications(client, host))["event_claim_rejected"]
+    assert (told["event_path"], told["reason"]) == (f"/tournaments{converted['path']}", HOSTED)
+    [email] = emails_to(fake_resend, host)
+    assert email["subject"] == "Your claim for Frag Fest wasn't approved"
+
+
+async def test_claims_keep_waiting_if_the_conversion_is_refused(
+    client: httpx.AsyncClient, staff: Account, fake_resend: FakeResend
+):
+    owner, host = await create_account("host"), await create_account("host")
+    event_id = await listed_tournament(client, owner)
+    claim_id = str(await store_claim(uuid.UUID(event_id), host))
+
+    refused = await convert(client, event_id, owner, conversion_form(owner, bestOf=2))
+
+    assert refused.status_code == 422, refused.text
+    assert (await claim_in(client, staff, claim_id))["status"] == "pending"
+    assert emails_to(fake_resend, host) == []
 
 
 # ---- deleting ----------------------------------------------------------------------------

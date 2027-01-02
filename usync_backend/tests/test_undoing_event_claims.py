@@ -1,6 +1,5 @@
 import asyncio
 import uuid
-from typing import Any
 
 import httpx
 import pytest
@@ -18,6 +17,7 @@ from tests.support.accounts import (
 )
 from tests.support.audit_log import logged_details, staff_actions_logged
 from tests.support.claim_review import (
+    DIVISIONS_CHANGED,
     EVERY_LISTING,
     LAN,
     LEAGUE_PARENT,
@@ -29,44 +29,40 @@ from tests.support.claim_review import (
     backdate_claim,
     change_event,
     claim_in,
+    division,
     emails_to,
     filed_claim,
+    lan_with_bracket,
     new_claim,
     rejected,
     to_undo,
     undo,
     undone,
+    unowned_parent,
 )
 from tests.support.converting import conversion_form, convert
-from tests.support.event_claims import claim_page
+from tests.support.event_claims import claim_page, is_owned
 from tests.support.fake_resend import FakeResend
-from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import (
+    accept_invite,
     add_event_admin_to,
     admin_invites,
     event_page,
     invite_event_admin,
 )
-from tests.support.listed_brackets import create_bracket
-from tests.support.listings import autumn_league
 from tests.support.locks import requests_waiting, rows_held
 from tests.support.notifications import notifications
 from tests.support.own_listings import own_listed
-from tests.support.passes import Lan, add_tier
 from tests.support.responses import assert_refused, json_object
 from tests.support.staff_listings import STAFF_LEAGUE, edit_listing, post_listing
 
 # uSync staff taking a listing back from a host whose Event Claim they approved. Who may is also in
 # test_event_permissions, and when in test_event_stages.
 
+pytestmark = pytest.mark.usefixtures("storage", "fake_resend")
+
 REASON = "You don't run this event."
-CHANGED = "This league's divisions have changed since you opened the claim. Check them again."
 NOT_FROM_THIS_CLAIM = "This listing's owner didn't come from this claim, so it can't be undone."
-
-
-@pytest.fixture(autouse=True)
-def outside(storage: FakeSupabase, fake_resend: FakeResend) -> None:
-    """Every claim has a picture, and hosts are emailed about theirs."""
 
 
 async def approved_claim(
@@ -77,11 +73,6 @@ async def approved_claim(
     claim_id, host = await new_claim(client, event_id)
     await approved(client, claim_id, staff)
     return claim_id, host
-
-
-async def is_owned(client: httpx.AsyncClient, event_id: object) -> bool:
-    owned: bool = (await claim_page(client, event_id, await create_account("host")))["owned"]
-    return owned
 
 
 async def assert_cant_undo(
@@ -239,24 +230,6 @@ async def test_a_listing_with_no_images_or_address_says_so(
 # ---- those running its bracket --------------------------------------------------------------
 
 
-async def lan_with_bracket(client: httpx.AsyncClient, staff: Account) -> tuple[uuid.UUID, str]:
-    """A listed LAN nobody owns. Its id, and its bracket's public id."""
-
-    event_id = uuid.UUID(str(await LAN.create(client)))
-    lan = Lan(event_id, "frag-fest")
-    await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
-    public_id: str = json_object(await create_bracket(client, staff, lan), 201)["public_id"]
-    return event_id, public_id
-
-
-async def accept(client: httpx.AsyncClient, invited: Account, invite_id: str) -> httpx.Response:
-    """Accepts an invite to be an event admin."""
-
-    return await client.post(
-        f"/brackets/admin-invites/{invite_id}", json={"accept": True}, headers=invited.headers
-    )
-
-
 async def test_event_admins_and_invites_go_with_the_owner_and_the_bracket_stays(
     client: httpx.AsyncClient, staff: Account
 ):
@@ -278,7 +251,7 @@ async def test_event_admins_and_invites_go_with_the_owner_and_the_bracket_stays(
         entrants = await client.get(f"/brackets/{public_id}/lan-entrants", headers=account.headers)
         assert_refused(entrants, 403, "Admins only")
     assert await admin_invites(client, invited) == []
-    assert_refused(await accept(client, invited, invite["id"]), 404, "Invite not found.")
+    assert_refused(await accept_invite(client, invited, invite["id"]), 404, "Invite not found.")
     kept = await event_page(client, public_id, staff)
     assert (kept["admins"], kept["isEventOwner"]) == ([], False)
     logged = await logged_details("event_claim_undo", staff)
@@ -297,7 +270,7 @@ async def test_an_invite_accepted_during_the_undo_gives_nothing(
     async with rows_held(select(Events).where(Events.id == event_id)):
         undoing = asyncio.create_task(undo(client, claim_id, staff))
         await requests_waiting(1)
-        accepting = asyncio.create_task(accept(client, invited, invite["id"]))
+        accepting = asyncio.create_task(accept_invite(client, invited, invite["id"]))
         await requests_waiting(2)
 
     assert (await undoing).status_code == 204
@@ -442,13 +415,9 @@ async def test_an_unknown_claim(client: httpx.AsyncClient, staff: Account):
 # ---- a League Parent and its divisions -----------------------------------------------------
 
 
-async def division(name: str, **fields: Any) -> uuid.UUID:
-    return await autumn_league(name=name, path=f"/{name.lower()}", group="Frag Fest", **fields)
-
-
 @pytest.fixture
 async def parent(client: httpx.AsyncClient) -> uuid.UUID:
-    return uuid.UUID(str(await LEAGUE_PARENT.create(client)))
+    return await unowned_parent(client)
 
 
 async def divisions_to_undo(
@@ -548,7 +517,7 @@ async def test_a_division_added_since_staff_looked_isnt_left_behind(
     later = json_object(await post_division(client, staff, parent), 201)["id"]
 
     for seen in ([gold], None):
-        assert_refused(await undo(client, claim_id, staff, included=seen), 409, CHANGED)
+        assert_refused(await undo(client, claim_id, staff, included=seen), 409, DIVISIONS_CHANGED)
     assert await is_owned(client, parent)
     assert await is_owned(client, gold)
 
@@ -565,7 +534,7 @@ async def test_something_the_claim_didnt_give_cant_be_taken_with_it(
 
     refused = await undo(client, claim_id, staff, included=[others])
 
-    assert_refused(refused, 409, CHANGED)
+    assert_refused(refused, 409, DIVISIONS_CHANGED)
     assert [event["id"] for event in await own_listed(client, owner)] == [str(others)]
 
 
@@ -598,7 +567,7 @@ async def test_a_division_joining_during_the_undo_is_never_left_behind(
 
     if first == "join":
         joined = json_object(outcomes["join"], 201)
-        assert_refused(outcomes["then"], 409, CHANGED)
+        assert_refused(outcomes["then"], 409, DIVISIONS_CHANGED)
         assert await is_owned(client, joined["id"])
         assert await is_owned(client, parent)
     else:

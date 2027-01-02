@@ -584,8 +584,8 @@ class BracketPlayoffSeeds(Base):
     """
     SQL Alchemy model describing the bracket_playoff_seeds table: a Groups + Double Elimination
     bracket's confirmed playoff seeding (ADR backend-0005). Each entrant's seed (1 = top) in the
-    winners or losers bracket of its double elimination bracket. Written once when staff build
-    the playoff bracket; the engine builds that bracket from these rows from then on.
+    winners or losers bracket of its double elimination bracket. Written once when the
+    playoff bracket is built; the engine builds that bracket from these rows from then on.
     """
 
     __tablename__ = "bracket_playoff_seeds"

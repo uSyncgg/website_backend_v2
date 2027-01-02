@@ -7,13 +7,14 @@ import pytest
 from app.core import clock
 from app.core.db import AsyncSessionLocal
 from app.models.host_data import Events
-from tests.support.accounts import Account, create_account, create_staff
+from tests.support.accounts import Account, create_account, create_staff, set_verified
 from tests.support.audit_log import staff_actions_logged
 from tests.support.event_records import is_stored, stored_event
 from tests.support.fake_stripe import FakeStripe
 from tests.support.hosted_events import (
     add_event_admin_to,
     award,
+    delay,
     event_page,
     hosted_events,
     rule_on_match,
@@ -27,7 +28,7 @@ from tests.support.listed_brackets import (
     lan_entrants_url,
 )
 from tests.support.own_listings import own_listed
-from tests.support.passes import Lan, Pass, add_tier, buy_pass
+from tests.support.passes import Lan, Pass, add_team_pass, add_tier, buy_pass
 from tests.support.responses import assert_refused, every_page_of_events, json_object
 from tests.support.whole_events import DAY, cancel, delete, lan_stage, lan_starting, start_lan
 
@@ -43,7 +44,7 @@ async def team_lan(owner: Account, **fields: Any) -> tuple[Lan, Pass]:
     """An Upcoming listed LAN of 3 days that sells a pass for teams of 2, with no bracket yet."""
 
     lan = await lan_starting(DAY, days=3, owner=owner, **fields)
-    return lan, await add_tier(lan, tier_name="Team Pass", requires_team=True, team_size=2)
+    return lan, await add_team_pass(lan)
 
 
 async def start_of(lan: Lan) -> str:
@@ -117,6 +118,34 @@ async def test_an_owner_creates_their_lans_bracket_with_the_settings_staff_have(
     assert await start_of(lan) == starts_at.isoformat()
     entrants = await entrants_of(client, created["public_id"], owner)
     assert [entrant["name"] for entrant in entrants] == ["Alpha"]
+
+
+async def dates_in_verified_list(client: httpx.AsyncClient) -> str:
+    """The only verified LAN's, in the list each of uSync's servers caches for an hour."""
+
+    [lan] = json_object(await client.get("/events/Halo/verified"))["lan_events"]
+    day: str = lan["date"]
+    return day
+
+
+@pytest.mark.parametrize("by", ["owner", "staff", "a delay"])
+async def test_a_new_start_shows_in_the_cached_lists_at_once(client: httpx.AsyncClient, by: str):
+    owner, staff = await create_account("host"), await create_staff()
+    await set_verified(owner)
+    lan, _ = await team_lan(owner, host=owner)
+    if by == "a delay":
+        public_id = await created_by(client, owner, lan)
+    before = await dates_in_verified_list(client)
+    later = (clock.now() + 2 * DAY).isoformat()
+
+    if by == "a delay":
+        json_object(await delay(client, public_id, owner, later))
+    elif by == "owner":
+        json_object(await create_own_bracket(client, owner, lan, starts_at=later), 201)
+    else:
+        json_object(await create_bracket(client, staff, lan, starts_at=later), 201)
+
+    assert await dates_in_verified_list(client) != before
 
 
 async def test_the_formats_an_owner_picks_from_are_the_ones_staff_have(client: httpx.AsyncClient):

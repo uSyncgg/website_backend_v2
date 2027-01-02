@@ -2,7 +2,10 @@ import uuid
 
 import httpx
 import pytest
+from sqlalchemy import delete
 
+from app.core.db import AsyncSessionLocal
+from app.models.host_data import WagerEvents
 from tests.support.accounts import Account, set_verified
 from tests.support.claim_review import (
     CLAIMS,
@@ -16,20 +19,18 @@ from tests.support.claim_review import (
     claim_in,
     claims_page,
     new_claim,
+    reject,
+    rejected,
 )
-from tests.support.fake_resend import FakeResend
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.responses import assert_refused, json_object
 
 # What the admin dashboard's Claims tab shows uSync staff. Why a claim can't be approved is in
 # test_approving_event_claims.
 
+pytestmark = pytest.mark.usefixtures("storage", "fake_resend")
+
 every_listing = pytest.mark.parametrize("listing", EVERY_LISTING, ids=lambda listing: listing.kind)
-
-
-@pytest.fixture(autouse=True)
-def outside(storage: FakeSupabase, fake_resend: FakeResend) -> None:
-    """Every claim has a picture, and uSync is emailed about it."""
 
 
 async def test_a_waiting_claim_shows_everything_staff_need_to_judge_it(
@@ -134,6 +135,31 @@ async def test_reviewed_claims_are_listed_apart_the_latest_first(
     assert older["reviewedAt"] is not None
     assert older["cantApproveReason"] is None
     assert next_page["nextCursor"] is None
+
+
+@pytest.mark.parametrize("which", ["waiting", "reviewed"])
+async def test_a_listing_with_only_half_its_rows_is_left_out_of_the_claims_tab(
+    client: httpx.AsyncClient, staff: Account, caplog: pytest.LogCaptureFixture, which: str
+):
+    broken_id, lan_id = await WAGER.create(client), await LAN.create(client)
+    broken, _ = await new_claim(client, broken_id)
+    claim_id, _ = await new_claim(client, lan_id)
+    if which == "reviewed":
+        await rejected(client, broken, staff)
+        await rejected(client, claim_id, staff)
+    # As db-tools leaves a platform when the second half of its delete fails.
+    async with AsyncSessionLocal.begin() as db:
+        await db.execute(delete(WagerEvents).where(WagerEvents.event_id == broken_id))
+
+    page = await claims_page(client, staff, which)
+
+    assert [listed["claims"][0]["id"] for listed in page["listings"]] == [claim_id]
+    assert str(broken_id) in caplog.text
+    assert_refused(
+        await reject(client, broken, staff),
+        404,
+        "This claim is gone. Its account or its listing was deleted.",
+    )
 
 
 async def test_everyone_but_staff_is_refused(client: httpx.AsyncClient):

@@ -4,16 +4,17 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import NotFound
-from app.models.host_data import Events
+from app.models.host_data import Events, ListedEvent
 from app.models.users import Profiles
 from app.schemas.profile_events import ProfileEventOut, ProfileEventsOut
 from app.services import event_lifecycle as lifecycle
 from app.services.current_first import event_row, read_current_first
 from app.services.event_identity import EventAndBracket, with_brackets
+from app.services.event_page_paths import platform_path
 from app.services.own_table_listings import (
-    OwnTableListing,
     on_parents_page_clause,
     own_table_listings,
+    own_table_type,
 )
 from app.services.stage_names import ListedStage, Stage
 
@@ -51,6 +52,8 @@ async def profile_events(
             if event.id in listings
             else _shown(target, game, stages[event.id])
             for target, (event, game) in zip(targets, page.events, strict=True)
+            # Neither an event nor, with its own row gone, a listing that can be shown.
+            if event.hosting is not None or event.id in listings
         ],
         next_cursor=page.next_cursor,
     )
@@ -66,16 +69,16 @@ def _shown(
     )
 
 
-def _shown_listing(listing_id: uuid.UUID, listing: OwnTableListing) -> ProfileEventOut:
+def _shown_listing(listing_id: uuid.UUID, listing: ListedEvent) -> ProfileEventOut:
     return ProfileEventOut(
         id=listing_id,
         bracket_public_id=None,
         name=listing.name,
-        event_type=listing.type,
+        event_type=own_table_type(listing),
         game=listing.game,
         starts_at=None,
         end_date=None,
         timezone=None,
         stage=None,
-        path=listing.path,
+        path=platform_path(listing),
     )

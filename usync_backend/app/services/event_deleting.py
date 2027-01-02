@@ -17,7 +17,7 @@ from app.services import event_money as money
 from app.services import event_permissions as permissions
 from app.services.admin_audit import log_staff_action
 from app.services.claim_outcomes import OutcomeEmail, send_after_commit
-from app.services.claim_review import reject_claims_on_deleted
+from app.services.claim_settling import reject_claims_on_deleted
 from app.services.event_files import EventFiles, delete_event_files
 from app.services.event_identity import EventAndBracket
 from app.services.naming import joined_names
@@ -80,14 +80,17 @@ async def delete_event(
             "event_deleted",
             {"event_id": target.public_id, "event_name": target.name},
         )
-    deleted = await _delete([target.event.id], db)
+    deleted = await delete_listings([target.event.id], db)
     await db.commit()
     after_commit.listing_caches.clear()
     await follow_up(deleted, after_commit)
 
 
-async def _delete(event_ids: Collection[uuid.UUID], db: AsyncSession) -> DeletedEvents:
-    """Deletes events the caller has locked and found deletable, and tells the hosts claiming them."""
+async def delete_listings(event_ids: Collection[uuid.UUID], db: AsyncSession) -> DeletedEvents:
+    """
+    Deletes events, or League Parents, that the caller has locked and found deletable, and tells the
+    hosts claiming them. The caller commits.
+    """
 
     claim_emails = await reject_claims_on_deleted(event_ids, db)
     return DeletedEvents(await event_identity.delete_events(event_ids, db), claim_emails)
@@ -113,13 +116,8 @@ async def delete_by_bracket(
         account["sub"], public_id, "delete_listed_bracket", db, lock=True
     )
     await _require_no_bracket_money(acting.event, db)
-    event = acting.event
-    target = EventAndBracket(event.event, event)
-    if await staff_changes.log(acting.actor, acting.action, target, "event_delete", db):
-        await staff_changes.tell_owner(
-            EventAndBracket(event.event, None), "event_bracket_delete", account["sub"], db
-        )
-    await event_identity.delete_brackets([event.id], db)
+    await staff_changes.record_deleted_bracket(acting, db)
+    await event_identity.delete_brackets([acting.event.id], db)
     await db.commit()
 
 
@@ -253,10 +251,10 @@ async def delete_or_disown(
         await pass_holds.lock_orders(target.event.id, db)
         if await _goes_with_owner(user_id, target, db):
             going.add(target.event.id)
-    deleted = await _delete(going, db)
+    deleted = await delete_listings(going, db)
     await event_identity.remove_owner({target.event.id for target in leaving} - going, db)
     if profile_id is not None:
-        await event_identity.remove_owner_of_platforms(uuid.UUID(user_id), profile_id, db)
+        await event_identity.remove_owner_of_own_table_listings(uuid.UUID(user_id), profile_id, db)
     return deleted
 
 

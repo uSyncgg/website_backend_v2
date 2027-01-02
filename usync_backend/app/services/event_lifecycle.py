@@ -46,7 +46,7 @@ from app.services.stage_names import ListedStage, Stage
 # When an event allows each named action (ADR backend-0008); who may do it is event_permissions'
 # (ADR backend-0007). An event's Event Stage, listed or hosted, is worked out from its columns
 # here and never stored, and every write that moves it between stages is here too. A listed LAN's
-# own stage is a listed one, which decides what happens to the whole LAN; its staff-built bracket
+# own stage is a listed one, which decides what happens to the whole LAN; its bracket
 # has a hosted one, for the other actions on the bracket itself. The two share one cancellation.
 # The hosted stage table keeps the status codes and messages each action has always had, including
 # where today's rules differ from spec #28's table (marked "Today:"): only the spec's listed
@@ -253,7 +253,7 @@ def in_listings_clause() -> ColumnElement[bool]:
 
 
 def hosted_in_listings_clause() -> ColumnElement[bool]:
-    """in_listings_clause, for hosted events only, not a listed LAN with a staff-built bracket."""
+    """in_listings_clause, for hosted events only, not a listed LAN with a bracket."""
 
     return and_(
         Events.hosting == "hosted",
@@ -381,7 +381,7 @@ async def hosted_stage_of(event: BracketEvents, db: AsyncSession) -> Stage:
 async def stages_of(
     targets: Sequence[EventAndBracket], db: AsyncSession
 ) -> dict[uuid.UUID, Stage | ListedStage]:
-    """Each event's own stage, by its id: a listed LAN's, not its staff-built bracket's."""
+    """Each event's own stage, by its id: a listed LAN's, not its bracket's."""
 
     listed = {
         target.event.id: listed_stage_of(target.event)
@@ -436,6 +436,7 @@ CANCEL_BEFORE_DELETING = (
 WENT_LIVE_CONTACT_USYNC = (
     "This event went live, so only uSync can delete it. Contact uSync support."
 )
+HOSTED_CANT_CLAIM = "uSync hosts this event now, so it can't be claimed."
 PLAYOFF_NOT_READY = "Publish the bracket and play the group stage first."
 
 BEFORE_LIVE: tuple[Stage, ...] = ("registration", "seeding")
@@ -473,6 +474,7 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     "post_hosted_event": _every_stage(),
     "manage_league_parent": _every_stage(),
     "post_unowned_event": _every_stage(),
+    "give_division_to_parents_owner": _every_stage(),
     "search_addresses_as_staff": _every_stage(),
     "find_listed_events": _every_stage(),
     "see_event_claims": _every_stage(),
@@ -548,9 +550,7 @@ STAGE_RULES: dict[Action, StageRule[Stage]] = {
     # Only a listed event converts (LISTED_STAGE_RULES).
     "convert_event": StageRule(dict.fromkeys(STAGES, "This event is already hosted on uSync.")),
     # Only a listing can be claimed (LISTED_STAGE_RULES).
-    "approve_event_claim": StageRule(
-        dict.fromkeys(STAGES, "uSync hosts this event now, so it can't be claimed.")
-    ),
+    "approve_event_claim": StageRule(dict.fromkeys(STAGES, HOSTED_CANT_CLAIM)),
     "reject_event_claim": _every_stage(),
     # Its entries and money need someone behind them.
     "undo_event_claim": StageRule(
@@ -717,6 +717,12 @@ def _apply[InStage: str](rule: StageRule[InStage], stage: InStage) -> bool:
     if refusal is not None:
         raise Conflict(refusal)
     return stage in rule.no_op
+
+
+def listed_stage_allows(action: Action, event: Events) -> bool:
+    """Whether a listed event is in a stage that allows the action."""
+
+    return listed_stage_of(event) not in LISTED_STAGE_RULES[action].refused
 
 
 async def require_on_whole(

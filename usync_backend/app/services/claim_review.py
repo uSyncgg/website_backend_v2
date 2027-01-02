@@ -1,7 +1,7 @@
 import logging
 import uuid
-from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Awaitable, Collection, Sequence
+from dataclasses import dataclass
 from typing import Literal
 
 from fastapi import HTTPException
@@ -25,29 +25,32 @@ from app.schemas.claim_review import (
     EventClaimToReviewOut,
     ListingToTakeBackOut,
 )
-from app.services import event_lifecycle as lifecycle
 from app.services import event_permissions as permissions
 from app.services.account_lock import lock_account_if_any
 from app.services.admin_audit import log_staff_action
 from app.services.claim_outcomes import (
     CONTACT_USYNC,
-    OutcomeEmail,
     send_after_commit,
     tell_approved,
-    tell_rejected,
     tell_undone,
 )
+from app.services.claim_settling import approve_own_claims_on, reject, reject_waiting_claims
 from app.services.claimed_divisions import (
     ClaimedDivision,
     PickedDivisions,
     divisions_from,
     divisions_of,
-    hold_owner,
     picked_from,
     require_unchanged,
 )
-from app.services.claimed_listings import ClaimedListing, claimed_listings
-from app.services.event_identity import ClaimedOwner, give_owner, lock_listings, remove_owner
+from app.services.claimed_listings import ClaimedListing, claimed_listings, require_no_owner
+from app.services.event_identity import (
+    ClaimedOwner,
+    give_owner,
+    hold_owner,
+    lock_listings,
+    remove_owner,
+)
 from app.services.event_images import images_out
 from app.services.naming import profile_summary
 from app.services.paging import TimeAndId, read_page
@@ -55,10 +58,11 @@ from app.services.proof_pictures import sign_link
 
 # uSync staff reviewing Event Claims (GLOSSARY.md). event_permissions has who may review one.
 #
-# Lock order: the listing's owner (claimed_divisions.hold_owner), the claimant's account, the listings
+# Lock order: the listing's owner (event_identity.hold_owner), the claimant's account, the listings
 # (a League Parent's with its divisions, all at once), the parent's own row, the other claimants'
-# accounts (only against being deleted), and a claim only once its account is locked. Converting an event and deleting an account
-# also take the account before the event, and deleting an account reaches its claims last.
+# accounts (only against being deleted), and a claim only once its account is locked. Converting an
+# event and deleting an account also take the account before the event, and deleting an account
+# reaches its claims last.
 
 logger = logging.getLogger(__name__)
 
@@ -70,8 +74,6 @@ _CLAIM_GONE = "This claim is gone. Its account or its listing was deleted."
 _LOST_TO_ANOTHER = (
     f"Another host's claim was approved. If you think that's a mistake, {CONTACT_USYNC}."
 )
-
-_LISTING_DELETED = "This listing was deleted from uSync, so it can't be claimed."
 
 
 @dataclass(frozen=True)
@@ -132,6 +134,8 @@ async def claims_to_review(
                 ],
             )
             for event_id, claims in groups
+            # Deleted since the page was read, or broken.
+            if event_id in listings
         ],
         next_cursor=next_cursor,
     )
@@ -146,7 +150,7 @@ async def _waiting(
     waiting_since = func.min(EventClaims.created_at)
     query = (
         select(EventClaims.event_id, waiting_since)
-        .where(_is_waiting())
+        .where(EventClaims.is_waiting)
         .group_by(EventClaims.event_id)
         .order_by(waiting_since, EventClaims.event_id)
     )
@@ -156,7 +160,7 @@ async def _waiting(
         query = query.having(tuple_(waiting_since, EventClaims.event_id) > _position(after))
     page = await read_page(query, limit, db)
     event_ids = [event_id for event_id, _ in page.rows]
-    claims = await _claims(and_(_is_waiting(), EventClaims.event_id.in_(event_ids)), db)
+    claims = await _claims(and_(EventClaims.is_waiting, EventClaims.event_id.in_(event_ids)), db)
     groups = [
         (event_id, [claim for claim in claims if claim.row.event_id == event_id])
         for event_id in event_ids
@@ -172,7 +176,7 @@ async def _reviewed(
     reviewed_at = func.coalesce(EventClaims.reviewed_at, EventClaims.created_at)
     query = (
         select(EventClaims.id, reviewed_at)
-        .where(~_is_waiting())
+        .where(~EventClaims.is_waiting)
         .order_by(reviewed_at.desc(), EventClaims.id.desc())
     )
     if on_listing is not None:
@@ -182,17 +186,14 @@ async def _reviewed(
     page = await read_page(query, limit, db)
     claim_ids = [claim_id for claim_id, _ in page.rows]
     claims = {claim.row.id: claim for claim in await _claims(EventClaims.id.in_(claim_ids), db)}
-    groups = [(claims[id].row.event_id, [claims[id]]) for id in claim_ids]
+    # One can be deleted in between.
+    groups = [(claims[id].row.event_id, [claims[id]]) for id in claim_ids if id in claims]
     next_cursor = TimeAndId(page.last[1], page.last[0]).cursor() if page.last else None
     return groups, next_cursor
 
 
 def _position(after: TimeAndId) -> Tuple:
     return tuple_(literal(after.at), literal(after.id))
-
-
-def _is_waiting() -> ColumnElement[bool]:
-    return EventClaims.status == "pending"
 
 
 async def _claims(condition: ColumnElement[bool], db: AsyncSession) -> list[_Claim]:
@@ -237,8 +238,7 @@ async def _claim_view(
     db: AsyncSession,
 ) -> EventClaimToReviewOut:
     row = claim.row
-    is_waiting = row.status == "pending"
-    loses_badge = is_waiting and listing.loses_badge_with(claim.account)
+    loses_badge = row.is_waiting and listing.loses_badge_with(claim.account)
     return EventClaimToReviewOut.model_validate(
         {
             "id": row.id,
@@ -254,13 +254,19 @@ async def _claim_view(
             "reviewed_at": row.reviewed_at,
             "staff_note": row.review_note,
             "reason_for_host": row.reason_for_host,
-            "cant_approve_reason": await _cant_approve_reason(claim, listing, actor, db)
-            if is_waiting
+            "cant_approve_reason": await _refusal_of(
+                _require_approvable(claim, listing, actor, db, lock=False)
+            )
+            if row.is_waiting
             else None,
-            "cant_reject_reason": await _cant_reject_reason(claim, listing, actor, db)
-            if is_waiting
+            "cant_reject_reason": await _refusal_of(
+                _require_reviewable(claim, listing, actor, "reject_event_claim", db, lock=False)
+            )
+            if row.is_waiting
             else None,
-            "cant_undo_reason": await _cant_undo_reason(claim, listing, actor, db)
+            "cant_undo_reason": await _refusal_of(
+                _require_undoable(claim, listing, actor, db, lock=False)
+            )
             if row.status == "approved"
             else None,
             "loses_badge": loses_badge,
@@ -270,31 +276,11 @@ async def _claim_view(
     )
 
 
-async def _cant_approve_reason(
-    claim: _Claim, listing: ClaimedListing, actor: permissions.Actor, db: AsyncSession
-) -> str | None:
+async def _refusal_of(check: Awaitable[object]) -> str | None:
+    """What the check refuses with, or None if it passes."""
+
     try:
-        await _require_approvable(claim, listing, actor, db, lock=False)
-    except DomainError as refused:
-        return refused.message
-    return None
-
-
-async def _cant_reject_reason(
-    claim: _Claim, listing: ClaimedListing, actor: permissions.Actor, db: AsyncSession
-) -> str | None:
-    try:
-        await _require_reviewable(claim, listing, actor, "reject_event_claim", db, lock=False)
-    except DomainError as refused:
-        return refused.message
-    return None
-
-
-async def _cant_undo_reason(
-    claim: _Claim, listing: ClaimedListing, actor: permissions.Actor, db: AsyncSession
-) -> str | None:
-    try:
-        await _require_undoable(claim, listing, actor, db, lock=False)
+        await check
     except DomainError as refused:
         return refused.message
     return None
@@ -353,6 +339,8 @@ async def approve_claim(
         ),
         db,
     )
+    # The owner can't also be one of its event admins (be_invited_as_event_admin).
+    await _remove_event_admins([listing.event.id], db, only_of=claim.account.id)
     claim.row.status = "approved"
     claim.row.reviewed_at = clock.now()
     claim.row.review_note = staff_note or None
@@ -369,7 +357,7 @@ async def approve_claim(
             **_picked_in_log(picked),
         },
     )
-    await _approve_own_claims_on(
+    await approve_own_claims_on(
         divisions, claim.account.id, f"Approved with this host's claim on {listing.name}.", db
     )
     emails = [
@@ -388,68 +376,6 @@ def _picked_in_log(picked: PickedDivisions) -> dict[str, str]:
         "divisions": ", ".join(str(event_id) for event_id in picked.included),
         "divisions_left_out": ", ".join(str(event_id) for event_id in picked.left_out),
     }
-
-
-async def _approve_own_claims_on(
-    divisions: Collection[Events], account_id: uuid.UUID, staff_note: str, db: AsyncSession
-) -> Sequence[EventClaims]:
-    """
-    The owner of a League Parent may have claimed a division themselves. That claim can't wait or
-    lose to another host's once the division is theirs. The caller tells them.
-    """
-
-    own = (
-        await db.scalars(
-            select(EventClaims)
-            .where(
-                _is_waiting(),
-                EventClaims.account_id == account_id,
-                EventClaims.event_id.in_([event.id for event in divisions]),
-            )
-            .order_by(EventClaims.id)
-            .with_for_update()
-        )
-    ).all()
-    for each in own:
-        each.status = "approved"
-        each.reviewed_at = clock.now()
-        each.review_note = staff_note
-    # Before looking for the claims still waiting.
-    await db.flush()
-    return own
-
-
-async def give_moved_division(
-    division: Events, owner: ClaimedOwner, parent_name: str, db: AsyncSession
-) -> list[OutcomeEmail]:
-    """
-    Gives a division nobody owns to the owner of the League Parent uSync staff moved it into, and
-    settles the claims waiting on it. The caller has the owner from
-    claimed_divisions.owner_of_new_division, then locked the division, and commits.
-
-    ::return the emails, for claim_outcomes.send_after_commit
-    """
-
-    await give_owner([division], owner, db)
-    own_claims = await _approve_own_claims_on(
-        [division],
-        owner.account_id,
-        f"Approved by moving it into {parent_name}, which this host owns.",
-        db,
-    )
-    listing = (await claimed_listings([division.id], db))[division.id]
-    email = (
-        await db.execute(select(UsersParent.email).where(UsersParent.id == owner.account_id))
-    ).scalar_one()
-    return [
-        *(tell_approved(claim, listing, email, db) for claim in own_claims),
-        *await reject_waiting_claims(
-            [division.id],
-            f"uSync staff moved it into {parent_name}, which has another host on uSync. If you "
-            f"think that's a mistake, {CONTACT_USYNC}.",
-            db,
-        ),
-    ]
 
 
 async def reject_claim(
@@ -481,80 +407,9 @@ async def reject_claim(
             "reason": reason_for_host,
         },
     )
-    email = _reject(claim.row, listing, claim.account.email, reason_for_host, db)
+    email = reject(claim.row, listing, claim.account.email, reason_for_host, db)
     await db.commit()
     send_after_commit([email], after_commit)
-
-
-def _reject(
-    claim: EventClaims, listing: ClaimedListing, email: str, reason_for_host: str, db: AsyncSession
-) -> OutcomeEmail:
-    claim.status = "rejected"
-    claim.reviewed_at = clock.now()
-    claim.reason_for_host = reason_for_host
-    return tell_rejected(claim, listing, email, db)
-
-
-async def reject_waiting_claims(
-    event_ids: Collection[uuid.UUID], reason_for_host: str, db: AsyncSession
-) -> list[OutcomeEmail]:
-    """
-    Rejects every claim waiting on these listings, and tells the claimants in the app. The caller has
-    locked the listings, and commits.
-
-    ::param reason_for_host a full sentence, as each claimant reads it
-    ::return the emails, for claim_outcomes.send_after_commit
-    """
-
-    return await _reject_waiting(event_ids, reason_for_host, db, page_stays=True)
-
-
-async def reject_claims_on_cancelled(event_id: uuid.UUID, db: AsyncSession) -> list[OutcomeEmail]:
-    """reject_waiting_claims, for an event that's being cancelled."""
-
-    return await reject_waiting_claims([event_id], lifecycle.CANCELLED_CANT_CLAIM, db)
-
-
-async def reject_claims_on_deleted(
-    event_ids: Collection[uuid.UUID], db: AsyncSession
-) -> list[OutcomeEmail]:
-    """
-    reject_waiting_claims, for listings that are about to be deleted, and their claims with them. Call
-    it before that. Nothing the claimants get links to the page that's going.
-    """
-
-    return await _reject_waiting(event_ids, _LISTING_DELETED, db, page_stays=False)
-
-
-async def _reject_waiting(
-    event_ids: Collection[uuid.UUID], reason_for_host: str, db: AsyncSession, *, page_stays: bool
-) -> list[OutcomeEmail]:
-    waiting = and_(_is_waiting(), EventClaims.event_id.in_(event_ids))
-    # Deleting an account locks it before its claims, so the other order could deadlock. One that's
-    # deleted meanwhile takes its claims with it.
-    claimants = await db.execute(
-        select(UsersParent.id, UsersParent.email)
-        .where(UsersParent.id.in_(select(EventClaims.account_id).where(waiting)))
-        .order_by(UsersParent.id)
-        .with_for_update(read=True, key_share=True)
-    )
-    email_of: Mapping[uuid.UUID, str] = dict(claimants.tuples().all())
-    claims = (
-        await db.scalars(
-            select(EventClaims)
-            .where(waiting, EventClaims.account_id.in_(email_of))
-            .order_by(EventClaims.id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).all()
-    listings = await claimed_listings({claim.event_id for claim in claims}, db)
-    if not page_stays:
-        listings = {id: replace(listing, path=None) for id, listing in listings.items()}
-    return [
-        _reject(claim, listings[claim.event_id], email_of[claim.account_id], reason_for_host, db)
-        for claim in claims
-    ]
 
 
 # ---- undoing an approval ------------------------------------------------------------------
@@ -567,7 +422,7 @@ async def claim_to_undo(staff_id: str, claim_id: uuid.UUID, db: AsyncSession) ->
     if not claims:
         raise NotFound(_CLAIM_GONE)
     [claim] = claims
-    listing = (await claimed_listings([claim.row.event_id], db))[claim.row.event_id]
+    listing = await _listing_of(claim, db)
     actor = await permissions.actor_on_whole(staff_id, listing.target, db)
     await _require_undoable(claim, listing, actor, db, lock=False)
     divisions = await divisions_from(claim.row, db)
@@ -635,23 +490,29 @@ async def undo_claim(
     send_after_commit([email], after_commit)
 
 
-async def _remove_event_admins(event_ids: Collection[uuid.UUID], db: AsyncSession) -> list[str]:
+async def _remove_event_admins(
+    event_ids: Collection[uuid.UUID], db: AsyncSession, *, only_of: uuid.UUID | None = None
+) -> list[str]:
     """
     Removes the event admins and pending invites of the events' brackets, which the caller has locked.
     A listed LAN's bracket has no match chats they could still be in.
 
+    ::param only_of an account, to leave everyone else's
     ::return their usernames
     """
 
-    removed = await db.scalars(
-        delete(BracketEventAdmins)
-        .where(
-            BracketEventAdmins.event_id.in_(
-                select(BracketEvents.id).where(BracketEvents.event_id.in_(event_ids))
+    removing = delete(BracketEventAdmins).where(
+        BracketEventAdmins.event_id.in_(
+            select(BracketEvents.id).where(BracketEvents.event_id.in_(event_ids))
+        )
+    )
+    if only_of is not None:
+        removing = removing.where(
+            BracketEventAdmins.profile_id.in_(
+                select(Profiles.id).where(Profiles.account_id == only_of)
             )
         )
-        .returning(BracketEventAdmins.profile_id)
-    )
+    removed = await db.scalars(removing.returning(BracketEventAdmins.profile_id))
     names = await db.scalars(
         select(Profiles.username).where(Profiles.id.in_(removed.all())).order_by(Profiles.username)
     )
@@ -663,7 +524,7 @@ async def _revoke_claims_on(
 ) -> None:
     """
     The claim that's undone, and the host's own approved ones on divisions that go with it
-    (_approve_own_claims_on).
+    (claim_settling.approve_own_claims_on).
     """
 
     claims = await db.scalars(
@@ -760,7 +621,15 @@ async def _lock_to_review(
     claims = await _claims(EventClaims.id == claim_id, db)
     if not claims:
         raise NotFound(_CLAIM_GONE)
-    return claims[0], (await claimed_listings([event_id], db))[event_id]
+    [claim] = claims
+    return claim, await _listing_of(claim, db)
+
+
+async def _listing_of(claim: _Claim, db: AsyncSession) -> ClaimedListing:
+    listing = (await claimed_listings([claim.row.event_id], db)).get(claim.row.event_id)
+    if listing is None:
+        raise NotFound(_CLAIM_GONE)
+    return listing
 
 
 async def _require_reviewable(
@@ -781,7 +650,7 @@ async def _require_reviewable(
 
     reviewer = permissions.reviewing_claim_of(actor, claim.account.id)
     permissions.require(reviewer, action)
-    if claim.row.status != "pending":
+    if not claim.row.is_waiting:
         raise Conflict("This claim has already been reviewed.")
     await permissions.require_on_whole(reviewer, listing.target, action, db, lock=lock)
 
@@ -802,8 +671,7 @@ async def _require_approvable(
     """
 
     await _require_reviewable(claim, listing, actor, "approve_event_claim", db, lock=lock)
-    if listing.event.user_id is not None:
-        raise Conflict("This listing already has an owner on uSync.")
+    require_no_owner(listing)
     if claim.host_profile is None:
         raise Conflict(
             "The claimant has deleted their host profile. You can approve this once they make a new "

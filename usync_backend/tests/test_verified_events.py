@@ -98,25 +98,11 @@ async def create_halo_lan(name: str, *, host: Account | None, verified: bool) ->
 
 
 async def create_halo_wager(name: str, *, host: Account | None, verified: bool) -> None:
-    await create_wager(
-        name=name,
-        path=f"/{name}",
-        game="Halo",
-        url="https://example.com",
-        host=host,
-        verified=verified,
-    )
+    await create_wager(name=name, path=f"/{name}", host=host, verified=verified)
 
 
 async def create_halo_head_to_head(name: str, *, host: Account | None, verified: bool) -> None:
-    await create_head_to_head(
-        name=name,
-        path=f"/{name}",
-        game="Halo",
-        url="https://example.com",
-        host=host,
-        verified=verified,
-    )
+    await create_head_to_head(name=name, path=f"/{name}", host=host, verified=verified)
 
 
 async def create_halo_league_parent(name: str, *, host: Account | None, verified: bool) -> None:

@@ -53,8 +53,6 @@ def list_platform(
         await create(
             name="Cash Matches",
             path="/cash-matches",
-            game="Halo",
-            url="https://cash.example.com",
             owner=owner,
             host=host,
         )
