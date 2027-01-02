@@ -90,6 +90,8 @@ async def test_a_host_finds_the_listed_event_they_posted(
         "cantConvertReason": None,
         "canCancel": True,
         "canDelete": False,
+        "bracketId": None,
+        "canCreateBracket": False,
     }
 
 
@@ -180,6 +182,8 @@ async def test_an_owned_league_is_listed_without_dates_if_it_has_none(client: ht
             "cantConvertReason": None,
             "canCancel": True,
             "canDelete": False,
+            "bracketId": None,
+            "canCreateBracket": False,
             "canConvert": False,
         }
     ]

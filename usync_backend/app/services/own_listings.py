@@ -12,6 +12,7 @@ from app.services.event_cancelling import can_cancel
 from app.services.event_converting import can_convert
 from app.services.event_deleting import can_delete_whole
 from app.services.event_identity import EventAndBracket, with_brackets
+from app.services.listed_brackets import can_create_listed_bracket
 from app.services.listed_editing import can_edit
 from app.services.staff_passes import EventTotals, event_totals, get_pass_counts
 
@@ -71,4 +72,6 @@ async def _with_answers(
         cant_convert_reason=conversion.reason,
         can_cancel=await can_cancel(actor, target, db),
         can_delete=await can_delete_whole(actor, target, db),
+        bracket_id=target.bracket.public_id if target.bracket is not None else None,
+        can_create_bracket=await can_create_listed_bracket(actor, target, db),
     )

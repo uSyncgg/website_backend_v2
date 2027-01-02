@@ -21,8 +21,8 @@ from app.services.naming import joined_names
 from app.services.notifications import notify
 
 # Deleting an event, listed or hosted, with everything in it. Only one that never held money can go,
-# so the money history stays whole. The bracket uSync staff built for a listed LAN can also be
-# deleted on its own.
+# so the money history stays whole. A listed LAN's bracket can also be deleted on its own,
+# by its owner too.
 #
 # can_delete and can_delete_whole ask the same checks as the deletes, so a canDelete can't disagree.
 # So does deleting an account or host profile, which takes along only what its owner could delete.

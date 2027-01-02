@@ -25,6 +25,12 @@ class OwnListingOut(EventRowOut):
     )
     can_cancel: bool
     can_delete: bool
+    bracket_id: str | None = Field(
+        description="A LAN's bracket, which its owner runs at /host/events/{bracket_id}"
+    )
+    can_create_bracket: bool = Field(
+        description="A LAN with a team pass and no bracket yet, by POST /events/{id}/bracket"
+    )
 
 
 class OwnListingsOut(CamelModel):

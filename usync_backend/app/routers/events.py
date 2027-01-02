@@ -1,3 +1,4 @@
+import uuid
 from collections.abc import Sequence
 
 from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
@@ -36,9 +37,11 @@ from app.schemas.events import (
     WagersOut,
     XpsOut,
 )
+from app.schemas.lan_brackets import CreatedLanBracketOut
 from app.schemas.listing_edits import OwnListingToEditOut, SentListingEdit
 from app.schemas.own_listings import ListedGroup, OwnListingsOut
 from app.schemas.profile_events import ProfileEventsOut
+from app.schemas.staff_passes import StaffPassBracketCreate
 from app.services.event_cancelling import CancelledEvent, cancel_as_owner
 from app.services.event_converting import (
     ConversionStartView,
@@ -73,7 +76,7 @@ from app.services.events import (
     league_nesting,
 )
 from app.services.finding_listings import own_listing_to_edit
-from app.services.listed_brackets import published_bracket
+from app.services.listed_brackets import create_listed_bracket, published_bracket
 from app.services.listed_editing import edit_listing
 from app.services.own_listings import own_listings
 from app.services.profile_events import profile_events
@@ -502,6 +505,28 @@ async def convert_event(
     """
 
     return await convert_to_hosted(claims["sub"], event_id, body, db, after_commit)
+
+
+@router.post("/{event_id}/bracket", response_model=CreatedLanBracketOut, status_code=201)
+@limiter.limit(MODERATE)
+async def create_lan_bracket(
+    request: Request,
+    response: Response,
+    event_id: uuid.UUID,
+    body: StaffPassBracketCreate,
+    claims: LoginClaims = Depends(verify_supabase_jwt),
+    db: AsyncSession = Depends(get_db),
+) -> CreatedLanBracketOut:
+    """
+    The owner of a listed LAN that sells team passes creates its bracket, with the settings uSync
+    staff have. The LAN starts when its bracket does, so a different start is refused where its
+    owner couldn't move it: 409 once it has started, 422 if the new one has passed.
+
+    ::param event_id the LAN's own id
+    """
+
+    created = await create_listed_bracket(claims["sub"], event_id, body, db)
+    return CreatedLanBracketOut(public_id=created.public_id)
 
 
 @router.put("/{event_id}/images/{image}", response_model=OwnImagesOut)

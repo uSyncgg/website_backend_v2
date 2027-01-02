@@ -46,7 +46,7 @@ async def bracket_of(event_id: uuid.UUID, db: AsyncSession, lock: bool = False) 
 
 def is_listed_lan_bracket(event: BracketEvents) -> bool:
     """
-    Whether the event only holds the bracket uSync staff build for a listed LAN's main event
+    Whether the event only holds the bracket of a listed LAN's main event
     (spec #148, temporary until listed and hosted events merge). Every special case for such
     brackets goes through this or listed_lan_bracket_clause, so removing them is one grep.
     """

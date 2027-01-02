@@ -14,6 +14,7 @@ from app.models.users import UsersParent
 from tests.support.accounts import Account, add_player_profile, create_account, create_staff
 from tests.support.completed_events import complete_event
 from tests.support.event_drafts import LISTED_LAN, draft_ids, publish_draft, start_draft
+from tests.support.event_records import is_stored
 from tests.support.fake_stripe import FakeStripe
 from tests.support.fake_supabase import FakeSupabase
 from tests.support.hosted_events import (
@@ -233,7 +234,7 @@ async def test_an_event_with_a_paid_or_unreleased_pass_order_stays(
 
 
 @either_way
-async def test_a_listed_lan_with_a_staff_built_bracket_stays_with_it(
+async def test_a_cancelled_lan_with_a_staff_built_bracket_goes_with_its_owner(
     client: httpx.AsyncClient, leaving: Leaving
 ):
     host, staff = await create_host(), await create_staff()
@@ -246,9 +247,7 @@ async def test_a_listed_lan_with_a_staff_built_bracket_stays_with_it(
 
     await left(client, host, leaving)
 
-    assert await lan_stage(client, lan) == "cancelled"
-    assert await has_owner(client, lan.event_id) is False
-    assert (await event_page(client, public_id))["stage"] == "cancelled"
+    assert await is_stored(lan.event_id, public_id) == (False, False)
 
 
 @either_way

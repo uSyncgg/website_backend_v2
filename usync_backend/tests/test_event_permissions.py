@@ -60,7 +60,6 @@ HOSTED_START_PASSED = Refused(
 )
 HOSTED_NOT_LISTED = Refused(409, "uSync hosts this event, so it isn't edited as a listed one.")
 CANCEL_FIRST = Refused(409, "Cancel this event first, then delete it.")
-STAFF_BUILT = Refused(409, "uSync staff built this event's bracket, so only uSync can delete it.")
 STAFF_ONLY = Refused(403, "Admins only")
 ENTERED_STAFF = Refused(
     403, "You're entered in this event, so you can't act on it as uSync staff. Ask another"
@@ -265,16 +264,18 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
     },
     "delete_event_by_event_id": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
-        "listed": row(NOT_FOUND, event_owner=STAFF_BUILT, usync_staff=ALLOWED, money_staff=ALLOWED),
+        "listed": row(NOT_FOUND, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
     },
     "delete_event_before_cancelling_it": {
         "hosted": row(
             NOT_FOUND, event_owner=CANCEL_FIRST, usync_staff=ALLOWED, money_staff=ALLOWED
         ),
-        "listed": row(NOT_FOUND, event_owner=STAFF_BUILT, usync_staff=ALLOWED, money_staff=ALLOWED),
+        "listed": row(
+            NOT_FOUND, event_owner=CANCEL_FIRST, usync_staff=ALLOWED, money_staff=ALLOWED
+        ),
     },
     # Of a listed LAN, DELETE /brackets/{id} only deletes the bracket.
-    "delete_listed_bracket": {"listed": row(NOT_FOUND, money_staff=ALLOWED)},
+    "delete_listed_bracket": {"listed": row(NOT_FOUND, event_owner=ALLOWED, money_staff=ALLOWED)},
     "invite_event_admin": {
         "hosted": row(NOT_FOUND, event_owner=ALLOWED),
         "listed": row(NOT_FOUND, event_owner=ALLOWED, money_staff=ALLOWED),
@@ -452,6 +453,9 @@ PERMISSIONS: dict[str, dict[EventKind, dict[Role, Outcome]]] = {
         "listed": managers(Reconciles(False), Reconciles(True)),
     },
     # ---- running a listed LAN's bracket, outside the admin routes (#352) ----
+    "create_listed_bracket": {
+        "listed": row(STAFF_ONLY, event_owner=ALLOWED, usync_staff=ALLOWED, money_staff=ALLOWED),
+    },
     "see_listed_bracket_entrants": running_listed_bracket(),
     "add_listed_bracket_entrant": running_listed_bracket(),
     "change_listed_bracket_entrant": running_listed_bracket(),
@@ -564,7 +568,7 @@ ROWS_OF_ACTION: dict[str, tuple[str, ...]] = {
     "approve_event_claim": ("approve_event_claim", "approve_own_event_claim"),
     "sign_up_to_play": ("register_own_team",),
     "be_published_playing": ("publish_with_them_playing",),
-    "create_listed_bracket": ("staff_create_listed_bracket",),
+    "create_listed_bracket": ("create_listed_bracket", "staff_create_listed_bracket"),
     "see_listed_bracket_entrants": ("see_listed_bracket_entrants", "staff_list_entrants"),
     "add_listed_bracket_entrant": ("add_listed_bracket_entrant", "staff_add_entrant"),
     "change_listed_bracket_entrant": ("change_listed_bracket_entrant", "staff_change_entrant"),
@@ -640,6 +644,7 @@ def staff_can_more_than_strangers(action: str, kind: EventKind, role: StaffRole)
 def entered_staff_outcome(action: str, kind: EventKind, staff: EnteredStaff) -> Outcome:
     outcomes = PERMISSIONS[action][kind]
     if action in (
+        "create_listed_bracket",
         "staff_create_listed_bracket",
         "post_unowned_event",
         "manage_league_parent",
